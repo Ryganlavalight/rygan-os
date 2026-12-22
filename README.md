@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** milestone 1. The ISO boots to a menu that says RYGAN. The kernel comes in milestone 2, so pressing Enter shows an error for now.
+**Where we are:** milestone 2. After the RYGAN menu, our own kernel starts and writes "Hello from RYGAN" on the screen. That's all it can do so far.
 
 ## Set up the PC (once)
 
@@ -11,7 +11,7 @@ Our own operating system, built from scratch in C. The full plan is in [RYGAN OS
 3. In Ubuntu, install the tools, sign in to GitHub and download the code:
 
    ```bash
-   sudo apt update && sudo apt install -y git gh make curl xorriso qemu-system-x86
+   sudo apt update && sudo apt install -y git gh make gcc curl xorriso qemu-system-x86
    gh auth login -h github.com -p https -w
    gh repo clone Ryganlavalight/rygan-os
    ```
@@ -22,12 +22,13 @@ Our own operating system, built from scratch in C. The full plan is in [RYGAN OS
 
 ```bash
 cd ~/rygan-os
+git pull
 make
 make run
 explorer.exe .
 ```
 
-`make` builds `rygan.iso` and `make run` boots it in a window. `explorer.exe .` opens the folder in Windows, so you can get at the ISO.
+`git pull` gets the newest version, `make` builds `rygan.iso` and `make run` boots it in a window. `explorer.exe .` opens the folder in Windows, so you can get at the ISO.
 
 ## Set up the test VM on Proxmox (once)
 
@@ -45,4 +46,4 @@ explorer.exe .
 
 3. Start the VM and open its **Console**.
 
-After each new build, upload `rygan.iso` again (it replaces the old one), then stop and start the VM.
+After each new build, upload `rygan.iso` again (it replaces the old one), then stop and start the VM. Use **Stop**, not **Shutdown**: RYGAN can't hear a shutdown request yet.
