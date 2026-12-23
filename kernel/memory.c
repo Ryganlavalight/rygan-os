@@ -15,14 +15,13 @@ static volatile struct limine_hhdm_request window_request = {
     .id = LIMINE_HHDM_REQUEST_ID,
 };
 
-size_t memory_total, memory_left;
-
+static size_t memory_total, memory_left;  // in bytes
 static uint8_t *window;     // the kernel sees all of the VM's memory from this address on
 static uint8_t *pages;      // what each page in the window is used for
 static size_t page_count;
 static size_t first_free;   // no page before this one is free
 
-// The compiler also calls this on its own for some loops.
+// The compiler also calls this on its own, to empty large variables.
 void *memset(void *to, int value, size_t count) {
     void *at = to;
     size_t words = count / 8, rest = count % 8;
@@ -130,4 +129,12 @@ int memory_test(void) {
         memory_give_back(block);
     }
     return passed && memory_left == before;
+}
+
+void memory_print(void) {
+    print("Memory: ");
+    print_number(memory_total >> 20);
+    print(" MB, ");
+    print_number(memory_left >> 20);
+    print(" MB free.");
 }

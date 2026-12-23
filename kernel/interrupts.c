@@ -99,7 +99,7 @@ _Noreturn static void crash(int trap, uint64_t error, struct frame *frame) {
             print("\nMemory: ");
             print_hex(memory);
         }
-        print("\n\nSend Claude a picture of this screen, then stop and start the VM.\n");
+        print("\n\nNot on purpose? Tell Claude the number after Code. Then stop and start the VM.\n");
     }
     for (;;)
         asm volatile("hlt");

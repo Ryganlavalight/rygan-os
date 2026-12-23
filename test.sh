@@ -1,30 +1,43 @@
 #!/bin/sh
-# Boots RYGAN without a window, types on its keyboard, crashes it, and checks its log from the serial port.
+# Boots RYGAN without a window, types commands on its keyboard and checks the answers in its log from the serial port.
 log=$(mktemp)
 
-# Waits up to 30 seconds for something in the log.
+# Waits up to 30 seconds until something is in the log this many times.
 saw() {
     for i in $(seq 150); do
-        grep -q "$1" "$log" && return 0
+        [ "$(grep -c "$2" "$log")" -ge "$1" ] && return
         sleep 0.2
     done
+    echo "FAILED: the log doesn't have \"$2\" $1 times" >&2
     return 1
 }
 
+# Presses these keys, and then Enter.
+enter() {
+    for key in "$@" ret; do
+        echo "sendkey $key 20"
+    done
+}
+
+# The VM has 512 MB. The first mem has a typo in the middle, and the second one comes from the up arrow.
 {
-    saw "Type something" &&
-        echo "sendkey shift-h" && echo "sendkey i" && saw "Hi" &&
-        sleep 2 && echo "sendkey esc" && saw "stop and start"
-    echo quit
+    saw 1 "^Memory: 5[01][0-9] MB, 5[01][0-9] MB free. Self-test passed.$" && saw 1 "^Type help" &&
+        enter h e l p && saw 1 "^shutdown  turns the VM off$" &&
+        enter m x m left backspace e && saw 1 "MB free.$" &&
+        enter up && saw 2 "MB free.$" &&
+        enter spc shift-w h a t && saw 1 "doesn't know \"What\"" &&
+        sleep 1 && enter u p t i m e && saw 1 "running for 0:0[0-9]:0*[1-9]" &&
+        enter c l e a r && enter r e b o o t && saw 2 "^Type help" &&
+        enter c r a s h && saw 1 "It ran out of stack space" && saw 1 "stop and start" &&
+        echo system_reset && saw 3 "^Type help" &&
+        enter s h u t d o w n && sleep 3
+    echo quit 2> /dev/null
 } | qemu-system-x86_64 -m 512 -cdrom rygan.iso -display none -serial file:"$log" -monitor stdio > /dev/null
 
-# The VM gets 512 MB, the time proves that the clock ticks, and Esc fills up the stack.
-for expected in "Hello from RYGAN" "Memory: 5[01][0-9] MB" "Self-test passed" "Hi" \
-    "crashed after 0:00:0[1-9]" "It ran out of stack space"; do
-    if ! grep -q "$expected" "$log"; then
-        echo "FAILED: \"$expected\" is missing from the log:"
-        cat "$log"
-        exit 1
-    fi
-done
-echo "RYGAN boots, tests its memory, types, keeps time and shows its crash screen."
+# If the VM is still on a second after that last command, RYGAN adds a line.
+if [ "$(tail -n 1 "$log")" != "> shutdown" ]; then
+    echo "FAILED. The log:"
+    cat "$log"
+    exit 1
+fi
+echo "RYGAN boots, tests its memory and obeys its commands."

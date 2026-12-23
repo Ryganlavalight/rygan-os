@@ -1,15 +1,16 @@
 # make        builds rygan.iso, the file to upload to Proxmox
 # make run    boots it in a QEMU window
-# make test   boots it without a window, types on it, crashes it and checks the results
+# make test   boots it without a window, types commands and checks the results
 # make clean  removes everything that was built
 
 LIMINE_VERSION := 12.12.0
 LIMINE_SHA256  := c79f417dbda8f431c6907f1306da83205fe4200130d7d5011786d290e860ff40
 LIMINE         := build/limine-$(LIMINE_VERSION).tar.gz
 
-# The kernel has no C library and no floating point, and lives in the top 2 GiB.
+# The kernel has no C library (so the compiler mustn't replace loops with calls to one)
+# and no floating point, and lives in the top 2 GiB.
 CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fcf-protection=none \
-	-fno-pic -mcmodel=kernel -mno-red-zone -mgeneral-regs-only
+	-fno-tree-loop-distribute-patterns -fno-pic -mcmodel=kernel -mno-red-zone -mgeneral-regs-only
 LDFLAGS := -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x1000 -T kernel/linker.ld
 
 .PHONY: all run test clean

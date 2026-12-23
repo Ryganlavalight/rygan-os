@@ -37,24 +37,8 @@ void kmain(void) {
     if (!memory_start())
         give_up("Limine didn't say where the memory is\n");
     int passed = memory_test();
-    print("Memory: ");
-    print_number(memory_total >> 20);
-    print(" MB, ");
-    print_number(memory_left >> 20);
-    print(passed ? " MB free. Self-test passed.\n\n" : " MB free. SELF-TEST FAILED.\n\n");
-    print("Type something. Esc crashes RYGAN on purpose.\n\n");
-
-    for (uint64_t shown = -1;;) {
-        if (shown != ticks / TICKS_PER_SECOND) {
-            shown = ticks / TICKS_PER_SECOND;
-            screen_bar("RYGAN", uptime());
-        }
-        for (char c; (c = keyboard_read());) {
-            if (c == ESC)
-                asm volatile("1: push $0\n"  // fill up the stack
-                             "jmp 1b");
-            print_char(c);
-        }
-        asm volatile("hlt");  // sleep until the next tick or key
-    }
+    memory_print();
+    print(passed ? " Self-test passed.\n\n" : " SELF-TEST FAILED.\n\n");
+    print("Type help to see what RYGAN can do.\n\n");
+    shell();
 }

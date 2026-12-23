@@ -40,6 +40,13 @@ static void draw(size_t at_column, size_t at_row, char c, uint32_t ink, uint32_t
     }
 }
 
+// The cursor is a line under a character. Swapping the colours there shows it, and swapping them again takes it away.
+static void flip_cursor(void) {
+    for (size_t y = CHAR_H - 2 * SCALE; y < CHAR_H; y++)
+        for (size_t x = 0; x < CHAR_W; x++)
+            pixels_at(column * CHAR_W, row * CHAR_H + y)[x] ^= WHITE ^ paper;
+}
+
 // Moves the text up one row. The status bar in row 0 stays put.
 static void scroll(void) {
     for (size_t y = CHAR_H; y < (rows - 1) * CHAR_H; y++)
@@ -66,11 +73,17 @@ int screen_start(void) {
     return 1;
 }
 
-void screen_fill(uint32_t color) {
-    paper = color;
-    wipe(0, screen->height);
+void screen_clear(void) {
+    wipe(CHAR_H, screen->height);
     column = 0;
     row = 1;
+    flip_cursor();
+}
+
+void screen_fill(uint32_t color) {
+    paper = color;
+    wipe(0, CHAR_H);
+    screen_clear();
 }
 
 void screen_bar(const char *left, const char *right) {
@@ -85,30 +98,34 @@ void screen_bar(const char *left, const char *right) {
     }
 }
 
-// shortcut: backspace stops at the start of a row, fix it with the command line in milestone 5
-void print_char(char c) {
-    serial_char(c);
+void screen_move(int distance) {
+    flip_cursor();
+    size_t place = row * columns + column + distance;
+    row = place / columns;
+    column = place % columns;
+    flip_cursor();
+}
+
+void screen_char(char c) {
     if (!screen)
         return;
-    draw(column, row, ' ', WHITE, paper);  // take the cursor away
-    if (c == '\n') {
+    flip_cursor();
+    if (c != '\n')
+        draw(column++, row, c, WHITE, paper);
+    if (c == '\n' || column == columns) {
         column = 0;
         row++;
-    } else if (c == '\b') {
-        if (column)
-            column--;
-    } else {
-        draw(column, row, c, WHITE, paper);
-        if (++column == columns) {
-            column = 0;
-            row++;
-        }
     }
     if (row == rows) {
         scroll();
         row--;
     }
-    draw(column, row, '_', WHITE, paper);
+    flip_cursor();
+}
+
+void print_char(char c) {
+    serial_char(c);
+    screen_char(c);
 }
 
 void print(const char *text) {

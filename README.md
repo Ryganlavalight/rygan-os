@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** milestone 4. RYGAN finds the VM's memory and tests all of it at every start. It also shows what you type, and the clock at the top right counts how long it has been running. Press Esc to crash it on purpose and see its crash screen.
+**Where we are:** milestone 5. RYGAN starts to a command line: type `help` to see its commands. The up arrow brings back earlier ones, and the clock at the top right counts how long RYGAN has been running.
 
 ## Set up the PC (once)
 
@@ -46,4 +46,4 @@ explorer.exe .
 
 3. Start the VM and open its **Console**.
 
-After each new build, upload `rygan.iso` again (it replaces the old one), then stop and start the VM. Use **Stop**, not **Shutdown**: RYGAN can't hear a shutdown request yet.
+After each new build, upload `rygan.iso` again (it replaces the old one), type `shutdown` in RYGAN and start the VM again. `reboot` isn't enough, because the VM only opens the new file properly when it starts. If RYGAN doesn't answer, use **Stop** in Proxmox, not **Shutdown**: RYGAN can't hear that button yet.
