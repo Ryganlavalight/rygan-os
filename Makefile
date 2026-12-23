@@ -1,6 +1,6 @@
 # make        builds rygan.iso, the file to upload to Proxmox
 # make run    boots it in a QEMU window
-# make test   boots it without a window and checks that the kernel says hello
+# make test   boots it without a window, types on it, crashes it and checks the results
 # make clean  removes everything that was built
 
 LIMINE_VERSION := 12.12.0
@@ -43,12 +43,8 @@ rygan.iso: Makefile limine.conf build/rygan $(LIMINE)
 run: rygan.iso
 	qemu-system-x86_64 -m 512 -cdrom rygan.iso
 
-# The kernel logs to the serial port, so the test reads there what it said.
 test: rygan.iso
-	log=$$(mktemp); \
-	qemu-system-x86_64 -m 512 -cdrom rygan.iso -display none -serial file:$$log & \
-	for i in $$(seq 60); do grep -q "Hello from RYGAN" $$log && break; sleep 0.5; done; \
-	kill $$!; grep "Hello from RYGAN" $$log
+	sh test.sh
 
 clean:
 	rm -rf build rygan.iso

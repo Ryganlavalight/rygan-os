@@ -2,11 +2,11 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** milestone 2. After the RYGAN menu, our own kernel starts and writes "Hello from RYGAN" on the screen. That's all it can do so far.
+**Where we are:** milestone 3. RYGAN shows what you type, and the clock at the top right counts how long it has been running. Press Esc to crash it on purpose and see its crash screen.
 
 ## Set up the PC (once)
 
-1. Open PowerShell as administrator, run `wsl --install`, then restart the PC.
+1. Open PowerShell as administrator, run `wsl --install -d Ubuntu`, then restart the PC. If Ubuntu isn't in the Start menu afterwards, run the same command again.
 2. Open **Ubuntu** from the Start menu and choose a username and password.
 3. In Ubuntu, install the tools, sign in to GitHub and download the code:
 

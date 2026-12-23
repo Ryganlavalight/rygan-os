@@ -1,0 +1,128 @@
+// Text on the screen. Everything printed also goes to the serial port, as a log.
+#include "font.h"
+#include "kernel.h"
+#include "limine.h"
+
+#define COM1   0x3f8  // the first serial port
+#define SCALE  2      // screen pixels per font dot: fits 80x25 characters on the VM's 1280x800 screen
+#define CHAR_W (8 * SCALE)
+#define CHAR_H (16 * SCALE)
+#define BLACK  0x000000
+#define GREY   0xaaaaaa
+#define WHITE  0xffffff
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_framebuffer_request screen_request = {
+    .id = LIMINE_FRAMEBUFFER_REQUEST_ID,
+};
+
+static struct limine_framebuffer *screen;
+static size_t columns, rows;     // how many characters fit
+static size_t column, row;       // where the next one goes
+static uint32_t paper = BLACK;   // the colour behind the text
+
+static volatile uint32_t *pixels_at(size_t x, size_t y) {
+    return (uint32_t *)((uint8_t *)screen->address + y * screen->pitch) + x;
+}
+
+static void wipe(size_t from_y, size_t to_y) {
+    for (size_t y = from_y; y < to_y; y++)
+        for (size_t x = 0; x < screen->width; x++)
+            pixels_at(0, y)[x] = paper;
+}
+
+static void draw(size_t at_column, size_t at_row, char c, uint32_t ink, uint32_t behind) {
+    const uint8_t *glyph = font[(uint8_t)c];
+    for (size_t y = 0; y < CHAR_H; y++) {
+        volatile uint32_t *pixels = pixels_at(at_column * CHAR_W, at_row * CHAR_H + y);
+        for (size_t x = 0; x < CHAR_W; x++)
+            pixels[x] = glyph[y / SCALE] & (0x80 >> (x / SCALE)) ? ink : behind;
+    }
+}
+
+// Moves the text up one row. The status bar in row 0 stays put.
+static void scroll(void) {
+    for (size_t y = CHAR_H; y < (rows - 1) * CHAR_H; y++)
+        for (size_t x = 0; x < screen->width; x++)
+            pixels_at(0, y)[x] = pixels_at(0, y + CHAR_H)[x];
+    wipe((rows - 1) * CHAR_H, rows * CHAR_H);
+}
+
+// shortcut: no baud rate setup, add it if RYGAN ever talks to a serial port outside a VM
+static void serial_char(char c) {
+    while (!(inb(COM1 + 5) & 0x20))  // wait until the port can take another byte
+        ;
+    outb(COM1, c);
+}
+
+int screen_start(void) {
+    struct limine_framebuffer_response *answer = screen_request.response;
+    if (!answer || !answer->framebuffer_count || answer->framebuffers[0]->bpp != 32)
+        return 0;
+    screen = answer->framebuffers[0];
+    columns = screen->width / CHAR_W;
+    rows = screen->height / CHAR_H;
+    screen_fill(BLACK);
+    return 1;
+}
+
+void screen_fill(uint32_t color) {
+    paper = color;
+    wipe(0, screen->height);
+    column = 0;
+    row = 1;
+}
+
+void screen_bar(const char *left, const char *right) {
+    size_t length = 0;
+    while (right[length])
+        length++;
+    for (size_t i = 0; i < columns; i++) {
+        char c = *left ? *left++ : ' ';
+        if (i + length >= columns)
+            c = right[i + length - columns];
+        draw(i, 0, c, BLACK, GREY);
+    }
+}
+
+// shortcut: backspace stops at the start of a row, fix it with the command line in milestone 5
+void print_char(char c) {
+    serial_char(c);
+    if (!screen)
+        return;
+    draw(column, row, ' ', WHITE, paper);  // take the cursor away
+    if (c == '\n') {
+        column = 0;
+        row++;
+    } else if (c == '\b') {
+        if (column)
+            column--;
+    } else {
+        draw(column, row, c, WHITE, paper);
+        if (++column == columns) {
+            column = 0;
+            row++;
+        }
+    }
+    if (row == rows) {
+        scroll();
+        row--;
+    }
+    draw(column, row, '_', WHITE, paper);
+}
+
+void print(const char *text) {
+    while (*text)
+        print_char(*text++);
+}
+
+void print_hex(uint64_t number) {
+    char text[19], *start = text + 18;
+    *start = 0;
+    do
+        *--start = "0123456789abcdef"[number & 15];
+    while (number >>= 4);
+    *--start = 'x';
+    *--start = '0';
+    print(start);
+}
