@@ -1,4 +1,4 @@
-// RYGAN's kernel. Limine loads it into memory and jumps to kmain().
+// RYGAN's kernel. Limine loads it into memory and jumps to start().
 #include "kernel.h"
 #include "limine.h"
 
@@ -15,14 +15,34 @@ static volatile uint64_t base_revision[] = LIMINE_BASE_REVISION(4);
 __attribute__((used, section(".limine_requests_end")))
 static volatile uint64_t requests_end[] = LIMINE_REQUESTS_END_MARKER;
 
+// Switches from Limine's stack to the kernel's own, which is in linker.ld.
+__attribute__((naked)) void start(void) {
+    asm("mov $stack_top, %rsp\n"
+        "call kmain");
+}
+
+_Noreturn static void give_up(const char *reason) {
+    print("RYGAN can't start: ");
+    print(reason);
+    for (;;)
+        asm volatile("hlt");
+}
+
 void kmain(void) {
-    if (!LIMINE_BASE_REVISION_SUPPORTED(base_revision) || !screen_start()) {
-        print("RYGAN can't start: Limine is too old or found no 32-bit screen\n");
-        for (;;)
-            asm volatile("hlt");
-    }
-    print("Hello from RYGAN\n\nType something. Esc crashes RYGAN on purpose.\n\n");
+    if (!LIMINE_BASE_REVISION_SUPPORTED(base_revision) || !screen_start())
+        give_up("Limine is too old or found no 32-bit screen\n");
+    print("Hello from RYGAN\n\n");
     interrupts_start();
+
+    if (!memory_start())
+        give_up("Limine didn't say where the memory is\n");
+    int passed = memory_test();
+    print("Memory: ");
+    print_number(memory_total >> 20);
+    print(" MB, ");
+    print_number(memory_left >> 20);
+    print(passed ? " MB free. Self-test passed.\n\n" : " MB free. SELF-TEST FAILED.\n\n");
+    print("Type something. Esc crashes RYGAN on purpose.\n\n");
 
     for (uint64_t shown = -1;;) {
         if (shown != ticks / TICKS_PER_SECOND) {
@@ -31,7 +51,8 @@ void kmain(void) {
         }
         for (char c; (c = keyboard_read());) {
             if (c == ESC)
-                *(volatile char *)0xdead000 = 0;  // no memory lives at this address
+                asm volatile("1: push $0\n"  // fill up the stack
+                             "jmp 1b");
             print_char(c);
         }
         asm volatile("hlt");  // sleep until the next tick or key

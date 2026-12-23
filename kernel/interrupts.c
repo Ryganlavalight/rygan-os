@@ -7,6 +7,10 @@
 #define PIC_DONE        0x20       // tells a controller that its interrupt has been dealt with
 #define FIRST_IRQ       32         // the processor keeps interrupts 0-31 for its own traps
 #define TIMER_HZ        1193182    // how fast the timer chip counts
+#define CODE_SEGMENT    0x08       // positions in the segments table below
+#define DATA_SEGMENT    0x10
+#define TASK_SEGMENT    0x18
+#define CRASH_STACK     1
 
 volatile uint64_t ticks;
 
@@ -14,6 +18,28 @@ volatile uint64_t ticks;
 struct frame {
     uint64_t code, segment, flags, stack, stack_segment;
 };
+
+// How the processor wants to hear where a table is.
+struct table {
+    uint16_t last_byte;
+    uint64_t address;
+} __attribute__((packed));
+
+// Crashes get a stack of their own, because the normal one may be full.
+static uint8_t crash_stack[PAGE] __attribute__((aligned(16)));
+
+// The processor looks up the crash stack in here.
+static struct {
+    uint32_t unused;
+    uint64_t unused_stacks[4], crash_stack_top, more_unused_stacks[7];
+    uint16_t unused_too, port_rules;
+} __attribute__((packed)) task = {
+    .crash_stack_top = (uint64_t)(crash_stack + sizeof crash_stack),
+    .port_rules = sizeof task,  // past the end, which means there are none
+};
+
+// Nothing, 64-bit code, data, and the two halves of a pointer to the task above.
+static uint64_t segments[5] = { 0, 0x00209a0000000000, 0x0000920000000000 };
 
 // One entry in the table that tells the processor which function handles which interrupt.
 struct gate {
@@ -40,24 +66,27 @@ const char *uptime(void) {
     return start;
 }
 
-// shortcut: running out of stack still restarts the VM without this screen, give crashes their own stack in milestone 4
 _Noreturn static void crash(int trap, uint64_t error, struct frame *frame) {
     static const char *const reasons[32] = {
         [0] = "It divided by zero.",
-        [6] = "It ran an instruction that doesn't exist.",
+        [6] = "It noticed a bug in itself, or ran an instruction that doesn't exist.",
         [8] = "It crashed while handling another crash.",
         [13] = "It broke one of the processor's protection rules.",
         [14] = "It used memory that isn't there.",
     };
     static int crashed;
     if (!crashed++) {  // if the crash screen itself crashes, just stop
+        extern uint8_t stack_guard[];  // linker.ld
+        const char *reason = reasons[trap] ? reasons[trap] : "It hit a trap we didn't expect.";
         uint64_t memory;
         asm volatile("mov %%cr2, %0" : "=r"(memory));
+        if (trap == 14 && memory - (uint64_t)stack_guard < PAGE)
+            reason = "It ran out of stack space.";
         screen_fill(DARK_RED);
         print("RYGAN crashed after ");
         print(uptime());
         print("\n\n");
-        print(reasons[trap] ? reasons[trap] : "It hit a trap we didn't expect.");
+        print(reason);
         print("\n\nTrap:   ");
         print_hex(trap);
         print("\nError:  ");
@@ -104,16 +133,32 @@ __attribute__((interrupt)) static void ignore(struct frame *frame) {
     (void)frame;
 }
 
-// shortcut: uses the segment Limine set up, switch to our own table in milestone 4 before reusing Limine's memory
 static void set_gate(int number, void *handler) {
     uint64_t address = (uint64_t)handler;
-    uint16_t segment;
-    asm volatile("mov %%cs, %0" : "=r"(segment));
-    gates[number] = (struct gate){ address, segment, 0, 0x8e, address >> 16, address >> 32, 0 };
+    int stack = number < FIRST_IRQ ? CRASH_STACK : 0;
+    gates[number] = (struct gate){ address, CODE_SEGMENT, stack, 0x8e, address >> 16, address >> 32, 0 };
+}
+
+static void segments_start(void) {
+    uint64_t address = (uint64_t)&task;
+    segments[3] = (sizeof task - 1) | (address & 0xffffff) << 16 | 0x89ull << 40 | (address >> 24 & 0xff) << 56;
+    segments[4] = address >> 32;
+    struct table table = { sizeof segments - 1, (uint64_t)segments };
+    asm volatile("lgdt %0\n"
+                 "push %1\n"  // changing the code segment takes a jump, here to the next line
+                 "lea 1f(%%rip), %%rax\n"
+                 "push %%rax\n"
+                 "lretq\n"
+                 "1: mov %2, %%ds\n"
+                 "mov %2, %%es\n"
+                 "mov %2, %%ss\n"
+                 "ltr %w3"
+                 : : "m"(table), "i"(CODE_SEGMENT), "r"(DATA_SEGMENT), "r"(TASK_SEGMENT) : "rax", "memory");
 }
 
 // shortcut: the classic controllers only reach one processor core, use the APIC if RYGAN ever runs on more
 void interrupts_start(void) {
+    segments_start();
     for (int i = FIRST_IRQ; i < 256; i++)
         set_gate(i, ignore);
 #define SET(n) set_gate(n, trap_##n);
@@ -121,10 +166,7 @@ void interrupts_start(void) {
     TRAPS_WITH_ERROR(SET)
     set_gate(FIRST_IRQ + 0, timer);
     set_gate(FIRST_IRQ + 1, keyboard);
-    struct {
-        uint16_t last_byte;
-        uint64_t address;
-    } __attribute__((packed)) table = { sizeof gates - 1, (uint64_t)gates };
+    struct table table = { sizeof gates - 1, (uint64_t)gates };
     asm volatile("lidt %0" : : "m"(table));
 
     outb(PIC1, 0x11);          // start setting up both controllers

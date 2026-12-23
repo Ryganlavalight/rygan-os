@@ -1,0 +1,133 @@
+// Memory: knows which parts of the VM's memory are free, hands them out and takes them back.
+#include "kernel.h"
+#include "limine.h"
+
+// What each page is used for. A block that was handed out is TAKEN, TAKEN, and so on up to its LAST page.
+enum { OFF_LIMITS, FREE, TAKEN, LAST };
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_memmap_request map_request = {
+    .id = LIMINE_MEMMAP_REQUEST_ID,
+};
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_hhdm_request window_request = {
+    .id = LIMINE_HHDM_REQUEST_ID,
+};
+
+size_t memory_total, memory_left;
+
+static uint8_t *window;     // the kernel sees all of the VM's memory from this address on
+static uint8_t *pages;      // what each page in the window is used for
+static size_t page_count;
+static size_t first_free;   // no page before this one is free
+
+// The compiler also calls this on its own for some loops.
+void *memset(void *to, int value, size_t count) {
+    void *at = to;
+    size_t words = count / 8, rest = count % 8;
+    asm volatile("rep stosq" : "+D"(at), "+c"(words) : "a"((uint8_t)value * 0x0101010101010101) : "memory");
+    asm volatile("rep stosb" : "+D"(at), "+c"(rest) : "a"(value) : "memory");
+    return to;
+}
+
+// shortcut: Limine's own memory stays off limits, take it over when RYGAN sets up its own page tables in milestone 8
+int memory_start(void) {
+    struct limine_memmap_response *map = map_request.response;
+    if (!map || !window_request.response)
+        return 0;
+    window = (uint8_t *)window_request.response->offset;
+
+    struct limine_memmap_entry *largest = NULL;
+    for (size_t i = 0; i < map->entry_count; i++) {
+        struct limine_memmap_entry *region = map->entries[i];
+        if (region->type == LIMINE_MEMMAP_USABLE) {
+            page_count = (region->base + region->length) / PAGE;  // the list is in order, so the last one decides
+            if (!largest || region->length > largest->length)
+                largest = region;
+        }
+        // The other types belong to the firmware and the hardware.
+        if (region->type == LIMINE_MEMMAP_USABLE || region->type == LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE
+            || region->type == LIMINE_MEMMAP_EXECUTABLE_AND_MODULES)
+            memory_total += region->length;
+    }
+
+    // The list of pages needs memory too. It gets the start of the largest region.
+    size_t size = page_count / PAGE * PAGE + PAGE;
+    if (!largest || largest->length < size)
+        return 0;
+    pages = window + largest->base;
+    largest->base += size;
+    largest->length -= size;
+    memset(pages, OFF_LIMITS, size);
+
+    for (size_t i = 0; i < map->entry_count; i++) {
+        struct limine_memmap_entry *region = map->entries[i];
+        if (region->type == LIMINE_MEMMAP_USABLE) {
+            memset(pages + region->base / PAGE, FREE, region->length / PAGE);
+            memory_left += region->length;
+        }
+    }
+    return 1;
+}
+
+// shortcut: even a tiny block takes a whole page, split pages up when RYGAN keeps many small things
+// shortcut: only one part of the kernel may use this at a time, add a lock with multitasking in milestone 6
+void *memory_take(size_t bytes) {
+    size_t wanted = bytes / PAGE + (bytes % PAGE != 0), found = 0;
+    while (first_free < page_count && pages[first_free] != FREE)
+        first_free++;
+    for (size_t page = first_free; wanted && page < page_count; page++) {
+        found = pages[page] == FREE ? found + 1 : 0;
+        if (found == wanted) {
+            size_t first = page + 1 - wanted;
+            memset(pages + first, TAKEN, wanted - 1);
+            pages[page] = LAST;
+            memory_left -= wanted * PAGE;
+            return memset(window + first * PAGE, 0, wanted * PAGE);
+        }
+    }
+    return NULL;
+}
+
+void memory_give_back(void *block) {
+    size_t offset = (uint8_t *)block - window, page = offset / PAGE;
+    if (offset % PAGE || page >= page_count || pages[page] < TAKEN || (page && pages[page - 1] == TAKEN))
+        __builtin_trap();  // nobody took this block, so the kernel has a bug: show the crash screen
+    if (page < first_free)
+        first_free = page;
+    int last;
+    do {
+        last = pages[page] == LAST;
+        pages[page++] = FREE;
+        memory_left += PAGE;
+    } while (!last);
+}
+
+// Takes all the memory there is, in blocks of 1 MB down to one page, and writes on every page which one it is.
+// If each page still says so afterwards, no two blocks overlap and all of the memory works.
+int memory_test(void) {
+    struct page {
+        struct page *self, *previous;
+        size_t count;
+        uint8_t rest[PAGE - 24];
+    } *block, *last = NULL;
+    size_t before = memory_left;
+
+    for (size_t count = 256; count; count /= 2)
+        while ((block = memory_take(count * PAGE))) {
+            for (size_t i = 0; i < count; i++)
+                block[i].self = &block[i];
+            block->previous = last;
+            block->count = count;
+            last = block;
+        }
+    int passed = !memory_left;
+    while (passed && (block = last)) {
+        for (size_t i = 0; i < block->count; i++)
+            passed &= block[i].self == &block[i];
+        last = block->previous;
+        memory_give_back(block);
+    }
+    return passed && memory_left == before;
+}

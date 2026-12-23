@@ -116,13 +116,20 @@ void print(const char *text) {
         print_char(*text++);
 }
 
-void print_hex(uint64_t number) {
-    char text[19], *start = text + 18;
+static void print_digits(uint64_t number, int base) {
+    char text[21], *start = text + 20;
     *start = 0;
     do
-        *--start = "0123456789abcdef"[number & 15];
-    while (number >>= 4);
-    *--start = 'x';
-    *--start = '0';
+        *--start = "0123456789abcdef"[number % base];
+    while (number /= base);
     print(start);
+}
+
+void print_number(uint64_t number) {
+    print_digits(number, 10);
+}
+
+void print_hex(uint64_t number) {
+    print("0x");
+    print_digits(number, 16);
 }
