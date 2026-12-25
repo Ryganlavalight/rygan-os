@@ -7,6 +7,9 @@
 #define PAGE 4096                // the processor manages memory in pieces of this many bytes
 #define SECTOR 512               // and the disk works in these
 
+// desktop.c
+void desktop(void);              // until someone presses Esc
+
 // disk.c
 extern uint32_t disk_sectors;    // how many there are
 int disk_start(void);            // 0 if there is no hard disk
@@ -49,12 +52,21 @@ void memory_give_back(void *block);
 void *memset(void *to, int value, size_t count);
 void *memcpy(void *to, const void *from, size_t count);
 
+// mouse.c
+int mouse_start(void);           // 0 if there is no mouse
+void mouse_stop(void);
+int mouse_read(uint32_t *x, uint32_t *y);  // 1 if it moved, and where it is. The right and bottom edges are at 65536
+
 // programs.c
 void programs_start(void);       // makes sure that the programs from the ISO are on the disk
 void program_run(const char *name);  // until it ends, crashes or someone presses Esc
 
 // screen.c
 int screen_start(void);          // 0 if there is no usable screen
+void screen_text(void);          // an empty screen for text, with the status bar at the top
+void screen_graphics(void);      // from now on, only screen_show() draws
+void screen_size(uint32_t *width, uint32_t *height);  // in pixels
+void screen_show(const uint32_t *picture, size_t left, size_t top, size_t wide, size_t high);  // this part of a picture as big as the screen
 void screen_fill(uint32_t color);
 void screen_clear(void);         // everything except the status bar
 void screen_bar(const char *text, size_t from_right);  // writes in the status bar, this far from the right edge

@@ -20,6 +20,7 @@ static struct limine_framebuffer *screen;
 static size_t columns, rows;     // how many characters fit
 static size_t column, row;       // where the next one goes
 static uint32_t paper = BLACK;   // the colour behind the text
+static int graphics;             // 1 while the desktop has the screen to itself
 
 static volatile uint32_t *pixels_at(size_t x, size_t y) {
     return (uint32_t *)((uint8_t *)screen->address + y * screen->pitch) + x;
@@ -69,10 +70,31 @@ int screen_start(void) {
     screen = answer->framebuffers[0];
     columns = screen->width / CHAR_W;
     rows = screen->height / CHAR_H;
+    screen_text();
+    return 1;
+}
+
+void screen_text(void) {
+    graphics = 0;
     screen_fill(BLACK);
     for (size_t i = 0; i < columns; i++)
         draw(i, 0, i < 9 ? "RYGAN 0.5"[i] : ' ', BLACK, GREY);
-    return 1;
+}
+
+void screen_graphics(void) {
+    graphics = 1;
+}
+
+void screen_size(uint32_t *width, uint32_t *height) {
+    *width = screen->width;
+    *height = screen->height;
+}
+
+void screen_show(const uint32_t *picture, size_t left, size_t top, size_t wide, size_t high) {
+    if (wide > screen->width - left)
+        wide = screen->width - left;
+    for (size_t y = top; y < top + high && y < screen->height; y++)
+        memcpy((void *)pixels_at(left, y), picture + y * screen->width + left, wide * sizeof *picture);
 }
 
 void screen_clear(void) {
@@ -92,8 +114,10 @@ void screen_bar(const char *text, size_t from_right) {
     size_t length = 0;
     while (text[length])
         length++;
-    for (size_t i = 0; i < length; i++)
+    uint64_t flags = interrupts_off();  // or the desktop could start halfway, and get the rest of the text on it
+    for (size_t i = 0; i < length && !graphics; i++)
         draw(columns - from_right - length + i, 0, text[i], BLACK, GREY);
+    interrupts_restore(flags);
 }
 
 void screen_move(int distance) {

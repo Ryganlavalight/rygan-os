@@ -1,7 +1,7 @@
 #!/bin/sh
 # Boots RYGAN without a window, types commands on its keyboard and checks the answers in its log from the serial port.
 log=$(mktemp)
-trap 'rm -f "$log" "$log.1" "$log.2" "$log.disk" "$log.copy"' EXIT
+trap 'rm -f "$log" "$log".[1-5] "$log.disk" "$log.copy"' EXIT
 truncate -s 8M "$log.disk"
 
 vm() {
@@ -28,6 +28,7 @@ enter() {
 
 # The VM has 512 MB. The first mem has a typo in the middle, and the second one comes from the up arrow. The two files
 # on the empty disk are the programs. Without anyone at the keyboard, the snake runs into the wall after 5 seconds.
+# QEMU can press a button of the exact mouse, but not move it. The first press tells RYGAN that it's in the top left corner.
 {
     saw 1 "^Memory: 5[01][0-9] MB, 5[01][0-9] MB free. Self-test passed.$" && saw 1 "^Disk: 8 MB, 2 files.$" &&
         saw 1 "^Type help" &&
@@ -45,6 +46,8 @@ enter() {
         enter r e a d spc n o t e && saw 1 "^milk$" && saw 1 "^eggs$" &&
         enter d e l e t e spc n o t e && saw 1 "^Deleted.$" &&
         enter r u n spc s n a k e && saw 1 "^Game over" && echo "sendkey esc" &&
+        enter d e s k t o p && sleep 1 && echo "screendump $log.3" && echo "mouse_button 1" && sleep 1 &&
+        echo "screendump $log.4" && sleep 1 && echo "screendump $log.5" && echo "sendkey esc" &&
         enter u p t i m e && saw 2 "running for" &&
         enter c r a s h && saw 1 "It ran out of stack space" && saw 1 "stop and start" &&
         echo system_reset && saw 1 "^Disk: 8 MB, 3 files.$" && saw 3 "^Type help" &&
@@ -66,6 +69,12 @@ if [ $? != 1 ]; then  # 1 means that they aren't the same
     exit 1
 fi
 
+# The pointer has to move between the first two pictures of the desktop, and nothing else may change afterwards.
+if cmp -s "$log.3" "$log.4" || ! cmp "$log.4" "$log.5"; then
+    echo "FAILED. The desktop isn't right."
+    exit 1
+fi
+
 # A disk with something else on it, just before the end of its first MB, has to stay exactly as it is.
 rm "$log.disk"
 truncate -s 1000K "$log.disk"
@@ -81,4 +90,4 @@ if ! saw 1 "^Disk: 8 MB, but something else is on it" || ! cmp "$log.disk" "$log
     echo "FAILED. RYGAN didn't leave the other disk alone."
     exit 1
 fi
-echo "RYGAN boots, tests its memory, obeys its commands, does several things at once, keeps its files and runs programs."
+echo "RYGAN boots, tests its memory, obeys its commands, does several things at once, keeps its files, runs programs and has a desktop."

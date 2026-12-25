@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** milestone 8, which makes this RYGAN 0.5. RYGAN runs programs from its disk. `run snake` starts a small game, and Esc stops it. `run oops` starts a program that crashes on purpose, and RYGAN just goes on. Type `help` to see the other commands.
+**Where we are:** milestone 9, on the way from RYGAN 0.5 to 1.0. `desktop` shows a wallpaper with a mouse pointer that follows your mouse, and Esc takes you back to the command line. Type `help` to see the other commands.
 
 ## Set up the PC (once)
 
