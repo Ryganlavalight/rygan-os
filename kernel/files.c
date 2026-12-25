@@ -15,6 +15,8 @@ struct file {
 static const char label[SECTOR] = "This disk belongs to the operating system RYGAN and has files on it, version 1.\n";
 
 static struct file *files;  // a copy of the list, or NULL if there is no disk to use
+static char lock;           // whoever works with the files has it
+volatile uint64_t file_changes;
 static const char *why_not = "RYGAN has no disk to keep files on.\n";
 
 // From now on RYGAN leaves the disk alone. It could still answer late, and that answer mustn't pass for the next one.
@@ -56,6 +58,7 @@ static uint64_t find_gap(uint64_t count) {
 // Changes one place in the list. The disk writes a sector either whole or not at all, so the list is never half changed.
 static const char *change(struct file *file, struct file to) {
     *file = to;
+    file_changes++;
     size_t sector = (file - files) / PER_SECTOR;
     return disk_write(1 + sector, files + sector * PER_SECTOR, 1) ? NULL : failed();
 }
@@ -120,6 +123,7 @@ void files_start(void) {
 }
 
 void files_print(void) {
+    HOLD(lock);
     int count = 0;
     for (struct file *file = files; files && file < files + FILES; file++)
         if (*file->name) {
@@ -135,10 +139,21 @@ void files_print(void) {
         print(files ? "There are no files yet. To start one, type something like: write shopping milk\n" : why_not);
 }
 
-// shortcut: only one job may use the files at a time, add a lock when a second one needs them
-// Adds text to the end of a file, or starts a new file with it. The whole file goes to a new place on the disk before
-// the list changes. So if RYGAN stops halfway, the old one is still there.
-const char *file_add(const char *name, const char *text, size_t length) {
+uint64_t files_size(uint64_t *count) {
+    struct file *list = files;  // another job may find out that the disk failed
+    uint64_t size = *count = 0;
+    for (int i = 0; list && i < FILES; i++)
+        if (*list[i].name) {
+            size += list[i].size;
+            ++*count;
+        }
+    return size;
+}
+
+// Writes a file that starts with the first `kept` bytes of the old one, if there is one. All of it goes to a new place on
+// the disk before the list changes. So if RYGAN stops halfway, the old one is still there.
+static const char *put(const char *name, uint64_t kept, const char *text, size_t length) {
+    HOLD(lock);
     if (!files)
         return why_not;
     struct file *file = find(name), old = { 0 }, new = { 0 };
@@ -154,18 +169,27 @@ const char *file_add(const char *name, const char *text, size_t length) {
             new.name[i] = name[i];
         }
     }
-    new.size += length;
+    kept = kept < old.size ? kept : old.size;
+    new.size = kept + length;
     new.start = find_gap(sectors(new.size));
     if (!new.start)
         return "The disk is full. Delete a file first.\n";
-    char *data = memory_take(sectors(new.size) * SECTOR);
+    char *data = memory_take(new.size + SECTOR);  // with room to fill up the last sector
     if (!data)
         return "There isn't enough memory for such a big file.\n";
-    int works = disk_read(old.start, data, sectors(old.size));
-    memcpy(data + old.size, text, length);
+    int works = disk_read(old.start, data, sectors(kept));
+    memcpy(data + kept, text, length);
     works = works && disk_write(new.start, data, sectors(new.size));
     memory_give_back(data);
     return works ? change(file, new) : failed();
+}
+
+const char *file_add(const char *name, const char *text, size_t length) {
+    return put(name, -1, text, length);
+}
+
+const char *file_save(const char *name, const char *text, size_t length) {
+    return put(name, 0, text, length);
 }
 
 // Looks a file up. Returns what's wrong, or NULL.
@@ -177,6 +201,7 @@ static const char *look_up(const char *name, struct file **file) {
 }
 
 const char *file_print(const char *name) {
+    HOLD(lock);
     struct file *file;
     const char *problem = look_up(name, &file);
     for (uint64_t at = 0; !problem && at < file->size; at += SECTOR) {
@@ -190,17 +215,19 @@ const char *file_print(const char *name) {
 }
 
 // Reads a whole file, up to the end of its last sector. That was filled up with zeros when it was written.
-const char *file_load(const char *name, void *to, size_t room) {
-    struct file *file;
-    const char *problem = look_up(name, &file);
-    if (problem)
-        return problem;
-    if (sectors(file->size) * SECTOR > room)
+const char *file_load(const char *name, void *to, size_t room, size_t *size) {
+    HOLD(lock);
+    struct file *file = files ? find(name) : NULL;
+    *size = file ? file->size : 0;
+    if (!files)
+        return why_not;
+    if (sectors(*size) * SECTOR > room)
         return "That file is too big.\n";
-    return disk_read(file->start, to, sectors(file->size)) ? NULL : failed();
+    return !file || disk_read(file->start, to, sectors(*size)) ? NULL : failed();
 }
 
 const char *file_delete(const char *name) {
+    HOLD(lock);
     struct file *file;
     const char *problem = look_up(name, &file);
     return problem ? problem : change(file, (struct file){ 0 });

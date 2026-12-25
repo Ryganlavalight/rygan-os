@@ -20,45 +20,49 @@ static const char two_byte_keys[] = {
     [0x1c] = '\n', [0x35] = '/', [0x48] = KEY_UP, [0x4b] = KEY_LEFT, [0x4d] = KEY_RIGHT, [0x50] = KEY_DOWN,
 };
 
-// Filled by the interrupt, emptied by keyboard_read().
-static volatile uint8_t codes[64], added, taken;
-volatile int keyboard_escape;
+// Filled by the interrupt, emptied by keyboard_read(). One queue is for the terminal, the other for the rest of the desktop.
+static volatile char keys[2][64];
+static volatile uint8_t added[2], taken[2];
+volatile int keyboard_for, keyboard_escape;
 
-void keyboard_interrupt(void) {
-    uint8_t code = inb(0x60);
-    if (code == ESCAPE)
-        keyboard_escape = 1;
-    if ((uint8_t)(added - taken) < sizeof codes)  // if nobody has read the keys for a while, new ones get lost
-        codes[added++ % sizeof codes] = code;
+static void add(char key) {
+    int to = keyboard_for;
+    if ((uint8_t)(added[to] - taken[to]) < sizeof keys[to])  // if nobody has read the keys for a while, new ones get lost
+        keys[to][added[to]++ % sizeof keys[to]] = key;
 }
 
-char keyboard_read(void) {
+void keyboard_interrupt(void) {
     static int shift, caps, two_byte;
-    while (taken != added) {
-        uint8_t code = codes[taken % sizeof codes];
-        taken++;
-        int second = two_byte;
-        two_byte = code == 0xe0;
-        int released = code & 0x80;
-        code &= 0x7f;
-        if (two_byte)
-            continue;
-        if (second) {
-            if (!released && code < sizeof two_byte_keys && two_byte_keys[code])
-                return two_byte_keys[code];
-            continue;
-        }
-        if (code == LEFT_SHIFT || code == RIGHT_SHIFT)
-            shift = !released;
-        if (released || code >= sizeof plain)
-            continue;
-        if (code == CAPS_LOCK)
-            caps = !caps;
-        char c = (shift ? shifted : plain)[code];
-        if (caps && (c | 32) >= 'a' && (c | 32) <= 'z')
-            c ^= 32;  // swap upper and lower case
-        if (c)
-            return c;
+    uint8_t code = inb(0x60);
+    int second = two_byte, released = code & 0x80;
+    two_byte = code == 0xe0;
+    code &= 0x7f;
+    if (two_byte)
+        return;
+    if (second) {
+        if (!released && code < sizeof two_byte_keys && two_byte_keys[code])
+            add(two_byte_keys[code]);
+        return;
     }
-    return 0;
+    if (code == LEFT_SHIFT || code == RIGHT_SHIFT)
+        shift = !released;
+    if (released || code >= sizeof plain)
+        return;
+    if (code == ESCAPE && keyboard_for == FOR_TERMINAL)
+        keyboard_escape = 1;
+    if (code == CAPS_LOCK)
+        caps = !caps;
+    char c = (shift ? shifted : plain)[code];
+    if (caps && (c | 32) >= 'a' && (c | 32) <= 'z')
+        c ^= 32;  // swap upper and lower case
+    if (c)
+        add(c);
+}
+
+char keyboard_read(int whose) {
+    if (taken[whose] == added[whose])
+        return 0;
+    char key = keys[whose][taken[whose] % sizeof keys[whose]];
+    taken[whose]++;
+    return key;
 }

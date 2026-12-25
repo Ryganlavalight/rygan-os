@@ -1,4 +1,4 @@
-// Text on the screen. Everything printed also goes to the serial port, as a log.
+// Text, on the whole screen or in a window. What gets printed also goes to the serial port, as a log.
 #include "font.h"
 #include "kernel.h"
 #include "limine.h"
@@ -11,52 +11,87 @@ static volatile struct limine_framebuffer_request screen_request = {
 };
 
 static struct limine_framebuffer *screen;
-static size_t columns, rows;     // how many characters fit
-static size_t column, row;       // where the next one goes
-static uint32_t paper = BLACK;   // the colour behind the text
-static int graphics;             // 1 while the desktop has the screen to itself
+static struct text whole;  // everything on the screen, twice as big as in a window
+struct text *terminal = &whole;
 
-static volatile uint32_t *pixels_at(size_t x, size_t y) {
-    return (uint32_t *)((uint8_t *)screen->address + y * screen->pitch) + x;
-}
-
-static void wipe(size_t from_y, size_t to_y) {
-    for (size_t y = from_y; y < to_y; y++)
-        for (size_t x = 0; x < screen->width; x++)
-            pixels_at(0, y)[x] = paper;
-}
-
-void draw_char(volatile uint32_t *at, size_t width, char c, uint32_t ink, uint32_t behind) {
+void draw_char(volatile uint32_t *at, size_t width, size_t scale, char c, uint32_t ink, uint32_t paper) {
     const uint8_t *glyph = font[(uint8_t)c];
-    for (size_t y = 0; y < CHAR_H; y++, at += width)
-        for (size_t x = 0; x < CHAR_W; x++)
-            at[x] = glyph[y / SCALE] & (0x80 >> (x / SCALE)) ? ink : behind;
+    for (size_t y = 0; y < CHAR_H * scale; y++, at += width)
+        for (size_t x = 0; x < CHAR_W * scale; x++)
+            at[x] = glyph[y / scale] & (0x80 >> x / scale) ? ink : paper;
 }
 
-static void draw(size_t at_column, size_t at_row, char c, uint32_t ink, uint32_t behind) {
-    draw_char(pixels_at(at_column * CHAR_W, at_row * CHAR_H), screen->pitch / sizeof(uint32_t), c, ink, behind);
+static volatile uint32_t *place(struct text *text, size_t column, size_t row) {
+    return text->at + (row * CHAR_H * text->width + column * CHAR_W) * text->scale;
 }
 
 // The cursor is a line under a character. Swapping the colours there shows it, and swapping them again takes it away.
-static void flip_cursor(void) {
-    for (size_t y = CHAR_H - 2 * SCALE; y < CHAR_H; y++)
-        for (size_t x = 0; x < CHAR_W; x++)
-            pixels_at(column * CHAR_W, row * CHAR_H + y)[x] ^= WHITE ^ paper;
+static void flip_cursor(struct text *text) {
+    volatile uint32_t *at = place(text, text->column, text->row) + (CHAR_H - 2) * text->scale * text->width;
+    for (size_t y = 0; text->cursor && y < 2 * text->scale; y++, at += text->width)
+        for (size_t x = 0; x < CHAR_W * text->scale; x++)
+            at[x] ^= WHITE ^ text->paper;
+    text->changed = 1;
 }
 
-// Moves the text up one row. The status bar in row 0 stays put.
-static void scroll(void) {
-    for (size_t y = CHAR_H; y < (rows - 1) * CHAR_H; y++)
-        for (size_t x = 0; x < screen->width; x++)
-            pixels_at(0, y)[x] = pixels_at(0, y + CHAR_H)[x];
-    wipe((rows - 1) * CHAR_H, rows * CHAR_H);
+static void wipe(struct text *text, size_t from_row) {
+    volatile uint32_t *at = place(text, 0, from_row);
+    for (size_t y = 0; y < (text->rows - from_row) * CHAR_H * text->scale; y++, at += text->width)
+        for (size_t x = 0; x < text->columns * CHAR_W * text->scale; x++)
+            at[x] = text->paper;
 }
 
-// shortcut: no baud rate setup, add it if RYGAN ever talks to a serial port outside a VM
-static void serial_char(char c) {
-    while (!(inb(COM1 + 5) & 0x20))  // wait until the port can take another byte
-        ;
-    outb(COM1, c);
+// Moves the text up one row.
+static void scroll(struct text *text) {
+    size_t wide = text->columns * CHAR_W * text->scale, high = CHAR_H * text->scale;
+    for (size_t y = 0; y < (text->rows - 1) * high; y++) {
+        volatile uint32_t *to = text->at + y * text->width;
+        memcpy((void *)to, (void *)(to + high * text->width), wide * sizeof *to);
+    }
+    wipe(text, text->rows - 1);
+}
+
+void text_clear(struct text *text) {
+    wipe(text, 0);
+    text->column = text->row = 0;
+    flip_cursor(text);
+}
+
+void text_char(struct text *text, char c) {
+    if (!text->at)
+        return;
+    flip_cursor(text);
+    if (c != '\n')
+        draw_char(place(text, text->column++, text->row), text->width, text->scale, c, text->ink, text->paper);
+    if (c == '\n' || text->column == text->columns) {
+        text->column = 0;
+        text->row++;
+    }
+    if (text->row == text->rows) {
+        scroll(text);
+        text->row--;
+    }
+    flip_cursor(text);
+}
+
+void text_print(struct text *text, const char *string) {
+    while (*string)
+        text_char(text, *string++);
+}
+
+void text_put(struct text *text, size_t column, size_t row, char c, uint32_t ink) {
+    flip_cursor(text);
+    if (column < text->columns && row < text->rows)
+        draw_char(place(text, column, row), text->width, text->scale, c, ink, text->paper);
+    flip_cursor(text);
+}
+
+void text_move(struct text *text, int distance) {
+    flip_cursor(text);
+    size_t place = text->row * text->columns + text->column + distance;
+    text->row = place / text->columns;
+    text->column = place % text->columns;
+    flip_cursor(text);
 }
 
 int screen_start(void) {
@@ -64,21 +99,19 @@ int screen_start(void) {
     if (!answer || !answer->framebuffer_count || answer->framebuffers[0]->bpp != 32)
         return 0;
     screen = answer->framebuffers[0];
-    columns = screen->width / CHAR_W;
-    rows = screen->height / CHAR_H;
-    screen_text();
+    whole = (struct text){ .at = screen->address, .width = screen->pitch / sizeof(uint32_t), .ink = WHITE, .scale = 2, .cursor = 1,
+                           .columns = screen->width / (2 * CHAR_W), .rows = screen->height / (2 * CHAR_H) };
+    screen_fill(BLACK);
     return 1;
 }
 
-void screen_text(void) {
-    graphics = 0;
-    screen_fill(BLACK);
-    for (size_t i = 0; i < columns; i++)
-        draw(i, 0, i < 9 ? "RYGAN 0.5"[i] : ' ', BLACK, GREY);
-}
-
-void screen_graphics(void) {
-    graphics = 1;
+void screen_fill(uint32_t color) {
+    terminal = &whole;
+    whole.paper = color;
+    for (size_t y = 0; y < screen->height; y++)
+        for (size_t x = 0; x < screen->width; x++)
+            whole.at[y * whole.width + x] = color;
+    text_clear(&whole);
 }
 
 void screen_size(uint32_t *width, uint32_t *height) {
@@ -90,80 +123,24 @@ void screen_show(const uint32_t *picture, size_t left, size_t top, size_t wide, 
     if (wide > screen->width - left)
         wide = screen->width - left;
     for (size_t y = top; y < top + high && y < screen->height; y++)
-        memcpy((void *)pixels_at(left, y), picture + y * screen->width + left, wide * sizeof *picture);
+        memcpy((void *)(whole.at + y * whole.width + left), picture + y * screen->width + left, wide * sizeof *picture);
 }
 
-void screen_clear(void) {
-    wipe(CHAR_H, screen->height);
-    column = 0;
-    row = 1;
-    flip_cursor();
-}
-
-void screen_fill(uint32_t color) {
-    paper = color;
-    wipe(0, CHAR_H);
-    screen_clear();
-}
-
-void screen_bar(const char *text, size_t from_right) {
-    size_t length = 0;
-    while (text[length])
-        length++;
-    uint64_t flags = interrupts_off();  // or the desktop could start halfway, and get the rest of the text on it
-    for (size_t i = 0; i < length && !graphics; i++)
-        draw(columns - from_right - length + i, 0, text[i], BLACK, GREY);
-    interrupts_restore(flags);
-}
-
-void screen_move(int distance) {
-    flip_cursor();
-    size_t place = row * columns + column + distance;
-    row = place / columns;
-    column = place % columns;
-    flip_cursor();
-}
-
-void screen_char(char c) {
-    if (!screen)
-        return;
-    flip_cursor();
-    if (c != '\n')
-        draw(column++, row, c, WHITE, paper);
-    if (c == '\n' || column == columns) {
-        column = 0;
-        row++;
-    }
-    if (row == rows) {
-        scroll();
-        row--;
-    }
-    flip_cursor();
-}
-
-void screen_put(size_t at_column, size_t at_row, char c, uint32_t color) {
-    flip_cursor();
-    if (at_column < columns && at_row < rows - 1)
-        draw(at_column, at_row + 1, c, color, paper);
-    flip_cursor();
-}
-
-size_t screen_columns(void) {
-    return columns;
-}
-
-size_t screen_rows(void) {
-    return rows - 1;
+// shortcut: no baud rate setup, add it if RYGAN ever talks to a serial port outside a VM
+static void serial_char(char c) {
+    while (!(inb(COM1 + 5) & 0x20))  // wait until the port can take another byte
+        ;
+    outb(COM1, c);
 }
 
 void print_char(char c) {
     serial_char(c);
-    screen_char(c);
+    text_char(terminal, c);
 }
 
-void print(const char *text) {
-    while (*text)
-        print_char(*text++);
+void print(const char *string) {
+    while (*string)
+        print_char(*string++);
 }
 
 char *digits(char *end, uint64_t number, int base) {

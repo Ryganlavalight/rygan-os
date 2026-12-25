@@ -28,38 +28,23 @@ _Noreturn static void give_up(const char *reason) {
         asm volatile("hlt");
 }
 
-// These two jobs run next to the command line, in the status bar.
-static void clock(void) {
-    for (;;) {
-        char text[32];
-        screen_bar(uptime(text), 0);
-        job_sleep(TICKS_PER_SECOND - ticks % TICKS_PER_SECOND);
-    }
-}
-
-static void counter(void) {
-    for (uint64_t count = 0;; count++) {
-        char text[21] = { 0 };
-        screen_bar(digits(text + 20, count, 10), 12);
-        job_sleep(TICKS_PER_SECOND / 10);
-    }
-}
-
 void kmain(void) {
     if (!LIMINE_BASE_REVISION_SUPPORTED(base_revision) || !screen_start())
         give_up("Limine is too old or found no 32-bit screen\n");
-    print("Hello from RYGAN\n\n");
     interrupts_start();
-
     if (!memory_start())
         give_up("Limine didn't say where the memory is\n");
     if (!memory_test())
         give_up("the memory self-test failed\n");
+
+    const char *problem = desktop_start();
+    print("Hello from RYGAN 1.0\n\n");
+    if (problem)
+        print(problem);
     memory_print();
     print(" Self-test passed.\n");
-    job_start(clock);
-    job_start(counter);
     files_start();
+    notes_start();
     print("\nType help to see what RYGAN can do.\n\n");
     shell();
 }

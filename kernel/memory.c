@@ -15,7 +15,7 @@ static volatile struct limine_hhdm_request window_request = {
     .id = LIMINE_HHDM_REQUEST_ID,
 };
 
-static size_t memory_total, memory_left;  // in bytes
+size_t memory_total, memory_left;
 uint8_t *memory_window;
 static uint8_t *pages;      // what each page in the window is used for
 static size_t page_count;

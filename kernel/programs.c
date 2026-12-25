@@ -24,13 +24,13 @@ void programs_start(void) {
     for (uint64_t i = 0; answer && i < answer->module_count; i++) {
         struct limine_file *program = answer->modules[i];
         uint8_t *original = program->address;
-        size_t room = (program->size + SECTOR - 1) / SECTOR * SECTOR;
+        size_t room = (program->size + SECTOR - 1) / SECTOR * SECTOR, size;
         uint8_t *copy = memory_take(room);
         if (!copy)
             return;
-        int same = !file_load(program->string, copy, room);
-        for (size_t at = 0; same && at < room; at++)
-            same = copy[at] == (at < program->size ? original[at] : 0);
+        int same = !file_load(program->string, copy, room, &size) && size == program->size;
+        for (size_t at = 0; same && at < size; at++)
+            same = copy[at] == original[at];
         memory_give_back(copy);
         if (!same) {
             file_delete(program->string);  // there may be one from an older RYGAN
@@ -59,10 +59,12 @@ void program_run(const char *name) {
         print("There isn't enough memory for a program.\n");
         return;
     }
+    drew = keyboard_escape = 0;
     const size_t stack = PROGRAM_START - PROGRAM_MEMORY;
-    const char *problem = file_load(file, space->memory + stack, sizeof space->memory - stack);
-    if (problem) {
-        print(problem);
+    size_t size;
+    const char *problem = file_load(file, space->memory + stack, sizeof space->memory - stack, &size);
+    if (problem || !size) {
+        print(problem ? problem : "There is no program with that name. Type files to see them all.\n");
         memory_give_back(space);
         return;
     }
@@ -77,16 +79,15 @@ void program_run(const char *name) {
     for (size_t i = 0; i < PROGRAM_MEMORY_SIZE / PAGE; i++)
         space->tables[3][i] = table_entry(space->memory + i * PAGE);
 
-    drew = keyboard_escape = 0;
     asm volatile("mov %0, %%cr3" : : "r"((uint8_t *)space - memory_window) : "memory");
     problem = program_enter(PROGRAM_START, PROGRAM_START - 8);
     asm volatile("mov %0, %%cr3\n sti" : : "r"(kernel_tables) : "memory");
     memory_give_back(space);
 
-    while (keyboard_read())  // these keys were meant for the program
+    while (keyboard_read(FOR_TERMINAL))  // these keys were meant for the program
         ;
     if (drew)
-        screen_clear();
+        text_clear(terminal);
     if (problem) {
         print(name);
         print(" crashed. ");
@@ -109,19 +110,19 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         break;
     case ASK_PUT:
         drew = 1;
-        screen_put(a, b, c, d);
+        text_put(terminal, a, b, c, d);
         break;
     case ASK_CLEAR:
-        screen_clear();
+        text_clear(terminal);
         break;
     case ASK_COLUMNS:
-        answer = screen_columns();
+        answer = terminal->columns;
         break;
     case ASK_ROWS:
-        answer = screen_rows();
+        answer = terminal->rows;
         break;
     case ASK_KEY:
-        answer = keyboard_read();
+        answer = keyboard_read(FOR_TERMINAL);
         break;
     case ASK_SLEEP:
         for (uint64_t end = ticks + a; ticks < end && !keyboard_escape;)

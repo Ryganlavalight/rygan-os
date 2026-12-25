@@ -12,7 +12,6 @@
 #define SWITCH    41          // one of these:
 #define ON        0x45414552
 #define PLACES    0x53424152  // from now on it tells places instead of distances
-#define OFF       0xf5
 
 #define QUEUE     1024        // the most numbers that can be waiting
 #define HELLO     0x3442554a  // the first one after ON
@@ -41,10 +40,6 @@ int mouse_start(void) {
         return 0;
     ask(SWITCH, PLACES);
     return 1;
-}
-
-void mouse_stop(void) {
-    ask(SWITCH, OFF);
 }
 
 // Skips all but the last of several moves, but stops where the button changed, so that no click gets lost.

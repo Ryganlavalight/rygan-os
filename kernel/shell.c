@@ -1,12 +1,12 @@
 // The command line: reads what you type and runs the command with that name.
 #include "kernel.h"
 
-#define LINE_SIZE  200  // the longest command, which is a few rows on the screen
+#define LINE_SIZE  200  // the longest command, which is a few rows
 #define REMEMBERED 10   // how many commands the up arrow can bring back
 
 static char next_key(void) {
     char key;
-    while (!(key = keyboard_read()))
+    while (!(key = keyboard_read(FOR_TERMINAL)))
         job_sleep(1);
     return key;
 }
@@ -50,14 +50,14 @@ static char *read_line(void) {
 
         // Show the line again, with spaces over what is left of a longer one.
         int end = length > old_length ? length : old_length;
-        screen_move(-old_cursor);
+        text_move(terminal, -old_cursor);
         for (int i = 0; i < end; i++)
-            screen_char(i < length ? line[i] : ' ');
-        screen_move(cursor - end);
+            text_char(terminal, i < length ? line[i] : ' ');
+        text_move(terminal, cursor - end);
     }
 
     line[length] = 0;
-    screen_move(-cursor);
+    text_move(terminal, -cursor);
     print(line);  // it's on the screen already, but this puts it in the log as well
     print("\n");
     if (length) {
@@ -78,6 +78,10 @@ static char *take_word(void) {
     while (*words == ' ')
         *words++ = 0;
     return word;
+}
+
+static void clear(void) {
+    text_clear(terminal);
 }
 
 static void write(void) {
@@ -129,7 +133,7 @@ static void show_uptime(void) {
 
 // Never sleeps, so the other jobs only get a turn because the timer sees to it.
 static void busy(void) {
-    print("Working for 5 seconds without a break. Watch the counter at the top right.\n");
+    print("Working for 5 seconds without a break. The system monitor shows it.\n");
     for (uint64_t end = ticks + 5 * TICKS_PER_SECOND; ticks < end;)
         ;
     print("Done.\n");
@@ -165,13 +169,12 @@ static const struct {
     void (*run)(void);
 } commands[] = {
     { "help", "shows this list", help },
-    { "clear", "empties the screen", screen_clear },
+    { "clear", "empties the terminal", clear },
     { "files", "lists your files", files_print },
     { "write", "adds a line to a file, like: write shopping milk", write },
     { "read", "shows a file, like: read shopping", read },
     { "delete", "deletes a file, like: delete shopping", delete },
     { "run", "starts a program, like: run snake. Esc stops it", run_program },
-    { "desktop", "shows windows that you can move with the mouse. Esc goes back", desktop },
     { "mem", "shows how much memory there is and how much is free", mem },
     { "uptime", "shows how long RYGAN has been running", show_uptime },
     { "busy", "keeps the processor busy for 5 seconds", busy },
@@ -204,6 +207,7 @@ static char *after(char *typed, const char *name) {
 }
 
 static void run(char *typed) {
+    notes_save();  // the command may be about them, or turn RYGAN off
     for (size_t i = 0; i < COMMANDS; i++)
         if ((words = after(typed, commands[i].name))) {
             commands[i].run();

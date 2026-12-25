@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** milestone 10, on the way from RYGAN 0.5 to 1.0. `desktop` shows windows that you can open, drag, stack and close with the mouse, and Esc takes you back to the command line. Type `help` to see the other commands.
+**Where we are:** RYGAN 1.0. It starts with its desktop. **Apps**, at the bottom left, opens the terminal, Notes and the system monitor. Drag a window by its bar, and close it with **[X]**. Notes saves by itself, in the file `notes`. Type `help` in the terminal to see its commands.
 
 ## Set up the PC (once)
 
@@ -48,8 +48,9 @@ Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a shor
    | Memory | 512 |
    | Network | Tick **No network device** |
 
-3. Start the VM and open its **Console**.
+3. Open the VM's **Options**, double-click **Use local time for RTC** and pick **Yes**. Otherwise RYGAN's clock is off by your time zone.
+4. Start the VM and open its **Console**.
 
-If your VM doesn't have a disk yet, type `shutdown` in RYGAN. Then open the VM's **Hardware**, choose **Add** and **Hard Disk** and use the settings from the Disks row. RYGAN sets up a new, empty disk on its own the next time it starts, and never touches a disk with something else on it.
+If your VM doesn't have a disk yet, type `shutdown` in RYGAN's terminal. Then open the VM's **Hardware**, choose **Add** and **Hard Disk** and use the settings from the Disks row. RYGAN sets up a new, empty disk on its own the next time it starts, and never touches a disk with something else on it.
 
-After each new build, upload `rygan.iso` again (it replaces the old one), type `shutdown` in RYGAN and start the VM again. `reboot` isn't enough, because the VM only opens the new file properly when it starts. If RYGAN doesn't answer, use **Stop** in Proxmox, not **Shutdown**: RYGAN can't hear that button yet.
+After each new build, upload `rygan.iso` again (it replaces the old one), type `shutdown` in RYGAN's terminal and start the VM again. `reboot` isn't enough, because the VM only opens the new file properly when it starts. If RYGAN doesn't answer, use **Stop** in Proxmox, not **Shutdown**: RYGAN can't hear that button yet.

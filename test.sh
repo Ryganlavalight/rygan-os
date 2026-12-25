@@ -1,5 +1,5 @@
 #!/bin/sh
-# Boots RYGAN without a window, types commands on its keyboard and checks the answers in its log from the serial port.
+# Boots RYGAN without a window, uses its mouse and keyboard and checks the answers in its log from the serial port.
 log=$(mktemp)
 trap 'rm -f "$log" "$log".[1-9] "$log.disk" "$log.copy"' EXIT
 truncate -s 8M "$log.disk"
@@ -22,11 +22,16 @@ saw() {
     return 1
 }
 
-# Presses these keys, and then Enter.
-enter() {
-    for key in "$@" ret; do
+# Presses these keys.
+press() {
+    for key in "$@"; do
         echo "sendkey $key 20"
     done
+}
+
+# Presses these keys, and then Enter.
+enter() {
+    press "$@" ret
 }
 
 # Moves the mouse to this place on the 1280x800 screen, with its button up (false) or down (true).
@@ -37,39 +42,50 @@ mouse() {
         "{\"type\": \"btn\", \"data\": {\"button\": \"left\", \"down\": $3}}]}}"
 }
 
-# Drags from one place to another (or just clicks, if they're the same). Then the mouse goes to a corner, for a picture.
+# Drags from one place to another.
 drag() {
-    mouse $1 $2 false && mouse $1 $2 true && mouse $3 $4 true && mouse $3 $4 false && mouse 9 9 false
-    sleep 0.5 && echo "screendump $log.$5" && sleep 0.5
+    mouse $1 $2 false && mouse $1 $2 true && mouse $3 $4 true && mouse $3 $4 false && sleep 0.3
+}
+
+click() {
+    drag $1 $2 $1 $2
+}
+
+# Clicks on the app in this line of the menu.
+app() {
+    click 60 788 && click 60 $((690 + 24 * $1))
+}
+
+picture() {
+    mouse 9 9 false && sleep 0.3 && echo "screendump $log.$1" && sleep 0.5
 }
 
 # The VM has 512 MB. The first mem has a typo in the middle, and the second one comes from the up arrow. The two files
-# on the empty disk are the programs. Without anyone at the keyboard, the snake runs into the wall after 5 seconds.
-# On the desktop, window 2 is in front of window 1. This brings 1 to the front, then 2 again. It drags 2 away and back,
-# opens window 3 and closes it.
+# on the empty disk are the programs. QEMU takes a moment to type, so there is a sleep before the click that goes from
+# Notes back to the terminal. Without anyone at the keyboard, the snake runs into the wall after 5 seconds. At the end,
+# the terminal's window is dragged away and back, and then closed.
 {
-    saw 1 "^Memory: 5[01][0-9] MB, 5[01][0-9] MB free. Self-test passed.$" && saw 1 "^Disk: 8 MB, 2 files.$" &&
-        saw 1 "^Type help" &&
+    saw 1 "^Memory: 5[01][0-9] MB, [45][0-9][0-9] MB free. Self-test passed.$" && saw 1 "^Disk: 8 MB, 2 files.$" &&
+        saw 1 "^Type help" && sleep 1 && picture 1 && app 1 && picture 2 &&
         enter h e l p && saw 1 "^shutdown  turns the VM off$" &&
-        enter m x m left backspace e && saw 1 "MB free.$" &&
-        enter up && saw 2 "MB free.$" &&
+        enter m x m left backspace e && saw 2 "MB free" &&
+        enter up && saw 3 "MB free" &&
         enter spc shift-w h a t && saw 1 "doesn't know \"What\"" &&
-        sleep 1 && enter u p t i m e && saw 1 "running for 0:0[0-9]:0*[1-9]" &&
+        enter u p t i m e && saw 1 "running for 0:0[0-9]:0*[1-9]" &&
         enter r u n spc o o p s && saw 1 "^oops crashed. It used memory" &&
-        enter b u s y && saw 1 "^Working" && echo "screendump $log.1" && sleep 1 && echo "screendump $log.2" && saw 1 "^Done" &&
-        enter w r i t e spc n o t e spc m i l k && saw 1 "^Saved in note.$" &&
-        enter w r i t e spc n o t e spc e g g s && saw 2 "^Saved in note.$" &&
-        enter w r i t e spc l i s t spc j a m && saw 1 "^Saved in list.$" &&
-        enter c l e a r && enter r e b o o t && saw 1 "^Disk: 8 MB, 4 files.$" && saw 2 "^Type help" &&
-        enter r e a d spc n o t e && saw 1 "^milk$" && saw 1 "^eggs$" &&
-        enter d e l e t e spc n o t e && saw 1 "^Deleted.$" &&
-        enter r u n spc s n a k e && saw 1 "^Game over" && echo "sendkey esc" &&
-        enter d e s k t o p && sleep 1 && drag 900 600 900 600 3 && drag 300 250 300 250 4 && drag 900 600 900 600 5 &&
-        drag 600 330 700 430 6 && drag 700 430 600 330 7 && drag 200 700 200 700 8 && drag 450 496 450 496 9 &&
-        echo "sendkey esc" &&
-        enter u p t i m e && saw 2 "running for" &&
+        app 3 && app 1 && enter b u s y && saw 1 "^Working" && picture 3 && sleep 1 && picture 4 && saw 1 "^Done" &&
+        enter w r i t e spc l i s t spc m i l k && saw 1 "^Saved in list.$" &&
+        enter w r i t e spc l i s t spc e g g s && saw 2 "^Saved in list.$" &&
+        app 2 && enter j a m && press u p t i m e && sleep 1 && app 1 &&
+        enter r e b o o t && saw 1 "^Disk: 8 MB, 4 files.$" && saw 2 "^Type help" && sleep 1 && app 1 &&
+        enter r e a d spc l i s t && saw 1 "^milk$" && saw 1 "^eggs$" &&
+        enter r e a d spc n o t e s && saw 1 "^jam$" && saw 1 "^uptime$" &&
+        enter d e l e t e spc l i s t && saw 1 "^Deleted.$" &&
+        enter r u n spc s n a k e && saw 1 "^Game over" && press esc && sleep 1 &&
+        picture 5 && drag 300 50 500 250 && picture 6 && drag 500 250 300 50 && picture 7 &&
+        click 680 50 && picture 8 && app 1 &&
         enter c r a s h && saw 1 "It ran out of stack space" && saw 1 "stop and start" &&
-        echo system_reset && saw 1 "^Disk: 8 MB, 3 files.$" && saw 3 "^Type help" &&
+        echo system_reset && saw 1 "^Disk: 8 MB, 3 files.$" && saw 3 "^Type help" && sleep 1 && app 1 &&
         enter s h u t d o w n && sleep 3
     echo quit 2> /dev/null
 } | vm
@@ -81,20 +97,17 @@ if [ "$(tail -n 1 "$log")" != "> shutdown" ]; then
     exit 1
 fi
 
-# These two pictures were taken while a command kept the processor busy.
-cmp -s "$log.1" "$log.2"
-if [ $? != 1 ]; then  # 1 means that they aren't the same
-    echo "FAILED. The counter stopped while RYGAN was busy."
+# Whether two pictures are the same above the taskbar, where the clock is.
+same() {
+    cmp -s -n $((776 * 1280 * 3)) "$log.$1" "$log.$2"
+}
+
+# In 1 and 8 there is no window. 3 and 4 show the system monitor while a command kept the processor busy. The window is at
+# one place in 5 and 7, and at another one in 6.
+if ! same 1 8 || same 1 2 || same 3 4 || same 5 6 || ! same 5 7; then
+    echo "FAILED. The desktop doesn't look right."
     exit 1
 fi
-
-# Each of these steps on the desktop has to change the picture, and the next one has to change it back.
-for step in 4 6 8; do
-    if cmp -s "$log.3" "$log.$step" || ! cmp "$log.3" "$log.$((step + 1))"; then
-        echo "FAILED. The desktop isn't right, in picture $step or $((step + 1))."
-        exit 1
-    fi
-done
 
 # A disk with something else on it, just before the end of its first MB, has to stay exactly as it is.
 rm "$log.disk"
@@ -111,4 +124,4 @@ if ! saw 1 "^Disk: 8 MB, but something else is on it" || ! cmp "$log.disk" "$log
     echo "FAILED. RYGAN didn't leave the other disk alone."
     exit 1
 fi
-echo "RYGAN boots, tests its memory, obeys its commands, does several things at once, keeps its files, runs programs and has windows."
+echo "RYGAN boots to its desktop, opens its apps, obeys its commands, does several things at once and keeps its files."
