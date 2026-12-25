@@ -21,12 +21,18 @@ static uint8_t *pages;      // what each page in the window is used for
 static size_t page_count;
 static size_t first_free;   // no page before this one is free
 
-// The compiler also calls this on its own, to empty large variables.
+// The compiler also calls these two on its own, to empty and copy large variables.
 void *memset(void *to, int value, size_t count) {
     void *at = to;
     size_t words = count / 8, rest = count % 8;
     asm volatile("rep stosq" : "+D"(at), "+c"(words) : "a"((uint8_t)value * 0x0101010101010101) : "memory");
     asm volatile("rep stosb" : "+D"(at), "+c"(rest) : "a"(value) : "memory");
+    return to;
+}
+
+void *memcpy(void *to, const void *from, size_t count) {
+    void *at = to;
+    asm volatile("rep movsb" : "+D"(at), "+S"(from), "+c"(count) : : "memory");
     return to;
 }
 

@@ -56,8 +56,10 @@ void kmain(void) {
     if (!memory_test())
         give_up("the memory self-test failed\n");
     memory_print();
-    print(" Self-test passed.\n\nType help to see what RYGAN can do.\n\n");
+    print(" Self-test passed.\n");
     job_start(clock);
     job_start(counter);
+    files_start();
+    print("\nType help to see what RYGAN can do.\n\n");
     shell();
 }

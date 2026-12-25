@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** milestone 6. RYGAN does several things at once: the clock and the counter at the top right keep going while you type. Even `busy`, a command that keeps the processor to itself for 5 seconds, doesn't stop them. Type `help` to see the other commands.
+**Where we are:** milestone 7. RYGAN can save things. `write shopping milk` adds a line to the file `shopping`, `read shopping` shows it, and it's still there after a restart. Type `help` to see the other commands.
 
 ## Set up the PC (once)
 
@@ -28,7 +28,7 @@ make run
 explorer.exe .
 ```
 
-`git pull` gets the newest version, `make` builds `rygan.iso` and `make run` boots it in a window. `explorer.exe .` opens the folder in Windows, so you can get at the ISO.
+`git pull` gets the newest version, `make` builds `rygan.iso` and `make run` boots it in a window, with `disk.img` as its disk. `explorer.exe .` opens the folder in Windows, so you can get at the ISO.
 
 ## Set up the test VM on Proxmox (once)
 
@@ -39,11 +39,13 @@ explorer.exe .
    | --- | --- |
    | General | Name: `rygan` |
    | OS | ISO image: `rygan.iso`. Guest OS type: **Other** |
-   | Disks | Delete the disk. RYGAN doesn't need one until milestone 7. |
+   | Disks | Bus/Device: **IDE** and **0**. Disk size: 1 |
    | CPU | 1 core |
    | Memory | 512 |
    | Network | Tick **No network device** |
 
 3. Start the VM and open its **Console**.
+
+If your VM doesn't have a disk yet, type `shutdown` in RYGAN. Then open the VM's **Hardware**, choose **Add** and **Hard Disk** and use the settings from the Disks row. RYGAN sets up a new, empty disk on its own the next time it starts, and never touches a disk with something else on it.
 
 After each new build, upload `rygan.iso` again (it replaces the old one), type `shutdown` in RYGAN and start the VM again. `reboot` isn't enough, because the VM only opens the new file properly when it starts. If RYGAN doesn't answer, use **Stop** in Proxmox, not **Shutdown**: RYGAN can't hear that button yet.

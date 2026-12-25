@@ -12,7 +12,7 @@ static char next_key(void) {
 }
 
 // Lets you type a line and change it, until you press Enter.
-static const char *read_line(void) {
+static char *read_line(void) {
     static char line[LINE_SIZE], history[REMEMBERED][LINE_SIZE];
     static int entered;     // how many lines have gone into the history
     int selected = entered; // the line that the arrows picked, where `entered` stands for a new one
@@ -68,6 +68,49 @@ static const char *read_line(void) {
     return line;
 }
 
+static char *words;  // what comes after the command's name
+
+// Takes the first word away from the others.
+static char *take_word(void) {
+    char *word = words;
+    while (*words && *words != ' ')
+        words++;
+    while (*words == ' ')
+        *words++ = 0;
+    return word;
+}
+
+static void write(void) {
+    char *name = take_word();
+    size_t length = 0;
+    while (words[length])
+        length++;
+    if (!length) {
+        print("Type write, a name and your text, like: write shopping milk\n");
+        return;
+    }
+    words[length++] = '\n';  // in place of the 0 that ended the line
+    const char *problem = file_add(name, words, length);
+    if (problem) {
+        print(problem);
+        return;
+    }
+    print("Saved in ");
+    print(name);
+    print(".\n");
+}
+
+static void read(void) {
+    const char *problem = file_print(take_word());
+    if (problem)
+        print(problem);
+}
+
+static void delete(void) {
+    const char *problem = file_delete(take_word());
+    print(problem ? problem : "Deleted.\n");
+}
+
 static void mem(void) {
     memory_print();
     print("\n");
@@ -119,6 +162,10 @@ static const struct {
 } commands[] = {
     { "help", "shows this list", help },
     { "clear", "empties the screen", screen_clear },
+    { "files", "lists your files", files_print },
+    { "write", "adds a line to a file, like: write shopping milk", write },
+    { "read", "shows a file, like: read shopping", read },
+    { "delete", "deletes a file, like: delete shopping", delete },
     { "mem", "shows how much memory there is and how much is free", mem },
     { "uptime", "shows how long RYGAN has been running", show_uptime },
     { "busy", "keeps the processor busy for 5 seconds", busy },
@@ -138,19 +185,21 @@ static void help(void) {
     }
 }
 
-// Capitals and spaces at the end don't matter.
-static int matches(const char *typed, const char *name) {
+// Returns what was typed after this name, or NULL if it was something else. Capitals don't matter.
+static char *after(char *typed, const char *name) {
     for (; *name; typed++, name++)
         if ((*typed | 32) != *name)  // 32 is what separates small letters from capitals
-            return 0;
+            return NULL;
+    if (*typed && *typed != ' ')
+        return NULL;
     while (*typed == ' ')
         typed++;
-    return !*typed;
+    return typed;
 }
 
-static void run(const char *typed) {
+static void run(char *typed) {
     for (size_t i = 0; i < COMMANDS; i++)
-        if (matches(typed, commands[i].name)) {
+        if ((words = after(typed, commands[i].name))) {
             commands[i].run();
             return;
         }
@@ -162,7 +211,7 @@ static void run(const char *typed) {
 _Noreturn void shell(void) {
     for (;;) {
         print("> ");
-        const char *typed = read_line();
+        char *typed = read_line();
         while (*typed == ' ')
             typed++;
         if (*typed)

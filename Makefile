@@ -1,7 +1,7 @@
 # make        builds rygan.iso, the file to upload to Proxmox
-# make run    boots it in a QEMU window
+# make run    boots it in a QEMU window, with disk.img as its disk
 # make test   boots it without a window, types commands and checks the results
-# make clean  removes everything that was built
+# make clean  removes everything that was built, but not the disk with your files
 
 LIMINE_VERSION := 12.12.0
 LIMINE_SHA256  := c79f417dbda8f431c6907f1306da83205fe4200130d7d5011786d290e860ff40
@@ -41,8 +41,11 @@ rygan.iso: Makefile limine.conf build/rygan $(LIMINE)
 		-efi-boot-part --efi-boot-image --protective-msdos-label \
 		build/iso -o $@
 
-run: rygan.iso
-	qemu-system-x86_64 -m 512 -cdrom rygan.iso
+disk.img:
+	truncate -s 64M $@
+
+run: rygan.iso disk.img
+	qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot d -drive file=disk.img,format=raw
 
 test: rygan.iso
 	sh test.sh

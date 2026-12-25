@@ -5,6 +5,20 @@
 
 #define TICKS_PER_SECOND 100
 #define PAGE 4096                // the processor manages memory in pieces of this many bytes
+#define SECTOR 512               // and the disk works in these
+
+// disk.c
+extern uint32_t disk_sectors;    // how many there are
+int disk_start(void);            // 0 if there is no hard disk
+int disk_read(uint32_t sector, void *to, uint32_t count);  // 0 if the disk failed, like the next one
+int disk_write(uint32_t sector, const void *from, uint32_t count);  // it's safely on the disk afterwards
+
+// files.c
+void files_start(void);          // also prints what it found
+void files_print(void);
+const char *file_add(const char *name, const char *text, size_t length);  // these return what went wrong, or NULL
+const char *file_print(const char *name);
+const char *file_delete(const char *name);
 
 // interrupts.c
 extern volatile uint64_t ticks;  // timer ticks since the kernel started
@@ -28,6 +42,7 @@ void memory_print(void);         // how much there is and how much is free
 void *memory_take(size_t bytes); // a block filled with zeros, or NULL if there isn't enough left
 void memory_give_back(void *block);
 void *memset(void *to, int value, size_t count);
+void *memcpy(void *to, const void *from, size_t count);
 
 // screen.c
 int screen_start(void);          // 0 if there is no usable screen
