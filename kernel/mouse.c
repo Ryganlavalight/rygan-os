@@ -17,6 +17,7 @@
 #define QUEUE     1024        // the most numbers that can be waiting
 #define HELLO     0x3442554a  // the first one after ON
 #define DISTANCE  0x10000     // marks the distances
+#define LEFT      0x20        // the left button is down
 
 struct answer {
     uint32_t a, b, c, d;
@@ -46,15 +47,17 @@ void mouse_stop(void) {
     ask(SWITCH, OFF);
 }
 
-int mouse_read(uint32_t *x, uint32_t *y) {
-    int moved = 0;
-    for (uint32_t left = ask(WAITING, 0).a; left >= 4 && left <= QUEUE; left -= 4) {
+// Skips all but the last of several moves, but stops where the button changed, so that no click gets lost.
+int mouse_read(uint32_t *x, uint32_t *y, int *button) {
+    int news = 0, before = *button;
+    for (uint32_t left = ask(WAITING, 0).a; left >= 4 && left <= QUEUE && *button == before; left -= 4) {
         struct answer event = ask(TAKE, 4);
         if (event.a & DISTANCE)
             continue;
         *x = event.b;
         *y = event.c;
-        moved = 1;
+        *button = !!(event.a & LEFT);
+        news = 1;
     }
-    return moved;
+    return news;
 }

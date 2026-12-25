@@ -55,18 +55,25 @@ void *memcpy(void *to, const void *from, size_t count);
 // mouse.c
 int mouse_start(void);           // 0 if there is no mouse
 void mouse_stop(void);
-int mouse_read(uint32_t *x, uint32_t *y);  // 1 if it moved, and where it is. The right and bottom edges are at 65536
+int mouse_read(uint32_t *x, uint32_t *y, int *button);  // 1 if there is news. The right and bottom edges are at 65536
 
 // programs.c
 void programs_start(void);       // makes sure that the programs from the ISO are on the disk
 void program_run(const char *name);  // until it ends, crashes or someone presses Esc
 
 // screen.c
+#define SCALE  2                 // screen pixels per font dot: fits 80x25 characters on the VM's 1280x800 screen
+#define CHAR_W (8 * SCALE)
+#define CHAR_H (16 * SCALE)
+#define BLACK  0x000000
+#define GREY   0xaaaaaa
+#define WHITE  0xffffff
 int screen_start(void);          // 0 if there is no usable screen
 void screen_text(void);          // an empty screen for text, with the status bar at the top
 void screen_graphics(void);      // from now on, only screen_show() draws
 void screen_size(uint32_t *width, uint32_t *height);  // in pixels
 void screen_show(const uint32_t *picture, size_t left, size_t top, size_t wide, size_t high);  // this part of a picture as big as the screen
+void draw_char(volatile uint32_t *at, size_t width, char c, uint32_t ink, uint32_t behind);  // in a picture of this width
 void screen_fill(uint32_t color);
 void screen_clear(void);         // everything except the status bar
 void screen_bar(const char *text, size_t from_right);  // writes in the status bar, this far from the right edge

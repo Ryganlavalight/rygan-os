@@ -3,13 +3,7 @@
 #include "kernel.h"
 #include "limine.h"
 
-#define COM1   0x3f8  // the first serial port
-#define SCALE  2      // screen pixels per font dot: fits 80x25 characters on the VM's 1280x800 screen
-#define CHAR_W (8 * SCALE)
-#define CHAR_H (16 * SCALE)
-#define BLACK  0x000000
-#define GREY   0xaaaaaa
-#define WHITE  0xffffff
+#define COM1 0x3f8  // the first serial port
 
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_framebuffer_request screen_request = {
@@ -32,13 +26,15 @@ static void wipe(size_t from_y, size_t to_y) {
             pixels_at(0, y)[x] = paper;
 }
 
-static void draw(size_t at_column, size_t at_row, char c, uint32_t ink, uint32_t behind) {
+void draw_char(volatile uint32_t *at, size_t width, char c, uint32_t ink, uint32_t behind) {
     const uint8_t *glyph = font[(uint8_t)c];
-    for (size_t y = 0; y < CHAR_H; y++) {
-        volatile uint32_t *pixels = pixels_at(at_column * CHAR_W, at_row * CHAR_H + y);
+    for (size_t y = 0; y < CHAR_H; y++, at += width)
         for (size_t x = 0; x < CHAR_W; x++)
-            pixels[x] = glyph[y / SCALE] & (0x80 >> (x / SCALE)) ? ink : behind;
-    }
+            at[x] = glyph[y / SCALE] & (0x80 >> (x / SCALE)) ? ink : behind;
+}
+
+static void draw(size_t at_column, size_t at_row, char c, uint32_t ink, uint32_t behind) {
+    draw_char(pixels_at(at_column * CHAR_W, at_row * CHAR_H), screen->pitch / sizeof(uint32_t), c, ink, behind);
 }
 
 // The cursor is a line under a character. Swapping the colours there shows it, and swapping them again takes it away.

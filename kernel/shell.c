@@ -171,7 +171,7 @@ static const struct {
     { "read", "shows a file, like: read shopping", read },
     { "delete", "deletes a file, like: delete shopping", delete },
     { "run", "starts a program, like: run snake. Esc stops it", run_program },
-    { "desktop", "shows a wallpaper and a mouse pointer. Esc goes back", desktop },
+    { "desktop", "shows windows that you can move with the mouse. Esc goes back", desktop },
     { "mem", "shows how much memory there is and how much is free", mem },
     { "uptime", "shows how long RYGAN has been running", show_uptime },
     { "busy", "keeps the processor busy for 5 seconds", busy },

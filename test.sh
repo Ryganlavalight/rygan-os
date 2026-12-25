@@ -1,12 +1,15 @@
 #!/bin/sh
 # Boots RYGAN without a window, types commands on its keyboard and checks the answers in its log from the serial port.
 log=$(mktemp)
-trap 'rm -f "$log" "$log".[1-5] "$log.disk" "$log.copy"' EXIT
+trap 'rm -f "$log" "$log".[1-9] "$log.disk" "$log.copy"' EXIT
 truncate -s 8M "$log.disk"
 
+# QEMU only moves the exact mouse for commands in JSON, so sed puts the simple ones into JSON as well.
 vm() {
-    qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot d -drive file="$log.disk",format=raw -display none \
-        -serial file:"$log" -monitor stdio > /dev/null
+    sed -u -e '1i {"execute": "qmp_capabilities"}' \
+        -e '/^{/!s/.*/{"execute": "human-monitor-command", "arguments": {"command-line": "&"}}/' |
+        qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot d -drive file="$log.disk",format=raw -display none \
+            -serial file:"$log" -qmp stdio > /dev/null
 }
 
 # Waits up to 30 seconds until something is in the log this many times.
@@ -26,9 +29,24 @@ enter() {
     done
 }
 
+# Moves the mouse to this place on the 1280x800 screen, with its button up (false) or down (true).
+mouse() {
+    echo "{\"execute\": \"input-send-event\", \"arguments\": {\"events\": [" \
+        "{\"type\": \"abs\", \"data\": {\"axis\": \"x\", \"value\": $(($1 * 32768 / 1280 + 1))}}," \
+        "{\"type\": \"abs\", \"data\": {\"axis\": \"y\", \"value\": $(($2 * 32768 / 800 + 1))}}," \
+        "{\"type\": \"btn\", \"data\": {\"button\": \"left\", \"down\": $3}}]}}"
+}
+
+# Drags from one place to another (or just clicks, if they're the same). Then the mouse goes to a corner, for a picture.
+drag() {
+    mouse $1 $2 false && mouse $1 $2 true && mouse $3 $4 true && mouse $3 $4 false && mouse 9 9 false
+    sleep 0.5 && echo "screendump $log.$5" && sleep 0.5
+}
+
 # The VM has 512 MB. The first mem has a typo in the middle, and the second one comes from the up arrow. The two files
 # on the empty disk are the programs. Without anyone at the keyboard, the snake runs into the wall after 5 seconds.
-# QEMU can press a button of the exact mouse, but not move it. The first press tells RYGAN that it's in the top left corner.
+# On the desktop, window 2 is in front of window 1. This brings 1 to the front, then 2 again. It drags 2 away and back,
+# opens window 3 and closes it.
 {
     saw 1 "^Memory: 5[01][0-9] MB, 5[01][0-9] MB free. Self-test passed.$" && saw 1 "^Disk: 8 MB, 2 files.$" &&
         saw 1 "^Type help" &&
@@ -46,8 +64,9 @@ enter() {
         enter r e a d spc n o t e && saw 1 "^milk$" && saw 1 "^eggs$" &&
         enter d e l e t e spc n o t e && saw 1 "^Deleted.$" &&
         enter r u n spc s n a k e && saw 1 "^Game over" && echo "sendkey esc" &&
-        enter d e s k t o p && sleep 1 && echo "screendump $log.3" && echo "mouse_button 1" && sleep 1 &&
-        echo "screendump $log.4" && sleep 1 && echo "screendump $log.5" && echo "sendkey esc" &&
+        enter d e s k t o p && sleep 1 && drag 900 600 900 600 3 && drag 300 250 300 250 4 && drag 900 600 900 600 5 &&
+        drag 600 330 700 430 6 && drag 700 430 600 330 7 && drag 200 700 200 700 8 && drag 450 496 450 496 9 &&
+        echo "sendkey esc" &&
         enter u p t i m e && saw 2 "running for" &&
         enter c r a s h && saw 1 "It ran out of stack space" && saw 1 "stop and start" &&
         echo system_reset && saw 1 "^Disk: 8 MB, 3 files.$" && saw 3 "^Type help" &&
@@ -69,11 +88,13 @@ if [ $? != 1 ]; then  # 1 means that they aren't the same
     exit 1
 fi
 
-# The pointer has to move between the first two pictures of the desktop, and nothing else may change afterwards.
-if cmp -s "$log.3" "$log.4" || ! cmp "$log.4" "$log.5"; then
-    echo "FAILED. The desktop isn't right."
-    exit 1
-fi
+# Each of these steps on the desktop has to change the picture, and the next one has to change it back.
+for step in 4 6 8; do
+    if cmp -s "$log.3" "$log.$step" || ! cmp "$log.3" "$log.$((step + 1))"; then
+        echo "FAILED. The desktop isn't right, in picture $step or $((step + 1))."
+        exit 1
+    fi
+done
 
 # A disk with something else on it, just before the end of its first MB, has to stay exactly as it is.
 rm "$log.disk"
@@ -90,4 +111,4 @@ if ! saw 1 "^Disk: 8 MB, but something else is on it" || ! cmp "$log.disk" "$log
     echo "FAILED. RYGAN didn't leave the other disk alone."
     exit 1
 fi
-echo "RYGAN boots, tests its memory, obeys its commands, does several things at once, keeps its files, runs programs and has a desktop."
+echo "RYGAN boots, tests its memory, obeys its commands, does several things at once, keeps its files, runs programs and has windows."

@@ -32,7 +32,9 @@ void *memset(void *to, int value, size_t count) {
 
 void *memcpy(void *to, const void *from, size_t count) {
     void *at = to;
-    asm volatile("rep movsb" : "+D"(at), "+S"(from), "+c"(count) : : "memory");
+    size_t words = count / 8, rest = count % 8;  // pictures are big, and 8 bytes at a time is a lot faster
+    asm volatile("rep movsq" : "+D"(at), "+S"(from), "+c"(words) : : "memory");
+    asm volatile("rep movsb" : "+D"(at), "+S"(from), "+c"(rest) : : "memory");
     return to;
 }
 
