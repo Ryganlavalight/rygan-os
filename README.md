@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** milestone 5. RYGAN starts to a command line: type `help` to see its commands. The up arrow brings back earlier ones, and the clock at the top right counts how long RYGAN has been running.
+**Where we are:** milestone 6. RYGAN does several things at once: the clock and the counter at the top right keep going while you type. Even `busy`, a command that keeps the processor to itself for 5 seconds, doesn't stop them. Type `help` to see the other commands.
 
 ## Set up the PC (once)
 

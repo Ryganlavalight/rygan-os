@@ -1,6 +1,7 @@
 #!/bin/sh
 # Boots RYGAN without a window, types commands on its keyboard and checks the answers in its log from the serial port.
 log=$(mktemp)
+trap 'rm -f "$log" "$log.1" "$log.2"' EXIT
 
 # Waits up to 30 seconds until something is in the log this many times.
 saw() {
@@ -27,6 +28,7 @@ enter() {
         enter up && saw 2 "MB free.$" &&
         enter spc shift-w h a t && saw 1 "doesn't know \"What\"" &&
         sleep 1 && enter u p t i m e && saw 1 "running for 0:0[0-9]:0*[1-9]" &&
+        enter b u s y && saw 1 "^Working" && echo "screendump $log.1" && sleep 1 && echo "screendump $log.2" && saw 1 "^Done" &&
         enter c l e a r && enter r e b o o t && saw 2 "^Type help" &&
         enter c r a s h && saw 1 "It ran out of stack space" && saw 1 "stop and start" &&
         echo system_reset && saw 3 "^Type help" &&
@@ -40,4 +42,11 @@ if [ "$(tail -n 1 "$log")" != "> shutdown" ]; then
     cat "$log"
     exit 1
 fi
-echo "RYGAN boots, tests its memory and obeys its commands."
+
+# These two pictures were taken while a command kept the processor busy.
+cmp -s "$log.1" "$log.2"
+if [ $? != 1 ]; then  # 1 means that they aren't the same
+    echo "FAILED. The counter stopped while RYGAN was busy."
+    exit 1
+fi
+echo "RYGAN boots, tests its memory, obeys its commands and does several things at once."

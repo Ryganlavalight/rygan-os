@@ -4,19 +4,11 @@
 #define LINE_SIZE  200  // the longest command, which is a few rows on the screen
 #define REMEMBERED 10   // how many commands the up arrow can bring back
 
-// Waits for the next key. Meanwhile, the clock at the top right keeps going.
 static char next_key(void) {
-    static uint64_t shown = -1;
-    for (;;) {
-        if (shown != ticks / TICKS_PER_SECOND) {
-            shown = ticks / TICKS_PER_SECOND;
-            screen_bar("RYGAN 0.1", uptime());
-        }
-        char key = keyboard_read();
-        if (key)
-            return key;
-        asm volatile("hlt");  // sleep until the next tick or key
-    }
+    char key;
+    while (!(key = keyboard_read()))
+        job_sleep(1);
+    return key;
 }
 
 // Lets you type a line and change it, until you press Enter.
@@ -82,15 +74,23 @@ static void mem(void) {
 }
 
 static void show_uptime(void) {
+    char text[32];
     print("RYGAN has been running for ");
-    print(uptime());
+    print(uptime(text));
     print(".\n");
+}
+
+// Never sleeps, so the other jobs only get a turn because the timer sees to it.
+static void busy(void) {
+    print("Working for 5 seconds without a break. Watch the counter at the top right.\n");
+    for (uint64_t end = ticks + 5 * TICKS_PER_SECOND; ticks < end;)
+        ;
+    print("Done.\n");
 }
 
 // By the time this has waited a second, the VM should be off or restarting.
 static void wait_for_the_end(void) {
-    for (uint64_t end = ticks + TICKS_PER_SECOND; ticks < end;)
-        asm volatile("hlt");
+    job_sleep(TICKS_PER_SECOND);
     print("That didn't work. Stop the VM in Proxmox instead.\n");
 }
 
@@ -121,6 +121,7 @@ static const struct {
     { "clear", "empties the screen", screen_clear },
     { "mem", "shows how much memory there is and how much is free", mem },
     { "uptime", "shows how long RYGAN has been running", show_uptime },
+    { "busy", "keeps the processor busy for 5 seconds", busy },
     { "reboot", "restarts RYGAN", reboot },
     { "shutdown", "turns the VM off", shutdown },
     { "crash", "crashes RYGAN on purpose", crash },

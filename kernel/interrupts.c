@@ -50,20 +50,17 @@ struct gate {
 };
 static struct gate gates[256];
 
-const char *uptime(void) {
-    static char text[32];
+const char *uptime(char text[32]) {
     uint64_t left = ticks / TICKS_PER_SECOND;
-    char *start = text + sizeof text - 1;
+    char *start = text + 31;
+    *start = 0;
     for (int i = 0; i < 2; i++) {  // seconds, then minutes
         *--start = '0' + left % 10;
         *--start = '0' + left / 10 % 6;
         *--start = ':';
         left /= 60;
     }
-    do
-        *--start = '0' + left % 10;
-    while (left /= 10);
-    return start;
+    return digits(start, left, 10);
 }
 
 _Noreturn static void crash(int trap, uint64_t error, struct frame *frame) {
@@ -78,13 +75,14 @@ _Noreturn static void crash(int trap, uint64_t error, struct frame *frame) {
     if (!crashed++) {  // if the crash screen itself crashes, just stop
         extern uint8_t stack_guard[];  // linker.ld
         const char *reason = reasons[trap] ? reasons[trap] : "It hit a trap we didn't expect.";
+        char text[32];
         uint64_t memory;
         asm volatile("mov %%cr2, %0" : "=r"(memory));
         if (trap == 14 && memory - (uint64_t)stack_guard < PAGE)
             reason = "It ran out of stack space.";
         screen_fill(DARK_RED);
         print("RYGAN crashed after ");
-        print(uptime());
+        print(uptime(text));
         print("\n\n");
         print(reason);
         print("\n\nTrap:   ");
@@ -119,7 +117,8 @@ TRAPS_WITH_ERROR(DEFINE_WITH_ERROR)
 __attribute__((interrupt)) static void timer(struct frame *frame) {
     (void)frame;
     ticks++;
-    outb(PIC1, PIC_DONE);
+    outb(PIC1, PIC_DONE);  // first, because the interrupted job may have to wait for its next turn
+    job_tick();
 }
 
 __attribute__((interrupt)) static void keyboard(struct frame *frame) {

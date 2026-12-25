@@ -71,26 +71,29 @@ int memory_start(void) {
 }
 
 // shortcut: even a tiny block takes a whole page, split pages up when RYGAN keeps many small things
-// shortcut: only one part of the kernel may use this at a time, add a lock with multitasking in milestone 6
 void *memory_take(size_t bytes) {
     size_t wanted = bytes / PAGE + (bytes % PAGE != 0), found = 0;
+    void *block = NULL;
+    uint64_t flags = interrupts_off();  // or two jobs could find the same free pages
     while (first_free < page_count && pages[first_free] != FREE)
         first_free++;
-    for (size_t page = first_free; wanted && page < page_count; page++) {
+    for (size_t page = first_free; wanted && !block && page < page_count; page++) {
         found = pages[page] == FREE ? found + 1 : 0;
         if (found == wanted) {
             size_t first = page + 1 - wanted;
             memset(pages + first, TAKEN, wanted - 1);
             pages[page] = LAST;
             memory_left -= wanted * PAGE;
-            return memset(window + first * PAGE, 0, wanted * PAGE);
+            block = window + first * PAGE;
         }
     }
-    return NULL;
+    interrupts_restore(flags);
+    return block ? memset(block, 0, wanted * PAGE) : NULL;
 }
 
 void memory_give_back(void *block) {
     size_t offset = (uint8_t *)block - window, page = offset / PAGE;
+    uint64_t flags = interrupts_off();
     if (offset % PAGE || page >= page_count || pages[page] < TAKEN || (page && pages[page - 1] == TAKEN))
         __builtin_trap();  // nobody took this block, so the kernel has a bug: show the crash screen
     if (page < first_free)
@@ -101,6 +104,7 @@ void memory_give_back(void *block) {
         pages[page++] = FREE;
         memory_left += PAGE;
     } while (!last);
+    interrupts_restore(flags);
 }
 
 // Takes all the memory there is, in blocks of 1 MB down to one page, and writes on every page which one it is.

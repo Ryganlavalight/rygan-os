@@ -23,8 +23,9 @@ static const char two_byte_keys[] = {
 static volatile uint8_t codes[64], added, taken;
 
 void keyboard_interrupt(void) {
-    codes[added % sizeof codes] = inb(0x60);
-    added++;
+    uint8_t code = inb(0x60);
+    if ((uint8_t)(added - taken) < sizeof codes)  // if nobody has read the keys for a while, new ones get lost
+        codes[added++ % sizeof codes] = code;
 }
 
 char keyboard_read(void) {

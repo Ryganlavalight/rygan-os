@@ -9,7 +9,12 @@
 // interrupts.c
 extern volatile uint64_t ticks;  // timer ticks since the kernel started
 void interrupts_start(void);
-const char *uptime(void);        // like "0:01:23"
+const char *uptime(char text[32]);  // writes something like "0:01:23" and returns where it starts
+
+// jobs.c
+void job_start(void (*work)(void));  // work() runs next to the other jobs from now on, and must never end
+void job_sleep(uint64_t count);  // lets the other jobs run for this many ticks
+void job_tick(void);             // for the timer: gives the next job its turn
 
 // keyboard.c
 void keyboard_interrupt(void);   // takes in one press or release
@@ -28,16 +33,28 @@ void *memset(void *to, int value, size_t count);
 int screen_start(void);          // 0 if there is no usable screen
 void screen_fill(uint32_t color);
 void screen_clear(void);         // everything except the status bar
-void screen_bar(const char *left, const char *right);
+void screen_bar(const char *text, size_t from_right);  // writes in the status bar, this far from the right edge
 void screen_move(int distance);  // moves the cursor this many characters, back if it's negative
 void screen_char(char c);        // the print functions also write to the log, this one doesn't
 void print(const char *text);
 void print_char(char c);
 void print_number(uint64_t number);
 void print_hex(uint64_t number);
+char *digits(char *end, uint64_t number, int base);  // writes a number just before `end` and returns where it starts
 
 // shell.c
 _Noreturn void shell(void);
+
+// No other job gets a turn between these two.
+static inline uint64_t interrupts_off(void) {
+    uint64_t flags;
+    asm volatile("pushf\n pop %0\n cli" : "=r"(flags) : : "memory");
+    return flags;
+}
+
+static inline void interrupts_restore(uint64_t flags) {
+    asm volatile("push %0\n popf" : : "r"(flags) : "memory", "cc");
+}
 
 static inline void outb(uint16_t port, uint8_t value) {
     asm volatile("outb %0, %1" : : "a"(value), "Nd"(port));

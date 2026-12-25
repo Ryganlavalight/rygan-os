@@ -70,6 +70,8 @@ int screen_start(void) {
     columns = screen->width / CHAR_W;
     rows = screen->height / CHAR_H;
     screen_fill(BLACK);
+    for (size_t i = 0; i < columns; i++)
+        draw(i, 0, i < 9 ? "RYGAN 0.1"[i] : ' ', BLACK, GREY);
     return 1;
 }
 
@@ -86,16 +88,12 @@ void screen_fill(uint32_t color) {
     screen_clear();
 }
 
-void screen_bar(const char *left, const char *right) {
+void screen_bar(const char *text, size_t from_right) {
     size_t length = 0;
-    while (right[length])
+    while (text[length])
         length++;
-    for (size_t i = 0; i < columns; i++) {
-        char c = *left ? *left++ : ' ';
-        if (i + length >= columns)
-            c = right[i + length - columns];
-        draw(i, 0, c, BLACK, GREY);
-    }
+    for (size_t i = 0; i < length; i++)
+        draw(columns - from_right - length + i, 0, text[i], BLACK, GREY);
 }
 
 void screen_move(int distance) {
@@ -133,13 +131,16 @@ void print(const char *text) {
         print_char(*text++);
 }
 
-static void print_digits(uint64_t number, int base) {
-    char text[21], *start = text + 20;
-    *start = 0;
+char *digits(char *end, uint64_t number, int base) {
     do
-        *--start = "0123456789abcdef"[number % base];
+        *--end = "0123456789abcdef"[number % base];
     while (number /= base);
-    print(start);
+    return end;
+}
+
+static void print_digits(uint64_t number, int base) {
+    char text[21] = { 0 };
+    print(digits(text + 20, number, base));
 }
 
 void print_number(uint64_t number) {
