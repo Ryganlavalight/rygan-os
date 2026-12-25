@@ -46,8 +46,8 @@ void job_sleep(uint64_t count) {
     interrupts_restore(flags);
 }
 
-// shortcut: only the first job has a guard page below its stack, give them all one with RYGAN's own page tables in milestone 8
-// shortcut: a job that ends crashes RYGAN, clean up after it once programs can end in milestone 8
+// shortcut: only the first job has a guard page below its stack, give them all one when RYGAN sets up all of its page tables itself
+// shortcut: a job that ends crashes RYGAN, clean up after it once a job has a reason to end
 void job_start(void (*work)(void)) {
     struct job *job = memory_take(JOB_SIZE);
     uint64_t *top = (uint64_t *)((uint8_t *)job + JOB_SIZE);

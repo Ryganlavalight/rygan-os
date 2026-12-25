@@ -71,7 +71,7 @@ int screen_start(void) {
     rows = screen->height / CHAR_H;
     screen_fill(BLACK);
     for (size_t i = 0; i < columns; i++)
-        draw(i, 0, i < 9 ? "RYGAN 0.1"[i] : ' ', BLACK, GREY);
+        draw(i, 0, i < 9 ? "RYGAN 0.5"[i] : ' ', BLACK, GREY);
     return 1;
 }
 
@@ -119,6 +119,21 @@ void screen_char(char c) {
         row--;
     }
     flip_cursor();
+}
+
+void screen_put(size_t at_column, size_t at_row, char c, uint32_t color) {
+    flip_cursor();
+    if (at_column < columns && at_row < rows - 1)
+        draw(at_column, at_row + 1, c, color, paper);
+    flip_cursor();
+}
+
+size_t screen_columns(void) {
+    return columns;
+}
+
+size_t screen_rows(void) {
+    return rows - 1;
 }
 
 void print_char(char c) {

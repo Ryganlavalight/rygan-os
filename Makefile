@@ -11,7 +11,10 @@ LIMINE         := build/limine-$(LIMINE_VERSION).tar.gz
 # and no floating point, and lives in the top 2 GiB.
 CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fcf-protection=none \
 	-fno-tree-loop-distribute-patterns -fno-pic -mcmodel=kernel -mno-red-zone -mgeneral-regs-only
-LDFLAGS := -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x1000 -T kernel/linker.ld
+LDFLAGS := -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x1000
+
+# Every .c file in programs/ is a program. New ones also need two lines in limine.conf.
+PROGRAMS := $(patsubst programs/%.c,build/programs/%,$(wildcard programs/*.c))
 
 .PHONY: all run test clean
 .DELETE_ON_ERROR:
@@ -23,15 +26,19 @@ $(LIMINE):
 	curl -fL -o $@ https://github.com/limine-bootloader/limine/releases/download/v$(LIMINE_VERSION)/limine-binary.tar.gz
 	echo "$(LIMINE_SHA256)  $@" | sha256sum -c -
 
-build/rygan: Makefile $(wildcard kernel/*)
+build/rygan: Makefile $(wildcard kernel/*) programs/calls.h
 	mkdir -p build
-	gcc $(CFLAGS) $(LDFLAGS) -o $@ $(wildcard kernel/*.c)
+	gcc $(CFLAGS) $(LDFLAGS) -T kernel/linker.ld -o $@ $(wildcard kernel/*.c)
+
+build/programs/%: programs/%.c Makefile $(wildcard programs/*.h) programs/program.ld
+	mkdir -p build/programs
+	gcc $(CFLAGS) $(LDFLAGS) -T programs/program.ld -o $@ $<
 
 # The xorriso options are the ones from Limine's USAGE.md.
 # shortcut: boots as a CD only, run `limine bios-install` on the ISO if it ever has to start from a USB stick
-rygan.iso: Makefile limine.conf build/rygan $(LIMINE)
+rygan.iso: Makefile limine.conf build/rygan $(PROGRAMS) $(LIMINE)
 	mkdir -p build/iso/boot/limine build/iso/EFI/BOOT
-	cp build/rygan build/iso/boot/
+	cp build/rygan $(PROGRAMS) build/iso/boot/
 	cp limine.conf build/iso/boot/limine/
 	tar -xzf $(LIMINE) --strip-components=1 -C build/iso/boot/limine $(addprefix limine-binary/,limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin LICENSE)
 	tar -xzf $(LIMINE) --strip-components=1 -C build/iso/EFI/BOOT limine-binary/BOOTX64.EFI

@@ -1,6 +1,7 @@
 // The keyboard sends a number each time a key goes down or up. This turns them into characters.
 #include "kernel.h"
 
+#define ESCAPE      0x01
 #define LEFT_SHIFT  0x2a
 #define RIGHT_SHIFT 0x36
 #define CAPS_LOCK   0x3a
@@ -21,9 +22,12 @@ static const char two_byte_keys[] = {
 
 // Filled by the interrupt, emptied by keyboard_read().
 static volatile uint8_t codes[64], added, taken;
+volatile int keyboard_escape;
 
 void keyboard_interrupt(void) {
     uint8_t code = inb(0x60);
+    if (code == ESCAPE)
+        keyboard_escape = 1;
     if ((uint8_t)(added - taken) < sizeof codes)  // if nobody has read the keys for a while, new ones get lost
         codes[added++ % sizeof codes] = code;
 }

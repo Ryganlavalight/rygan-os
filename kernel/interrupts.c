@@ -10,11 +10,12 @@
 #define CODE_SEGMENT    0x08       // positions in the segments table below
 #define DATA_SEGMENT    0x10
 #define TASK_SEGMENT    0x18
+#define SYSCALL_SWITCH  0xc0000080 // the processor's register for the instruction of that name
 #define CRASH_STACK     1
 
 volatile uint64_t ticks;
 
-// What the processor saves when it interrupts the kernel.
+// What the processor saves when it interrupts the kernel or a program. The segment's lowest two bits are only set for programs.
 struct frame {
     uint64_t code, segment, flags, stack, stack_segment;
 };
@@ -28,18 +29,18 @@ struct table {
 // Crashes get a stack of their own, because the normal one may be full.
 static uint8_t crash_stack[PAGE] __attribute__((aligned(16)));
 
-// The processor looks up the crash stack in here.
+// The processor looks up in here which stack to use, the first one when it interrupts a program.
 static struct {
     uint32_t unused;
-    uint64_t unused_stacks[4], crash_stack_top, more_unused_stacks[7];
+    uint64_t kernel_stack, unused_stacks[3], crash_stack_top, more_unused_stacks[7];
     uint16_t unused_too, port_rules;
 } __attribute__((packed)) task = {
     .crash_stack_top = (uint64_t)(crash_stack + sizeof crash_stack),
     .port_rules = sizeof task,  // past the end, which means there are none
 };
 
-// Nothing, 64-bit code, data, and the two halves of a pointer to the task above.
-static uint64_t segments[5] = { 0, 0x00209a0000000000, 0x0000920000000000 };
+// Nothing, 64-bit code, data, the two halves of a pointer to the task above, and code and data again for programs.
+static uint64_t segments[] = { 0, 0x00209a0000000000, 0x0000920000000000, 0, 0, 0x0020fa0000000000, 0x0000f20000000000 };
 
 // One entry in the table that tells the processor which function handles which interrupt.
 struct gate {
@@ -69,17 +70,21 @@ _Noreturn static void crash(int trap, uint64_t error, struct frame *frame) {
         [6] = "It noticed a bug in itself, or ran an instruction that doesn't exist.",
         [8] = "It crashed while handling another crash.",
         [13] = "It broke one of the processor's protection rules.",
-        [14] = "It used memory that isn't there.",
+        [14] = NOT_ITS_MEMORY,
     };
+    extern uint8_t stack_guard[];  // linker.ld
+    const char *reason = reasons[trap] ? reasons[trap] : "It hit a trap we didn't expect.";
+    int by_program = frame->segment & 3;
+    uint64_t memory;
+    asm volatile("mov %%cr2, %0" : "=r"(memory));
+    if (trap == 14 && memory - (by_program ? PROGRAM_MEMORY - PAGE : (uint64_t)stack_guard) < PAGE)
+        reason = "It ran out of stack space.";
+    if (by_program)
+        program_end(reason);
+
     static int crashed;
     if (!crashed++) {  // if the crash screen itself crashes, just stop
-        extern uint8_t stack_guard[];  // linker.ld
-        const char *reason = reasons[trap] ? reasons[trap] : "It hit a trap we didn't expect.";
         char text[32];
-        uint64_t memory;
-        asm volatile("mov %%cr2, %0" : "=r"(memory));
-        if (trap == 14 && memory - (uint64_t)stack_guard < PAGE)
-            reason = "It ran out of stack space.";
         screen_fill(DARK_RED);
         print("RYGAN crashed after ");
         print(uptime(text));
@@ -115,10 +120,11 @@ TRAPS(DEFINE)
 TRAPS_WITH_ERROR(DEFINE_WITH_ERROR)
 
 __attribute__((interrupt)) static void timer(struct frame *frame) {
-    (void)frame;
     ticks++;
     outb(PIC1, PIC_DONE);  // first, because the interrupted job may have to wait for its next turn
     job_tick();
+    if (frame->segment & 3 && keyboard_escape)
+        program_end(NULL);
 }
 
 __attribute__((interrupt)) static void keyboard(struct frame *frame) {
@@ -131,6 +137,35 @@ __attribute__((interrupt)) static void keyboard(struct frame *frame) {
 __attribute__((interrupt)) static void ignore(struct frame *frame) {
     (void)frame;
 }
+
+// program_enter() leaves RYGAN's registers on the stack and goes to the program, with interrupts on. While that runs, the
+// processor comes back to the same place on the stack for every interrupt. That's task.kernel_stack, 4 bytes into the task.
+// program_end() takes the registers back from there, which makes it look as if program_enter() just returned.
+asm(".globl program_enter, program_end\n"
+    "program_enter:\n"
+    "push %rbx\n push %rbp\n push %r12\n push %r13\n push %r14\n push %r15\n"
+    "mov %rsp, task+4(%rip)\n"
+    "push $0x33\n push %rsi\n push $0x202\n push $0x2b\n push %rdi\n"
+    "xor %eax, %eax\n xor %ebx, %ebx\n xor %ecx, %ecx\n xor %edx, %edx\n xor %esi, %esi\n xor %edi, %edi\n xor %ebp, %ebp\n"
+    "xor %r8, %r8\n xor %r9, %r9\n xor %r10, %r10\n xor %r11, %r11\n"
+    "xor %r12, %r12\n xor %r13, %r13\n xor %r14, %r14\n xor %r15, %r15\n"
+    "iretq\n"
+    "program_end:\n"
+    "mov task+4(%rip), %rsp\n"
+    "mov %rdi, %rax\n"
+    "pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rbp\n pop %rbx\n"
+    "ret");
+
+// Takes a program's request to program_asks() and the answer back.
+void ask(void);
+asm("ask:\n"
+    "push %rax\n push %rcx\n push %rdx\n push %rsi\n push %rdi\n push %r8\n push %r9\n push %r10\n push %r11\n"
+    "mov %rax, %rcx\n"
+    "cld\n sti\n"
+    "call program_asks\n"
+    "pop %r11\n pop %r10\n pop %r9\n pop %r8\n pop %rdi\n pop %rsi\n pop %rdx\n pop %rcx\n"
+    "add $8, %rsp\n"
+    "iretq");
 
 static void set_gate(int number, void *handler) {
     uint64_t address = (uint64_t)handler;
@@ -165,8 +200,12 @@ void interrupts_start(void) {
     TRAPS_WITH_ERROR(SET)
     set_gate(FIRST_IRQ + 0, timer);
     set_gate(FIRST_IRQ + 1, keyboard);
+    set_gate(ASK, ask);
+    gates[ASK].type |= 3 << 5;  // programs may set this one off themselves
     struct table table = { sizeof gates - 1, (uint64_t)gates };
     asm volatile("lidt %0" : : "m"(table));
+    // The syscall instruction is another way from a program into the kernel. RYGAN doesn't use it, so make sure it's off.
+    asm volatile("rdmsr\n and $~1, %%eax\n wrmsr" : : "c"(SYSCALL_SWITCH) : "rax", "rdx");
 
     outb(PIC1, 0x11);          // start setting up both controllers
     outb(PIC2, 0x11);

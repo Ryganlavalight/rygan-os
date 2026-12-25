@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** milestone 7. RYGAN can save things. `write shopping milk` adds a line to the file `shopping`, `read shopping` shows it, and it's still there after a restart. Type `help` to see the other commands.
+**Where we are:** milestone 8, which makes this RYGAN 0.5. RYGAN runs programs from its disk. `run snake` starts a small game, and Esc stops it. `run oops` starts a program that crashes on purpose, and RYGAN just goes on. Type `help` to see the other commands.
 
 ## Set up the PC (once)
 
@@ -29,6 +29,10 @@ explorer.exe .
 ```
 
 `git pull` gets the newest version, `make` builds `rygan.iso` and `make run` boots it in a window, with `disk.img` as its disk. `explorer.exe .` opens the folder in Windows, so you can get at the ISO.
+
+## Write a program
+
+Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a short example, and `programs/rygan.h` has everything a program can ask RYGAN for. A new program also needs two lines in `limine.conf`, like the ones for snake. RYGAN copies the programs from the ISO to its disk when it starts.
 
 ## Set up the test VM on Proxmox (once)
 

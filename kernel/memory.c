@@ -16,7 +16,7 @@ static volatile struct limine_hhdm_request window_request = {
 };
 
 static size_t memory_total, memory_left;  // in bytes
-static uint8_t *window;     // the kernel sees all of the VM's memory from this address on
+uint8_t *memory_window;
 static uint8_t *pages;      // what each page in the window is used for
 static size_t page_count;
 static size_t first_free;   // no page before this one is free
@@ -36,12 +36,12 @@ void *memcpy(void *to, const void *from, size_t count) {
     return to;
 }
 
-// shortcut: Limine's own memory stays off limits, take it over when RYGAN sets up its own page tables in milestone 8
+// shortcut: Limine's own memory stays off limits, take it over when RYGAN sets up all of its page tables itself
 int memory_start(void) {
     struct limine_memmap_response *map = map_request.response;
     if (!map || !window_request.response)
         return 0;
-    window = (uint8_t *)window_request.response->offset;
+    memory_window = (uint8_t *)window_request.response->offset;
 
     struct limine_memmap_entry *largest = NULL;
     for (size_t i = 0; i < map->entry_count; i++) {
@@ -61,7 +61,7 @@ int memory_start(void) {
     size_t size = page_count / PAGE * PAGE + PAGE;
     if (!largest || largest->length < size)
         return 0;
-    pages = window + largest->base;
+    pages = memory_window + largest->base;
     largest->base += size;
     largest->length -= size;
     memset(pages, OFF_LIMITS, size);
@@ -90,7 +90,7 @@ void *memory_take(size_t bytes) {
             memset(pages + first, TAKEN, wanted - 1);
             pages[page] = LAST;
             memory_left -= wanted * PAGE;
-            block = window + first * PAGE;
+            block = memory_window + first * PAGE;
         }
     }
     interrupts_restore(flags);
@@ -98,7 +98,7 @@ void *memory_take(size_t bytes) {
 }
 
 void memory_give_back(void *block) {
-    size_t offset = (uint8_t *)block - window, page = offset / PAGE;
+    size_t offset = (uint8_t *)block - memory_window, page = offset / PAGE;
     uint64_t flags = interrupts_off();
     if (offset % PAGE || page >= page_count || pages[page] < TAKEN || (page && pages[page - 1] == TAKEN))
         __builtin_trap();  // nobody took this block, so the kernel has a bug: show the crash screen

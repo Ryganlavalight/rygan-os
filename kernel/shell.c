@@ -111,6 +111,10 @@ static void delete(void) {
     print(problem ? problem : "Deleted.\n");
 }
 
+static void run_program(void) {
+    program_run(take_word());
+}
+
 static void mem(void) {
     memory_print();
     print("\n");
@@ -166,6 +170,7 @@ static const struct {
     { "write", "adds a line to a file, like: write shopping milk", write },
     { "read", "shows a file, like: read shopping", read },
     { "delete", "deletes a file, like: delete shopping", delete },
+    { "run", "starts a program, like: run snake. Esc stops it", run_program },
     { "mem", "shows how much memory there is and how much is free", mem },
     { "uptime", "shows how long RYGAN has been running", show_uptime },
     { "busy", "keeps the processor busy for 5 seconds", busy },

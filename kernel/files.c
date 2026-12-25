@@ -106,6 +106,10 @@ void files_start(void) {
     print_number(disk_sectors / ((1 << 20) / SECTOR));
     print(" MB, ");
     const char *problem = open();
+    if (!problem)
+        programs_start();
+    if (!problem && !files)
+        problem = "but it failed";
     int count = 0;
     for (int i = 0; !problem && i < FILES; i++)
         count += *files[i].name != 0;
@@ -131,7 +135,7 @@ void files_print(void) {
         print(files ? "There are no files yet. To start one, type something like: write shopping milk\n" : why_not);
 }
 
-// shortcut: only one job may use the files at a time, add a lock when programs can use them in milestone 8
+// shortcut: only one job may use the files at a time, add a lock when a second one needs them
 // Adds text to the end of a file, or starts a new file with it. The whole file goes to a new place on the disk before
 // the list changes. So if RYGAN stops halfway, the old one is still there.
 const char *file_add(const char *name, const char *text, size_t length) {
@@ -183,6 +187,17 @@ const char *file_print(const char *name) {
         print(text);
     }
     return problem;
+}
+
+// Reads a whole file, up to the end of its last sector. That was filled up with zeros when it was written.
+const char *file_load(const char *name, void *to, size_t room) {
+    struct file *file;
+    const char *problem = look_up(name, &file);
+    if (problem)
+        return problem;
+    if (sectors(file->size) * SECTOR > room)
+        return "That file is too big.\n";
+    return disk_read(file->start, to, sectors(file->size)) ? NULL : failed();
 }
 
 const char *file_delete(const char *name) {
