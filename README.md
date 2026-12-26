@@ -54,3 +54,9 @@ Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a shor
 If your VM doesn't have a disk yet, type `shutdown` in RYGAN's terminal. Then open the VM's **Hardware**, choose **Add** and **Hard Disk** and use the settings from the Disks row. RYGAN sets up a new, empty disk on its own the next time it starts, and never touches a disk with something else on it.
 
 After each new build, upload `rygan.iso` again (it replaces the old one), type `shutdown` in RYGAN's terminal and start the VM again. `reboot` isn't enough, because the VM only opens the new file properly when it starts. If RYGAN doesn't answer, use **Stop** in Proxmox, not **Shutdown**: RYGAN can't hear that button yet.
+
+## Side quest: our own bootloader
+
+`bootloader/boot.S` will start RYGAN without Limine one day. So far it says hello and loads the rest of itself from the disk. `make` puts it on a CD of its own, `bootloader.iso`, and `make run-bootloader` boots that in a window.
+
+To try it on Proxmox, upload `bootloader.iso` next to `rygan.iso`, and type `shutdown` in RYGAN's terminal. Open the VM's **Hardware**, double-click **CD/DVD Drive**, pick `bootloader.iso` and start the VM. To get RYGAN back, use **Stop**, pick `rygan.iso` again and start the VM. The files on RYGAN's disk aren't touched.

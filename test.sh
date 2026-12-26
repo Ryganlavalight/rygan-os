@@ -1,5 +1,6 @@
 #!/bin/sh
-# Boots RYGAN without a window, uses its mouse and keyboard and checks the answers in its log from the serial port.
+# Boots RYGAN without a window, uses its mouse and keyboard and checks the answers in its log from the serial port. At the
+# end, it boots our own bootloader.
 log=$(mktemp)
 trap 'rm -f "$log" "$log".[1-9] "$log.disk" "$log.copy"' EXIT
 truncate -s 8M "$log.disk"
@@ -125,3 +126,26 @@ if ! saw 1 "^Disk: 8 MB, but something else is on it" || ! cmp "$log.disk" "$log
     exit 1
 fi
 echo "RYGAN boots to its desktop, opens its apps, obeys its commands, does several things at once and keeps its files."
+
+# Whether our own bootloader has got to its second line. That's on the BIOS's text screen, where every character has a
+# byte with its colour next to it, 7.
+second_line() {
+    tr -d '\007' < "$log.9" | grep -q "loaded the next part from the disk, and this line comes from there"
+}
+
+# It has to start as a hard disk, too: from a CD, the BIOS loads a bit more than the first 512 bytes.
+for disk in "-cdrom bootloader.iso" "-drive file=build/bootloader/floppy.img,format=raw"; do
+    : > "$log.9"
+    {
+        for i in $(seq 150); do
+            second_line && break
+            echo "pmemsave 0xb8000 4000 \"$log.9\"" && sleep 0.2
+        done
+        echo quit
+    } | qemu-system-x86_64 $disk -display none -monitor stdio > /dev/null
+    if ! second_line; then
+        echo "FAILED. Our own bootloader doesn't start with $disk."
+        exit 1
+    fi
+done
+echo "Our own bootloader starts, from a CD and from a hard disk."

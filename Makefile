@@ -1,7 +1,8 @@
-# make        builds rygan.iso, the file to upload to Proxmox
-# make run    boots it in a QEMU window, with disk.img as its disk
-# make test   boots it without a window, uses its mouse and keyboard and checks the results
-# make clean  removes everything that was built, but not the disk with your files
+# make                 builds rygan.iso, the file to upload to Proxmox, and bootloader.iso, the side quest
+# make run             boots rygan.iso in a QEMU window, with disk.img as its disk
+# make run-bootloader  boots bootloader.iso in a QEMU window
+# make test            boots both without a window, uses RYGAN's mouse and keyboard and checks the results
+# make clean           removes everything that was built, but not the disk with your files
 
 LIMINE_VERSION := 12.12.0
 LIMINE_SHA256  := c79f417dbda8f431c6907f1306da83205fe4200130d7d5011786d290e860ff40
@@ -16,10 +17,10 @@ LDFLAGS := -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x
 # Every .c file in programs/ is a program. New ones also need two lines in limine.conf.
 PROGRAMS := $(patsubst programs/%.c,build/programs/%,$(wildcard programs/*.c))
 
-.PHONY: all run test clean
+.PHONY: all run run-bootloader test clean
 .DELETE_ON_ERROR:
 
-all: rygan.iso
+all: rygan.iso bootloader.iso
 
 $(LIMINE):
 	mkdir -p build
@@ -48,14 +49,24 @@ rygan.iso: Makefile limine.conf build/rygan $(PROGRAMS) $(LIMINE)
 		-efi-boot-part --efi-boot-image --protective-msdos-label \
 		build/iso -o $@
 
+# The CD holds a floppy disk, because that's when the BIOS starts it like any other disk: with the first 512 bytes.
+bootloader.iso: Makefile bootloader/boot.S
+	mkdir -p build/bootloader
+	gcc $(LDFLAGS) -Wl,-Ttext=0x7c00 -Wl,--oformat=binary -o build/bootloader/floppy.img bootloader/boot.S
+	truncate -s 1440K build/bootloader/floppy.img
+	xorriso -as mkisofs -b floppy.img build/bootloader -o $@
+
 disk.img:
 	truncate -s 64M $@
 
 run: rygan.iso disk.img
 	qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot d -drive file=disk.img,format=raw -rtc base=localtime
 
-test: rygan.iso
+run-bootloader: bootloader.iso
+	qemu-system-x86_64 -cdrom bootloader.iso
+
+test: rygan.iso bootloader.iso
 	sh test.sh
 
 clean:
-	rm -rf build rygan.iso
+	rm -rf build rygan.iso bootloader.iso
