@@ -106,7 +106,7 @@ extern volatile int keyboard_escape;  // 1 after someone pressed Esc in the term
 // memory.c
 extern uint8_t *memory_window;   // the kernel sees all of the VM's memory from this address on
 extern size_t memory_total, memory_left;  // in bytes
-int memory_start(void);          // 0 if Limine didn't say where the memory is
+int memory_start(void);          // 0 if the bootloader didn't say where the memory is
 int memory_test(void);           // 1 if it passes
 void memory_print(void);         // how much there is and how much is free
 void *memory_take(size_t bytes); // a block filled with zeros, or NULL if there isn't enough left

@@ -1,4 +1,3 @@
 /build/
-/rygan.iso
-/bootloader.iso
+/*.iso
 /disk.img

@@ -11,7 +11,7 @@ PHDRS
 
 SECTIONS
 {
-    /* Limine wants kernels in the top 2 GiB of the address space. */
+    /* The top 2 GiB of the address space. The bootloader counts on this too. */
     . = 0xffffffff80000000;
 
     .text : { *(.text .text.*) } :text
@@ -28,9 +28,7 @@ SECTIONS
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
     .data : {
-        KEEP(*(.limine_requests_start))
         KEEP(*(.limine_requests))
-        KEEP(*(.limine_requests_end))
         *(.data .data.*)
     } :data
     .bss : { *(.bss .bss.* COMMON) } :data

@@ -1,5 +1,5 @@
 // The last part of the bootloader, in 64-bit mode: puts RYGAN where it belongs in the memory and starts it. RYGAN has some
-// questions in its own memory, in Limine's format (limine.h). We answer them like Limine does, so RYGAN starts with both.
+// questions in its own memory, and we fill in the answers. They're in the format of Limine, another bootloader (limine.h).
 #include <elf.h>
 #include "../kernel/limine.h"
 
@@ -48,7 +48,7 @@ static struct limine_memmap_response memory_answer = { .entries = SEEN(region_li
 
 static struct limine_hhdm_response window_answer = { .offset = WINDOW };
 
-// The names are the ones that the programs get on RYGAN's disk, like in limine.conf.
+// The names are the ones that the programs get on RYGAN's disk.
 #define ANSWER(name) SEEN(((struct limine_file){ \
     .address = SEEN(file_##name), .size = (uint64_t)size_##name, .string = SEEN(#name " (program)") })),
 static struct limine_file *programs[] = { PROGRAMS(ANSWER) };

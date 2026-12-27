@@ -4,7 +4,7 @@
 
 #define FOR_PROGRAMS 7  // the flags in the tables below for memory that a program may read and write
 
-// The ISO comes with some programs. limine.conf has their names.
+// The ISO comes with some programs. The Makefile has the list.
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_module_request programs_request = {
     .id = LIMINE_MODULE_REQUEST_ID,
