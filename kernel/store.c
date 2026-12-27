@@ -2,7 +2,7 @@
 // `make store` writes that list. Each line has the program's SHA-256, its name and what it does.
 #include "kernel.h"
 
-#define STORE        "https://raw.githubusercontent.com/Ryganlavalight/rygan-os/main/store/"
+#define STORE        "https://raw.githubusercontent.com/Ryganlavalight/rygan-apps/main/"
 #define ADDRESS_FILE "store-address"  // to use another store, put its address in this file
 #define HASH         64               // characters
 
