@@ -70,7 +70,7 @@ static int state_of(const struct program *program) {
 
 // Gets the list. Returns 0 after it printed why that didn't work. Otherwise, *data has to be given back.
 static int open(uint8_t **data, const char **list) {
-    size_t body, size;
+    size_t size;
     memset(address, 0, sizeof address);
     const char *problem = file_load(ADDRESS_FILE, address, SECTOR, &size);
     if (problem) {
@@ -85,26 +85,26 @@ static int open(uint8_t **data, const char **list) {
         address[address_length++] = '/';
     memcpy(address + address_length, "list", sizeof "list");
     print("Asking the store. Esc stops it.\n");
-    if (!web_fetch(address, data, &body, &size))
+    const struct fetch *f = web_download(address);
+    if (!f)
         return 0;
-    (*data)[size] = 0;
-    *list = (const char *)*data + body;
+    *data = f->data;
+    *list = (const char *)f->data + f->body;
     return 1;
 }
 
 // Returns 0 after it printed why that didn't work.
 static int install(const struct program *program) {
     char file[NAME_ROOM];
-    uint8_t *data;
-    size_t body, size;
     memcpy(address + address_length, program->name, strlen(program->name) + 1);
-    if (!web_fetch(address, &data, &body, &size))
+    const struct fetch *f = web_download(address);
+    if (!f)
         return 0;
     file_of(file, program->name);
-    const char *problem = !is_right(program, data + body, size - body)
+    const char *problem = !is_right(program, f->data + f->body, f->size - f->body)
         ? "This isn't the program from the list. If the store just got an update, try again in 5 minutes.\n"
-        : program_save(file, (const char *)data + body, size - body);
-    memory_give_back(data);
+        : program_save(file, (const char *)f->data + f->body, f->size - f->body);
+    memory_give_back(f->data);
     if (problem)
         print(problem);
     return !problem;

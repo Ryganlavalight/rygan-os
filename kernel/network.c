@@ -355,19 +355,20 @@ static uint32_t read_address(const char *text) {
     return number;
 }
 
-// Only the command line looks for names, so there is never more than one question at a time.
-const char *network_find(const char *name, uint32_t *found) {
+const char *network_find(const char *name, uint32_t *found, const volatile int *stop) {
+    static char lock;
     const char *problem = network_problem();
     if (problem || (*found = read_address(name)))
         return problem;
+    HOLD(lock);  // there is never more than one question at a time
     {
         HOLD(network_lock);
         dns_id = cycles();
         dns_port = 49152 + cycles() / 64 % 16384;
         dns_state = 0;
     }
-    for (int tries = 0; tries < 50 && !dns_state && !keyboard_escape; tries++) {
-        if (tries % 10 == 0 || tries == 1) {  // the first one can get lost while RYGAN looks for the way
+    for (int tries = 0; tries < 5 * TICKS_PER_SECOND && !dns_state && !*stop; tries++) {
+        if (tries % TICKS_PER_SECOND == 0 || tries == 10) {  // the first one can get lost while RYGAN looks for the way
             HOLD(network_lock);
             uint8_t *dns = network_out + UDP, *part = dns + 12, *at = part + 1;
             memset(dns, 0, 12);
@@ -392,17 +393,17 @@ const char *network_find(const char *name, uint32_t *found) {
             put32(at, 0x00010001);
             send_udp(name_server, dns_port, DNS, at + 4 - dns);
         }
-        job_sleep(TICKS_PER_SECOND / 10);
+        job_sleep(1);
     }
     *found = dns_address;
-    return dns_state == 1 ? NULL : keyboard_escape ? "Stopped.\n" : dns_state ? "There is no computer with that name.\n"
+    return dns_state == 1 ? NULL : *stop ? "Stopped.\n" : dns_state ? "There is no computer with that name.\n"
         : "The name server doesn't answer, so RYGAN can't look up names.\n";
 }
 
 void network_ping(const char *name) {
     keyboard_escape = 0;
     uint32_t to;
-    const char *problem = *name ? network_find(name, &to) : "Type ping and a name or an address, like: ping example.com\n";
+    const char *problem = *name ? network_find(name, &to, &keyboard_escape) : "Type ping and a name or an address, like: ping example.com\n";
     if (problem) {
         print(problem);
         return;

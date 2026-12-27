@@ -2,6 +2,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "../programs/address.h"
 #include "../programs/calls.h"
 
 #define PAGE 4096                // the processor manages memory in pieces of this many bytes
@@ -11,6 +12,7 @@
 struct text;                     // see screen.c below
 struct connection;               // see tcp.c below
 struct program;                  // see program.h
+struct secure;                   // see secure.c below
 
 // card.c
 #define PACKET 1514              // the longest one there can be, in bytes
@@ -106,10 +108,6 @@ void job_let_go(char **lock);
 // keyboard.c
 enum { FOR_TERMINAL, FOR_DESKTOP };  // who a key is for
 extern volatile int keyboard_for;     // who gets those that are typed from now on
-enum {                           // more keys than programs know. No typed character has these numbers either
-    KEY_ALL = 14, KEY_COPY, KEY_CUT, KEY_PASTE, KEY_UNDO, KEY_HOME, KEY_END, KEY_DELETE, KEY_PAGE_UP, KEY_PAGE_DOWN,
-    KEY_ESCAPE = 27, KEY_SHIFT = 0x80  // is added to the keys that move the cursor while Shift is down
-};
 void keyboard_interrupt(void);   // takes in one press or release
 char keyboard_read(int whose);   // the next character or arrow key, or 0 if there is none
 void keyboard_type(const char *text);  // as if someone typed this in the terminal
@@ -152,7 +150,8 @@ void network_start(void);        // also prints whether there is a network card
 void network_print(void);
 void network_print_address(uint32_t number);
 const char *network_problem(void);  // why there is no network, or NULL
-const char *network_find(const char *name, uint32_t *found);  // looks up an address. Returns what went wrong, or NULL
+const char *network_find(const char *name, uint32_t *found, const volatile int *stop);  // looks up an address. Returns what
+                                 // went wrong, or NULL. If *stop turns 1, it gives up
 void network_ping(const char *name);
 
 // programs.c
@@ -210,9 +209,12 @@ void print_hex(uint64_t number);
 char *digits(char *end, uint64_t number, int base);  // writes a number just before `end` and returns where it starts
 
 // secure.c
-const char *secure_start(struct connection *c, const char *host, const char *text, size_t length);  // makes sure that it's
-                                 // really this host, and sends the text. Returns what went wrong, or NULL
-int secure_read(struct connection *c, uint8_t *to, size_t room, size_t *size);  // like tcp_read()
+#define PROBLEM_ROOM 128         // for a sentence about what went wrong
+// The next one makes sure that it's really this host, and sends the text. Returns what went wrong, or NULL. That may be in
+// `problem`. *secure has to be given back afterwards, unless it's NULL.
+const char *secure_start(struct secure **secure, struct connection *c, const char *host, const char *text, size_t length,
+                         char problem[PROBLEM_ROOM]);
+int secure_read(struct secure *secure, uint8_t *to, size_t room, size_t *size);  // like tcp_read()
 void secure_hash(const void *data, size_t size, char hex[64]);  // the SHA-256, without a 0 at the end
 void secure_noise(void);         // for interrupts: nobody can guess exactly when they come
 
@@ -223,7 +225,8 @@ _Noreturn void shell(void);
 #define WEB_PORT 80
 void tcp_receive(uint32_t from, const uint8_t *tcp, size_t length);  // these two are for network.c
 void tcp_tick(void);
-struct connection *tcp_call(uint32_t address, uint16_t port);  // NULL if there are too many already
+struct connection *tcp_call(uint32_t address, uint16_t port, const volatile int *stop);  // NULL if there are too many already
+int tcp_stopped(struct connection *c);  // whether *stop has turned 1 since then
 int tcp_write(struct connection *c, const uint8_t *data, size_t length);  // waits until it has arrived. 0 if it didn't
 enum { TCP_GOES_ON, TCP_ENDED, TCP_FAILED };
 int tcp_read(struct connection *c, uint8_t *to, size_t room, size_t *size);  // what's there already. Returns one of these
@@ -239,7 +242,17 @@ void store_remove(const char *name);
 
 // web.c
 void print_line(const char *text);  // up to the first line break
-int web_fetch(const char *address, uint8_t **data, size_t *body, size_t *size);  // to the memory. web.c says more
+struct fetch {                   // something that RYGAN gets from the web
+    char address[ADDRESS_ROOM];  // pages move, so afterwards that's where it really was
+    const volatile int *stop;    // points to something that turns 1 once nobody wants it any more
+    size_t most;                 // how many bytes it can have
+    uint8_t *data;               // the answer with a 0 after it. It has to be given back, even after a problem
+    size_t body, size;           // where the page or the file starts in there, and where it ends
+    const char *problem;         // what went wrong, or NULL
+    char details[PROBLEM_ROOM];  // the problem may be in here
+};
+int web_fetch(struct fetch *f);  // 0 if there was a problem
+const struct fetch *web_download(const char *address);  // for commands: prints what went wrong and returns NULL then
 void web_get(const char *url, const char *name, int is_program);  // downloads a file. The name may be empty
 void website_start(void);
 

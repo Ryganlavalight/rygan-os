@@ -24,9 +24,17 @@ class Site(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/moved":
             self.send_response(302)
-            self.send_header("Location", "page?" + "x" * 1500)
+            self.send_header("Location", "folder/../page?" + "x" * 1500)
             self.send_header("Content-Length", "0")
             return self.end_headers()
+        if self.path in ("/pieces", "/nonsense"):  # the answer comes in pieces, with the size of each one before it
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            size = 0xabc if self.path == "/pieces" else -5
+            for i in range(300):
+                self.wfile.write(b"%x; more\r\n%s" % (size, bytes(65 + (i + j) % 26 for j in range(0xabc))) + b"\r\n")
+            return self.wfile.write(b"0\r\n\r\nthis is not a part of it")
         if self.path in ("/loop", "/downgrade"):
             self.send_response(302)
             self.send_header("Location", "/loop" if self.path == "/loop" else "http://10.0.2.2/")
@@ -65,6 +73,7 @@ read -r port good other stranger < "$log.1"
 web=$((20000 + $$ % 10000))
 
 head -c 3000000 /dev/urandom > "$site/big.png"
+python3 -c 'print(*("".join(chr(65 + (i + j) % 26) for j in range(0xabc)) for i in range(300)), sep="", end="")' > "$site/pieces"
 cp build/programs/oops "$site/crasher"
 echo "a short page" > "$site/page"
 # A store with a newer snake than the one on the ISO, and with one program that isn't what its list says.
@@ -98,6 +107,9 @@ address="http://10.0.2.2:$port"
         line "get https://10.0.2.2:$good/page secret" && saw 1 "^Saved 13 bytes in secret.$" &&
         line "get https://10.0.2.2:$good/big.png safe" && saw 1 "^Saved 3000000 bytes in safe.$" &&
         line "get https://10.0.2.2:$good/ended ended" && saw 1 "^Saved 5 bytes in ended.$" &&
+        line "get https://10.0.2.2:$good/pieces pieces" && saw 1 "^Saved 824400 bytes in pieces.$" &&
+        line "copy pieces web/pieces" && saw 1 "^Copied.$" && page /pieces 200 "" && cmp "$answer" "$site/pieces" &&
+        line "get $address/nonsense" && saw 1 "answer makes no sense" &&
         line "get https://10.0.2.2:$good/cut cut" && saw 2 "^The connection broke before" &&
         line "get https://10.0.2.2:$good/downgrade" && saw 1 "without encryption, so RYGAN stopped" &&
         line "get https://10.0.2.2:$other/page x" && saw 1 "^This isn't the website that you typed" &&

@@ -5,9 +5,12 @@
 #include <bearssl.h>
 #include "roots.h"
 
-static br_ssl_client_context client;
-static br_x509_minimal_context judge;     // decides whether a website is who it says it is
-static uint8_t buffer[BR_SSL_BUFSIZE_BIDI];
+struct secure {
+    struct connection *c;
+    br_ssl_client_context client;
+    br_x509_minimal_context judge;     // decides whether a website is who it says it is
+    uint8_t buffer[BR_SSL_BUFSIZE_BIDI];
+};
 
 static volatile uint64_t noise[32];
 static volatile size_t noises;
@@ -39,15 +42,15 @@ static void add_random(br_ssl_engine_context *engine) {
 }
 
 // Only the strongest ways to encrypt that BearSSL has.
-static void set_up(void) {
+static void set_up(struct secure *s) {
     static const uint16_t ways[] = {
         BR_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
         BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
         BR_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
     };
     static const br_hash_class *const hashes[] = { &br_sha256_vtable, &br_sha384_vtable, &br_sha512_vtable };
-    br_ssl_engine_context *engine = &client.eng;
-    br_ssl_client_zero(&client);
+    br_ssl_engine_context *engine = &s->client.eng;
+    br_ssl_client_zero(&s->client);
     br_ssl_engine_set_versions(engine, BR_TLS12, BR_TLS12);
     br_ssl_engine_set_suites(engine, ways, sizeof ways / sizeof *ways);
     br_ssl_engine_set_default_rsavrfy(engine);
@@ -57,35 +60,35 @@ static void set_up(void) {
     br_ssl_engine_set_default_aes_gcm(engine);
     br_ssl_engine_set_default_chapol(engine);
 
-    br_x509_minimal_init(&judge, &br_sha256_vtable, roots, sizeof roots / sizeof *roots);
-    br_x509_minimal_set_rsa(&judge, br_ssl_engine_get_rsavrfy(engine));
-    br_x509_minimal_set_ecdsa(&judge, br_ssl_engine_get_ec(engine), br_ssl_engine_get_ecdsa(engine));
+    br_x509_minimal_init(&s->judge, &br_sha256_vtable, roots, sizeof roots / sizeof *roots);
+    br_x509_minimal_set_rsa(&s->judge, br_ssl_engine_get_rsavrfy(engine));
+    br_x509_minimal_set_ecdsa(&s->judge, br_ssl_engine_get_ec(engine), br_ssl_engine_get_ecdsa(engine));
     for (int i = 0; i < 3; i++) {
         br_ssl_engine_set_hash(engine, br_sha256_ID + i, hashes[i]);
-        br_x509_minimal_set_hash(&judge, br_sha256_ID + i, hashes[i]);
+        br_x509_minimal_set_hash(&s->judge, br_sha256_ID + i, hashes[i]);
     }
     // The VM's clock shows local time, which is up to 12 hours behind the time in certificates. A new one mustn't look as if
     // it isn't valid yet, so RYGAN goes by the time in 12 hours.
     uint32_t seconds, days = clock_date(&seconds);
     seconds += 12 * 3600;
-    br_x509_minimal_set_time(&judge, days + seconds / 86400, seconds % 86400);
-    br_ssl_engine_set_x509(engine, &judge.vtable);
-    br_ssl_engine_set_buffer(engine, buffer, sizeof buffer, 1);
+    br_x509_minimal_set_time(&s->judge, days + seconds / 86400, seconds % 86400);
+    br_ssl_engine_set_x509(engine, &s->judge.vtable);
+    br_ssl_engine_set_buffer(engine, s->buffer, sizeof s->buffer, 1);
     add_random(engine);
 }
 
 // Passes on what's encrypted, in both directions, until BearSSL is ready for one of the states in `until`.
 // Returns 0 if that won't happen any more.
-static int pass_on(struct connection *c, unsigned until) {
-    br_ssl_engine_context *engine = &client.eng;
+static int pass_on(struct secure *s, unsigned until) {
+    br_ssl_engine_context *engine = &s->client.eng;
     for (;;) {
         unsigned state = br_ssl_engine_current_state(engine);
         size_t size, room;
-        if (state & BR_SSL_CLOSED || keyboard_escape)
+        if (state & BR_SSL_CLOSED || tcp_stopped(s->c))
             return 0;
         if (state & BR_SSL_SENDREC) {
             uint8_t *data = br_ssl_engine_sendrec_buf(engine, &size);
-            if (!tcp_write(c, data, size))
+            if (!tcp_write(s->c, data, size))
                 return 0;
             br_ssl_engine_sendrec_ack(engine, size);
             continue;
@@ -95,7 +98,7 @@ static int pass_on(struct connection *c, unsigned until) {
         uint8_t *to = br_ssl_engine_recvrec_buf(engine, &room);
         if (!to)
             return 0;
-        int more = tcp_read(c, to, room, &size);
+        int more = tcp_read(s->c, to, room, &size);
         if (size)
             br_ssl_engine_recvrec_ack(engine, size);
         else if (more != TCP_GOES_ON)
@@ -107,11 +110,17 @@ static int pass_on(struct connection *c, unsigned until) {
     }
 }
 
-const char *secure_start(struct connection *c, const char *host, const char *text, size_t length) {
-    br_ssl_engine_context *engine = &client.eng;
-    set_up();
-    br_ssl_client_reset(&client, host, 0);
-    while (length && pass_on(c, BR_SSL_SENDAPP)) {
+const char *secure_start(struct secure **secure, struct connection *c, const char *host, const char *text, size_t length,
+                         char problem[PROBLEM_ROOM]) {
+    static const char strange[] = "RYGAN and the website can't agree on how to encrypt. The number of the problem is ";
+    struct secure *s = *secure = memory_take(sizeof *s);
+    if (!s)
+        return "There isn't enough memory for that.\n";
+    br_ssl_engine_context *engine = &s->client.eng;
+    s->c = c;
+    set_up(s);
+    br_ssl_client_reset(&s->client, host, 0);
+    while (length && pass_on(s, BR_SSL_SENDAPP)) {
         size_t room;
         uint8_t *to = br_ssl_engine_sendapp_buf(engine, &room);
         room = room < length ? room : length;
@@ -123,7 +132,7 @@ const char *secure_start(struct connection *c, const char *host, const char *tex
     br_ssl_engine_flush(engine, 0);
     if (!length)
         return NULL;
-    if (keyboard_escape)
+    if (tcp_stopped(c))
         return "Stopped.\n";
     switch (br_ssl_engine_last_error(engine)) {
     case BR_ERR_OK:
@@ -135,15 +144,19 @@ const char *secure_start(struct connection *c, const char *host, const char *tex
     case BR_ERR_X509_EXPIRED:
         return "The website's certificate isn't valid today. Is the VM's clock right?\n";
     }
-    print("RYGAN and the website can't agree on how to encrypt. The number of the problem is ");
-    print_number(br_ssl_engine_last_error(engine));
-    return ".\n";
+    memset(problem, 0, PROBLEM_ROOM);
+    memcpy(problem, strange, sizeof strange - 1);
+    problem[PROBLEM_ROOM - 3] = '.';
+    problem[PROBLEM_ROOM - 2] = '\n';
+    char *number = digits(problem + PROBLEM_ROOM - 3, br_ssl_engine_last_error(engine), 10);
+    memcpy(problem + sizeof strange - 1, number, strlen(number) + 1);
+    return problem;
 }
 
-int secure_read(struct connection *c, uint8_t *to, size_t room, size_t *size) {
-    br_ssl_engine_context *engine = &client.eng;
+int secure_read(struct secure *s, uint8_t *to, size_t room, size_t *size) {
+    br_ssl_engine_context *engine = &s->client.eng;
     *size = 0;
-    if (!pass_on(c, BR_SSL_RECVAPP))  // it only counts as the end if the website said so, because anyone could cut the line
+    if (!pass_on(s, BR_SSL_RECVAPP))  // it only counts as the end if the website said so, because anyone could cut the line
         return engine->shutdown_recv && br_ssl_engine_last_error(engine) == BR_ERR_OK ? TCP_ENDED : TCP_FAILED;
     uint8_t *from = br_ssl_engine_recvapp_buf(engine, size);
     if (!from) {

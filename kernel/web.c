@@ -3,21 +3,13 @@
 
 #define ANSWER_HEADER 256  // room for what comes before a page
 #define FOLDER        "web"  // only files with names that start with web/ are on the website, never your notes
-#define ADDRESS_ROOM  4096 // for a web address. Some that websites send you on to are very long
+#define FIRST_ROOM    65536  // for an answer. It gets more if that's not enough
 
 static char *add(char *to, const char *text) {
     while (*text)
         *to++ = *text++;
     *to = 0;
     return to;
-}
-
-// Whether the text starts like this. Capitals don't matter, but `start` mustn't have any.
-static int starts(const char *text, const char *start) {
-    for (; *start; text++, start++)
-        if ((*text >= 'A' && *text <= 'Z' ? *text + 32 : *text) != *start)
-            return 0;
-    return 1;
 }
 
 static size_t size_of_file(const char *name) {
@@ -49,75 +41,97 @@ void print_line(const char *text) {
     print("\n");
 }
 
-// Reads all of an answer. Returns what went wrong, or NULL. What's in the memory afterwards is *data, which has to be given
-// back in either case, and the file starts at *body.
-static const char *receive(struct connection *c, int secure, uint8_t **data, size_t *body, size_t *size) {
-    size_t room = 65536, length = -1;
-    *body = *size = 0;
-    *data = memory_take(room);
-    for (uint64_t news = ticks; *data;) {
-        if (keyboard_escape)
+// Some websites send an answer in pieces, with the size of each one before it. This joins those that are there: *end is where
+// the next one belongs, and *next is where it is. Returns 1 after the last one, and -1 if the sizes make no sense.
+static int join(uint8_t *data, size_t size, size_t *end, size_t *next) {
+    for (;;) {
+        size_t at = *next, piece = 0, count = 0;
+        for (; at < size && count < 8; at++, count++) {
+            uint8_t c = data[at] | 32;
+            if (c >= '0' && c <= '9')
+                piece = piece * 16 + c - '0';
+            else if (c >= 'a' && c <= 'f')
+                piece = piece * 16 + c - 'a' + 10;
+            else
+                break;
+        }
+        while (at < size && data[at] != '\n')
+            at++;
+        if (at == size)
+            return 0;
+        if (!count)
+            return -1;
+        if (!piece)
+            return 1;
+        if (size - ++at < piece + 2)
+            return 0;
+        memcpy(data + *end, data + at, piece);
+        *end += piece;
+        *next = at + piece + 2;
+    }
+}
+
+// Reads all of an answer. Returns what went wrong, or NULL.
+static const char *receive(struct fetch *f, struct connection *c, struct secure *secure) {
+    static const char broke[] = "The connection broke before everything was here.\n";
+    size_t room = FIRST_ROOM, length = -1, size = 0, next = 0;
+    int in_pieces = 0;
+    for (uint64_t news = ticks;;) {
+        if (*f->stop)
             return "Stopped.\n";
-        size_t more;
-        int state = (secure ? secure_read : tcp_read)(c, *data + *size, room - 1 - *size, &more);  // there is always a 0 at the end
-        *size += more;
+        size_t more, left = room - 1 - size;  // there is always a 0 at the end
+        int state = secure ? secure_read(secure, f->data + size, left, &more) : tcp_read(c, f->data + size, left, &more);
+        size += more;
         if (more)
             news = ticks;
         if (state == TCP_FAILED || ticks > news + 30 * TICKS_PER_SECOND)
-            return *size ? "The connection broke before everything was here.\n" : "That computer doesn't answer.\n";
+            return size ? broke : "That computer doesn't answer.\n";
 
-        const char *text = (const char *)*data;
-        for (size_t i = 0; !*body && i + 3 < *size; i++)
+        const char *text = (const char *)f->data;
+        for (size_t i = 0; !f->body && i + 3 < size; i++)
             if (starts(text + i, "\r\n\r\n")) {
-                *body = i + 4;
-                const char *number = line_in(text, "content-length:");
-                if (number)
+                f->body = f->size = next = i + 4;
+                const char *kind = line_in(text, "transfer-encoding:"), *number = line_in(text, "content-length:");
+                in_pieces = kind && starts(kind, "chunked");
+                if (number && !in_pieces)
                     for (length = 0; *number >= '0' && *number <= '9' && length < 1ull << 40; number++)
                         length = length * 10 + *number - '0';
             }
-        if (*body && *size - *body >= length) {
-            *size = *body + length;
+        int joined = f->body && in_pieces ? join(f->data, size, &f->size, &next) : 0;
+        if (joined < 0)
+            return "The website's answer makes no sense.\n";
+        if (f->body && !in_pieces) {
+            joined = size - f->body >= length;
+            f->size = joined ? f->body + length : size;
+        }
+        if (joined || (f->body && state == TCP_ENDED && !in_pieces && length == (size_t)-1)) {
+            f->data[f->size] = 0;
             return NULL;
         }
         if (state == TCP_ENDED)
-            return !*body ? "That isn't a website.\n"
-                : length != (size_t)-1 ? "The connection broke before everything was here.\n" : NULL;
-        if (*size > (uint64_t)disk_sectors * SECTOR)
-            return "That's too big for RYGAN's disk.\n";
-        if (*size == room - 1) {
+            return f->body ? broke : "That isn't a website.\n";
+        if (size > f->most)
+            return "That's too big.\n";
+        if (size == room - 1) {
             uint8_t *bigger = memory_take(room * 2);
             if (!bigger)
                 return "There isn't enough memory for that.\n";
-            memcpy(bigger, *data, *size);
-            memory_give_back(*data);
-            *data = bigger;
+            memcpy(bigger, f->data, size);
+            memory_give_back(f->data);
+            f->data = bigger;
             room *= 2;
         } else if (!more) {
             job_sleep(1);
         }
     }
-    return "There isn't enough memory for that.\n";
-}
-
-// Returns how long the http:// or https:// at the start is.
-static size_t scheme_of(const char *url) {
-    return starts(url, "http://") ? 7 : starts(url, "https://") ? 8 : 0;
-}
-
-// Returns where the path starts in an address like http://192.168.1.10:8000/snake
-static const char *path_in(const char *url) {
-    url += scheme_of(url);
-    while (*url && *url != '/')
-        url++;
-    return url;
 }
 
 // Asks a website for this page and reads the answer. Returns what went wrong, or NULL.
-static const char *request(const char *url, uint8_t **data, size_t *body, size_t *size) {
-    char host[256], text[ADDRESS_ROOM + sizeof host + 128];
-    const char *path = path_in(url);
-    int secure = starts(url, "https://");
-    const uint32_t usual_port = secure ? 443 : WEB_PORT;
+static const char *request(struct fetch *f) {
+    char host[256];
+    const char *url = f->address, *path = path_in(url);
+    int is_secure = starts(url, "https://");
+    const uint32_t usual_port = is_secure ? 443 : WEB_PORT;
     url += scheme_of(url);
     size_t length = 0;
     while (url + length < path && url[length] != ':' && length < sizeof host - 1)
@@ -132,95 +146,90 @@ static const char *request(const char *url, uint8_t **data, size_t *body, size_t
     if (!length || !port || port > 65535 || url != path)
         return "That isn't an address. They look like this: http://192.168.1.10:8080\n";
 
-    const char *problem = network_find(host, &address);
+    const char *problem = network_find(host, &address, f->stop);
     if (problem)
         return problem;
-    char *end = add(text, "GET ");
-    end = add(end, *path ? path : "/");
-    end = add(end, " HTTP/1.0\r\nHost: ");
-    end = add(end, host);
+    f->body = f->size = 0;
+    f->data = memory_take(FIRST_ROOM);  // the question is in there first, until the answer comes
+    if (!f->data)
+        return "There isn't enough memory for that.\n";
+    char *text = (char *)f->data, *end = add(add(text, "GET "), *path == '/' ? "" : "/");
+    end = add(add(add(end, path), " HTTP/1.1\r\nHost: "), host);
     if (port != usual_port) {
         char number[8] = { 0 };
-        end = add(end, ":");
-        end = add(end, digits(number + 7, port, 10));
+        end = add(add(end, ":"), digits(number + 7, port, 10));
     }
-    end = add(end, "\r\nUser-Agent: RYGAN\r\nConnection: close\r\n\r\n");
-    struct connection *c = tcp_call(address, port);
+    // Websites want to know which browser this is. RYGAN doesn't say its name, because it would give away who you are.
+    end = add(end, "\r\nUser-Agent: Mozilla/5.0 (compatible)\r\nConnection: close\r\n\r\n");
+    struct connection *c = tcp_call(address, port, f->stop);
+    struct secure *secure = NULL;
     if (!c)
         return "RYGAN has too many connections. Try again in a minute.\n";
-    if (secure)
-        problem = secure_start(c, host, text, end - text);
-    else if (!tcp_write(c, (const uint8_t *)text, end - text))
-        problem = keyboard_escape ? "Stopped.\n" : "That computer doesn't answer.\n";
+    if (is_secure)
+        problem = secure_start(&secure, c, host, text, end - text, f->details);
+    else if (!tcp_write(c, f->data, end - text))
+        problem = *f->stop ? "Stopped.\n" : "That computer doesn't answer.\n";
     if (!problem)
-        problem = receive(c, secure, data, body, size);
+        problem = receive(f, c, secure);
     tcp_close(c);
-    return problem ? problem : !starts((const char *)*data, "http/") ? "That isn't a website.\n" : NULL;
+    if (secure)
+        memory_give_back(secure);
+    return problem ? problem : !starts((const char *)f->data, "http/") ? "That isn't a website.\n" : NULL;
 }
 
-// Changes an address to the one that a page has moved to, which may leave out the part that stays the same.
-static int move(char url[ADDRESS_ROOM], const char *to) {
-    size_t kept = path_in(url) - url;
-    if (starts(to, "http://") || starts(to, "https://")) {
-        kept = 0;
-    } else if (starts(to, "//")) {
-        kept = scheme_of(url);
-        to += 2;
-    } else if (*to != '/') {
-        for (size_t i = kept; url[i] && url[i] != '?'; i++)
-            if (url[i] == '/')
-                kept = i;
-        url[kept++] = '/';
-    }
-    while (*to > ' ' && *to != '#' && kept < ADDRESS_ROOM - 1)
-        url[kept++] = *to++;
-    url[kept] = 0;
-    return kept < ADDRESS_ROOM - 1;
+// Returns what comes after the first word of an answer, like " 200 OK".
+static const char *status_of(const struct fetch *f) {
+    const char *status = (const char *)f->data;
+    while (*status > ' ')
+        status++;
+    return status;
 }
 
-// Gets a page or a file, wherever it has moved to. Returns 0 after it printed why that didn't work. Otherwise, *data has to
-// be given back.
-int web_fetch(const char *address, uint8_t **data, size_t *body, size_t *size) {
-    char url[ADDRESS_ROOM];
-    keyboard_escape = 0;
-    if (strlen(address) >= sizeof url - 1) {
-        print("That address is too long.\n");
-        return 0;
-    }
-    add(url, address);
+int web_fetch(struct fetch *f) {
     for (int moves = 0; moves < 6; moves++) {
-        *data = NULL;
-        const char *problem = request(url, data, body, size), *text = (const char *)*data;
-        const char *status = problem ? "" : text, *moved = NULL;
-        while (*status > ' ')
-            status++;
-        if (!problem && starts(status, " 200")) {
-            if (!line_in(text, "transfer-encoding:"))
-                return 1;
-            problem = "The website sent this in a way that RYGAN doesn't understand yet.\n";
-        }
-        if (!problem && starts(status, " 3"))
-            moved = line_in(text, "location:");
-        int was_secure = starts(url, "https://");
-        if (problem) {
-            print(problem);
-        } else if (moved && move(url, moved)) {
-            if (was_secure && !starts(url, "https://")) {
-                print("The website wants to go on without encryption, so RYGAN stopped.\n");
-                moved = NULL;
-            }
-        } else {
-            print("The website answered:");
-            print_line(status);
-            moved = NULL;
-        }
-        if (*data)
-            memory_give_back(*data);
-        if (!moved)
+        f->problem = request(f);
+        if (f->problem)
             return 0;
+        char *moved = starts(status_of(f), " 3") ? (char *)line_in((const char *)f->data, "location:") : NULL, *end = moved;
+        if (!moved)
+            return 1;
+        while ((uint8_t)*end >= ' ')
+            end++;
+        *end = 0;
+        int was_secure = starts(f->address, "https://");
+        if (!follow_link(f->address, moved))
+            f->problem = "The website sent RYGAN on to an address that makes no sense.\n";
+        else if (was_secure && !starts(f->address, "https://"))
+            f->problem = "The website wants to go on without encryption, so RYGAN stopped.\n";
+        if (f->problem)
+            return 0;
+        memory_give_back(f->data);
+        f->data = NULL;
     }
-    print("It moves again and again, so RYGAN gave up.\n");
+    f->problem = "It moves again and again, so RYGAN gave up.\n";
     return 0;
+}
+
+const struct fetch *web_download(const char *address) {
+    static struct fetch f;
+    f = (struct fetch){ .stop = &keyboard_escape, .most = (size_t)disk_sectors * SECTOR };
+    keyboard_escape = 0;
+    if (strlen(address) >= sizeof f.address) {
+        print("That address is too long.\n");
+        return NULL;
+    }
+    add(f.address, address);
+    if (web_fetch(&f)) {
+        if (starts(status_of(&f), " 200"))
+            return &f;
+        print("The website answered:");
+        print_line(status_of(&f));
+    } else {
+        print(f.problem);
+    }
+    if (f.data)
+        memory_give_back(f.data);
+    return NULL;
 }
 
 void web_get(const char *url, const char *name, int is_program) {
@@ -255,25 +264,25 @@ void web_get(const char *url, const char *name, int is_program) {
         return;
     }
 
-    uint8_t *data;
-    size_t body, size;
     print("Downloading. Esc stops it.\n");
-    if (!web_fetch(url, &data, &body, &size))
+    const struct fetch *f = web_download(url);
+    if (!f)
         return;
-    const char *problem = (is_program ? program_save : file_save)(file, (const char *)data + body, size - body);
+    const size_t size = f->size - f->body;
+    const char *problem = (is_program ? program_save : file_save)(file, (const char *)f->data + f->body, size);
     if (problem) {
         print(problem);
     } else {
         print(is_program ? "Installed. To start it, type: run " : "Saved ");
         if (!is_program) {
-            print_number(size - body);
+            print_number(size);
             print(" bytes in ");
         }
         file[length] = 0;
         print(file);
         print(is_program ? "\n" : ".\n");
     }
-    memory_give_back(data);
+    memory_give_back(f->data);
 }
 
 // Tells the browser what a file is, going by the end of its name.

@@ -16,6 +16,7 @@ enum { UNUSED, CALLING, ANSWERING, OPEN, FAILED };
 struct connection {
     int state;
     int reserved;            // someone outside this file uses it, so it mustn't disappear
+    const volatile int *stop;  // turns 1 once they don't want it any more
     uint32_t address;        // theirs
     uint16_t port, their_port;
     uint32_t start;          // the number of the first byte of the data below
@@ -278,11 +279,13 @@ void tcp_tick(void) {
     }
 }
 
-struct connection *tcp_call(uint32_t address, uint16_t port) {
+struct connection *tcp_call(uint32_t address, uint16_t port, const volatile int *stop) {
     HOLD(network_lock);
-    struct connection *c = new(address, 49152 + cycles() / 64 % 16384, port, CALLING);
+    struct connection *c = new(address, 0, port, CALLING);
     if (c) {
+        c->port = 49152 + cycles() / 64 % 1024 * CONNECTIONS + (c - connections);  // no other connection has this one
         c->reserved = 1;
+        c->stop = stop;
         push(c);
     }
     return c;
@@ -291,7 +294,7 @@ struct connection *tcp_call(uint32_t address, uint16_t port) {
 int tcp_write(struct connection *c, const uint8_t *data, size_t length) {
     for (int sent = 0;; job_sleep(1)) {
         HOLD(network_lock);
-        if (c->state == FAILED || keyboard_escape)
+        if (c->state == FAILED || *c->stop)
             return 0;
         if (c->state != OPEN)
             continue;
@@ -316,6 +319,10 @@ int tcp_read(struct connection *c, uint8_t *to, size_t room, size_t *size) {
     if (c->state == OPEN && before < ROOM / 2 && ROOM - c->count >= ROOM / 2)
         tell(c, CONFIRM, c->next, NULL, 0);  // they may be waiting for room
     return *size ? TCP_GOES_ON : c->state == FAILED ? TCP_FAILED : c->they_finished ? TCP_ENDED : TCP_GOES_ON;
+}
+
+int tcp_stopped(struct connection *c) {
+    return *c->stop;
 }
 
 void tcp_close(struct connection *c) {
