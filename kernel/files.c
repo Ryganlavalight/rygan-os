@@ -124,6 +124,8 @@ static int is_empty(void) {
     return 1;
 }
 
+static int is_new;  // 1 if the disk was empty when RYGAN started
+
 // Reads the list of files. Returns what's wrong with the disk, or NULL.
 static const char *open(void) {
     char start[SECTOR];
@@ -134,7 +136,8 @@ static const char *open(void) {
         is_ours &= start[i] == label[i];
     if (!is_ours && !is_empty())
         return "but something else is on it, so RYGAN leaves it alone";
-    if (!is_ours && !disk_write(0, label, 1))  // the disk is new, so the list after the label is empty already
+    is_new = !is_ours;
+    if (is_new && !disk_write(0, label, 1))  // the disk is new, so the list after the label is empty already
         return "but it can't be written to";
 
     struct file *list = memory_take(FILES * sizeof *list);
@@ -157,7 +160,7 @@ void files_start(void) {
     print_number(disk_sectors / ((1 << 20) / SECTOR));
     print(" MB, ");
     const char *problem = open();
-    if (!problem)
+    if (!problem && is_new)
         programs_start();
     if (!problem && !files)
         problem = "but it failed";

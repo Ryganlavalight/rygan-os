@@ -165,8 +165,20 @@ static void get(void) {
 }
 
 static void install(void) {
-    char *url = take_word();
-    web_get(url, take_word(), 1);
+    char *name = take_word();
+    for (const char *c = name; *c; c++)
+        if (*c == '/' || *c == ':' || *c == '.') {  // it's an address
+            web_get(name, take_word(), 1);
+            return;
+        }
+    if (*name)
+        store_install(name);
+    else
+        print("Type install and the name of a program. To see them all, type store.\n");
+}
+
+static void remove(void) {
+    store_remove(take_word());
 }
 
 static void mem(void) {
@@ -231,7 +243,10 @@ static const struct {
     { "network", "shows RYGAN's address and its website", network_print },
     { "ping", "checks whether a computer answers, like: ping example.com", ping },
     { "get", "downloads a file, like: get http://example.com page", get },
-    { "install", "downloads a program, so that run can start it", install },
+    { "store", "lists the programs that you can install", store_print },
+    { "install", "gets a program from the store, like: install guess", install },
+    { "update", "gets the newest version of your programs", store_update },
+    { "remove", "deletes a program, like: remove guess", remove },
     { "mem", "shows how much memory there is and how much is free", mem },
     { "uptime", "shows how long RYGAN has been running", show_uptime },
     { "busy", "keeps the processor busy for 5 seconds", busy },

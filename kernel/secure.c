@@ -155,3 +155,13 @@ int secure_read(struct connection *c, uint8_t *to, size_t room, size_t *size) {
     br_ssl_engine_recvapp_ack(engine, *size);
     return TCP_GOES_ON;
 }
+
+void secure_hash(const void *data, size_t size, char hex[64]) {
+    br_sha256_context hash;
+    uint8_t bytes[32];
+    br_sha256_init(&hash);
+    br_sha256_update(&hash, data, size);
+    br_sha256_out(&hash, bytes);
+    for (int i = 0; i < 64; i++)
+        hex[i] = "0123456789abcdef"[i % 2 ? bytes[i / 2] & 15 : bytes[i / 2] >> 4];
+}

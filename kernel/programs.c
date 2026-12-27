@@ -18,25 +18,17 @@ struct space {
 
 static int drew;  // whether the program has drawn on the screen, instead of just printing
 
-// Copies the programs from the ISO to the disk, except for those that are on it already.
+// Copies the programs from the ISO to a new disk. After that, their updates come from the store, and removed ones stay away.
 void programs_start(void) {
     struct limine_module_response *answer = programs_request.response;
-    for (uint64_t i = 0; answer && i < answer->module_count; i++) {
-        struct limine_file *program = answer->modules[i];
-        uint8_t *original = program->address;
-        size_t room = (program->size + SECTOR - 1) / SECTOR * SECTOR, size;
-        uint8_t *copy = memory_take(room);
-        if (!copy)
-            return;
-        int same = !file_load(program->string, copy, room, &size) && size == program->size;
-        for (size_t at = 0; same && at < size; at++)
-            same = copy[at] == original[at];
-        memory_give_back(copy);
-        if (!same) {
-            file_delete(program->string, 0);  // there may be one from an older RYGAN
-            file_add(program->string, program->address, program->size);
-        }
-    }
+    for (uint64_t i = 0; answer && i < answer->module_count; i++)
+        file_save(answer->modules[i]->string, answer->modules[i]->address, answer->modules[i]->size);
+}
+
+const char *program_save(const char *file, const char *data, size_t size) {
+    if (size > PROGRAM_MEMORY + PROGRAM_MEMORY_SIZE - PROGRAM_START)
+        return "That's too big for a program.\n";
+    return file_save(file, data, size);
 }
 
 static uint64_t table_entry(void *memory) {

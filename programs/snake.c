@@ -1,4 +1,4 @@
-// Snake: eat the apples, and don't run into the wall or yourself.
+// Eat the apples, and don't run into the wall or yourself.
 #include "rygan.h"
 
 // The field, in squares that are two characters wide.

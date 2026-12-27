@@ -1,6 +1,7 @@
 # make                 builds rygan.iso, the file to upload to Proxmox, and bootloader.iso, the same with our own bootloader
 # make run             boots rygan.iso in a QEMU window, with disk.img as its disk
 # make run-bootloader  does the same with bootloader.iso
+# make store           builds the website for the store in build/store
 # make test            boots both without a window, uses RYGAN's mouse and keyboard and checks the results
 # make clean           removes everything that was built, but not the disk with your files
 
@@ -19,9 +20,10 @@ CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -f
 LDFLAGS := -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x1000
 
 # Every .c file in programs/ is a program. New ones also need two lines in limine.conf.
-PROGRAMS := $(patsubst programs/%.c,build/programs/%,$(wildcard programs/*.c))
+PROGRAMS := build/programs/oops build/programs/snake
+STORE    := $(patsubst programs/%.c,%,$(wildcard programs/*.c))
 
-.PHONY: all run run-bootloader test clean
+.PHONY: all run run-bootloader store test clean
 .DELETE_ON_ERROR:
 
 all: rygan.iso bootloader.iso
@@ -51,6 +53,14 @@ build/rygan: Makefile $(wildcard kernel/*) programs/calls.h build/bearssl/bearss
 build/programs/%: programs/%.c Makefile $(wildcard programs/*.h) programs/program.ld
 	mkdir -p build/programs
 	gcc $(CFLAGS) $(LDFLAGS) -T programs/program.ld -o $@ $<
+
+# The website for the store: all programs, and a list with what the first line of each one says about it.
+store: $(addprefix build/programs/,$(STORE))
+	mkdir -p build/store
+	cp $^ build/store/
+	for name in $(STORE); do \
+	    echo "$$(sha256sum < build/store/$$name | cut -c -64) $$name $$(head -n 1 programs/$$name.c | cut -c 4-)"; \
+	done > build/store/list
 
 # The xorriso options are the ones from Limine's USAGE.md.
 # shortcut: boots as a CD only, run `limine bios-install` on the ISO if it ever has to start from a USB stick
@@ -89,7 +99,7 @@ run: rygan.iso disk.img
 run-bootloader: bootloader.iso disk.img
 	$(PC) -cdrom bootloader.iso
 
-test: rygan.iso bootloader.iso
+test: rygan.iso bootloader.iso store
 	sh test-network.sh & network=$$!; sh test-files.sh & files=$$!; \
 	    sh test.sh; desktop=$$?; wait $$network && wait $$files && exit $$desktop
 

@@ -145,7 +145,8 @@ void network_ping(const char *name);
 
 // programs.c
 #define PROGRAM_ENDING " (program)"  // of the names of their files
-void programs_start(void);       // makes sure that the programs from the ISO are on the disk
+void programs_start(void);       // copies the programs from the ISO to a new disk
+const char *program_save(const char *file, const char *data, size_t size);  // like file_save()
 void program_run(const char *name);  // until it ends, crashes or someone presses Esc
 
 // screen.c
@@ -190,6 +191,7 @@ char *digits(char *end, uint64_t number, int base);  // writes a number just bef
 const char *secure_start(struct connection *c, const char *host, const char *text, size_t length);  // makes sure that it's
                                  // really this host, and sends the text. Returns what went wrong, or NULL
 int secure_read(struct connection *c, uint8_t *to, size_t room, size_t *size);  // like tcp_read()
+void secure_hash(const void *data, size_t size, char hex[64]);  // the SHA-256, without a 0 at the end
 void secure_noise(void);         // for interrupts: nobody can guess exactly when they come
 
 // shell.c
@@ -207,7 +209,15 @@ void tcp_close(struct connection *c);
 struct connection *tcp_request(char *line, size_t room);  // the first line of the next request to our website, or NULL
 void tcp_answer(struct connection *c, void *block, const uint8_t *data, size_t length);  // gives the block back later
 
+// store.c
+void store_print(void);
+void store_install(const char *name);
+void store_update(void);         // gets the newest of all programs that are on the disk
+void store_remove(const char *name);
+
 // web.c
+void print_line(const char *text);  // up to the first line break
+int web_fetch(const char *address, uint8_t **data, size_t *body, size_t *size);  // to the memory. web.c says more
 void web_get(const char *url, const char *name, int is_program);  // downloads a file. The name may be empty
 void website_start(void);
 

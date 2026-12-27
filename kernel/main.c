@@ -38,7 +38,7 @@ void kmain(void) {
         give_up("the memory self-test failed\n");
 
     const char *problem = desktop_start();
-    print("Hello from RYGAN 1.3\n\n");
+    print("Hello from RYGAN 1.4\n\n");
     if (problem)
         print(problem);
     memory_print();
