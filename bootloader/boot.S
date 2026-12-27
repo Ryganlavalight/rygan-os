@@ -1,8 +1,10 @@
 // The side quest: our own bootloader. When a PC with a classic BIOS starts from a disk, the BIOS only loads its first
 // 512 bytes, to address 0x7c00, and runs them in the 16-bit mode from 1981. Ours load the rest of the bootloader.
-#define WIDTH  1280  // the screen, in dots
+#define WIDTH  1280    // the screen, in dots
 #define HEIGHT 800
+#define TABLES 0x1000  // six page tables go here, below the stack
 
+    .section .start, "ax"
     .code16
     .globl _start
 _start:
@@ -109,41 +111,84 @@ next:
     or $0x4000, %bx        // with the whole picture in one piece of memory
     int $0x10
 
-    // 16-bit code only reaches the first MB of memory, and the picture is far behind that. So we visit 32-bit mode for a
-    // moment, just to get a segment without that limit. It stays that way in es when we're back. QEMU also draws the picture
-    // without this, but a real processor doesn't.
+    mov $picture, %si
+    call print
+    mov $0, %ah
+    int $0x16
+
+    // Up to 32-bit mode. The BIOS only works in 16-bit mode, so from here on we're on our own.
+    // shortcut: expects a 64-bit processor, and a BIOS that has switched on address line 20 like Proxmox's does. For any
+    // other PC, ask cpuid first and call int 0x15 with ax = 0x2401
     cli
     lgdt segments
     mov %cr0, %eax
     or $1, %al
     mov %eax, %cr0
-    mov $8, %cx
-    mov %cx, %es
-    and $~1, %al
-    mov %eax, %cr0
-    xor %cx, %cx
-    mov %cx, %es
+    ljmp $16, $climb
+    .code32
+climb:
+    mov $8, %ax
+    mov %ax, %ds
+    mov %ax, %es
+    mov %ax, %ss
+    mov $_start, %esp
 
-    // The upper half of the screen stays black for our text. The lower half goes from black to green.
+    // The upper half of the screen turns black, so there is room for more text. The lower half goes from black to green.
     movzwl mode + 16, %edx             // how many bytes a row of dots takes
-    imul $HEIGHT / 2, %edx, %ebx
-    add mode + 40, %ebx                // where the picture is in memory
+    mov mode + 40, %edi                // where the picture is in memory
+    imul $HEIGHT / 2 / 4, %edx, %ecx
+    xor %eax, %eax
+    rep stosl
+    mov %edi, %ebx
     xor %esi, %esi
 1:  imul $0xffff / (HEIGHT / 2 - 1), %esi, %eax
     and $0xff00, %eax
     mov %ebx, %edi
     mov $WIDTH, %ecx
-    rep stosl %eax, %es:(%edi)
+    rep stosl
     add %edx, %ebx
     inc %esi
     cmp $HEIGHT / 2, %esi
     jb 1b
-    sti
 
-    mov $picture, %si
-    call print
-    jmp stop
+    // 64-bit mode only works with page tables, which say where in the memory every address is. Ours cover the first 4 GB in
+    // pages of 2 MB, and every address is just where it says: one table of level 4, one of level 3 and four of level 2.
+    mov $TABLES, %edi
+    mov %edi, %cr3
+    xor %eax, %eax
+    mov $6 * 1024, %ecx
+    rep stosl
+    movl $TABLES + 0x1003, TABLES      // the 3 means that it's in use, and that we may write there
+    movl $TABLES + 0x2003, TABLES + 0x1000
+    movl $TABLES + 0x3003, TABLES + 0x1008
+    movl $TABLES + 0x4003, TABLES + 0x1010
+    movl $TABLES + 0x5003, TABLES + 0x1018
+    mov $TABLES + 0x2000, %edi
+    mov $0x83, %eax                    // the 0x80 makes it a page of 2 MB
+1:  mov %eax, (%edi)
+    add $0x200000, %eax
+    add $8, %edi
+    cmp $TABLES + 0x6000, %edi
+    jb 1b
 
+    // Up to 64-bit mode.
+    mov %cr4, %eax
+    or $0x20, %eax                     // the page tables have 64-bit entries
+    mov %eax, %cr4
+    mov $0xc0000080, %ecx
+    rdmsr
+    or $0x100, %eax                    // paging will switch on 64-bit mode
+    wrmsr
+    mov %cr0, %eax
+    or $0x80000000, %eax               // paging
+    mov %eax, %cr0
+    ljmp $24, $1f
+    .code64
+1:  call main64
+1:  hlt
+    jmp 1b
+
+    .code16
 no_picture:
     mov $no_mode, %si
     call print
@@ -169,21 +214,27 @@ memory:
 press:
     .asciz " MB of memory.\r\nPress a key to switch on the graphics.\r\n"
 picture:
-    .asciz "This is a graphics screen. We can paint each of its 1280 x 800 dots in any color.\r\n"
+    .ascii "This is a graphics screen. We can paint each of its 1280 x 800 dots in any color.\r\n"
+    .asciz "The processor is still in its 16-bit mode from 1981. Press a key to take it to 64-bit mode.\r\n"
 no_mode:
     .asciz "The graphics card can't show 1280 x 800 dots.\r\n"
 
 // The processor never uses the first segment, so that one has room for what lgdt needs to know: the size and place of this.
     .balign 8
 segments:
-    .word 2 * 8 - 1
+    .word 4 * 8 - 1
     .long segments
     .word 0
     .quad 0x00cf92000000ffff  // number 8: 4 GB for data, from address 0 on
+    .quad 0x00cf9a000000ffff  // number 16: the same for 32-bit code
+    .quad 0x00209a0000000000  // number 24: 64-bit code, which has no such limits
 
-    .org 18 * 512  // the whole first track. This fails to build when the bootloader gets bigger than that
-
-// Free memory behind the bootloader, for the BIOS's answers.
+// The BIOS's answers.
+    .bss
 piece:
-    .set modes, piece + 32
-    .set mode, modes + 512
+    .skip 20  // of memory
+modes:
+    .skip 512
+    .globl mode
+mode:
+    .skip 256
