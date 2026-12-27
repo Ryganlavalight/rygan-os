@@ -8,6 +8,8 @@
 #define BAR    24             // how high the taskbar, the windows' bars and the lines of the menu are, in pixels
 #define MARGIN 8              // the space around the text in a window
 #define TAB    (16 * CHAR_W)  // how wide the menu and the buttons on the taskbar are
+#define ROWS   500            // how many rows the terminal remembers, with those that you see
+#define WHEEL  3              // how many rows a step of the mouse wheel is
 #define CLOSE  (4 * CHAR_W)   // this much of a window's bar, at its right end, closes it
 
 static const char pointer[18][13] = {
@@ -207,9 +209,35 @@ static void close(int app) {
     count = left;
 }
 
+// The terminal's text has more rows than its window. This copies those that should be in the window now.
+static void show_terminal(void) {
+    struct window *window = &apps[TERMINAL];
+    struct text *text = &window->text;
+    uint64_t flags = interrupts_off();
+    size_t back = text->back, above = text->above;
+    const volatile uint32_t *from = text->at - back * CHAR_H * text->width;
+    interrupts_restore(flags);
+    for (size_t y = 0; y < text->rows * CHAR_H; y++, from += text->width)
+        memcpy(window->picture + (BAR + MARGIN + y) * window->width + MARGIN, (const void *)from, text->width * sizeof *from);
+
+    // While you look at older text, a bar at the right shows where in all of it you are.
+    uint32_t high = window->height - BAR - 1, bar = larger(high * text->rows / (above + text->rows), BAR / 2);
+    fill(window, window->width - MARGIN + 2, BAR, MARGIN - 4, high, BLACK);
+    if (back)
+        fill(window, window->width - MARGIN + 2, BAR + (high - bar) * (above - back) / above, MARGIN - 4, bar, GREY);
+}
+
+// Finds the place in the list of open apps of the one that the pointer is on, or returns -1.
+static int under_pointer(void) {
+    int i = count - 1;
+    while (i >= 0 && !is_over(&apps[open[i]]))
+        i--;
+    return i;
+}
+
 // Someone pressed the button. If that's about an app, its window comes to the front.
 static void press(void) {
-    int app = -1, i = count - 1;
+    int app = -1;
     if (menu_open) {
         app = chosen;
         menu_open = 0;
@@ -217,8 +245,7 @@ static void press(void) {
         menu_open = pointer_x < TAB;
         app = menu_open ? -1 : app_at(pointer_x / TAB);
     } else {
-        while (i >= 0 && !is_over(&apps[open[i]]))
-            i--;
+        int i = under_pointer();
         if (i < 0)
             return;
         app = open[i];
@@ -246,20 +273,22 @@ static void press(void) {
 }
 
 static void work(void) {
-    int button = 0;
+    int button = 0, wheel, i;
     uint64_t next_second = 0;
     for (;; job_sleep(1)) {
         for (char key; (key = keyboard_read(FOR_DESKTOP));)  // before the mouse can bring another window to the front
             if (count && open[count - 1] == NOTES)
                 notes_key(key);
         uint32_t x, y;
-        for (int before = button; mouse_read(&x, &y, &button); before = button) {  // x and y go up to 65535
+        for (int before = button; mouse_read(&x, &y, &button, &wheel); before = button) {  // x and y go up to 65535
             move_pointer(x * width >> 16, y * height >> 16);
             if (dragging)
                 drag();
             dragging &= button;
             if (button && !before)
                 press();
+            if (wheel && (i = under_pointer()) >= 0 && open[i] == TERMINAL)
+                text_scroll(&apps[TERMINAL].text, -wheel * WHEEL);
         }
         notes_show();
         if (ticks >= next_second) {
@@ -271,6 +300,8 @@ static void work(void) {
         for (int i = 0; i < count; i++)
             if (apps[open[i]].text.changed) {
                 apps[open[i]].text.changed = 0;
+                if (open[i] == TERMINAL)
+                    show_terminal();
                 show(&apps[open[i]]);
             }
     }
@@ -304,6 +335,8 @@ const char *desktop_start(void) {
     size_t size = width * height;
     for (int i = 0; i < 3 + APPS; i++)
         size += windows[i]->width * windows[i]->height;
+    struct text *text = &apps[TERMINAL].text;
+    size += ROWS * CHAR_H * text->columns * CHAR_W;
     picture = memory_take(size * sizeof *picture);
     if (!picture)
         return "There isn't enough memory for the desktop.\n";
@@ -317,9 +350,14 @@ const char *desktop_start(void) {
         next += windows[i]->width * windows[i]->height;
     }
     for (int app = 0; app < APPS; app++) {
-        struct text *text = &apps[app].text;
+        text = &apps[app].text;
         text->at = apps[app].picture + (BAR + MARGIN) * apps[app].width + MARGIN;
         text->width = apps[app].width;
+        if (app == TERMINAL) {
+            text->at = next;
+            text->width = text->columns * CHAR_W;
+            text->below = ROWS - text->rows;
+        }
         text->ink = GREY;
         text->scale = 1;
         text_clear(text);

@@ -43,7 +43,8 @@ int mouse_start(void) {
 }
 
 // Skips all but the last of several moves, but stops where the button changed, so that no click gets lost.
-int mouse_read(uint32_t *x, uint32_t *y, int *button) {
+int mouse_read(uint32_t *x, uint32_t *y, int *button, int *wheel) {
+    *wheel = 0;
     int news = 0, before = *button;
     for (uint32_t left = ask(WAITING, 0).a; left >= 4 && left <= QUEUE && *button == before; left -= 4) {
         struct answer event = ask(TAKE, 4);
@@ -52,6 +53,7 @@ int mouse_read(uint32_t *x, uint32_t *y, int *button) {
         *x = event.b;
         *y = event.c;
         *button = !!(event.a & LEFT);
+        *wheel += (int)event.d;
         news = 1;
     }
     return news;

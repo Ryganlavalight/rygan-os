@@ -5,6 +5,8 @@
 #define LEFT_SHIFT  0x2a
 #define RIGHT_SHIFT 0x36
 #define CAPS_LOCK   0x3a
+#define PAGE_UP     0x49  // after 0xe0
+#define PAGE_DOWN   0x51
 
 // The character on each key of a US keyboard, in the order the keyboard numbers its keys.
 // 0 is a key that types nothing.
@@ -27,6 +29,8 @@ volatile int keyboard_for, keyboard_escape;
 
 static void add(char key) {
     int to = keyboard_for;
+    if (to == FOR_TERMINAL && terminal->back)
+        text_scroll(terminal, -(int)terminal->back);  // back to where you type
     if ((uint8_t)(added[to] - taken[to]) < sizeof keys[to])  // if nobody has read the keys for a while, new ones get lost
         keys[to][added[to]++ % sizeof keys[to]] = key;
 }
@@ -42,6 +46,8 @@ void keyboard_interrupt(void) {
     if (second) {
         if (!released && code < sizeof two_byte_keys && two_byte_keys[code])
             add(two_byte_keys[code]);
+        if (!released && keyboard_for == FOR_TERMINAL && (code == PAGE_UP || code == PAGE_DOWN))
+            text_scroll(terminal, (int)(terminal->rows - 1) * (code == PAGE_UP ? 1 : -1));
         return;
     }
     if (code == LEFT_SHIFT || code == RIGHT_SHIFT)

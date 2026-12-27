@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 1.1. It's on the network: it downloads files, installs programs and has a website. It starts with its desktop. **Apps**, at the bottom left, opens the terminal, Notes and the system monitor. Drag a window by its bar, and close it with **[X]**. Notes saves by itself, in the file `notes`. Type `help` in the terminal to see its commands.
+**Where we are:** RYGAN 1.1. It's on the network: it downloads files, installs programs and has a website. It starts with its desktop. **Apps**, at the bottom left, opens the terminal, Notes and the system monitor. Drag a window by its bar, and close it with **[X]**. Notes saves by itself, in the file `notes`. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
 
 ## Set up the PC (once)
 

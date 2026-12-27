@@ -1,6 +1,6 @@
 # What test.sh and test-network.sh have in common: a VM without a window, and ways to use its mouse and keyboard.
 log=$(mktemp)
-trap 'rm -f "$log" "$log".[1-9] "$log.disk" "$log.copy"' EXIT
+trap 'rm -f "$log" "$log".*' EXIT
 truncate -s 8M "$log.disk"
 
 # QEMU only moves the exact mouse for commands in JSON, so sed puts the simple ones into JSON as well.
@@ -44,6 +44,17 @@ mouse() {
 # Drags from one place to another.
 drag() {
     mouse $1 $2 false && mouse $1 $2 true && mouse $3 $4 true && mouse $3 $4 false && sleep 0.3
+}
+
+# Turns the mouse wheel this many steps, up or down.
+wheel() {
+    for i in $(seq $2); do
+        for down in true false; do
+            echo "{\"execute\": \"input-send-event\", \"arguments\": {\"events\": [" \
+                "{\"type\": \"btn\", \"data\": {\"button\": \"wheel-$1\", \"down\": $down}}]}}"
+        done
+    done
+    sleep 0.3
 }
 
 click() {

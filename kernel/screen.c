@@ -41,8 +41,39 @@ static void wipe(struct text *text, size_t from_row) {
             at[x] = text->paper;
 }
 
-// Moves the text up one row.
+void text_scroll(struct text *text, int rows) {
+    uint64_t flags = interrupts_off();
+    int back = (int)text->back + rows;
+    text->back = back < 0 ? 0 : (size_t)back > text->above ? text->above : (size_t)back;
+    text->changed = 1;
+    interrupts_restore(flags);
+}
+
+// Moves the text up one row. If there is memory for older text, that's done by going down one row in the memory. When that
+// gets full, the older half makes room.
 static void scroll(struct text *text) {
+    size_t row = CHAR_H * text->scale * text->width;
+    if (text->above + text->below) {
+        if (!text->below) {
+            size_t gone = text->above / 2;
+            uint64_t flags = interrupts_off();
+            text->at -= gone * row;
+            text->above -= gone;
+            text->below = gone;
+            text->back = text->back > text->above ? text->above : text->back;
+            interrupts_restore(flags);
+            volatile uint32_t *start = text->at - text->above * row;
+            memcpy((void *)start, (void *)(start + gone * row), (text->above + text->rows) * row * sizeof *start);
+        }
+        uint64_t flags = interrupts_off();
+        text->at += row;
+        text->above++;
+        text->below--;
+        text->back += text->back && text->back < text->above;  // whoever reads older text keeps seeing the same rows
+        interrupts_restore(flags);
+        wipe(text, text->rows - 1);
+        return;
+    }
     size_t wide = text->columns * CHAR_W * text->scale, high = CHAR_H * text->scale;
     for (size_t y = 0; y < (text->rows - 1) * high; y++) {
         volatile uint32_t *to = text->at + y * text->width;

@@ -79,7 +79,8 @@ void monitor_show(struct text *page);  // writes everything anew. Has to be call
 
 // mouse.c
 int mouse_start(void);           // 0 if there is no mouse
-int mouse_read(uint32_t *x, uint32_t *y, int *button);  // 1 if there is news. The right and bottom edges are at 65536
+int mouse_read(uint32_t *x, uint32_t *y, int *button, int *wheel);  // 1 if there is news. The right and bottom edges are at
+                                 // 65536, and the wheel's steps are negative when it turns up
 
 // network.c
 #define TCP_PACKET 6
@@ -127,6 +128,8 @@ struct text {                    // something to write on: the whole screen, or 
     uint32_t ink, paper;         // the colours of the characters and of what's behind them
     size_t scale;                // how many times bigger than in the font the characters are
     int cursor;                  // 1 if it has a cursor
+    size_t above, below;         // how many more rows there is memory for above and below it. Those above hold older text
+    size_t back;                 // how many rows someone has scrolled back
     volatile int changed;        // 1 if there is something new, for the desktop
 };
 extern struct text *terminal;    // where print() writes. That's the whole screen until the desktop starts
@@ -135,6 +138,7 @@ void screen_fill(uint32_t color);  // the whole screen, and from now on print() 
 void screen_size(uint32_t *width, uint32_t *height);  // in pixels
 void screen_show(const uint32_t *picture, size_t left, size_t top, size_t wide, size_t high);  // this part of a picture as big as the screen
 void draw_char(volatile uint32_t *at, size_t width, size_t scale, char c, uint32_t ink, uint32_t paper);  // in a picture of this width
+void text_scroll(struct text *text, int rows);  // shows older text, or newer text if it's negative
 void text_clear(struct text *text);
 void text_char(struct text *text, char c);
 void text_print(struct text *text, const char *string);

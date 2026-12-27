@@ -31,6 +31,10 @@ picture() {
         enter r u n spc s n a k e && saw 1 "^Game over" && press esc && sleep 1 &&
         picture 5 && drag 300 50 500 250 && picture 6 && drag 500 250 300 50 && picture 7 &&
         click 680 50 && picture 8 && app 1 &&
+        enter h e l p && enter h e l p && enter m e m && sleep 0.5 && picture a && press pgup && picture b && press pgdn &&
+        picture c && mouse 300 200 false && wheel up 4 && picture d && press x backspace && picture e &&
+        for i in $(seq 32); do enter h e l p; done && saw 35 "^crash     " && sleep 0.5 && press $(yes pgup | head -n 30) && sleep 2 && picture f &&
+        press pgup && picture g && press pgdn && picture h &&
         enter c r a s h && saw 1 "It ran out of stack space" && saw 1 "stop and start" &&
         echo system_reset && saw 1 "^Disk: 8 MB, 3 files.$" && saw 3 "^Type help" && sleep 1 && app 1 &&
         enter s h u t d o w n && sleep 3
@@ -53,6 +57,12 @@ same() {
 # one place in 5 and 7, and at another one in 6.
 if ! same 1 8 || same 1 2 || same 3 4 || same 5 6 || ! same 5 7; then
     echo "FAILED. The desktop doesn't look right."
+    exit 1
+fi
+
+# The terminal shows older text in b, d, f and g, and the newest in the others. f and g are both at the oldest text.
+if same a b || ! same a c || same a d || ! same a e || same f a || ! same f g || same g h; then
+    echo "FAILED. The terminal doesn't scroll right."
     exit 1
 fi
 
