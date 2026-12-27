@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 1.6. It starts with its own bootloader and shows its desktop. It's on the network: it downloads files, with https too, installs programs from its store, runs several of them at once and has a website. **Apps**, at the bottom left, opens the terminal, your files, the editor and the system monitor. Drag a window by its bar, and close it with **[X]**. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
+**Where we are:** RYGAN 1.7. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own, downloads files, installs programs from its store, runs several of them at once and has a website. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
 
 ## Set up the PC (once)
 
@@ -34,7 +34,7 @@ explorer.exe .
 
 Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a short example, and `programs/rygan.h` has everything a program can ask RYGAN for. Its first line says what it does, for the store. Two of the programs, snake and oops, are also on the ISO, and RYGAN copies them to a new disk.
 
-RYGAN also runs programs that weren't made for it, as long as they only need a C library and the command line. Build them for Linux with `musl-gcc -static -no-pie`. The rule for `lua` in the `Makefile` is an example, and `kernel/linux.c` says what's still missing: folders, threads and programs that start others.
+RYGAN also runs programs that weren't made for it, as long as they only need a C library and the command line. Build them for Linux with `musl-gcc -static -no-pie`. RYGAN's own browser, in `browser/`, is a program like that. The rule for `lua` in the `Makefile` is another example, and `kernel/linux.c` says what's still missing: folders, threads and programs that start others.
 
 ## Set up the test VM on Proxmox (once)
 
@@ -71,6 +71,18 @@ After each new build, upload `rygan.iso` again (it replaces the old one), type `
 - `run snake` opens a program in a window of its own, and up to 4 can run at once. **[X]** ends a program. Esc does too, or Ctrl+C for programs like Lua that may need Esc themselves.
 - **Write your own:** `install lua`, then make a file like `hello.lua` in the Files app and type `print("Hello, I'm " .. 6 * 7)` in the editor. `run lua hello.lua` runs it. `run lua` alone lets you try things line by line. [Programming in Lua](https://www.lua.org/pil/contents.html) explains the language.
 - A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others.
+
+## Browse the web
+
+**Apps**, then **Browser** opens RYGAN's own web browser. Type an address, like `example.com`, and press Enter. If you type anything else, like `black cat`, you get to read about it on Wikipedia.
+
+- Click on something green to go there. **[<]** or Backspace goes back. The wheel, the arrows, Page Up and Page Down move the page, and Esc stops one that takes too long.
+- The menus of a page are closed at first. Click on one, like **[+ Contents]**, to open it.
+- `browse example.com` in the terminal opens the browser with that page.
+- The browser goes for https, but for addresses that are only numbers, like `192.168.1.10`, it takes http. Type `https://` or `http://` before an address if you want the other one.
+- It shows text, links, lists, tables and pictures (JPEG, PNG and GIF). It can't run scripts, so logins, forms, videos and web apps don't work, and some websites stay empty.
+
+The browser is a program of its own. RYGAN keeps it away from your files and from everything else, because nobody knows what's in a web page. The part that reads pictures and the font come from others, `browser/licenses.txt` says from whom.
 
 ## Use the network
 
