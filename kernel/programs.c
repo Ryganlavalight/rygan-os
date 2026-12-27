@@ -8,7 +8,7 @@
 #define KEPT_FREE      (32 << 20)      // so many bytes stay free for RYGAN itself
 #define THREAD_ADDRESS 0xc0000100      // one of the processor's special registers
 
-// The ISO comes with some programs. limine.conf has their names.
+// The ISO comes with some programs. The Makefile has the list.
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_module_request programs_request = {
     .id = LIMINE_MODULE_REQUEST_ID,

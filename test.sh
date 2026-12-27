@@ -1,6 +1,5 @@
 #!/bin/sh
-# Boots RYGAN without a window, uses its mouse and keyboard and checks the answers in its log from the serial port. At the
-# end, it boots our own bootloader.
+# Boots RYGAN without a window, uses its mouse and keyboard and checks the answers in its log from the serial port.
 . ./test-tools.sh
 
 picture() {
@@ -54,9 +53,11 @@ same() {
     cmp -s -n $((776 * 1280 * 3)) "$log.$1" "$log.$2"
 }
 
-# In 1 and 8 there is no window. 3 and 4 show the system monitor while a command kept the processor busy. The window is at
-# one place in 5 and 7, and at another one in 6.
-if ! same 1 8 || same 1 2 || same 3 4 || same 5 6 || ! same 5 7; then
+# 1 is the desktop that we know. If you change that on purpose, put its new number here. In 1 and 8 there is no window. 3 and
+# 4 show the system monitor while a command kept the processor busy. The window is at one place in 5 and 7, and at another
+# one in 6.
+if [ "$(head -c $((776 * 1280 * 3)) "$log.1" | cksum)" != "1430380586 2979840" ] ||
+    ! same 1 8 || same 1 2 || same 3 4 || same 5 6 || ! same 5 7; then
     echo "FAILED. The desktop doesn't look right."
     exit 1
 fi
@@ -84,37 +85,26 @@ if ! saw 1 "^Disk: 8 MB, but something else is on it" || ! cmp "$log.disk" "$log
 fi
 echo "RYGAN boots to its desktop, opens its apps, obeys its commands, does several things at once and keeps its files."
 
-# Our own bootloader has to start RYGAN, too. It counts the memory first, and the BIOS keeps a bit of the 512 MB. The BIOS's
-# text screen has a byte with the colour, 7, behind every character.
+# From a CD, the BIOS loads a bit more than the first 512 bytes. So the bootloader has to start RYGAN from a hard disk, too.
+# Its text says how much memory there is, and the BIOS keeps a bit of the 512 MB. The BIOS's text screen has a byte with the
+# colour, 7, behind every character.
 text_is_right() {
     tr -d '\007' < "$log.9" | grep -q "this line comes from there.* has 511 MB of memory.*press a key"
 }
-
-# Boots from this CD, or from another disk in QEMU's options. RYGAN's desktop has to look like in picture 1, with Limine.
-own_bootloader() {
-    rm "$log.disk"
-    truncate -s 8M "$log.disk"
-    : > "$log"
-    : > "$log.9"
-    {
-        for i in $(seq 150); do
-            text_is_right && break
-            echo "pmemsave 0xb8000 4000 \\\"$log.9\\\"" && sleep 0.2
-        done
-        saw 1 "^Memory: 511 MB, [45][0-9][0-9] MB free. Self-test passed.$" && saw 1 "^Disk: 8 MB, 2 files.$" &&
-            saw 1 "^Type help" && sleep 1 && picture 2 && app 1 &&
-            enter r u n spc o o p s && saw 1 "^oops crashed. It used memory" && press esc && sleep 0.5 &&
-            enter c r a s h && saw 1 "It ran out of stack space"
-        echo quit
-    } | iso=$1 vm $2
-    if ! text_is_right || ! same 1 2 || ! grep -q "It ran out of stack space" "$log"; then
-        echo "FAILED. Our own bootloader doesn't start RYGAN with $*. The log:"
-        cat "$log"
-        exit 1
-    fi
-}
-own_bootloader bootloader.iso
-# From a CD, the BIOS loads a bit more than the first 512 bytes. So the bootloader has to start from a hard disk, too.
-own_bootloader rygan.iso "-drive file=build/bootloader/cd/floppy.img,format=raw,snapshot=on,if=none,id=boot
-    -device ide-hd,drive=boot,bus=ide.0,unit=1,bootindex=1"
-echo "Our own bootloader starts RYGAN, too, from a CD and from a hard disk."
+: > "$log"
+: > "$log.9"
+{
+    for i in $(seq 150); do
+        text_is_right && break
+        echo "pmemsave 0xb8000 4000 \\\"$log.9\\\"" && sleep 0.2
+    done
+    saw 1 "^Memory: 511 MB, [45][0-9][0-9] MB free. Self-test passed.$" && saw 1 "^Type help" && sleep 1 && picture 2
+    echo quit
+} | vm -drive file=build/bootloader/cd/floppy.img,format=raw,snapshot=on,if=none,id=boot \
+    -device ide-hd,drive=boot,bus=ide.0,unit=1,bootindex=1
+if ! text_is_right || ! same 1 2; then
+    echo "FAILED. The bootloader doesn't start RYGAN from a hard disk. The log:"
+    cat "$log"
+    exit 1
+fi
+echo "The bootloader also starts RYGAN from a hard disk."

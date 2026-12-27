@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 1.5. It's on the network: it downloads files, with https too, installs programs from its store, runs several of them at once and has a website. It starts with its desktop. **Apps**, at the bottom left, opens the terminal, your files, the editor and the system monitor. Drag a window by its bar, and close it with **[X]**. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
+**Where we are:** RYGAN 1.6. It starts with its own bootloader and shows its desktop. It's on the network: it downloads files, with https too, installs programs from its store, runs several of them at once and has a website. **Apps**, at the bottom left, opens the terminal, your files, the editor and the system monitor. Drag a window by its bar, and close it with **[X]**. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
 
 ## Set up the PC (once)
 
@@ -84,8 +84,8 @@ RYGAN gets its address from your router. Type `network` to see it.
 
 The encryption is the one part of the kernel that isn't ours: it's [BearSSL](https://bearssl.org), because home-made encryption is rarely safe. `kernel/roots.h` lists the authorities that vouch for websites. The top of `roots.py` says how to renew it, about once a year.
 
-## Side quest: our own bootloader
+## How RYGAN starts
 
-`bootloader.iso` has the same RYGAN on it as `rygan.iso`, but starts it with our own bootloader from `bootloader/` instead of Limine. The BIOS loads its first 512 bytes, and they load the rest of the bootloader, RYGAN and the programs. Then the bootloader asks the BIOS how much memory the PC has, switches on the graphics and takes the processor from its 16-bit mode up to 32-bit and then 64-bit mode. In the end, it puts RYGAN in its place in the memory and starts it. All of this needs a classic BIOS, like the one that Proxmox gives its VMs unless you pick UEFI.
+RYGAN has its own bootloader, in `bootloader/`. When the VM starts, its BIOS loads the first 512 bytes from the CD, and they load the rest of the bootloader, RYGAN and the programs. The bootloader asks the BIOS how much memory there is and waits for 3 seconds, or until you press a key. Then it switches on the graphics and takes the processor from its 16-bit mode up to 32-bit and then 64-bit mode. In the end, it puts RYGAN in its place in the memory and starts it.
 
-To try it on Proxmox, upload `bootloader.iso` next to `rygan.iso`, and type `shutdown` in RYGAN's terminal. Open the VM's **Hardware**, double-click **CD/DVD Drive**, pick `bootloader.iso` and start the VM. RYGAN comes up after 3 seconds, or when you press a key, and has all of your files. To go back to Limine, pick `rygan.iso` again. On your PC, `make run-bootloader` starts it in a window.
+This needs a classic BIOS, like the one that Proxmox gives its VMs unless you pick UEFI.

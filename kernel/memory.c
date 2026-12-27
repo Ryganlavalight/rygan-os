@@ -62,7 +62,7 @@ int memcmp(const void *a, const void *b, size_t count) {
     return 0;
 }
 
-// shortcut: Limine's own memory stays off limits, take it over when RYGAN sets up all of its page tables itself
+// shortcut: the bootloader's own memory stays off limits, take it over when RYGAN sets up all of its page tables itself
 int memory_start(void) {
     struct limine_memmap_response *map = map_request.response;
     if (!map || !window_request.response)
@@ -139,7 +139,8 @@ void memory_give_back(void *block) {
     interrupts_restore(flags);
 }
 
-// Limine shows the kernel the VM's memory, but not the devices' memory. This adds the pages that are missing.
+// Makes a device's memory visible. The bootloader has shown us the first 4 GB and all of the VM's memory, and this adds the
+// pages that are missing.
 void *memory_device(uint64_t place, size_t bytes) {
     enum { PRESENT = 1, WRITE = 2, DIRECT = 0x18, LARGE = 0x80 };  // DIRECT means that nothing may be kept in the cache
     const uint64_t address_bits = 0xffffffffff000;
