@@ -69,8 +69,8 @@ After each new build, upload `rygan.iso` again (it replaces the old one), type `
 RYGAN gets its address from your router. Type `network` to see it.
 
 - **Download a file:** `get https://example.com page` saves that page in the file `page`. With `https`, RYGAN checks that it's really that website, and stops if not. That needs the right date on the VM's clock.
-- **Use the store:** `store` lists its programs, `install guess` gets one, and `run guess` starts it. `update` gets the newest version of those you have, and `remove guess` deletes one. The store is the public repository `rygan-apps`. To put in what's new, run `make store` and copy everything from `build/store` there. GitHub can take 5 minutes to pass it on.
-- **Make a store of your own:** put the files from `build/store` on any website, and type `write store-address http://192.168.1.10:8000/` with its address. `delete store-address` goes back to the usual one.
+- **Use the store:** `store` lists its programs, `install guess` gets one, and `run guess` starts it. `update` gets the newest version of those you have, and `remove guess` deletes one. The store is the folder `store` of this repository. To put in what's new, run `make store`, copy everything from `build/store` there and push it to `main`. GitHub can take 5 minutes to pass it on.
+- **Make a store of your own:** put the files from `store` on any website, and type `write store-address http://192.168.1.10:8000/` with its address. `delete store-address` goes back to the usual one.
 - **Install a program from anywhere else:** `install http://192.168.1.10:8000/snake` downloads it. If the store has another program with that name, `update` replaces it. Only install programs from people you trust. RYGAN keeps them away from your files, but only https protects them on their way to you.
 - **Show a website:** open RYGAN's address in a browser. To put your own page there, make a folder `web` with a file `index.html` in it, and open that in the editor. Everyone on your network can see the files in `web`, and no others.
 
