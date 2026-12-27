@@ -67,6 +67,6 @@ RYGAN gets its address from your router. Type `network` to see it.
 
 ## Side quest: our own bootloader
 
-`bootloader/boot.S` will start RYGAN without Limine one day. So far it says hello and loads the rest of itself from the disk. `make` puts it on a CD of its own, `bootloader.iso`, and `make run-bootloader` boots that in a window.
+`bootloader/boot.S` will start RYGAN without Limine one day. So far it loads the rest of itself from the disk, finds out how much memory the PC has and switches on a graphics screen. `make` puts it on a CD of its own, `bootloader.iso`, and `make run-bootloader` boots that in a window.
 
 To try it on Proxmox, upload `bootloader.iso` next to `rygan.iso`, and type `shutdown` in RYGAN's terminal. Open the VM's **Hardware**, double-click **CD/DVD Drive**, pick `bootloader.iso` and start the VM. To get RYGAN back, use **Stop**, pick `rygan.iso` again and start the VM. The files on RYGAN's disk aren't touched.
