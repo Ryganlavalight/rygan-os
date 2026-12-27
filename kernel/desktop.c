@@ -42,11 +42,12 @@ struct window {
     uint32_t *picture;             // what's in it, even where another window covers it
 };
 
-enum { TERMINAL, FILER, EDITOR, MONITOR, APPS, WINDOWS = APPS + PROGRAMS };  // the programs that run come after the apps
+enum { TERMINAL, FILER, EDITOR, BROWSER, MONITOR, APPS, WINDOWS = APPS + PROGRAMS };  // programs come after the apps
 static struct window apps[WINDOWS] = {
     { .name = "Terminal", .text = { .columns = 80, .rows = 25, .cursor = 1 } },
     { .name = "Files", .text = { .columns = 64, .rows = 20 } },
     { .name = "Editor", .text = { .columns = 64, .rows = 26, .cursor = 1 } },
+    { .name = "Browser" },         // this only stands for it in the menu, because it's a program
     { .name = "System monitor", .text = { .columns = 39, .rows = 7 } },
 };
 static int open[WINDOWS], count;   // the apps that are open, from the back to the front
@@ -356,6 +357,8 @@ static void press(void) {
     if (menu_open) {
         app = chosen;
         menu_open = 0;
+        if (app == BROWSER)  // its window opens on its own, and if not, the terminal says why
+            app = program_browse("") ? -1 : TERMINAL;
     } else if (is_over(&taskbar)) {
         menu_open = pointer_x < TAB;
         app = menu_open ? -1 : app_at(pointer_x / TAB);
@@ -375,6 +378,9 @@ static void press(void) {
                 editor_click(column, row, 0);
             if (app == FILER)
                 wants = filer_click(column, row);
+            if (app >= APPS)
+                program_click(app - APPS, within((int)grab_x - MARGIN, window->text.columns * CHAR_W - 1),
+                              within((int)grab_y - BAR - MARGIN, window->text.rows * CHAR_H - 1));
             if (app == TERMINAL) {
                 has_selection = 0;
                 select_from = select_to = row * window->text.columns + column;
@@ -439,6 +445,8 @@ static void work(void) {
                 editor_scroll(wheel * WHEEL);
             if (app == FILER)
                 filer_scroll(wheel * WHEEL);
+            if (app >= APPS)
+                program_wheel(app - APPS, wheel * WHEEL);
         }
         editor_show();
         filer_show();
@@ -456,8 +464,8 @@ static void work(void) {
                     has_selection = 0;  // it's about what was there before
                     show_terminal();
                 }
-                if (open[i] == EDITOR)
-                    draw_frame(&apps[EDITOR], i == count - 1);  // its file may have a new name
+                if (open[i] == EDITOR || open[i] >= APPS)
+                    draw_frame(&apps[open[i]], i == count - 1);  // its file or its page may have a new name
                 show(&apps[open[i]]);
             }
     }
@@ -481,17 +489,19 @@ static void set_up(struct window *window) {
     text->scale = 1;
 }
 
-struct text *desktop_open(int number, const char *name) {
+struct text *desktop_open(int number, const char *name, size_t columns, size_t rows) {
     if (terminal != &apps[TERMINAL].text)
         return terminal;
     struct window *window = &apps[APPS + number];
-    const struct window *like = &apps[TERMINAL];
-    uint32_t *memory = memory_take(like->width * like->height * sizeof *memory);
+    columns = smaller(columns, (width - 2 * MARGIN) / CHAR_W);
+    rows = smaller(rows, (taskbar.y - BAR - 2 * MARGIN) / CHAR_H);
+    const uint32_t wide = columns * CHAR_W + 2 * MARGIN, high = BAR + rows * CHAR_H + 2 * MARGIN;
+    uint32_t *memory = memory_take(wide * high * sizeof *memory);
     if (!memory)
         return NULL;
-    *window = (struct window){ .name = name, .width = like->width, .height = like->height, .picture = memory,
-        .text = { .columns = like->text.columns, .rows = like->text.rows, .cursor = 1 },
-        .x = within(100 + number * 40, width - like->width), .y = within(80 + number * 40, taskbar.y - like->height) };
+    *window = (struct window){ .name = name, .width = wide, .height = high, .picture = memory,
+        .text = { .columns = columns, .rows = rows, .cursor = 1 },
+        .x = within(100 + number * 40, width - wide), .y = within(80 + number * 40, taskbar.y - high) };
     set_up(window);
     text_clear(&window->text);
     is_new[number] = 1;

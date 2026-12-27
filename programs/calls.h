@@ -1,7 +1,9 @@
 // What RYGAN and its programs agree on.
 #pragma once
+#include <stdint.h>
 
 #define TICKS_PER_SECOND 100
+#define ADDRESS_ROOM 4096  // for a web address, with a 0 at the end. Some that websites send you on to are very long
 
 enum {  // keys that aren't characters. No typed character has these numbers
     KEY_UP = 1, KEY_DOWN, KEY_LEFT, KEY_RIGHT,
@@ -17,4 +19,14 @@ enum {  // keys that aren't characters. No typed character has these numbers
 // To ask RYGAN for something, a program sets off this interrupt with one of the numbers below in rax.
 #define ASK 0x80
 enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, ASK_SLEEP, ASK_TICKS,
-       ASK_NAME, ASK_DRAW, ASK_FETCH, ASK_FETCHED };  // only for the browser, see browser/browser.h
+       ASK_NAME, ASK_DRAW, ASK_FETCH, ASK_FETCHED };  // the last four are only for RYGAN's browser
+
+// ASK_NAME sets the name of the browser's window, and ASK_DRAW its picture. ASK_FETCH orders something from the web, and
+// ASK_FETCHED finds out whether it's there. The browser can have this many orders at a time. ASK_KEY also returns clicks
+// for it: a KEY_CLICK, with the place in the picture in the bits from 8 and 20 on.
+#define FETCHES 4
+struct fetched {
+    uint64_t body, size;         // where the page starts in the answer, and where it ends
+    char address[ADDRESS_ROOM];  // where it really came from
+    char problem[128];           // why there is no answer, or nothing
+};

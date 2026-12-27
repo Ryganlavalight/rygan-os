@@ -1,10 +1,9 @@
 // Web addresses, for RYGAN's downloads and for its browser.
 #pragma once
 #include <stddef.h>
+#include "calls.h"
 
 size_t strlen(const char *text);
-
-#define ADDRESS_ROOM 4096  // for one, with a 0 at the end. Some that websites send you on to are very long
 
 // Whether the text starts like this. Capitals don't matter, but `start` mustn't have any.
 static inline int starts(const char *text, const char *start) {

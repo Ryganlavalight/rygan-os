@@ -12,6 +12,10 @@ LUA_VERSION := 5.4.7
 LUA_SHA256  := 5c39111b3fc4c1c9e56671008955a1730f54a15b95e1f1bd0752b868b929d8e3
 LUA         := build/lua-$(LUA_VERSION).tar.gz
 
+# Pictures in web pages come as PNG, JPEG or GIF files. Sean Barrett's library reads them for the browser.
+STB_SHA256 := dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020
+STB        := build/stb_image.h
+
 # The kernel has no C library (so the compiler mustn't replace loops with calls to one)
 # and no floating point, and lives in the top 2 GiB.
 CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fcf-protection=none \
@@ -19,7 +23,7 @@ CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -f
 LDFLAGS := -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x1000
 
 # Every .c file in programs/ is a program for the store. These ones are on the ISO, too.
-PROGRAMS := build/programs/oops build/programs/snake
+PROGRAMS := build/programs/oops build/programs/snake build/programs/browser
 STORE    := $(patsubst programs/%.c,%,$(wildcard programs/*.c)) lua
 
 .PHONY: all run store test clean
@@ -59,6 +63,16 @@ build/programs/lua: Makefile $(LUA)
 	tar -xzf $(LUA) --strip-components=1 -C build/lua
 	musl-gcc -static -no-pie -O2 -s -DMAKE_LUA -o $@ build/lua/onelua.c -lm
 
+$(STB):
+	mkdir -p build
+	curl -fL -o $@ https://raw.githubusercontent.com/nothings/stb/21866938dc8288aec83f31bb02e655a0d3847cd7/stb_image.h
+	echo "$(STB_SHA256)  $@" | sha256sum -c -
+
+# The browser is a standard program, too: RYGAN keeps it away from everything else, as nobody knows what's in a web page.
+build/programs/browser: Makefile $(wildcard browser/*) $(wildcard programs/*.h) $(STB)
+	mkdir -p build/programs
+	musl-gcc -static -no-pie -O2 -s -Wall -Wextra -isystem build -o $@ $(wildcard browser/*.c)
+
 # The website for the store: all programs, and a list with what the first line of each one says about it.
 store: $(addprefix build/programs/,$(STORE))
 	mkdir -p build/store
@@ -77,6 +91,7 @@ rygan.iso: Makefile $(wildcard bootloader/*) kernel/limine.h build/rygan $(PROGR
 		-o build/bootloader/cd/floppy.img bootloader/boot.S bootloader/main.c
 	truncate -s 1440K build/bootloader/cd/floppy.img
 	cp build/bearssl/LICENSE.txt build/bootloader/cd/bearssl-license.txt
+	cp browser/licenses.txt build/bootloader/cd/browser-licenses.txt
 	xorriso -as mkisofs -r -J -b floppy.img build/bootloader/cd -o $@
 
 disk.img:

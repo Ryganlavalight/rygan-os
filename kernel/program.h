@@ -3,6 +3,7 @@
 #include "kernel.h"
 
 #define PROGRAM_FILES 8
+#define PROGRAM_KEYS  64
 #define PROGRAM_TOP   0x7fff00000000  // the end of a standard program's memory, with the stack just before it
 #define MAP_START     0x100000000     // where it gets more memory
 
@@ -18,8 +19,10 @@ struct program {
     struct text *volatile text;              // where it writes, or NULL if nothing runs here
     volatile int stop, ended;                // stop is 1 once someone wants it to end
     int is_standard;                         // 1 if it wasn't made for RYGAN and talks to it like to Linux
+    int is_browser;                          // 1 if it's RYGAN's own web browser. Only that one can use the internet
+    char title[NAME_ROOM];                   // of the page in the browser
     int drew;                                // whether it has drawn on the screen, instead of just printing
-    volatile char keys[64];
+    volatile uint32_t keys[PROGRAM_KEYS];
     volatile uint8_t added, taken;
 
     uint8_t *file;                           // what's in its file, until it's in its own memory
@@ -41,7 +44,11 @@ int program_map(struct program *p, uint64_t address, size_t bytes);     // 0 if 
 void program_unmap(struct program *p, uint64_t address, size_t bytes);
 int program_owns(struct program *p, uint64_t address, size_t bytes);    // whether all of this is its own memory
 void program_check(struct program *p);                                  // doesn't return if it should stop
-char program_read_key(struct program *p);                               // 0 if there is none
+uint32_t program_read_key(struct program *p);                           // 0 if there is none
+
+void browser_start(void);
+void browser_end(int number);
+uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, uint64_t b, uint64_t c);
 
 const char *linux_load(struct program *p, uint64_t *code, uint64_t *stack);  // returns what's wrong with the file, or NULL
 void linux_close_files(struct program *p);

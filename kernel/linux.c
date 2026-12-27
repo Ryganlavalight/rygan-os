@@ -153,7 +153,7 @@ static void print_out(struct program *p, char c) {
 static int64_t read_line(struct program *p, char *to, size_t room) {
     if (p->line_at == p->line_length) {
         p->line_at = p->line_length = 0;
-        for (char key = 0; key != '\n'; program_check(p)) {
+        for (uint8_t key = 0; key != '\n'; program_check(p)) {
             key = program_read_key(p);
             if (!key) {
                 job_sleep(1);

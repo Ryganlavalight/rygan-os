@@ -7,6 +7,7 @@
 #define MOST_PAGES     ((128 << 20) / PAGE)  // that a program can have
 #define KEPT_FREE      (32 << 20)      // so many bytes stay free for RYGAN itself
 #define THREAD_ADDRESS 0xc0000100      // one of the processor's special registers
+#define BROWSER        "browser"       // it's on the ISO, too, but it stays there
 
 // The ISO comes with some programs. The Makefile has the list.
 __attribute__((used, section(".limine_requests")))
@@ -17,11 +18,16 @@ static volatile struct limine_module_request programs_request = {
 static struct program programs[PROGRAMS];
 static uint64_t kernel_tables;
 
+static int is_browser(const struct limine_file *file) {
+    return !memcmp(file->string, BROWSER " ", sizeof BROWSER);
+}
+
 // Copies the programs from the ISO to a new disk. After that, their updates come from the store, and removed ones stay away.
 void programs_start(void) {
     struct limine_module_response *answer = programs_request.response;
     for (uint64_t i = 0; answer && i < answer->module_count; i++)
-        file_save(answer->modules[i]->string, answer->modules[i]->address, answer->modules[i]->size);
+        if (!is_browser(answer->modules[i]))
+            file_save(answer->modules[i]->string, answer->modules[i]->address, answer->modules[i]->size);
 }
 
 const char *program_save(const char *file, const char *data, size_t size) {
@@ -181,14 +187,16 @@ static void work(void) {
         asm volatile("sti");
     }
     linux_close_files(p);
+    if (p->is_browser)
+        browser_end(p - programs);
     uint64_t tables = p->tables;
     p->tables = 0;
     use_tables(0);
     if (tables)
         give_back(tables, 4);
 
-    if (p->drew && p->text == terminal)
-        text_clear(terminal);
+    if (p->is_browser || (p->drew && p->text == terminal))
+        text_clear(p->text);
     if (!p->stop) {
         if (p->text->column)
             say(p, "\n");
@@ -205,16 +213,52 @@ static void work(void) {
     job_end();
 }
 
-void program_run(const char *name, const char *words) {
-    // Names that you type can't have a space in them, so nothing you do with files can touch a program.
-    char file[NAME_ROOM] = "";
+// Starts a program in a window of its own. The file has to be in a block of memory, which is given back later. Returns why
+// that doesn't work, or NULL.
+static const char *start(const char *name, const char *words, uint8_t *file, size_t size, int is_browser) {
     int number = 0;
     while (number < PROGRAMS && programs[number].text)
         number++;
-    if (number == PROGRAMS) {
-        print("Too many programs are running. Close the window of one first.\n");
-        return;
+    if (number == PROGRAMS)
+        return "Too many programs are running. Close the window of one first.\n";
+    if (!kernel_tables)
+        asm volatile("mov %%cr3, %0" : "=r"(kernel_tables));
+
+    struct program *p = &programs[number];
+    *p = (struct program){ .file = file, .size = size, .is_browser = is_browser, .title = "Browser" };
+    memcpy(p->name, name, strlen(name));
+    memcpy(p->words, words, strlen(words));
+    p->is_standard = size > 4 && !memcmp(file, "\x7f" "ELF", 4);
+    p->numbers[0] = 0x7f;     // the usual way to calculate: rounding to the nearest number, without interrupting anyone
+    p->numbers[1] = 0x03;
+    p->numbers[24] = 0x80;
+    p->numbers[25] = 0x1f;
+    keyboard_escape = 0;
+    struct text *text = is_browser ? desktop_open(number, p->title, 104, 44) : desktop_open(number, p->name, 80, 25);
+    if (!text)
+        return "There isn't enough memory for its window.\n";
+    if (is_browser && text == terminal)
+        return "The browser needs the desktop.\n";
+    p->text = text;
+    if (!job_start(work, p)) {
+        p->stop = p->ended = 1;
+        if (p->text == terminal)
+            p->text = NULL;
+        return "There isn't enough memory for a program.\n";
     }
+    if (p->text == terminal) {  // there is no desktop, so the command line has to wait
+        while (!p->ended)
+            job_sleep(1);
+        while (keyboard_read(FOR_TERMINAL))  // these keys were meant for the program
+            ;
+        p->text = NULL;
+    }
+    return NULL;
+}
+
+void program_run(const char *name, const char *words) {
+    // Names that you type can't have a space in them, so nothing you do with files can touch a program.
+    char file[NAME_ROOM] = "";
     size_t size = 0;
     if (*name && strlen(name) + sizeof PROGRAM_ENDING <= sizeof file) {
         memcpy(file, name, strlen(name));
@@ -228,48 +272,39 @@ void program_run(const char *name, const char *words) {
     const size_t room = (size + SECTOR - 1) / SECTOR * SECTOR;
     uint8_t *data = memory_take(room);
     const char *problem = data ? file_load(file, data, room, &size) : "There isn't enough memory for a program.\n";
-    if (!kernel_tables)
-        asm volatile("mov %%cr3, %0" : "=r"(kernel_tables));
+    if (!problem)
+        problem = start(name, words, data, size, 0);
+    if (problem) {
+        print(problem);
+        if (data)
+            memory_give_back(data);
+    }
+}
 
-    struct program *p = &programs[number];
-    *p = (struct program){ .file = data, .size = size };
-    memcpy(p->name, name, strlen(name));
-    memcpy(p->words, words, strlen(words));
-    p->is_standard = size > 4 && !memcmp(data, "\x7f" "ELF", 4);
-    p->numbers[0] = 0x7f;     // the usual way to calculate: rounding to the nearest number, without interrupting anyone
-    p->numbers[1] = 0x03;
-    p->numbers[24] = 0x80;
-    p->numbers[25] = 0x1f;
-    keyboard_escape = 0;
-    if (!problem) {
-        p->text = desktop_open(number, p->name);
-        if (!p->text)
-            problem = "There isn't enough memory for its window.\n";
-        else if (!job_start(work, p)) {
-            problem = "There isn't enough memory for a program.\n";
-            p->stop = p->ended = 1;
-            if (p->text == terminal)
-                p->text = NULL;
-        }
+int program_browse(const char *address) {
+    struct limine_module_response *answer = programs_request.response;
+    const struct limine_file *file = NULL;
+    for (uint64_t i = 0; answer && i < answer->module_count; i++)
+        if (is_browser(answer->modules[i]))
+            file = answer->modules[i];
+    uint8_t *data = file ? memory_take(file->size) : NULL;
+    const char *problem = file ? "There isn't enough memory for the browser.\n" : "This ISO has no browser.\n";
+    if (data) {
+        memcpy(data, file->address, file->size);
+        browser_start();
+        problem = start(BROWSER, address, data, file->size, 1);
     }
     if (problem) {
         print(problem);
         if (data)
             memory_give_back(data);
-        return;
     }
-    if (p->text == terminal) {  // there is no desktop, so the command line has to wait
-        while (!p->ended)
-            job_sleep(1);
-        while (keyboard_read(FOR_TERMINAL))  // these keys were meant for the program
-            ;
-        p->text = NULL;
-    }
+    return !problem;
 }
 
-static void add_key(struct program *p, char key) {
-    if ((uint8_t)(p->added - p->taken) < sizeof p->keys)  // if it hasn't read its keys for a while, new ones get lost
-        p->keys[p->added++ % sizeof p->keys] = key;
+static void add_key(struct program *p, uint32_t key) {
+    if ((uint8_t)(p->added - p->taken) < PROGRAM_KEYS)  // if it hasn't read its keys for a while, new ones get lost
+        p->keys[p->added++ % PROGRAM_KEYS] = key;
 }
 
 void program_key(int number, char key) {
@@ -277,8 +312,8 @@ void program_key(int number, char key) {
     key &= ~KEY_SHIFT;
     if (p->ended)
         p->stop |= key == KEY_ESCAPE || key == '\n';
-    else if (key == (p->is_standard ? KEY_COPY : KEY_ESCAPE))  // Ctrl+C, because others may need Esc for something else
-        p->stop = 1;
+    else if (!p->is_browser && key == (p->is_standard ? KEY_COPY : KEY_ESCAPE))  // Ctrl+C, because others may need Esc for
+        p->stop = 1;                                                             // something else
     else if (key == KEY_PASTE)
         for (size_t i = 0; i < clipboard_length; i++)
             add_key(p, clipboard[i]);
@@ -286,10 +321,20 @@ void program_key(int number, char key) {
         add_key(p, key);
 }
 
-char program_read_key(struct program *p) {
+void program_click(int number, uint32_t x, uint32_t y) {
+    if (programs[number].is_browser)
+        add_key(&programs[number], KEY_CLICK | x << 8 | y << 20);
+}
+
+void program_wheel(int number, int rows) {
+    for (int i = 0; programs[number].is_browser && i < (rows < 0 ? -rows : rows); i++)
+        add_key(&programs[number], rows < 0 ? KEY_UP : KEY_DOWN);
+}
+
+uint32_t program_read_key(struct program *p) {
     if (p->text == terminal)
         return keyboard_read(FOR_TERMINAL);
-    return p->added == p->taken ? 0 : p->keys[p->taken++ % sizeof p->keys];
+    return p->added == p->taken ? 0 : p->keys[p->taken++ % PROGRAM_KEYS];
 }
 
 void program_close(int number) {
@@ -341,7 +386,10 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         answer = ticks;
         break;
     default:
-        program_end("It asked RYGAN for something that doesn't exist.");
+        if (p->is_browser && what <= ASK_FETCHED)
+            answer = browser_asks(p, p - programs, what, a, b, c);
+        else
+            program_end("It asked RYGAN for something that doesn't exist.");
     }
     program_check(p);
     return answer;

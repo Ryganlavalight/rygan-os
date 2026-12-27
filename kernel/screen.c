@@ -117,6 +117,13 @@ void text_put(struct text *text, size_t column, size_t row, char c, uint32_t ink
     flip_cursor(text);
 }
 
+void text_picture(struct text *text, const uint32_t *picture) {
+    const size_t wide = text->columns * CHAR_W;
+    for (size_t y = 0; y < text->rows * CHAR_H; y++)
+        memcpy((void *)(text->at + y * text->width), picture + y * wide, wide * sizeof *picture);
+    text->changed = 1;
+}
+
 void text_move(struct text *text, int distance) {
     flip_cursor(text);
     size_t place = text->row * text->columns + text->column + distance;
@@ -167,6 +174,12 @@ static void serial_char(char c) {
 void print_to(struct text *text, char c) {
     serial_char(c);
     text_char(text, c);
+}
+
+void print_log(const char *line) {
+    while (*line)
+        serial_char(*line++);
+    serial_char('\n');
 }
 
 void print_char(char c) {
