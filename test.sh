@@ -127,25 +127,38 @@ if ! saw 1 "^Disk: 8 MB, but something else is on it" || ! cmp "$log.disk" "$log
 fi
 echo "RYGAN boots to its desktop, opens its apps, obeys its commands, does several things at once and keeps its files."
 
-# Whether our own bootloader has got to its second line. That's on the BIOS's text screen, where every character has a
-# byte with its colour next to it, 7.
-second_line() {
-    tr -d '\007' < "$log.9" | grep -q "loaded the next part from the disk, and this line comes from there"
+# Our own bootloader, up to the text that asks for a key. The BIOS's text screen has a byte with the colour, 7, behind every
+# character. This VM has 128 MB of memory, and the BIOS keeps a bit of it.
+text_is_right() {
+    tr -d '\007' < "$log.9" | grep -q "this line comes from there.* has 127 MB of memory.*Press a key"
+}
+
+# After the key, there is a picture. The last of its 1280 x 800 dots gets painted last, in the brightest green.
+picture_is_right() {
+    [ "$(sed -n 2p "$log.8")" = "1280 800" ] && [ "$(tail -c 3 "$log.8" | od -An -tx1)" = " 00 ff 00" ]
+}
+
+# Sends the VM a command, again and again for up to 30 seconds, until something is right.
+until_right() {
+    for i in $(seq 150); do
+        $1 && return
+        echo "$2" && sleep 0.2
+    done
 }
 
 # It has to start as a hard disk, too: from a CD, the BIOS loads a bit more than the first 512 bytes.
 for disk in "-cdrom bootloader.iso" "-drive file=build/bootloader/floppy.img,format=raw"; do
+    : > "$log.8"
     : > "$log.9"
     {
-        for i in $(seq 150); do
-            second_line && break
-            echo "pmemsave 0xb8000 4000 \"$log.9\"" && sleep 0.2
-        done
+        until_right text_is_right "pmemsave 0xb8000 4000 \"$log.9\""
+        echo "sendkey spc"
+        until_right picture_is_right "screendump \"$log.8\""
         echo quit
     } | qemu-system-x86_64 $disk -display none -monitor stdio > /dev/null
-    if ! second_line; then
+    if ! text_is_right || ! picture_is_right; then
         echo "FAILED. Our own bootloader doesn't start with $disk."
         exit 1
     fi
 done
-echo "Our own bootloader starts, from a CD and from a hard disk."
+echo "Our own bootloader starts from a CD and from a hard disk, counts the memory and switches on the graphics."
