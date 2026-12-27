@@ -1,5 +1,5 @@
 // TCP: connections, where everything arrives, and in the right order. Each side numbers its bytes and keeps sending them
-// until the other side confirms them. On RYGAN's connections, each side sends just one thing: a request or its answer.
+// until the other side confirms them.
 // shortcut: sends at a fixed speed and starts over from the first lost packet, slow down for bad lines if pages ever stall
 #include "kernel.h"
 
@@ -18,7 +18,7 @@ struct connection {
     int reserved;            // someone outside this file uses it, so it mustn't disappear
     uint32_t address;        // theirs
     uint16_t port, their_port;
-    uint32_t start;          // the number of our first byte
+    uint32_t start;          // the number of the first byte of the data below
     uint32_t confirmed;      // the first one that they haven't confirmed yet
     uint32_t next, top;      // the next one to send, and the first one that was never sent
     uint32_t window;         // how much they have room for
@@ -278,16 +278,32 @@ void tcp_tick(void) {
     }
 }
 
-struct connection *tcp_call(uint32_t address, uint16_t port, const char *text, size_t length) {
+struct connection *tcp_call(uint32_t address, uint16_t port) {
     HOLD(network_lock);
     struct connection *c = new(address, 49152 + cycles() / 64 % 16384, port, CALLING);
     if (c) {
         c->reserved = 1;
-        c->data = (const uint8_t *)text;
-        c->length = length;
         push(c);
     }
     return c;
+}
+
+int tcp_write(struct connection *c, const uint8_t *data, size_t length) {
+    for (int sent = 0;; job_sleep(1)) {
+        HOLD(network_lock);
+        if (c->state == FAILED || keyboard_escape)
+            return 0;
+        if (c->state != OPEN)
+            continue;
+        if (!sent++) {
+            c->start = c->next;  // all of the data before this is confirmed
+            c->data = data;
+            c->length = length;
+            push(c);
+        }
+        if (c->confirmed == c->start + c->length)
+            return 1;
+    }
 }
 
 int tcp_read(struct connection *c, uint8_t *to, size_t room, size_t *size) {

@@ -8,6 +8,7 @@
 #define SECTOR 512               // and the disk works in these
 
 struct text;                     // see screen.c below
+struct connection;               // see tcp.c below
 
 // card.c
 #define PACKET 1514              // the longest one there can be, in bytes
@@ -16,6 +17,7 @@ int card_send(const uint8_t *packet, size_t length);  // 0 if the card is too bu
 size_t card_receive(uint8_t packet[PACKET]);  // returns how long the next packet is, or 0 if there is none
 
 // clock.c
+uint32_t clock_date(uint32_t *seconds);  // how many days it is since the year 0, and how many seconds since midnight
 const char *clock_time(char text[9]);  // writes something like "2:35 PM" and returns where it starts
 
 // desktop.c
@@ -73,6 +75,9 @@ void memory_give_back(void *block);
 void *memory_device(uint64_t place, size_t bytes);  // makes a device's memory visible, or returns NULL
 void *memset(void *to, int value, size_t count);
 void *memcpy(void *to, const void *from, size_t count);
+void *memmove(void *to, const void *from, size_t count);  // the two may overlap
+int memcmp(const void *a, const void *b, size_t count);
+size_t strlen(const char *text);
 
 // monitor.c
 void monitor_show(struct text *page);  // writes everything anew. Has to be called once a second
@@ -150,16 +155,21 @@ void print_number(uint64_t number);
 void print_hex(uint64_t number);
 char *digits(char *end, uint64_t number, int base);  // writes a number just before `end` and returns where it starts
 
+// secure.c
+const char *secure_start(struct connection *c, const char *host, const char *text, size_t length);  // makes sure that it's
+                                 // really this host, and sends the text. Returns what went wrong, or NULL
+int secure_read(struct connection *c, uint8_t *to, size_t room, size_t *size);  // like tcp_read()
+void secure_noise(void);         // for interrupts: nobody can guess exactly when they come
+
 // shell.c
 _Noreturn void shell(void);
 
 // tcp.c
 #define WEB_PORT 80
-struct connection;
 void tcp_receive(uint32_t from, const uint8_t *tcp, size_t length);  // these two are for network.c
 void tcp_tick(void);
-struct connection *tcp_call(uint32_t address, uint16_t port, const char *text, size_t length);  // the text has to stay until
-                                                                                       // tcp_close(). NULL if there is no room
+struct connection *tcp_call(uint32_t address, uint16_t port);  // NULL if there are too many already
+int tcp_write(struct connection *c, const uint8_t *data, size_t length);  // waits until it has arrived. 0 if it didn't
 enum { TCP_GOES_ON, TCP_ENDED, TCP_FAILED };
 int tcp_read(struct connection *c, uint8_t *to, size_t room, size_t *size);  // what's there already. Returns one of these
 void tcp_close(struct connection *c);

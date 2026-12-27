@@ -3,23 +3,65 @@
 . ./test-tools.sh
 site=$(mktemp -d)
 answer="$site/answer"
+# Our own authority for this test. It vouches for some websites, but not for "stranger". The VM gets a copy of RYGAN that
+# trusts it too.
+certificate() {  # its name, the computer it is for, the kind of key and who vouches for it
+    openssl req -x509 -newkey $3 -nodes -keyout "$site/$1.key" -out "$site/$1.crt" -days 30 -subj "/CN=$1" \
+        -addext "subjectAltName=DNS:$2" $4 2> "$log.2" || cat "$log.2" >&2
+}
+certificate root root rsa:2048
+certificate good 10.0.2.2 "ec -pkeyopt ec_paramgen_curve:P-256" "-CA $site/root.crt -CAkey $site/root.key -addext basicConstraints=critical,CA:FALSE"
+certificate other example.com rsa:2048 "-CA $site/root.crt -CAkey $site/root.key -addext basicConstraints=critical,CA:FALSE"
+certificate stranger 10.0.2.2 rsa:2048
+cp -a . "$site/rygan"
+python3 roots.py "$site/root.crt" > "$site/rygan/kernel/roots.h"
+make -C "$site/rygan" rygan.iso > "$log.2" 2>&1 || cat "$log.2"
+iso="$site/rygan/rygan.iso"
+
 python3 -c '
-import http.server, functools, sys
+import http.server, functools, ssl, sys, threading
 class Site(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/moved":
+            self.send_response(302)
+            self.send_header("Location", "page?" + "x" * 1500)
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
+        if self.path in ("/loop", "/downgrade"):
+            self.send_response(302)
+            self.send_header("Location", "/loop" if self.path == "/loop" else "http://10.0.2.2/")
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
+        if self.path == "/cut":  # does not say how long it is, and nobody says that it ends here
+            self.send_response(200)
+            self.end_headers()
+            return self.wfile.write(b"half")
+        if self.path == "/ended":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"whole")
+            self.wfile.flush()
+            return self.connection.unwrap()
         if self.path != "/broken":
             return super().do_GET()
         self.send_response(200)
         self.send_header("Content-Length", "1000")
         self.end_headers()
         self.wfile.write(b"half")
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Site, directory=sys.argv[1]))
-print(server.server_port, flush=True)
-server.serve_forever()' "$site" > "$log.1" 2> /dev/null &
+ports = []
+for name in (None, "good", "other", "stranger"):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Site, directory=sys.argv[1]))
+    if name:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(f"{sys.argv[1]}/{name}.crt", f"{sys.argv[1]}/{name}.key")
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    ports.append(server.server_port)
+    threading.Thread(target=server.serve_forever).start()
+print(*ports, flush=True)' "$site" > "$log.1" 2> /dev/null &
 server=$!
 trap 'kill $server; rm -rf "$site" "$log" "$log".*' EXIT
 while [ ! -s "$log.1" ]; do sleep 0.1; done
-port=$(cat "$log.1")
+read -r port good other stranger < "$log.1"
 web=$((20000 + $$ % 10000))
 
 head -c 3000000 /dev/urandom > "$site/big.png"
@@ -62,7 +104,16 @@ address="http://10.0.2.2:$port"
         line "get $address/nothing" && saw 1 "^The website answered: 404" &&
         line "get $address/broken" && saw 1 "^The connection broke before" &&
         line "get http://10.0.2.2:1/" && saw 1 "^That computer doesn't answer" &&
-        line "get https://example.com" && saw 1 "can't open https" &&
+        line "get $address/moved moved" && saw 1 "^Saved 13 bytes in moved.$" &&
+        line "get $address/loop" && saw 1 "gave up" &&
+        line "get https://10.0.2.2:$good/page secret" && saw 1 "^Saved 13 bytes in secret.$" &&
+        line "get https://10.0.2.2:$good/big.png safe" && saw 1 "^Saved 3000000 bytes in safe.$" &&
+        line "get https://10.0.2.2:$good/ended ended" && saw 1 "^Saved 5 bytes in ended.$" &&
+        line "get https://10.0.2.2:$good/cut cut" && saw 2 "^The connection broke before" &&
+        line "get https://10.0.2.2:$good/downgrade" && saw 1 "without encryption, so RYGAN stopped" &&
+        line "get https://10.0.2.2:$other/page x" && saw 1 "^This isn't the website that you typed" &&
+        line "get https://10.0.2.2:$stranger/page x" && saw 1 "^Nobody that RYGAN trusts" &&
+        line "get https://10.0.2.2:$port/page x" && saw 1 "can't agree on how to encrypt" &&
         line "get $address/big.png web/big.png" && saw 1 "^Saved 3000000 bytes in web/big.png.$" &&
         line "install $address/crasher" && saw 1 "^Installed. To start it, type: run crasher$" &&
         line "run crasher" && saw 1 "^crasher crashed. It used memory" &&

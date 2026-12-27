@@ -121,6 +121,7 @@ TRAPS_WITH_ERROR(DEFINE_WITH_ERROR)
 
 __attribute__((interrupt)) static void timer(struct frame *frame) {
     ticks++;
+    secure_noise();
     outb(PIC1, PIC_DONE);  // first, because the interrupted job may have to wait for its next turn
     job_tick();
     if (frame->segment & 3 && keyboard_escape)
@@ -130,6 +131,7 @@ __attribute__((interrupt)) static void timer(struct frame *frame) {
 __attribute__((interrupt)) static void keyboard(struct frame *frame) {
     (void)frame;
     keyboard_interrupt();
+    secure_noise();
     outb(PIC1, PIC_DONE);
 }
 

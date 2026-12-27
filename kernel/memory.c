@@ -38,6 +38,30 @@ void *memcpy(void *to, const void *from, size_t count) {
     return to;
 }
 
+size_t strlen(const char *text) {
+    size_t length = 0;
+    while (text[length])
+        length++;
+    return length;
+}
+
+// These two are for BearSSL. memcpy() goes from the front to the back, so it's fine if `to` comes first.
+void *memmove(void *to, const void *from, size_t count) {
+    if ((uintptr_t)to - (uintptr_t)from >= count)
+        return memcpy(to, from, count);
+    for (size_t i = count; i--;)
+        ((volatile uint8_t *)to)[i] = ((const uint8_t *)from)[i];
+    return to;
+}
+
+int memcmp(const void *a, const void *b, size_t count) {
+    const volatile uint8_t *x = a, *y = b;
+    for (size_t i = 0; i < count; i++)
+        if (x[i] != y[i])
+            return x[i] - y[i];
+    return 0;
+}
+
 // shortcut: Limine's own memory stays off limits, take it over when RYGAN sets up all of its page tables itself
 int memory_start(void) {
     struct limine_memmap_response *map = map_request.response;

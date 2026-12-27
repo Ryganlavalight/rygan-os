@@ -1,9 +1,9 @@
 // The web: downloads files, and shows RYGAN's own website to others.
-// shortcut: only http, add encryption to reach the many websites that need https
 #include "kernel.h"
 
 #define ANSWER_HEADER 256  // room for what comes before a page
 #define FOLDER        "web"  // only files with names that start with web/ are on the website, never your notes
+#define ADDRESS_ROOM  4096 // for a web address. Some that websites send you on to are very long
 
 static char *add(char *to, const char *text) {
     while (*text)
@@ -20,13 +20,6 @@ static int starts(const char *text, const char *start) {
     return 1;
 }
 
-static size_t length_of(const char *text) {
-    size_t length = 0;
-    while (text[length])
-        length++;
-    return length;
-}
-
 static size_t size_of_file(const char *name) {
     size_t size;
     file_load(name, NULL, 0, &size);
@@ -37,7 +30,7 @@ static size_t size_of_file(const char *name) {
 static const char *line_in(const char *header, const char *name) {
     for (; *header && *header != '\r'; header++) {
         if (starts(header, name)) {
-            header += length_of(name);
+            header += strlen(name);
             while (*header == ' ')
                 header++;
             return header;
@@ -58,7 +51,7 @@ static void print_line(const char *text) {
 
 // Reads all of an answer. Returns what went wrong, or NULL. What's in the memory afterwards is *data, which has to be given
 // back in either case, and the file starts at *body.
-static const char *receive(struct connection *c, uint8_t **data, size_t *body, size_t *size) {
+static const char *receive(struct connection *c, int secure, uint8_t **data, size_t *body, size_t *size) {
     size_t room = 65536, length = -1;
     *body = *size = 0;
     *data = memory_take(room);
@@ -66,7 +59,7 @@ static const char *receive(struct connection *c, uint8_t **data, size_t *body, s
         if (keyboard_escape)
             return "Stopped.\n";
         size_t more;
-        int state = tcp_read(c, *data + *size, room - 1 - *size, &more);  // there is always a 0 at the end
+        int state = (secure ? secure_read : tcp_read)(c, *data + *size, room - 1 - *size, &more);  // there is always a 0 at the end
         *size += more;
         if (more)
             news = ticks;
@@ -106,38 +99,147 @@ static const char *receive(struct connection *c, uint8_t **data, size_t *body, s
     return "There isn't enough memory for that.\n";
 }
 
-void web_get(const char *url, const char *name, int is_program) {
-    char host[256], file[48], request[1024];
-    keyboard_escape = 0;
-    if (starts(url, "https://")) {
-        print("RYGAN can't open https addresses yet, only http.\n");
-        return;
-    }
-    if (starts(url, "http://"))
-        url += 7;
+// Returns how long the http:// or https:// at the start is.
+static size_t scheme_of(const char *url) {
+    return starts(url, "http://") ? 7 : starts(url, "https://") ? 8 : 0;
+}
+
+// Returns where the path starts in an address like http://192.168.1.10:8000/snake
+static const char *path_in(const char *url) {
+    url += scheme_of(url);
+    while (*url && *url != '/')
+        url++;
+    return url;
+}
+
+// Asks a website for this page and reads the answer. Returns what went wrong, or NULL.
+static const char *request(const char *url, uint8_t **data, size_t *body, size_t *size) {
+    char host[256], text[ADDRESS_ROOM + sizeof host + 128];
+    const char *path = path_in(url);
+    int secure = starts(url, "https://");
+    const uint32_t usual_port = secure ? 443 : WEB_PORT;
+    url += scheme_of(url);
     size_t length = 0;
-    while (url[length] && url[length] != '/' && url[length] != ':' && length < sizeof host - 1)
+    while (url + length < path && url[length] != ':' && length < sizeof host - 1)
         length++;
     memcpy(host, url, length);
     host[length] = 0;
     url += length;
-    uint32_t port = WEB_PORT, address;
+    uint32_t port = usual_port, address;
     if (*url == ':')
         for (port = 0, url++; *url >= '0' && *url <= '9' && port < 65536; url++)
             port = port * 10 + *url - '0';
-    if (!length || !port || port > 65535 || (*url && *url != '/')) {
+    if (!length || !port || port > 65535 || url != path)
+        return "That isn't an address. They look like this: http://192.168.1.10:8080\n";
+
+    const char *problem = network_find(host, &address);
+    if (problem)
+        return problem;
+    char *end = add(text, "GET ");
+    end = add(end, *path ? path : "/");
+    end = add(end, " HTTP/1.0\r\nHost: ");
+    end = add(end, host);
+    if (port != usual_port) {
+        char number[8] = { 0 };
+        end = add(end, ":");
+        end = add(end, digits(number + 7, port, 10));
+    }
+    end = add(end, "\r\nUser-Agent: RYGAN\r\nConnection: close\r\n\r\n");
+    struct connection *c = tcp_call(address, port);
+    if (!c)
+        return "RYGAN has too many connections. Try again in a minute.\n";
+    if (secure)
+        problem = secure_start(c, host, text, end - text);
+    else if (!tcp_write(c, (const uint8_t *)text, end - text))
+        problem = keyboard_escape ? "Stopped.\n" : "That computer doesn't answer.\n";
+    if (!problem)
+        problem = receive(c, secure, data, body, size);
+    tcp_close(c);
+    return problem ? problem : !starts((const char *)*data, "http/") ? "That isn't a website.\n" : NULL;
+}
+
+// Changes an address to the one that a page has moved to, which may leave out the part that stays the same.
+static int move(char url[ADDRESS_ROOM], const char *to) {
+    size_t kept = path_in(url) - url;
+    if (starts(to, "http://") || starts(to, "https://")) {
+        kept = 0;
+    } else if (starts(to, "//")) {
+        kept = scheme_of(url);
+        to += 2;
+    } else if (*to != '/') {
+        for (size_t i = kept; url[i] && url[i] != '?'; i++)
+            if (url[i] == '/')
+                kept = i;
+        url[kept++] = '/';
+    }
+    while (*to > ' ' && *to != '#' && kept < ADDRESS_ROOM - 1)
+        url[kept++] = *to++;
+    url[kept] = 0;
+    return kept < ADDRESS_ROOM - 1;
+}
+
+// Gets a page or a file, wherever it has moved to. Returns 0 after it printed why that didn't work. Otherwise, *data has to
+// be given back.
+static int fetch(const char *address, uint8_t **data, size_t *body, size_t *size) {
+    char url[ADDRESS_ROOM];
+    keyboard_escape = 0;
+    if (strlen(address) >= sizeof url - 1) {
+        print("That address is too long.\n");
+        return 0;
+    }
+    add(url, address);
+    for (int moves = 0; moves < 6; moves++) {
+        *data = NULL;
+        const char *problem = request(url, data, body, size), *text = (const char *)*data;
+        const char *status = problem ? "" : text, *moved = NULL;
+        while (*status > ' ')
+            status++;
+        if (!problem && starts(status, " 200")) {
+            if (!line_in(text, "transfer-encoding:"))
+                return 1;
+            problem = "The website sent this in a way that RYGAN doesn't understand yet.\n";
+        }
+        if (!problem && starts(status, " 3"))
+            moved = line_in(text, "location:");
+        int was_secure = starts(url, "https://");
+        if (problem) {
+            print(problem);
+        } else if (moved && move(url, moved)) {
+            if (was_secure && !starts(url, "https://")) {
+                print("The website wants to go on without encryption, so RYGAN stopped.\n");
+                moved = NULL;
+            }
+        } else {
+            print("The website answered:");
+            print_line(status);
+            moved = NULL;
+        }
+        if (*data)
+            memory_give_back(*data);
+        if (!moved)
+            return 0;
+    }
+    print("It moves again and again, so RYGAN gave up.\n");
+    return 0;
+}
+
+void web_get(const char *url, const char *name, int is_program) {
+    char file[48];
+    if (!*url) {
         print(is_program ? "Type install and an address, like: install http://192.168.1.10:8000/snake\n"
-                         : "Type get and an address, like: get http://example.com page\n");
+                         : "Type get and an address, like: get https://example.com page\n");
         return;
     }
 
     // Without a name for the file, take the last part of the address.
-    size_t start = 0;
-    for (length = 0; !*name && url[length] && url[length] != '?'; length++)
-        if (url[length] == '/')
-            start = length + 1;
-    const char *from = *name ? name : length > start ? url + start : "index.html";
-    length = *name || from == url + start ? 0 : length_of(from);
+    const char *from = name;
+    if (!*name)
+        for (const char *path = from = path_in(url); *path && *path != '?'; path++)
+            if (*path == '/')
+                from = path + 1;
+    if (!*from || *from == '?')
+        from = "index.html";
+    size_t length = 0;
     while (from[length] && from[length] != '?')
         length++;
     const size_t ending = is_program ? sizeof PROGRAM_ENDING : 1;
@@ -154,46 +256,14 @@ void web_get(const char *url, const char *name, int is_program) {
         return;
     }
 
-    const char *problem = network_find(host, &address);
-    if (problem) {
-        print(problem);
-        return;
-    }
-    char *end = add(request, "GET ");
-    end = add(end, *url ? url : "/");
-    end = add(end, " HTTP/1.0\r\nHost: ");
-    end = add(end, host);
-    if (port != WEB_PORT) {
-        char number[8] = { 0 };
-        end = add(end, ":");
-        end = add(end, digits(number + 7, port, 10));
-    }
-    end = add(end, "\r\nUser-Agent: RYGAN\r\nConnection: close\r\n\r\n");
-    struct connection *c = tcp_call(address, port, request, end - request);
-    if (!c) {
-        print("RYGAN has too many connections. Try again in a minute.\n");
-        return;
-    }
-    print("Downloading. Esc stops it.\n");
     uint8_t *data;
     size_t body, size;
-    problem = receive(c, &data, &body, &size);
-    tcp_close(c);
-
-    const char *text = (const char *)data, *status = data ? text : "";
-    while (*status > ' ')
-        status++;
+    print("Downloading. Esc stops it.\n");
+    if (!fetch(url, &data, &body, &size))
+        return;
+    const char *problem = is_program && size - body > PROGRAM_MEMORY + PROGRAM_MEMORY_SIZE - PROGRAM_START
+        ? "That's too big for a program.\n" : file_save(file, (const char *)data + body, size - body);
     if (problem) {
-        print(problem);
-    } else if (!starts(text, "http/") || !starts(status, " 200")) {
-        const char *moved = line_in(text, "location:");
-        print(moved ? "That page has moved to " : "The website answered:");
-        print_line(moved ? moved : status);
-    } else if (line_in(text, "transfer-encoding:")) {
-        print("The website sent this in a way that RYGAN doesn't understand yet.\n");
-    } else if (is_program && size - body > PROGRAM_MEMORY + PROGRAM_MEMORY_SIZE - PROGRAM_START) {
-        print("That's too big for a program.\n");
-    } else if ((problem = file_save(file, text + body, size - body))) {
         print(problem);
     } else {
         print(is_program ? "Installed. To start it, type: run " : "Saved ");
@@ -205,8 +275,7 @@ void web_get(const char *url, const char *name, int is_program) {
         print(file);
         print(is_program ? "\n" : ".\n");
     }
-    if (data)
-        memory_give_back(data);
+    memory_give_back(data);
 }
 
 // Tells the browser what a file is, going by the end of its name.
@@ -217,7 +286,7 @@ static const char *type_of(const char *name) {
     };
     for (; *name; name++)
         for (size_t i = 0; i < sizeof types / sizeof *types; i++)
-            if (starts(name, types[i][0]) && !name[length_of(types[i][0])])
+            if (starts(name, types[i][0]) && !name[strlen(types[i][0])])
                 return types[i][1];
     return "text/plain; charset=utf-8";
 }
@@ -259,7 +328,7 @@ static void answer(struct connection *c, const char *line) {
     }
     const char *type = size || fixed == welcome ? type_of(name) : "text/plain";
     if (!size) {
-        size = length_of(fixed);
+        size = strlen(fixed);
         memcpy(block + ANSWER_HEADER, fixed, size);
     }
     char header[ANSWER_HEADER], number[21] = { 0 }, *end = add(header, "HTTP/1.1 ");

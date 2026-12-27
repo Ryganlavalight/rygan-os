@@ -8,6 +8,10 @@ LIMINE_VERSION := 12.12.0
 LIMINE_SHA256  := c79f417dbda8f431c6907f1306da83205fe4200130d7d5011786d290e860ff40
 LIMINE         := build/limine-$(LIMINE_VERSION).tar.gz
 
+# The encryption for https. Nobody should write that on their own, so this is Thomas Pornin's library, BearSSL.
+BEARSSL_SHA256 := 102a625bd8f6155260867a50c508df8d8c3f796985dd744df1a68e5cd1a79004
+BEARSSL        := build/bearssl-0.6.tar.xz
+
 # The kernel has no C library (so the compiler mustn't replace loops with calls to one)
 # and no floating point, and lives in the top 2 GiB.
 CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fcf-protection=none \
@@ -27,9 +31,22 @@ $(LIMINE):
 	curl -fL -o $@ https://github.com/limine-bootloader/limine/releases/download/v$(LIMINE_VERSION)/limine-binary.tar.gz
 	echo "$(LIMINE_SHA256)  $@" | sha256sum -c -
 
-build/rygan: Makefile $(wildcard kernel/*) programs/calls.h
+$(BEARSSL):
 	mkdir -p build
-	gcc $(CFLAGS) $(LDFLAGS) -T kernel/linker.ld -o $@ $(wildcard kernel/*.c)
+	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/universe/b/bearssl/bearssl_0.6+dfsg.1.orig.tar.xz
+	echo "$(BEARSSL_SHA256)  $@" | sha256sum -c -
+
+# Without the parts that need the processor's special registers, which the kernel leaves alone, or another system.
+build/bearssl/bearssl.a: Makefile $(BEARSSL)
+	rm -rf build/bearssl
+	mkdir -p build/bearssl/objects
+	tar -xJf $(BEARSSL) --strip-components=1 -C build/bearssl
+	cd build/bearssl/objects && find ../src -name '*.c' | xargs -P 4 -n 8 gcc $(CFLAGS) -U_FORTIFY_SOURCE -I../src -I../inc \
+		-DBR_AES_X86NI=0 -DBR_SSE2=0 -DBR_RDRAND=0 -DBR_USE_URANDOM=0 -DBR_USE_UNIX_TIME=0 -c
+	ar rcs $@ build/bearssl/objects/*.o
+
+build/rygan: Makefile $(wildcard kernel/*) programs/calls.h build/bearssl/bearssl.a
+	gcc $(CFLAGS) $(LDFLAGS) -Ibuild/bearssl/inc -T kernel/linker.ld -o $@ $(wildcard kernel/*.c) build/bearssl/bearssl.a
 
 build/programs/%: programs/%.c Makefile $(wildcard programs/*.h) programs/program.ld
 	mkdir -p build/programs
@@ -41,6 +58,7 @@ rygan.iso: Makefile limine.conf build/rygan $(PROGRAMS) $(LIMINE)
 	mkdir -p build/iso/boot/limine build/iso/EFI/BOOT
 	cp build/rygan $(PROGRAMS) build/iso/boot/
 	cp limine.conf build/iso/boot/limine/
+	cp build/bearssl/LICENSE.txt build/iso/boot/bearssl-license.txt
 	tar -xzf $(LIMINE) --strip-components=1 -C build/iso/boot/limine $(addprefix limine-binary/,limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin LICENSE)
 	tar -xzf $(LIMINE) --strip-components=1 -C build/iso/EFI/BOOT limine-binary/BOOTX64.EFI
 	xorriso -as mkisofs -R -r -J -b boot/limine/limine-bios-cd.bin \

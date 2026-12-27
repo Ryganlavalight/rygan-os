@@ -7,7 +7,7 @@ truncate -s 8M "$log.disk"
 vm() {
     sed -u -e '1i {"execute": "qmp_capabilities"}' \
         -e '/^{/!s/.*/{"execute": "human-monitor-command", "arguments": {"command-line": "&"}}/' |
-        qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot d -drive file="$log.disk",format=raw -display none "$@" \
+        qemu-system-x86_64 -m 512 -cdrom "${iso:-rygan.iso}" -boot d -drive file="$log.disk",format=raw -display none "$@" \
             -serial file:"$log" -qmp stdio > /dev/null
 }
 

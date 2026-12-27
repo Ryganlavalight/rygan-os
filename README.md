@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 1.1. It's on the network: it downloads files, installs programs and has a website. It starts with its desktop. **Apps**, at the bottom left, opens the terminal, Notes and the system monitor. Drag a window by its bar, and close it with **[X]**. Notes saves by itself, in the file `notes`. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
+**Where we are:** RYGAN 1.2. It's on the network: it downloads files, with https too, installs programs and has a website. It starts with its desktop. **Apps**, at the bottom left, opens the terminal, Notes and the system monitor. Drag a window by its bar, and close it with **[X]**. Notes saves by itself, in the file `notes`. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
 
 ## Set up the PC (once)
 
@@ -61,9 +61,11 @@ After each new build, upload `rygan.iso` again (it replaces the old one), type `
 
 RYGAN gets its address from your router. Type `network` to see it.
 
-- **Download a file:** `get http://example.com page` saves that page in the file `page`. Only `http` addresses work so far, not `https`.
-- **Install a program:** `install http://192.168.1.10:8000/snake` downloads it, and then `run snake` starts it. To offer your own programs from your PC, build them with `make` and run `python3 -m http.server -d build/programs` there. Only install programs from people you trust. RYGAN keeps them away from your files, but http doesn't protect them on their way to you.
+- **Download a file:** `get https://example.com page` saves that page in the file `page`. With `https`, RYGAN checks that it's really that website, and stops if not. That needs the right date on the VM's clock.
+- **Install a program:** `install http://192.168.1.10:8000/snake` downloads it, and then `run snake` starts it. To offer your own programs from your PC, build them with `make` and run `python3 -m http.server -d build/programs` there. Only install programs from people you trust. RYGAN keeps them away from your files, but only https protects them on their way to you.
 - **Show a website:** open RYGAN's address in a browser. `write web/index.html <h1>My page</h1>` puts your own page there. Everyone on your network can see the files with names that start with `web/`, and no others.
+
+The encryption is the one part of the kernel that isn't ours: it's [BearSSL](https://bearssl.org), because home-made encryption is rarely safe. `kernel/roots.h` lists the authorities that vouch for websites. The top of `roots.py` says how to renew it, about once a year.
 
 ## Side quest: our own bootloader
 
