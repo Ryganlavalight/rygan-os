@@ -83,40 +83,37 @@ if ! saw 1 "^Disk: 8 MB, but something else is on it" || ! cmp "$log.disk" "$log
 fi
 echo "RYGAN boots to its desktop, opens its apps, obeys its commands, does several things at once and keeps its files."
 
-# Our own bootloader, up to the text that asks for a key. The BIOS's text screen has a byte with the colour, 7, behind every
-# character. This VM has 128 MB of memory, and the BIOS keeps a bit of it.
+# Our own bootloader has to start RYGAN, too. It counts the memory first, and the BIOS keeps a bit of the 512 MB. The BIOS's
+# text screen has a byte with the colour, 7, behind every character.
 text_is_right() {
-    tr -d '\007' < "$log.9" | grep -q "this line comes from there.* has 127 MB of memory.*Press a key"
+    tr -d '\007' < "$log.9" | grep -q "this line comes from there.* has 511 MB of memory.*press a key"
 }
 
-# One key switches on the graphics, and the next one takes the processor to 64-bit mode. On the way there, its 32-bit mode
-# paints the last of the 1280 x 800 dots green. Only the 64-bit mode writes in white.
-picture_is_right() {
-    [ "$(sed -n 2p "$log.8")" = "1280 800" ] && [ "$(tail -c 3 "$log.8" | od -An -tx1)" = " 00 ff 00" ] \
-        && LC_ALL=C grep -qaP '\xff\xff\xff' "$log.8"
-}
-
-# Sends the VM commands, again and again for up to 30 seconds, until something is right.
-until_right() {
-    for i in $(seq 150); do
-        $1 && return
-        echo "$2" && sleep 0.2
-    done
-}
-
-# It has to start as a hard disk, too: from a CD, the BIOS loads a bit more than the first 512 bytes.
-for disk in "-cdrom bootloader.iso" "-drive file=build/bootloader/floppy.img,format=raw"; do
-    : > "$log.8"
+# Boots from this CD, or from another disk in QEMU's options. RYGAN's desktop has to look like in picture 1, with Limine.
+own_bootloader() {
+    rm "$log.disk"
+    truncate -s 8M "$log.disk"
+    : > "$log"
     : > "$log.9"
     {
-        until_right text_is_right "pmemsave 0xb8000 4000 \"$log.9\""
-        until_right picture_is_right "sendkey spc
-            screendump \"$log.8\""
+        for i in $(seq 150); do
+            text_is_right && break
+            echo "pmemsave 0xb8000 4000 \\\"$log.9\\\"" && sleep 0.2
+        done
+        saw 1 "^Memory: 511 MB, [45][0-9][0-9] MB free. Self-test passed.$" && saw 1 "^Disk: 8 MB, 2 files.$" &&
+            saw 1 "^Type help" && sleep 1 && picture 2 && app 1 &&
+            enter r u n spc o o p s && saw 1 "^oops crashed. It used memory" &&
+            enter c r a s h && saw 1 "It ran out of stack space"
         echo quit
-    } | qemu-system-x86_64 $disk -display none -monitor stdio > /dev/null
-    if ! text_is_right || ! picture_is_right; then
-        echo "FAILED. Our own bootloader doesn't start with $disk."
+    } | iso=$1 vm $2
+    if ! text_is_right || ! same 1 2 || ! grep -q "It ran out of stack space" "$log"; then
+        echo "FAILED. Our own bootloader doesn't start RYGAN with $*. The log:"
+        cat "$log"
         exit 1
     fi
-done
-echo "Our own bootloader starts from a CD and from a hard disk, counts the memory, switches on the graphics and reaches 64-bit mode."
+}
+own_bootloader bootloader.iso
+# From a CD, the BIOS loads a bit more than the first 512 bytes. So the bootloader has to start from a hard disk, too.
+own_bootloader rygan.iso "-drive file=build/bootloader/cd/floppy.img,format=raw,snapshot=on,if=none,id=boot
+    -device ide-hd,drive=boot,bus=ide.0,unit=1,bootindex=1"
+echo "Our own bootloader starts RYGAN, too, from a CD and from a hard disk."

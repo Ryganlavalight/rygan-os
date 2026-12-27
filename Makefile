@@ -1,6 +1,6 @@
-# make                 builds rygan.iso, the file to upload to Proxmox, and bootloader.iso, the side quest
+# make                 builds rygan.iso, the file to upload to Proxmox, and bootloader.iso, the same with our own bootloader
 # make run             boots rygan.iso in a QEMU window, with disk.img as its disk
-# make run-bootloader  boots bootloader.iso in a QEMU window
+# make run-bootloader  does the same with bootloader.iso
 # make test            boots both without a window, uses RYGAN's mouse and keyboard and checks the results
 # make clean           removes everything that was built, but not the disk with your files
 
@@ -67,22 +67,27 @@ rygan.iso: Makefile limine.conf build/rygan $(PROGRAMS) $(LIMINE)
 		-efi-boot-part --efi-boot-image --protective-msdos-label \
 		build/iso -o $@
 
-# The CD holds a floppy disk, because that's when the BIOS starts it like any other disk: with the first 512 bytes.
-bootloader.iso: Makefile $(wildcard bootloader/*) kernel/font.h
-	mkdir -p build/bootloader
-	gcc $(CFLAGS) $(LDFLAGS) -T bootloader/boot.ld -o build/bootloader/floppy.img bootloader/boot.S bootloader/main.c
-	truncate -s 1440K build/bootloader/floppy.img
-	xorriso -as mkisofs -b floppy.img build/bootloader -o $@
+# RYGAN and its programs are in the bootloader's file, too. The CD holds that file as a floppy disk, because that's when the
+# BIOS starts it like any other disk: with the first 512 bytes.
+bootloader.iso: Makefile $(wildcard bootloader/*) kernel/limine.h build/rygan $(PROGRAMS)
+	mkdir -p build/bootloader/cd
+	strip -o build/bootloader/rygan build/rygan
+	gcc $(CFLAGS) $(LDFLAGS) '-DPROGRAMS(X)=$(patsubst build/programs/%,X(%),$(PROGRAMS))' -T bootloader/boot.ld \
+		-o build/bootloader/cd/floppy.img bootloader/boot.S bootloader/main.c
+	truncate -s 1440K build/bootloader/cd/floppy.img
+	xorriso -as mkisofs -b floppy.img build/bootloader/cd -o $@
 
 disk.img:
 	truncate -s 64M $@
 
-run: rygan.iso disk.img
-	qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot d -drive file=disk.img,format=raw -rtc base=localtime \
-		-nic user,model=e1000,hostfwd=tcp:127.0.0.1:8080-:80
+PC := qemu-system-x86_64 -m 512 -boot d -drive file=disk.img,format=raw -rtc base=localtime \
+	-nic user,model=e1000,hostfwd=tcp:127.0.0.1:8080-:80
 
-run-bootloader: bootloader.iso
-	qemu-system-x86_64 -cdrom bootloader.iso
+run: rygan.iso disk.img
+	$(PC) -cdrom rygan.iso
+
+run-bootloader: bootloader.iso disk.img
+	$(PC) -cdrom bootloader.iso
 
 test: rygan.iso bootloader.iso
 	sh test-network.sh & network=$$!; sh test-files.sh & files=$$!; \
