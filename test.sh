@@ -133,12 +133,14 @@ text_is_right() {
     tr -d '\007' < "$log.9" | grep -q "this line comes from there.* has 127 MB of memory.*Press a key"
 }
 
-# After the key, there is a picture. The last of its 1280 x 800 dots gets painted last, in the brightest green.
+# One key switches on the graphics, and the next one takes the processor to 64-bit mode. On the way there, its 32-bit mode
+# paints the last of the 1280 x 800 dots green. Only the 64-bit mode writes in white.
 picture_is_right() {
-    [ "$(sed -n 2p "$log.8")" = "1280 800" ] && [ "$(tail -c 3 "$log.8" | od -An -tx1)" = " 00 ff 00" ]
+    [ "$(sed -n 2p "$log.8")" = "1280 800" ] && [ "$(tail -c 3 "$log.8" | od -An -tx1)" = " 00 ff 00" ] \
+        && LC_ALL=C grep -qaP '\xff\xff\xff' "$log.8"
 }
 
-# Sends the VM a command, again and again for up to 30 seconds, until something is right.
+# Sends the VM commands, again and again for up to 30 seconds, until something is right.
 until_right() {
     for i in $(seq 150); do
         $1 && return
@@ -152,8 +154,8 @@ for disk in "-cdrom bootloader.iso" "-drive file=build/bootloader/floppy.img,for
     : > "$log.9"
     {
         until_right text_is_right "pmemsave 0xb8000 4000 \"$log.9\""
-        echo "sendkey spc"
-        until_right picture_is_right "screendump \"$log.8\""
+        until_right picture_is_right "sendkey spc
+            screendump \"$log.8\""
         echo quit
     } | qemu-system-x86_64 $disk -display none -monitor stdio > /dev/null
     if ! text_is_right || ! picture_is_right; then
@@ -161,4 +163,4 @@ for disk in "-cdrom bootloader.iso" "-drive file=build/bootloader/floppy.img,for
         exit 1
     fi
 done
-echo "Our own bootloader starts from a CD and from a hard disk, counts the memory and switches on the graphics."
+echo "Our own bootloader starts from a CD and from a hard disk, counts the memory, switches on the graphics and reaches 64-bit mode."

@@ -50,9 +50,9 @@ rygan.iso: Makefile limine.conf build/rygan $(PROGRAMS) $(LIMINE)
 		build/iso -o $@
 
 # The CD holds a floppy disk, because that's when the BIOS starts it like any other disk: with the first 512 bytes.
-bootloader.iso: Makefile bootloader/boot.S
+bootloader.iso: Makefile $(wildcard bootloader/*) kernel/font.h
 	mkdir -p build/bootloader
-	gcc $(LDFLAGS) -Wl,-Ttext=0x7c00 -Wl,--oformat=binary -o build/bootloader/floppy.img bootloader/boot.S
+	gcc $(CFLAGS) $(LDFLAGS) -T bootloader/boot.ld -o build/bootloader/floppy.img bootloader/boot.S bootloader/main.c
 	truncate -s 1440K build/bootloader/floppy.img
 	xorriso -as mkisofs -b floppy.img build/bootloader -o $@
 
