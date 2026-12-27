@@ -43,7 +43,7 @@ static const char *line_in(const char *header, const char *name) {
     return NULL;
 }
 
-static void print_line(const char *text) {
+void print_line(const char *text) {
     while (*text >= ' ')
         print_char(*text++);
     print("\n");
@@ -180,7 +180,7 @@ static int move(char url[ADDRESS_ROOM], const char *to) {
 
 // Gets a page or a file, wherever it has moved to. Returns 0 after it printed why that didn't work. Otherwise, *data has to
 // be given back.
-static int fetch(const char *address, uint8_t **data, size_t *body, size_t *size) {
+int web_fetch(const char *address, uint8_t **data, size_t *body, size_t *size) {
     char url[ADDRESS_ROOM];
     keyboard_escape = 0;
     if (strlen(address) >= sizeof url - 1) {
@@ -226,8 +226,7 @@ static int fetch(const char *address, uint8_t **data, size_t *body, size_t *size
 void web_get(const char *url, const char *name, int is_program) {
     char file[48];
     if (!*url) {
-        print(is_program ? "Type install and an address, like: install http://192.168.1.10:8000/snake\n"
-                         : "Type get and an address, like: get https://example.com page\n");
+        print("Type get and an address, like: get https://example.com page\n");
         return;
     }
 
@@ -259,10 +258,9 @@ void web_get(const char *url, const char *name, int is_program) {
     uint8_t *data;
     size_t body, size;
     print("Downloading. Esc stops it.\n");
-    if (!fetch(url, &data, &body, &size))
+    if (!web_fetch(url, &data, &body, &size))
         return;
-    const char *problem = is_program && size - body > PROGRAM_MEMORY + PROGRAM_MEMORY_SIZE - PROGRAM_START
-        ? "That's too big for a program.\n" : file_save(file, (const char *)data + body, size - body);
+    const char *problem = (is_program ? program_save : file_save)(file, (const char *)data + body, size - body);
     if (problem) {
         print(problem);
     } else {

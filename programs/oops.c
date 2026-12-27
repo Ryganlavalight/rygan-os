@@ -1,4 +1,4 @@
-// Crashes on purpose, to show that this doesn't bother RYGAN.
+// Crashes on purpose. That doesn't bother RYGAN.
 #include "rygan.h"
 
 void main(void) {

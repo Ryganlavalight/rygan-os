@@ -67,6 +67,12 @@ web=$((20000 + $$ % 10000))
 head -c 3000000 /dev/urandom > "$site/big.png"
 cp build/programs/oops "$site/crasher"
 echo "a short page" > "$site/page"
+# A store with a newer snake than the one on the ISO, and with one program that isn't what its list says.
+mkdir "$site/store"
+cp build/store/* "$site/store/"
+echo "newer" >> "$site/store/snake"
+sed -i "s/^.* snake /$(sha256sum < "$site/store/snake" | cut -c -64) snake /; s/^.* life /$(sha256sum < "$site/page" | cut -c -64) life /" \
+    "$site/store/list"
 
 # Types a line, and then Enter.
 line() {
@@ -77,6 +83,7 @@ line() {
             /) press slash ;;
             .) press dot ;;
             :) press shift-semicolon ;;
+            -) press minus ;;
             "<") press shift-comma ;;
             ">") press shift-dot ;;
             *) press "$key" ;;
@@ -117,6 +124,16 @@ address="http://10.0.2.2:$port"
         line "get $address/big.png web/big.png" && saw 1 "^Saved 3000000 bytes in web/big.png.$" &&
         line "install $address/crasher" && saw 1 "^Installed. To start it, type: run crasher$" &&
         line "run crasher" && saw 1 "^crasher crashed. It used memory" &&
+        line "write store-address https://10.0.2.2:$good/store" && saw 1 "^Saved in store-address" &&
+        line "store" && saw 1 "^guess                 Find the number" && saw 1 "^oops      installed   Crashes on purpose" &&
+        saw 1 "^snake     update      Eat the apples" &&
+        line "install guess" && saw 1 "^Installed. To start it, type: run guess$" &&
+        line "run guess" && saw 1 "^I'm thinking of a number" && line "0" && saw 1 "^It's higher" && press esc && sleep 1 &&
+        line "install chrome" && saw 1 "^The store has no program with that name" &&
+        line "install life" && saw 1 "^This isn't the program from the list" &&
+        line "update" && saw 1 "^Updated snake.$" && line "update" && saw 1 "^You have the newest programs.$" &&
+        line "remove guess" && saw 1 "^Removed.$" && line "run guess" && saw 1 "^There is no program with that name" &&
+        line "remove guess" && saw 2 "^There is no program with that name" && line "install oops" && saw 1 "type: run oops$" &&
         { sleep 5 | python3 -c "
 import socket, sys
 s = socket.create_connection(('127.0.0.1', $web))
@@ -135,4 +152,4 @@ if [ "$(tail -n 1 "$log")" != "> shutdown" ]; then
     cat "$log"
     exit 1
 fi
-echo "RYGAN gets on the network, downloads files, installs programs and shows its website."
+echo "RYGAN gets on the network, downloads files, installs programs from its store and shows its website."

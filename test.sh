@@ -8,7 +8,7 @@ picture() {
 }
 
 # The VM has 512 MB. The first mem has a typo in the middle, and the second one comes from the up arrow. The two files
-# on the empty disk are the programs. QEMU takes a moment to type, so there is a sleep before the click that goes from
+# on the empty disk are the programs, and one that's removed doesn't come back. QEMU takes a moment to type, so there is a sleep before the click that goes from
 # the editor back to the terminal. Without anyone at the keyboard, the snake runs into the wall after 5 seconds. At the end,
 # the terminal's window is dragged away and back, and then closed.
 {
@@ -20,11 +20,12 @@ picture() {
         enter spc shift-w h a t && saw 1 "doesn't know \"What\"" &&
         enter u p t i m e && saw 1 "running for 0:0[0-9]:0*[1-9]" &&
         enter r u n spc o o p s && saw 1 "^oops crashed. It used memory" &&
+        enter r e m o v e spc o o p s && saw 1 "^Removed.$" &&
         app 4 && app 1 && enter b u s y && saw 1 "^Working" && picture 3 && sleep 1 && picture 4 && saw 1 "^Done" &&
         enter w r i t e spc l i s t spc m i l k && saw 1 "^Saved in list.$" &&
         enter w r i t e spc l i s t spc e g g s && saw 2 "^Saved in list.$" &&
         app 3 && enter j a m && press u p t i m e && sleep 1 && app 1 &&
-        enter r e b o o t && saw 1 "^Disk: 8 MB, 4 files.$" && saw 2 "^Type help" && sleep 1 && app 1 &&
+        enter r e b o o t && saw 1 "^Disk: 8 MB, 3 files.$" && saw 2 "^Type help" && sleep 1 && app 1 &&
         enter r e a d spc l i s t && saw 1 "^milk$" && saw 1 "^eggs$" &&
         enter r e a d spc n o t e s && saw 1 "^jam$" && saw 1 "^uptime$" &&
         enter d e l e t e spc l i s t && saw 1 "^Deleted.$" &&
@@ -36,7 +37,7 @@ picture() {
         for i in $(seq 32); do enter h e l p; done && saw 35 "^crash     " && sleep 0.5 && press $(yes pgup | head -n 30) && sleep 2 && picture f &&
         press pgup && picture g && press pgdn && picture h &&
         enter c r a s h && saw 1 "It ran out of stack space" && saw 1 "stop and start" &&
-        echo system_reset && saw 1 "^Disk: 8 MB, 3 files.$" && saw 3 "^Type help" && sleep 1 && app 1 &&
+        echo system_reset && saw 2 "^Disk: 8 MB, 2 files.$" && saw 3 "^Type help" && sleep 1 && app 1 &&
         enter s h u t d o w n && sleep 3
     echo quit 2> /dev/null
 } | vm
