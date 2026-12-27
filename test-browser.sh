@@ -23,7 +23,8 @@ pages = {
     "/": """<!DOCTYPE html><title>
         First p&aacute;ge </title><script>document.write("<title>WRONG</title>")</script><style>p { color: red }</style>
         <h1>First page</h1><p><a href="folder/../second?x=1&amp;y=2">Second <b>page</b></a></p>
-        <img src="/yellow.png" width=100 height=100><img src=blue.jpg width=100 height=100><img src="red.gif" width="100" height="100">""",
+        <img src="/yellow.png" width=100 height=100><img src=blue.jpg width=100 height=100><img src="red.gif" width="100" height="100">
+        <blockquote><img src="/yellow.png" width=2000 height=2000></blockquote>""",
     "/second": """<title>Second page</title><p><a href="#the%20end">To the end</a><p>""" + "a line<br>" * 100
         + """<p id="the end"><img src="yellow.png" width="100" height="100"></p>""" + "another line<br>" * 100,
     "/hostile": """<title>Hostile page</title><img src=huge.png><img src=half.jpg><img src=loop><img src=file:///x><img src="
@@ -92,8 +93,9 @@ free() {
 {
     saw 1 "^Network: on" && saw 1 "^Type help" && sleep 2 && app 1 && line "mem" && saw 1 "MB, .*MB free.$" && free > "$log.4" &&
         line "browse $site" && saw 1 "^First page$" && sleep 1 && dot 174 236 110 && dot 274 236 001 && dot 374 236 100 &&
-        click 176 166 && saw 1 "^Second page$" && dot 222 154 000 && click 150 114 && dot 222 154 110 &&
-        mouse 500 400 false && wheel down 3 && dot 222 154 000 && press backspace && saw 2 "^First page$" && dot 174 236 110 &&
+        dot 374 400 110 && click 176 166 && saw 1 "^Second page$" && dot 222 154 000 && click 150 114 && dot 222 154 110 &&
+        mouse 500 400 false && wheel down 3 && dot 222 154 000 && press backspace && sleep 0.5 && click 150 114 &&
+        dot 222 154 110 && press backspace && press backspace && saw 2 "^First page$" && dot 174 236 110 &&
         line "$site/hostile" && saw 1 "^Hostile page$" && sleep 1 &&
         line "$site/slow" && sleep 1 && press esc && line "$site/nothing" && saw 1 "^Not here$" &&
         line "$site/text" && saw 1 "^http://$site/text$" && line "$site/file" && saw 1 "^A file$" &&

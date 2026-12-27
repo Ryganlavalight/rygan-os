@@ -40,10 +40,12 @@ void draw_box(int x, int y, int wide, int high, uint32_t color) {
             window[row * width + column] = color;
 }
 
-void draw_picture(int x, int y, int wide, int high, const uint32_t *dots) {
-    for (int row = y < top ? top : y; row < y + high && row < height; row++)
+void draw_picture(int x, int y, int wide, int high, const struct picture *picture) {
+    for (int row = y < top ? top : y; row < y + high && row < height; row++) {
+        const uint32_t *dots = picture->dots + (int64_t)(row - y) * picture->high / high * picture->wide;
         for (int column = x < 0 ? 0 : x; column < x + wide && column < width; column++)
-            window[row * width + column] = dots[(size_t)(row - y) * wide + column - x];
+            window[row * width + column] = dots[(int64_t)(column - x) * picture->wide / wide];
+    }
 }
 
 uint16_t letter_of(uint32_t character) {
@@ -69,7 +71,9 @@ void draw_letters(int x, int y, const uint16_t *letters, size_t count, int scale
 // Each dot of the result is the average of those that it stands for. What you can see through turns white, like paper.
 uint32_t *picture_read(const uint8_t *data, size_t size, int most, int *wide, int *high) {
     int w, h, unused;
-    if (size > INT32_MAX || !stbi_info_from_memory(data, size, &w, &h, &unused) || w < 1 || h < 1 || (int64_t)w * h > MOST_DOTS)
+    if (size > INT32_MAX || !stbi_info_from_memory(data, size, &w, &h, &unused))
+        return NULL;
+    if (w < 1 || h < 1 || (int64_t)w * h > MOST_DOTS)
         return NULL;
     if (!*wide && !*high)
         *wide = w < most ? w : most;
@@ -77,6 +81,10 @@ uint32_t *picture_read(const uint8_t *data, size_t size, int most, int *wide, in
         *wide = (int64_t)w * *high / h;
     if (!*high)
         *high = (int64_t)h * *wide / w;
+    if (*wide > most) {
+        *high = (int64_t)*high * most / *wide;
+        *wide = most;
+    }
     *wide += !*wide;
     *high += !*high;
     uint8_t *from = stbi_load_from_memory(data, size, &w, &h, &unused, 4);
