@@ -125,7 +125,7 @@ sys.stdin.read()" & } && page / 200 "Hello from RYGAN" &&
         for i in 1 2 3 4 5 6 7 8; do curl -s -m 30 -o "$answer$i" "http://127.0.0.1:$web/big.png" & done && sleep 8 &&
         for i in 1 2 3 4 5 6 7 8; do cmp "$answer$i" "$site/big.png" || exit; done &&
         line "write web/index.html <h1>mine</h1>" && saw 1 "^Saved in web/index.html.$" && page / 200 "<h1>mine</h1>" &&
-        line "files" && saw 1 "web/index.html$" && line "mem" && saw 2 "MB free" &&
+        line "files web" && saw 1 "bytes  index.html$" && line "mem" && saw 2 "MB free" &&
         line "shutdown" && sleep 3
     echo quit 2> /dev/null
 } | vm -nic user,model=e1000,hostfwd=tcp:127.0.0.1:$web-:80

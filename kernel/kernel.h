@@ -29,13 +29,47 @@ int disk_start(void);            // 0 if there is no hard disk
 int disk_read(uint32_t sector, void *to, uint32_t count);  // 0 if the disk failed, like the next one
 int disk_write(uint32_t sector, const void *from, uint32_t count);  // it's safely on the disk afterwards
 
+// editor.c
+extern struct text *editor_page;  // where the text is shown
+extern char clipboard[];         // what was copied last
+extern size_t clipboard_length;
+void clipboard_set(const char *from, size_t size);
+void editor_start(void);
+void editor_key(char key);
+void editor_click(size_t column, size_t row, int selects);  // selects is 1 if the button was already down
+void editor_scroll(int rows);
+void editor_show(void);          // if something changed
+void editor_save(void);          // right now, if there is something that isn't saved yet
+void editor_open(const char *file);
+void editor_follow(const char *old, const char *new);  // for when a file or folder got a new name
+const char *editor_name(void);   // of the file that's open
+
+// filer.c
+extern struct text *filer_page;
+enum { FILER_STAYS, FILER_EDITOR, FILER_TERMINAL };  // which app should come to the front now
+int filer_click(size_t column, size_t row);  // returns one of these, like the next one
+int filer_key(char key);
+void filer_scroll(int rows);
+void filer_show(void);
+
 // files.c
+#define FILES     256            // the most there can be
+#define NAME_ROOM 48             // for the name of a file with all its folders, and a 0 at the end
+struct item {                    // in a folder
+    char name[NAME_ROOM];        // with a / at the end if it's a folder itself
+    uint64_t size;
+};
 void files_start(void);          // also prints what it found
-void files_print(void);
+void files_print(const char *folder);  // the outermost one if the name is empty
+size_t folder_list(const char *folder, struct item items[FILES]);  // returns how many there are. The folder ends with a /
+const char *files_problem(void);  // why there are no files, or NULL
 const char *file_add(const char *name, const char *text, size_t length);  // these return what went wrong, or NULL
 const char *file_save(const char *name, const char *text, size_t length);  // in place of what was in the file
 const char *file_print(const char *name);
-const char *file_delete(const char *name);
+const char *file_new(const char *name);  // an empty one
+const char *file_delete(const char *name, int with_contents);  // or a folder, and everything in it if that's 1
+const char *file_move(const char *from, const char *to, int keep);  // gives it a new name, or makes a copy if keep is 1
+const char *folder_add(const char *name);
 const char *file_load(const char *name, void *to, size_t room, size_t *size);  // a file that isn't there counts as empty
 extern volatile uint64_t file_changes;  // how many there have been
 uint64_t files_size(uint64_t *count);  // how many bytes all the files have together
@@ -60,8 +94,13 @@ void job_let_go(char **lock);
 // keyboard.c
 enum { FOR_TERMINAL, FOR_DESKTOP };  // who a key is for
 extern volatile int keyboard_for;     // who gets those that are typed from now on
+enum {                           // more keys than programs know. No typed character has these numbers either
+    KEY_ALL = 14, KEY_COPY, KEY_CUT, KEY_PASTE, KEY_UNDO, KEY_HOME, KEY_END, KEY_DELETE, KEY_PAGE_UP, KEY_PAGE_DOWN,
+    KEY_ESCAPE = 27, KEY_SHIFT = 0x80  // is added to the keys that move the cursor while Shift is down
+};
 void keyboard_interrupt(void);   // takes in one press or release
 char keyboard_read(int whose);   // the next character or arrow key, or 0 if there is none
+void keyboard_type(const char *text);  // as if someone typed this in the terminal
 extern volatile int keyboard_escape;  // 1 after someone pressed Esc in the terminal
 
 // memory.c
@@ -103,14 +142,6 @@ void network_print_address(uint32_t number);
 const char *network_problem(void);  // why there is no network, or NULL
 const char *network_find(const char *name, uint32_t *found);  // looks up an address. Returns what went wrong, or NULL
 void network_ping(const char *name);
-
-// notes.c
-extern struct text *notes_page;  // where the notes are shown
-void notes_start(void);          // reads them from the disk
-void notes_key(char key);
-void notes_click(size_t column, size_t row);
-void notes_show(void);           // if something changed
-void notes_save(void);           // right now, if they aren't saved yet
 
 // programs.c
 #define PROGRAM_ENDING " (program)"  // of the names of their files

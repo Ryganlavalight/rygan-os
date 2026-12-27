@@ -42,10 +42,11 @@ struct window {
     uint32_t *picture;             // what's in it, even where another window covers it
 };
 
-enum { TERMINAL, NOTES, MONITOR, APPS };
+enum { TERMINAL, FILER, EDITOR, MONITOR, APPS };
 static struct window apps[APPS] = {
     { .name = "Terminal", .text = { .columns = 80, .rows = 25, .cursor = 1 } },
-    { .name = "Notes", .text = { .columns = 60, .rows = 20, .cursor = 1 } },
+    { .name = "Files", .text = { .columns = 64, .rows = 20 } },
+    { .name = "Editor", .text = { .columns = 64, .rows = 26, .cursor = 1 } },
     { .name = "System monitor", .text = { .columns = 39, .rows = 7 } },
 };
 static int open[APPS], count;      // the apps that are open, from the back to the front
@@ -58,6 +59,9 @@ static uint32_t width, height;
 static uint32_t pointer_x, pointer_y;
 static int dragging;               // 1 while the window at the front follows the pointer,
 static uint32_t grab_x, grab_y;    // which holds it at this place
+static int selecting;              // 1 while the pointer selects text in the window at the front
+static int has_selection;          // 1 if some of the terminal's text is selected, from one of these characters to the other
+static size_t select_from, select_to;
 
 static uint32_t smaller(uint32_t a, uint32_t b) {
     return a < b ? a : b;
@@ -131,6 +135,8 @@ static void draw_frame(struct window *window, int front) {
     fill(window, window->width - 1, BAR, 1, window->height - BAR, paper);
     fill(window, 0, window->height - 1, window->width, 1, paper);
     write(window, MARGIN, 0, window->name, ink, paper);
+    if (window == &apps[EDITOR])
+        write(window, MARGIN + 7 * CHAR_W, 0, editor_name(), ink, paper);
     write(window, window->width - CLOSE, 0, "[X]", ink, paper);
 }
 
@@ -174,6 +180,12 @@ static void show_all(void) {
     show(&wallpaper);  // it's as big as the screen, so this is everything
 }
 
+// Another app may be at the front now.
+static void show_front(void) {
+    keyboard_for = count && open[count - 1] == TERMINAL ? FOR_TERMINAL : FOR_DESKTOP;
+    show_all();
+}
+
 static int is_over(struct window *window) {
     return pointer_x - window->x < window->width && pointer_y - window->y < window->height;
 }
@@ -209,6 +221,12 @@ static void close(int app) {
     count = left;
 }
 
+// Whether this character in the terminal's window is selected.
+static int is_selected(size_t place) {
+    return has_selection && place >= (select_from < select_to ? select_from : select_to)
+        && place <= (select_from < select_to ? select_to : select_from);
+}
+
 // The terminal's text has more rows than its window. This copies those that should be in the window now.
 static void show_terminal(void) {
     struct window *window = &apps[TERMINAL];
@@ -220,11 +238,100 @@ static void show_terminal(void) {
     for (size_t y = 0; y < text->rows * CHAR_H; y++, from += text->width)
         memcpy(window->picture + (BAR + MARGIN + y) * window->width + MARGIN, (const void *)from, text->width * sizeof *from);
 
+    for (size_t place = 0; has_selection && place < text->rows * text->columns; place++)
+        for (uint32_t dot = 0; is_selected(place) && dot < CHAR_W * CHAR_H; dot++)
+            window->picture[(BAR + MARGIN + place / text->columns * CHAR_H + dot / CHAR_W) * window->width
+                            + MARGIN + place % text->columns * CHAR_W + dot % CHAR_W] ^= WHITE;
+
     // While you look at older text, a bar at the right shows where in all of it you are.
     uint32_t high = window->height - BAR - 1, bar = larger(high * text->rows / (above + text->rows), BAR / 2);
     fill(window, window->width - MARGIN + 2, BAR, MARGIN - 4, high, BLACK);
     if (back)
         fill(window, window->width - MARGIN + 2, BAR + (high - bar) * (above - back) / above, MARGIN - 4, bar, GREY);
+}
+
+// The terminal only keeps the picture of its text, so this compares each character with the font.
+static char read_char(const struct window *window, size_t column, size_t row) {
+    const uint32_t *at = window->picture + (BAR + MARGIN + row * CHAR_H) * window->width + MARGIN + column * CHAR_W;
+    for (char c = ' '; c < 127; c++) {
+        size_t y = 0, x = 0;
+        while (y < CHAR_H && (at[y * window->width + x] == (WHITE ^ BLACK)) == !(font[(uint8_t)c][y] & (0x80 >> x))) {
+            y += x == CHAR_W - 1;
+            x = (x + 1) % CHAR_W;
+        }
+        if (y == CHAR_H)
+            return c;
+    }
+    return ' ';
+}
+
+static void copy_selection(void) {
+    static char copy[80 * 25 + 25];
+    const struct window *window = &apps[TERMINAL];
+    size_t length = 0, start = 0, columns = window->text.columns;
+    for (size_t place = 0; place < columns * window->text.rows; place++) {
+        if (!is_selected(place))
+            continue;
+        copy[length++] = read_char(window, place % columns, place / columns);
+        if (place % columns < columns - 1 && is_selected(place + 1))
+            continue;
+        if (copy[length - 1] != ' ' && is_selected(place + 1))
+            continue;  // the line was too long for one row and goes on in the next one
+        while (length > start && copy[length - 1] == ' ')
+            length--;
+        if (is_selected(place + 1))
+            copy[length++] = '\n';
+        start = length;
+    }
+    if (length)
+        clipboard_set(copy, length);
+}
+
+// Finds out which character the pointer is on, or closest to.
+static void find_character(const struct window *window, size_t *column, size_t *row) {
+    *column = within((int)(pointer_x - window->x) - MARGIN, window->text.columns * CHAR_W - 1) / CHAR_W;
+    *row = within((int)(pointer_y - window->y) - BAR - MARGIN, window->text.rows * CHAR_H - 1) / CHAR_H;
+}
+
+// The pointer moved with the button down, after it was pressed on some text.
+static void select(void) {
+    size_t column, row;
+    int app = open[count - 1];
+    find_character(&apps[app], &column, &row);
+    if (app == EDITOR)
+        editor_click(column, row, 1);
+    if (app == TERMINAL) {
+        size_t place = row * apps[app].text.columns + column;
+        has_selection |= place != select_from;
+        select_to = place;
+        show_terminal();
+        show(&apps[app]);
+    }
+}
+
+// Brings an app to the front, and opens it if it isn't open.
+static void raise(int app) {
+    close(app);
+    open[count++] = app;
+}
+
+// The Files app may want another app to come to the front.
+static void after_filer(int wants) {
+    if (wants != FILER_STAYS)
+        raise(wants == FILER_EDITOR ? EDITOR : TERMINAL);
+}
+
+static void press_key(char key) {
+    int app = count ? open[count - 1] : -1;
+    if (app == EDITOR)
+        editor_key(key);
+    if (app == TERMINAL && key == KEY_COPY)
+        copy_selection();
+    if (app == FILER) {
+        after_filer(filer_key(key));
+        if (open[count - 1] != FILER)
+            show_front();
+    }
 }
 
 // Finds the place in the list of open apps of the one that the pointer is on, or returns -1.
@@ -237,7 +344,7 @@ static int under_pointer(void) {
 
 // Someone pressed the button. If that's about an app, its window comes to the front.
 static void press(void) {
-    int app = -1;
+    int app = -1, wants = FILER_STAYS;
     if (menu_open) {
         app = chosen;
         menu_open = 0;
@@ -253,9 +360,18 @@ static void press(void) {
         grab_x = pointer_x - window->x;
         grab_y = pointer_y - window->y;
         if (grab_y >= BAR) {
-            if (app == NOTES)
-                notes_click(within(grab_x - MARGIN, window->text.columns * CHAR_W - 1) / CHAR_W,
-                            within(grab_y - BAR - MARGIN, window->text.rows * CHAR_H - 1) / CHAR_H);
+            size_t column, row;
+            find_character(window, &column, &row);
+            selecting = app != FILER;  // a click in there may bring another app to the front
+            if (app == EDITOR)
+                editor_click(column, row, 0);
+            if (app == FILER)
+                wants = filer_click(column, row);
+            if (app == TERMINAL) {
+                has_selection = 0;
+                select_from = select_to = row * window->text.columns + column;
+                show_terminal();
+            }
         } else if (grab_x < window->width - CLOSE) {
             dragging = 1;
         } else {
@@ -264,12 +380,10 @@ static void press(void) {
             app = -1;
         }
     }
-    if (app >= 0) {
-        close(app);
-        open[count++] = app;
-    }
-    keyboard_for = count && open[count - 1] == TERMINAL ? FOR_TERMINAL : FOR_DESKTOP;
-    show_all();
+    if (app >= 0)
+        raise(app);
+    after_filer(wants);
+    show_front();
 }
 
 static void work(void) {
@@ -277,20 +391,28 @@ static void work(void) {
     uint64_t next_second = 0;
     for (;; job_sleep(1)) {
         for (char key; (key = keyboard_read(FOR_DESKTOP));)  // before the mouse can bring another window to the front
-            if (count && open[count - 1] == NOTES)
-                notes_key(key);
+            press_key(key);
         uint32_t x, y;
         for (int before = button; mouse_read(&x, &y, &button, &wheel); before = button) {  // x and y go up to 65535
             move_pointer(x * width >> 16, y * height >> 16);
             if (dragging)
                 drag();
+            if (selecting)
+                select();
             dragging &= button;
+            selecting &= button;
             if (button && !before)
                 press();
-            if (wheel && (i = under_pointer()) >= 0 && open[i] == TERMINAL)
+            int app = wheel && (i = under_pointer()) >= 0 ? open[i] : -1;
+            if (app == TERMINAL)
                 text_scroll(&apps[TERMINAL].text, -wheel * WHEEL);
+            if (app == EDITOR)
+                editor_scroll(wheel * WHEEL);
+            if (app == FILER)
+                filer_scroll(wheel * WHEEL);
         }
-        notes_show();
+        editor_show();
+        filer_show();
         if (ticks >= next_second) {
             next_second = ticks - ticks % TICKS_PER_SECOND + TICKS_PER_SECOND;
             monitor_show(&apps[MONITOR].text);
@@ -300,8 +422,12 @@ static void work(void) {
         for (int i = 0; i < count; i++)
             if (apps[open[i]].text.changed) {
                 apps[open[i]].text.changed = 0;
-                if (open[i] == TERMINAL)
+                if (open[i] == TERMINAL) {
+                    has_selection = 0;  // it's about what was there before
                     show_terminal();
+                }
+                if (open[i] == EDITOR)
+                    draw_frame(&apps[EDITOR], i == count - 1);  // its file may have a new name
                 show(&apps[open[i]]);
             }
     }
@@ -328,8 +454,8 @@ const char *desktop_start(void) {
         window->height = BAR + window->text.rows * CHAR_H + 2 * MARGIN;
         if (window->width > width || window->height > taskbar.y)
             return "This screen is too small for the desktop.\n";
-        window->x = within(app == TERMINAL ? 40 : width - window->width - 40, width - window->width);
-        window->y = within(app == MONITOR ? taskbar.y - window->height - 40 : 40, taskbar.y - window->height);
+        window->x = within(app == TERMINAL ? 40 : app == FILER ? 120 : width - window->width - 40, width - window->width);
+        window->y = within(app == MONITOR || app == FILER ? taskbar.y - window->height - 40 : 40, taskbar.y - window->height);
     }
 
     size_t size = width * height;
@@ -370,7 +496,8 @@ const char *desktop_start(void) {
     pointer_y = height / 2;
     chosen = -1;
     terminal = &apps[TERMINAL].text;
-    notes_page = &apps[NOTES].text;
+    editor_page = &apps[EDITOR].text;
+    filer_page = &apps[FILER].text;
     keyboard_for = FOR_DESKTOP;
     show_all();
     job_start(work);

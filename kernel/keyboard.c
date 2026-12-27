@@ -5,8 +5,7 @@
 #define LEFT_SHIFT  0x2a
 #define RIGHT_SHIFT 0x36
 #define CAPS_LOCK   0x3a
-#define PAGE_UP     0x49  // after 0xe0
-#define PAGE_DOWN   0x51
+#define CONTROL     0x1d
 
 // The character on each key of a US keyboard, in the order the keyboard numbers its keys.
 // 0 is a key that types nothing.
@@ -17,9 +16,10 @@ static const char shifted[] =
     "\0\0" "!@#$%^&*()_+\b\0" "QWERTYUIOP{}\n\0" "ASDFGHJKL:\"~\0" "|ZXCVBNM<>?\0*\0 "
     "\0\0\0\0\0\0\0\0\0\0\0\0\0" "789-456+1230.";
 
-// Keys that send a two-byte code: the arrows, and Enter and / on the number pad.
+// Keys that send a two-byte code: Enter and / on the number pad, the arrows and the keys above them.
 static const char two_byte_keys[] = {
     [0x1c] = '\n', [0x35] = '/', [0x48] = KEY_UP, [0x4b] = KEY_LEFT, [0x4d] = KEY_RIGHT, [0x50] = KEY_DOWN,
+    [0x47] = KEY_HOME, [0x49] = KEY_PAGE_UP, [0x4f] = KEY_END, [0x51] = KEY_PAGE_DOWN, [0x53] = KEY_DELETE,
 };
 
 // Filled by the interrupt, emptied by keyboard_read(). One queue is for the terminal, the other for the rest of the desktop.
@@ -27,8 +27,7 @@ static volatile char keys[2][64];
 static volatile uint8_t added[2], taken[2];
 volatile int keyboard_for, keyboard_escape;
 
-static void add(char key) {
-    int to = keyboard_for;
+static void add(int to, char key) {
     if (to == FOR_TERMINAL && terminal->back)
         text_scroll(terminal, -(int)terminal->back);  // back to where you type
     if ((uint8_t)(added[to] - taken[to]) < sizeof keys[to])  // if nobody has read the keys for a while, new ones get lost
@@ -36,7 +35,7 @@ static void add(char key) {
 }
 
 void keyboard_interrupt(void) {
-    static int shift, caps, two_byte;
+    static int shift, control, caps, two_byte;
     uint8_t code = inb(0x60);
     int second = two_byte, released = code & 0x80;
     two_byte = code == 0xe0;
@@ -44,25 +43,52 @@ void keyboard_interrupt(void) {
     if (two_byte)
         return;
     if (second) {
-        if (!released && code < sizeof two_byte_keys && two_byte_keys[code])
-            add(two_byte_keys[code]);
-        if (!released && keyboard_for == FOR_TERMINAL && (code == PAGE_UP || code == PAGE_DOWN))
-            text_scroll(terminal, (int)(terminal->rows - 1) * (code == PAGE_UP ? 1 : -1));
+        char key = code < sizeof two_byte_keys ? two_byte_keys[code] : 0;
+        if (code == CONTROL)
+            control = !released;
+        if (released || !key)
+            return;
+        if (keyboard_for == FOR_DESKTOP)
+            add(FOR_DESKTOP, shift && key != '\n' && key != '/' && key != KEY_DELETE ? key | KEY_SHIFT : key);
+        else if (key == KEY_PAGE_UP || key == KEY_PAGE_DOWN)
+            text_scroll(terminal, (int)(terminal->rows - 1) * (key == KEY_PAGE_UP ? 1 : -1));
+        else
+            add(FOR_TERMINAL, key);
         return;
     }
     if (code == LEFT_SHIFT || code == RIGHT_SHIFT)
         shift = !released;
+    if (code == CONTROL)
+        control = !released;
     if (released || code >= sizeof plain)
         return;
+    if (code == ESCAPE && keyboard_for == FOR_DESKTOP)
+        add(FOR_DESKTOP, KEY_ESCAPE);
     if (code == ESCAPE && keyboard_for == FOR_TERMINAL)
         keyboard_escape = 1;
     if (code == CAPS_LOCK)
         caps = !caps;
+    if (control) {
+        static const char letters[][2] = {
+            { 'a', KEY_ALL }, { 'c', KEY_COPY }, { 'x', KEY_CUT }, { 'v', KEY_PASTE }, { 'z', KEY_UNDO },
+        };
+        for (size_t i = 0; i < sizeof letters / sizeof *letters; i++)
+            if (plain[code] == letters[i][0])  // the desktop knows what's selected in the terminal, too
+                add(letters[i][1] == KEY_COPY ? FOR_DESKTOP : keyboard_for, letters[i][1]);
+        return;
+    }
     char c = (shift ? shifted : plain)[code];
     if (caps && (c | 32) >= 'a' && (c | 32) <= 'z')
         c ^= 32;  // swap upper and lower case
     if (c)
-        add(c);
+        add(keyboard_for, c);
+}
+
+void keyboard_type(const char *text) {
+    uint64_t flags = interrupts_off();
+    while (*text)
+        add(FOR_TERMINAL, *text++);
+    interrupts_restore(flags);
 }
 
 char keyboard_read(int whose) {

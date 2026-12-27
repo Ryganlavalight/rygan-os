@@ -85,7 +85,8 @@ run-bootloader: bootloader.iso
 	qemu-system-x86_64 -cdrom bootloader.iso
 
 test: rygan.iso bootloader.iso
-	sh test-network.sh & network=$$!; sh test.sh; desktop=$$?; wait $$network && exit $$desktop
+	sh test-network.sh & network=$$!; sh test-files.sh & files=$$!; \
+	    sh test.sh; desktop=$$?; wait $$network && wait $$files && exit $$desktop
 
 clean:
 	rm -rf build rygan.iso bootloader.iso

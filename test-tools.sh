@@ -1,4 +1,4 @@
-# What test.sh and test-network.sh have in common: a VM without a window, and ways to use its mouse and keyboard.
+# What the tests have in common: a VM without a window, and ways to use its mouse and keyboard.
 log=$(mktemp)
 trap 'rm -f "$log" "$log".*' EXIT
 truncate -s 8M "$log.disk"
@@ -63,5 +63,5 @@ click() {
 
 # Clicks on the app in this line of the menu.
 app() {
-    click 60 788 && click 60 $((690 + 24 * $1))
+    click 60 788 && click 60 $((666 + 24 * $1))
 }

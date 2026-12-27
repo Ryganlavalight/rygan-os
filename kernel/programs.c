@@ -33,7 +33,7 @@ void programs_start(void) {
             same = copy[at] == original[at];
         memory_give_back(copy);
         if (!same) {
-            file_delete(program->string);  // there may be one from an older RYGAN
+            file_delete(program->string, 0);  // there may be one from an older RYGAN
             file_add(program->string, program->address, program->size);
         }
     }

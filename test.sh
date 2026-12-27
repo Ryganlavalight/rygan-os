@@ -9,7 +9,7 @@ picture() {
 
 # The VM has 512 MB. The first mem has a typo in the middle, and the second one comes from the up arrow. The two files
 # on the empty disk are the programs. QEMU takes a moment to type, so there is a sleep before the click that goes from
-# Notes back to the terminal. Without anyone at the keyboard, the snake runs into the wall after 5 seconds. At the end,
+# the editor back to the terminal. Without anyone at the keyboard, the snake runs into the wall after 5 seconds. At the end,
 # the terminal's window is dragged away and back, and then closed.
 {
     saw 1 "^Memory: 5[01][0-9] MB, [45][0-9][0-9] MB free. Self-test passed.$" && saw 1 "^Disk: 8 MB, 2 files.$" &&
@@ -20,10 +20,10 @@ picture() {
         enter spc shift-w h a t && saw 1 "doesn't know \"What\"" &&
         enter u p t i m e && saw 1 "running for 0:0[0-9]:0*[1-9]" &&
         enter r u n spc o o p s && saw 1 "^oops crashed. It used memory" &&
-        app 3 && app 1 && enter b u s y && saw 1 "^Working" && picture 3 && sleep 1 && picture 4 && saw 1 "^Done" &&
+        app 4 && app 1 && enter b u s y && saw 1 "^Working" && picture 3 && sleep 1 && picture 4 && saw 1 "^Done" &&
         enter w r i t e spc l i s t spc m i l k && saw 1 "^Saved in list.$" &&
         enter w r i t e spc l i s t spc e g g s && saw 2 "^Saved in list.$" &&
-        app 2 && enter j a m && press u p t i m e && sleep 1 && app 1 &&
+        app 3 && enter j a m && press u p t i m e && sleep 1 && app 1 &&
         enter r e b o o t && saw 1 "^Disk: 8 MB, 4 files.$" && saw 2 "^Type help" && sleep 1 && app 1 &&
         enter r e a d spc l i s t && saw 1 "^milk$" && saw 1 "^eggs$" &&
         enter r e a d spc n o t e s && saw 1 "^jam$" && saw 1 "^uptime$" &&

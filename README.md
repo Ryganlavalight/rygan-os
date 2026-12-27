@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 1.2. It's on the network: it downloads files, with https too, installs programs and has a website. It starts with its desktop. **Apps**, at the bottom left, opens the terminal, Notes and the system monitor. Drag a window by its bar, and close it with **[X]**. Notes saves by itself, in the file `notes`. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
+**Where we are:** RYGAN 1.3. It's on the network: it downloads files, with https too, installs programs and has a website. It starts with its desktop. **Apps**, at the bottom left, opens the terminal, your files, the editor and the system monitor. Drag a window by its bar, and close it with **[X]**. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
 
 ## Set up the PC (once)
 
@@ -57,13 +57,20 @@ If your VM doesn't have a network card yet, type `shutdown` in RYGAN's terminal.
 
 After each new build, upload `rygan.iso` again (it replaces the old one), type `shutdown` in RYGAN's terminal and start the VM again. `reboot` isn't enough, because the VM only opens the new file properly when it starts. If RYGAN doesn't answer, use **Stop** in Proxmox, not **Shutdown**: RYGAN can't hear that button yet.
 
+## Use your files
+
+- **Files** shows what's on RYGAN's disk. Click on something to pick it, and click again to open it: a folder, a text in the editor, or a program. The buttons at the top make, rename, copy, move (**Cut**, then **Paste** in another folder) and delete.
+- **Editor** changes text files up to 64 KB, and saves by itself. It starts with your notes, in the file `notes`. Drag over text to select it. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+A selects everything and Ctrl+Z takes the last change back.
+- In the terminal, drag over text and press Ctrl+C to copy it. Ctrl+V pastes one line.
+- A name can have 47 characters, together with the folders it's in. There can be 256 files and folders. What you delete is gone for good.
+
 ## Use the network
 
 RYGAN gets its address from your router. Type `network` to see it.
 
 - **Download a file:** `get https://example.com page` saves that page in the file `page`. With `https`, RYGAN checks that it's really that website, and stops if not. That needs the right date on the VM's clock.
 - **Install a program:** `install http://192.168.1.10:8000/snake` downloads it, and then `run snake` starts it. To offer your own programs from your PC, build them with `make` and run `python3 -m http.server -d build/programs` there. Only install programs from people you trust. RYGAN keeps them away from your files, but only https protects them on their way to you.
-- **Show a website:** open RYGAN's address in a browser. `write web/index.html <h1>My page</h1>` puts your own page there. Everyone on your network can see the files with names that start with `web/`, and no others.
+- **Show a website:** open RYGAN's address in a browser. To put your own page there, make a folder `web` with a file `index.html` in it, and open that in the editor. Everyone on your network can see the files in `web`, and no others.
 
 The encryption is the one part of the kernel that isn't ours: it's [BearSSL](https://bearssl.org), because home-made encryption is rarely safe. `kernel/roots.h` lists the authorities that vouch for websites. The top of `roots.py` says how to renew it, about once a year.
 

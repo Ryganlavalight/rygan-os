@@ -42,7 +42,22 @@ static char *read_line(void) {
             length--;
             for (int i = cursor; i < length; i++)
                 line[i] = line[i + 1];
-        } else if (length < LINE_SIZE - 1) {
+        } else if (key == KEY_HOME) {
+            cursor = 0;
+        } else if (key == KEY_END) {
+            cursor = length;
+        } else if (key == KEY_DELETE) {
+            if (cursor == length)
+                continue;
+            length--;
+            for (int i = cursor; i < length; i++)
+                line[i] = line[i + 1];
+        } else if (key == KEY_PASTE) {  // up to the end of the line, so that nothing runs before you press Enter
+            for (size_t i = 0; i < clipboard_length && clipboard[i] >= ' ' && length < LINE_SIZE - 1; i++) {
+                memmove(line + cursor + 1, line + cursor, length++ - cursor);
+                line[cursor++] = clipboard[i];
+            }
+        } else if (key >= ' ' && length < LINE_SIZE - 1) {
             for (int i = length++; i > cursor; i--)
                 line[i] = line[i - 1];
             line[cursor++] = key;
@@ -111,8 +126,29 @@ static void read(void) {
 }
 
 static void delete(void) {
-    const char *problem = file_delete(take_word());
+    const char *problem = file_delete(take_word(), 0);
     print(problem ? problem : "Deleted.\n");
+}
+
+static void files(void) {
+    files_print(take_word());
+}
+
+static void folder(void) {
+    const char *problem = folder_add(take_word());
+    print(problem ? problem : "The folder is there.\n");
+}
+
+static void rename(void) {
+    const char *from = take_word(), *to = take_word(), *problem = file_move(from, to, 0);
+    if (!problem)
+        editor_follow(from, to);
+    print(problem ? problem : "Renamed.\n");
+}
+
+static void copy(void) {
+    const char *from = take_word(), *problem = file_move(from, take_word(), 1);
+    print(problem ? problem : "Copied.\n");
 }
 
 static void run_program(void) {
@@ -184,10 +220,13 @@ static const struct {
 } commands[] = {
     { "help", "shows this list", help },
     { "clear", "empties the terminal", clear },
-    { "files", "lists your files", files_print },
+    { "files", "lists your files, or those in a folder, like: files web", files },
+    { "folder", "makes a folder, like: folder pictures", folder },
     { "write", "adds a line to a file, like: write shopping milk", write },
     { "read", "shows a file, like: read shopping", read },
-    { "delete", "deletes a file, like: delete shopping", delete },
+    { "rename", "renames or moves a file, like: rename page web/index.html", rename },
+    { "copy", "copies a file or a folder, like: copy shopping old", copy },
+    { "delete", "deletes a file or an empty folder, like: delete shopping", delete },
     { "run", "starts a program, like: run snake. Esc stops it", run_program },
     { "network", "shows RYGAN's address and its website", network_print },
     { "ping", "checks whether a computer answers, like: ping example.com", ping },
@@ -225,7 +264,7 @@ static char *after(char *typed, const char *name) {
 }
 
 static void run(char *typed) {
-    notes_save();  // the command may be about them, or turn RYGAN off
+    editor_save();  // the command may be about that file, or turn RYGAN off
     for (size_t i = 0; i < COMMANDS; i++)
         if ((words = after(typed, commands[i].name))) {
             commands[i].run();
