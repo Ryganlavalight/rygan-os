@@ -43,6 +43,7 @@ free() {
         line "rygaan" && press backspace && saw 1 "^hello rygaan" && saw 1 "^This program has ended" && press esc && sleep 0.5 &&
         line "run damaged" && saw 1 "^damaged crashed. Its file is damaged" && press esc && sleep 0.5 &&
         line "run test mine" && saw 1 "^red, and the test is done" && saw 1 "^test crashed. It used memory" && press esc && sleep 0.5 &&
+        line "run test fetch" && saw 1 "^test crashed. It asked RYGAN for something that doesn't exist" && press esc && sleep 0.5 &&
         line "read mine" && saw 1 "^three$" && line "read private" && saw 1 "^secret$" &&
         line "run test calculate 2" && terminal && line "run test calculate 3" && terminal && line "run life" && terminal &&
         line "run snake" && sleep 1 && mouse 9 9 false && sleep 0.3 && echo "screendump $log.3" && sleep 0.3 && terminal &&

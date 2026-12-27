@@ -52,7 +52,8 @@ extern int page_height;
 extern const char *page_base;  // the address that its links go by, if that's not its own, or NULL
 extern size_t page_base_length;
 void page_load(char *text, size_t length, int is_html);  // a new one. The text has a 0 at the end, and gets given back here
-int page_lay_out(int wide, const char *anchor);  // finds a place for everything. Returns where the part with this name is
+int page_lay_out(int wide, const char *anchor, int scroll);  // finds a place for everything. Returns where the part with this
+                                          // name is now, or else what was at the height `scroll` before
 void page_draw(int x, int y, int high);   // at this place in the window, if so much of the page is above the window's edge
 const struct link *page_link(int x, int y);  // the one at this place on the page, or NULL
 void page_menu(size_t number);            // opens or closes it

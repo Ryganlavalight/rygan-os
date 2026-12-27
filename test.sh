@@ -20,7 +20,7 @@ picture() {
         enter u p t i m e && saw 1 "running for 0:0[0-9]:0*[1-9]" &&
         enter r u n spc o o p s && saw 1 "^oops crashed. It used memory" && press esc && sleep 0.5 &&
         enter r e m o v e spc o o p s && saw 1 "^Removed.$" &&
-        app 4 && app 1 && enter b u s y && saw 1 "^Working" && picture 3 && sleep 1 && picture 4 && saw 1 "^Done" &&
+        app 5 && app 1 && enter b u s y && saw 1 "^Working" && picture 3 && sleep 1 && picture 4 && saw 1 "^Done" &&
         enter w r i t e spc l i s t spc m i l k && saw 1 "^Saved in list.$" &&
         enter w r i t e spc l i s t spc e g g s && saw 2 "^Saved in list.$" &&
         app 3 && enter j a m && press u p t i m e && sleep 1 && app 1 &&

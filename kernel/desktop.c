@@ -357,8 +357,10 @@ static void press(void) {
     if (menu_open) {
         app = chosen;
         menu_open = 0;
-        if (app == BROWSER)  // its window opens on its own, and if not, the terminal says why
+        if (app == BROWSER) {  // its window opens on its own, and if not, the terminal says why
             app = program_browse("") ? -1 : TERMINAL;
+            print(app == TERMINAL ? "> " : "");
+        }
     } else if (is_over(&taskbar)) {
         menu_open = pointer_x < TAB;
         app = menu_open ? -1 : app_at(pointer_x / TAB);

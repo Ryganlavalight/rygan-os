@@ -103,7 +103,8 @@ run: rygan.iso disk.img
 
 test: rygan.iso store
 	sh test-network.sh & network=$$!; sh test-files.sh & files=$$!; sh test-programs.sh & programs=$$!; \
-	    sh test.sh; desktop=$$?; wait $$network && wait $$files && wait $$programs && exit $$desktop
+	    sh test-browser.sh & browser=$$!; sh test.sh; desktop=$$?; \
+	    wait $$network && wait $$files && wait $$programs && wait $$browser && exit $$desktop
 
 clean:
 	rm -rf build rygan.iso

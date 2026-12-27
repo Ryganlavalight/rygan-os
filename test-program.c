@@ -9,6 +9,7 @@
 #include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
+#include "programs/ask.h"
 
 #define KERNEL ((char *)0xffffffff80000000)
 #define CHECK(what) do if (!(what)) printf("WRONG: %s\n", #what); while (0)
@@ -32,6 +33,11 @@ int main(int count, char **words) {
     char text[100] = "";
     if (count > 1 && !strcmp(words[1], "calculate")) {
         calculate(atof(words[2]));
+        return 0;
+    }
+    if (count > 1 && !strcmp(words[1], "fetch")) {  // only RYGAN's own browser may do that
+        ask(ASK_FETCH, 0, (uint64_t)"http://10.0.2.2/", 16, 0);
+        printf("WRONG: it can use the network\n");
         return 0;
     }
 

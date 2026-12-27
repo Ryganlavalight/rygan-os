@@ -2,6 +2,7 @@
 // shortcut: goes by what the tags mean, without CSS, scripts and forms, add those if RYGAN ever needs more than reading
 #include "browser.h"
 #include <ctype.h>
+#include <time.h>
 
 #define DEPTH       400     // how many tags can be open inside each other. More than that don't change anything
 #define COLUMNS     40      // in a table
@@ -13,6 +14,7 @@
 #define SIDE        300     // the same for a box at the right side of the page
 #define INDENT      24
 #define BETWEEN     16      // between columns, and around boxes
+#define PATIENCE    5       // how many seconds this can take. After that, you get to see what's there so far
 
 struct tag {
     const char *name, *end;  // the attributes are between the name and the end
@@ -65,6 +67,7 @@ static int measuring, widest, longest;  // the widest line, and the widest thing
 static struct piece {        // something on the page: letters, a picture or a line
     int x, y, wide, high;
     size_t link;
+    const char *source;      // where in the page it comes from
     enum { LETTERS, PICTURE, LINE } kind;
     size_t first, count;     // which letters, or which picture
     uint32_t ink;
@@ -80,6 +83,9 @@ static size_t word;          // where the current one starts in the letters
 static char *page;
 static size_t page_length;
 static int page_is_html;
+static const char *now;      // what we're looking at
+static clock_t started;
+static int steps, is_late;
 char page_title[200];
 int page_height;
 const char *page_base;
@@ -214,7 +220,7 @@ static const char *read_code(const char *at, uint32_t *character) {
         }
     *character = 160;
     for (const char *start = latin; *start; ++*character, start = strchr(start, ' ') + 1)
-        if (!memcmp(start, name, length) && start[length] == ' ')
+        if (!strncmp(start, name, length) && start[length] == ' ')
             return at;
     return NULL;
 }
@@ -308,6 +314,8 @@ static struct piece *place(int wide, int high) {
     }
     while (flow.x > flow.left && flow.x + space + wide > edge())
         wrap();
+    if (space && look.link && !measuring && piece_count > flow.first && pieces[piece_count - 1].link == look.link)
+        pieces[piece_count - 1].wide += pieces[piece_count - 1].kind == LETTERS ? space : 0;  // you can click there, too
     flow.x += space;
     if (flow.x == flow.left && flow.left + wide > edge() && flow.y < flow.side_end)
         flow.y = flow.side_end;
@@ -315,8 +323,8 @@ static struct piece *place(int wide, int high) {
     struct piece *piece = &nowhere;
     if (!measuring && make_room(&pieces, piece_count, &piece_room, sizeof *pieces))
         piece = &pieces[piece_count++];
-    *piece = (struct piece){ .x = flow.x, .y = flow.y, .wide = wide, .high = high, .link = look.link, .scale = look.scale,
-        .ink = look.link ? (look.faint ? FAINT : GREEN) : look.bold ? WHITE : GREY };
+    *piece = (struct piece){ .x = flow.x, .y = flow.y, .wide = wide, .high = high, .link = look.link, .source = now,
+        .scale = look.scale, .ink = look.link ? (look.faint ? FAINT : GREEN) : look.bold ? WHITE : GREY };
     flow.x += wide;
     flow.high = larger(flow.high, high);
     flow.space = 0;
@@ -394,7 +402,7 @@ static void add_text(const char *from, size_t length) {
 static void add_line(int left, int y, int wide) {
     if (measuring || !make_room(&pieces, piece_count, &piece_room, sizeof *pieces))
         return;
-    pieces[piece_count++] = (struct piece){ .x = left, .y = y, .wide = wide, .high = 1, .kind = LINE, .ink = DARK };
+    pieces[piece_count++] = (struct piece){ .x = left, .y = y, .wide = wide, .high = 1, .source = now, .kind = LINE, .ink = DARK };
     flow.first = piece_count;
 }
 
@@ -438,7 +446,7 @@ static int add_menu(const struct tag *tag) {
     add_text(is_open ? "[- " : "[+ ", 3);
     if (name && length)
         add_text(name, smaller(stop ? stop - name : (int)length, 60));
-    else if (!id || !id_length || !add_name(tag, id, id_length))
+    else if (!id || !id_length || number >= MENUS || !add_name(tag, id, id_length))
         add_text("Menu", 4);
     end_word();
     flow.space = 0;
@@ -648,6 +656,16 @@ static void start_cell(const struct tag *tag) {
                           .bottom = table->top - 100, .first = piece_count };
 }
 
+// Drawings are a language of their own, which the browser doesn't know, and some small pictures are right in the page.
+static int is_known(const char *source, size_t length) {
+    if (length > 5 && starts(source, "data:"))
+        return 0;
+    for (; length >= 4; source++, length--)
+        if ((starts(source, ".svg") && (length == 4 || source[4] == '?')) || starts(source, "/svg/"))
+            return 0;
+    return 1;
+}
+
 // Finds the picture with this address and size in the list, or adds it.
 static struct picture *picture_of(const char *source, size_t length, int wide, int high) {
     for (size_t i = 0; i < picture_count; i++)
@@ -656,7 +674,8 @@ static struct picture *picture_of(const char *source, size_t length, int wide, i
             return &pictures[i];
     if (picture_count == PICTURES || !make_room(&pictures, picture_count, &picture_room, sizeof *pictures))
         return NULL;
-    pictures[picture_count] = (struct picture){ .source = source, .length = length, .asked_wide = wide, .asked_high = high };
+    pictures[picture_count] = (struct picture){ .source = source, .length = length, .asked_wide = wide, .asked_high = high,
+        .state = is_known(source, length) ? NEW : BROKEN };
     if (wide && high) {
         pictures[picture_count].wide = wide;
         pictures[picture_count].high = high;
@@ -690,6 +709,7 @@ static void add_picture(const struct tag *tag) {
         return;
     int faint = look.faint;
     look.faint = 1;
+    longest = larger(longest, smaller(wide, SIDE));  // a box without its picture doesn't get narrow
     add_text("[", 1);
     add_text(alt, alt_length);
     add_text("]", 1);
@@ -747,7 +767,7 @@ static void open_tag(const struct tag *tag, const char *at) {
         page_base = find(tag, "href", &page_base_length);
     } else if (is(tag, empty)) {
         // the others have nothing to show
-    } else if (is(tag, hidden) || find(tag, "hidden", &length) || says(tag, "style", "display:none")
+    } else if ((is(tag, hidden) && !look.typed) || find(tag, "hidden", &length) || says(tag, "style", "display:none")
                || says(tag, "style", "display: none") || says(tag, "class", "mw-editsection")
                || says(tag, "class", "mw-jump-link")) {
         push(tag, PLAIN);
@@ -874,12 +894,20 @@ static const char *read_tag(const char *at, struct tag *tag) {
     return at + !!*at;
 }
 
+// Some pages are made to keep a browser busy forever.
+static int is_too_late(void) {
+    if (++steps % 1000 == 0 && clock() - started > PATIENCE * CLOCKS_PER_SEC)
+        is_late = 1;
+    return is_late;
+}
+
 // Goes through the page from here on, or only up to the end of the tag that we measure.
 static void walk(const char *at) {
     const char *end = page + page_length;
-    while (at < end && !is_measured()) {
+    while (at < end && !is_measured() && !is_too_late()) {
         struct tag tag;
         const char *next = page_is_html && *at == '<' ? read_tag(at, &tag) : NULL;
+        now = at;
         if (!next) {
             at = add_next(at);
             continue;
@@ -898,13 +926,21 @@ static void walk(const char *at) {
     }
 }
 
-int page_lay_out(int wide, const char *anchor) {
+int page_lay_out(int wide, const char *anchor, int scroll) {
+    size_t first = 0;
+    while (first < piece_count && pieces[first].y < scroll)
+        first++;
+    const char *source = first < piece_count ? pieces[first].source : NULL;
+    const int above = source ? pieces[first].y - scroll : 0;
+
     depth = base = table_count = piece_count = letter_count = word = menu_count = 0;
     link_count = 0;
     look = (struct look){ .scale = 1, .typed = !page_is_html };
     flow = (struct flow){ .right = wide, .bottom = -100 };
     wanted = anchor;
     wanted_at = -1;
+    started = clock();
+    is_late = 0;
     add_link(NULL, 0, 0);  // 0 means that something isn't a link
     for (size_t i = 0; i < picture_count; i++)
         pictures[i].y = 0;
@@ -913,14 +949,19 @@ int page_lay_out(int wide, const char *anchor) {
         pop();
     break_line();
     page_height = larger(flow.y, flow.side_end);
-    return wanted_at;
+    for (first = 0; source && scroll && first < piece_count; first++)
+        if (pieces[first].source >= source) {
+            scroll = pieces[first].y - above;
+            break;
+        }
+    return wanted_at < 0 ? scroll : wanted_at;
 }
 
 void page_load(char *text, size_t length, int is_html) {
     free(page);
     for (size_t i = 0; i < picture_count; i++)
         free(pictures[i].dots);
-    picture_count = 0;
+    picture_count = piece_count = 0;
     *page_title = 0;
     memset(menu_open, 0, sizeof menu_open);
     for (size_t i = 0; i < length; i++)

@@ -42,8 +42,7 @@ static void scroll_to(int to) {
 }
 
 static void lay_out(const char *anchor) {
-    int at = page_lay_out(width - 2 * SPACE, anchor);
-    scroll_to(at >= 0 ? at : scroll);
+    scroll_to(page_lay_out(width - 2 * SPACE, anchor, scroll));
 }
 
 static void cancel(void) {
@@ -53,16 +52,24 @@ static void cancel(void) {
     is_loading = 0;
 }
 
-// The bar of RYGAN's windows only has simple letters.
+// The bar of RYGAN's windows only has simple letters, so this leaves out accents and makes all dashes and dots the same.
 static void set_name(void) {
+    static const char plain[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";  // for the ones from À on
     char name[48] = "";
     size_t length = 0;
     for (const char *from = page_title; *from && length < sizeof name - 1; from++) {
-        if (!strncmp(from, "\xe2\x80\x93", 3) || !strncmp(from, "\xe2\x80\x94", 3))
-            name[length++] = '-';
-        else if (isspace((unsigned char)*from) ? length && name[length - 1] != ' ' : (*from & 0xc0) != 0x80 || *from >= 0)
-            name[length++] = *from < 0 ? '?' : isspace((unsigned char)*from) ? ' ' : *from;
+        char c = *from;
+        if ((c & 0xc0) == 0x80)
+            continue;  // that's still the character from before
+        if (c < 0)
+            c = c == '\xc3' ? plain[from[1] & 0x3f] : !strncmp(from, "\xe2\x80\x99", 3) ? '\'' : !strncmp(from, "\xc2\xa0", 2) ? ' '
+                : c == '\xc2' || c == '\xe2' ? '-' : '?';
+        if (!isspace((unsigned char)c))
+            name[length++] = c;
+        else if (length && name[length - 1] != ' ')
+            name[length++] = ' ';
     }
+    length -= length && name[length - 1] == ' ';
     ask(ASK_NAME, (uint64_t)(length ? name : visits[visit].address), length ? length : strlen(visits[visit].address), 0, 0);
 }
 
@@ -81,12 +88,8 @@ static void show_text(const char *format, const char *a, const char *b) {
     show_page(text, sprintf(text, format, a, b), 1);
 }
 
-// Starts loading a page. The old one stays until the new one is here.
-static void go(const char *address, const char *anchor, int back) {
-    cancel();
-    is_typing = 0;
-    goes_back = back;
-    snprintf(coming, sizeof coming, "%s", address);
+// Remembers which part of the page someone wants to see: what's behind the # in an address, where %20 is a space.
+static void set_part(const char *anchor) {
     size_t length = 0;
     for (; *anchor && length < sizeof part - 1; anchor++) {
         unsigned code;
@@ -97,6 +100,15 @@ static void go(const char *address, const char *anchor, int back) {
         part[length++] = code;
     }
     part[length] = 0;
+}
+
+// Starts loading a page. The old one stays until the new one is here.
+static void go(const char *address, const char *anchor, int back) {
+    cancel();
+    is_typing = 0;
+    goes_back = back;
+    snprintf(coming, sizeof coming, "%s", address);
+    set_part(anchor);
     is_loading = 1;
     ask(ASK_FETCH, 0, (uint64_t)coming, strlen(coming), 0);
 }
@@ -160,7 +172,9 @@ static void follow(const struct link *link) {
         return;
     char *anchor = strchr(to, '#');
     if (anchor && !strcmp(address, visits[visit].address)) {
-        lay_out(anchor[1] ? anchor + 1 : NULL);
+        set_part(anchor + 1);
+        scroll = *part ? scroll : 0;
+        lay_out(*part ? part : NULL);
         return;
     }
     go(address, anchor ? anchor + 1 : "", 0);
@@ -204,7 +218,8 @@ static void take_page(void) {
         *part = 0;
         show_text("<title>That didn't work</title><h1>That didn't work</h1><p>%s</p><p>%s</p>",
                   data ? fetched.problem : "This page is too big for the browser.",
-                  scheme_of(fetched.address) == 8 ? "If this website is an old one, or one at home, type http:// before its address." : "");
+                  scheme_of(fetched.address) == 8 && strstr(fetched.problem, "answer")
+                      ? "If this website is an old one, or one at home, type http:// before its address." : "");
         return;
     }
     const char *type = header_line((char *)data, "content-type:");
@@ -258,9 +273,7 @@ static int order_pictures(void) {
         char source[ADDRESS_ROOM], address[ADDRESS_ROOM];
         page_text(source, sizeof source, picture->source, picture->length);
         memcpy(address, visits[visit].address, sizeof address);
-        const char *end = strrchr(source, '.');
-        // Drawings are a language of their own, which the browser doesn't know.
-        if (!follow_link(address, source) || (end && !strcasecmp(end, ".svg")) || strstr(source, "/svg/")) {
+        if (!follow_link(address, source)) {
             picture->state = BROKEN;
             lay_out(NULL);
             return 1;

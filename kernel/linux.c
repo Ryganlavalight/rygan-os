@@ -192,6 +192,8 @@ static int copy_name(struct program *p, char to[NAME_ROOM], uint64_t from) {
 
 // Whether you typed this file's name behind the program's own.
 static int may_use(struct program *p, const char *name) {
+    if (p->is_browser)  // what you type there are addresses, and web pages can be nasty
+        return 0;
     size_t length = strlen(name);
     for (const char *word = p->words; *word;) {
         size_t size = 0;

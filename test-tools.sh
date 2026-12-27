@@ -64,7 +64,7 @@ click() {
 
 # Clicks on the app in this line of the menu.
 app() {
-    click 60 788 && click 60 $((666 + 24 * $1))
+    click 60 788 && click 60 $((642 + 24 * $1))
 }
 
 # Types a line, and then Enter.

@@ -93,7 +93,7 @@ uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, 
         text_picture(p->text, (const uint32_t *)a);
         break;
     case ASK_FETCH:
-        if (c >= ADDRESS_ROOM || !program_owns(p, b, c))
+        if (c >= ADDRESS_ROOM || (c && !program_owns(p, b, c)))
             program_end(NOT_ITS_MEMORY);
         drop(order);
         if (!c)
