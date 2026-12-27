@@ -1,8 +1,12 @@
 // Programs: they run outside the kernel, where they see nothing but their own memory and have to ask RYGAN for the rest.
-#include "kernel.h"
+// Each one has a job and a window of its own. linux.c is about those that weren't made for RYGAN.
 #include "limine.h"
+#include "program.h"
 
-#define FOR_PROGRAMS 7  // the flags in the tables below for memory that a program may read and write
+#define FOR_PROGRAMS   7               // the flags in the tables below for memory that a program may read and write
+#define MOST_PAGES     ((128 << 20) / PAGE)  // that a program can have
+#define KEPT_FREE      (32 << 20)      // so many bytes stay free for RYGAN itself
+#define THREAD_ADDRESS 0xc0000100      // one of the processor's special registers
 
 // The ISO comes with some programs. limine.conf has their names.
 __attribute__((used, section(".limine_requests")))
@@ -10,13 +14,8 @@ static volatile struct limine_module_request programs_request = {
     .id = LIMINE_MODULE_REQUEST_ID,
 };
 
-// A program's memory, and the four levels of tables that tell the processor where it is.
-struct space {
-    uint64_t tables[4][PAGE / 8];
-    uint8_t memory[PROGRAM_MEMORY_SIZE];
-};
-
-static int drew;  // whether the program has drawn on the screen, instead of just printing
+static struct program programs[PROGRAMS];
+static uint64_t kernel_tables;
 
 // Copies the programs from the ISO to a new disk. After that, their updates come from the store, and removed ones stay away.
 void programs_start(void) {
@@ -26,98 +25,316 @@ void programs_start(void) {
 }
 
 const char *program_save(const char *file, const char *data, size_t size) {
-    if (size > PROGRAM_MEMORY + PROGRAM_MEMORY_SIZE - PROGRAM_START)
-        return "That's too big for a program.\n";
-    return file_save(file, data, size);
+    return size > MOST_PAGES * PAGE / 2 ? "That's too big for a program.\n" : file_save(file, data, size);
 }
 
-static uint64_t table_entry(void *memory) {
-    return ((uint8_t *)memory - memory_window) | FOR_PROGRAMS;
+static void use_tables(uint64_t tables) {
+    asm volatile("mov %0, %%cr3" : : "r"(tables ? tables : kernel_tables) : "memory");
 }
 
-// shortcut: one program at a time, because all jobs share its tables and its way back, give each job its own when that's not enough
-void program_run(const char *name) {
-    // Names that you type can't have a space in them, so nothing you do with files can touch a program.
-    static const char ending[] = PROGRAM_ENDING;
-    char file[48];
-    size_t length = 0;
-    while (name[length] && length < sizeof file - sizeof ending)
-        length++;
-    memcpy(file, name, length);
-    memcpy(file + length, ending, sizeof ending);
+static void *take_page(struct program *p) {
+    if (p->pages == MOST_PAGES || memory_left < KEPT_FREE)
+        return NULL;
+    void *page = memory_take(PAGE);
+    p->pages += page != NULL;
+    return page;
+}
 
-    struct space *space = memory_take(sizeof *space);
-    if (!space) {
-        print("There isn't enough memory for a program.\n");
-        return;
+// The processor finds a page by way of four levels of tables. This finds its entry in the last one, or returns NULL.
+static uint64_t *find_page(struct program *p, uint64_t address, int make_tables) {
+    uint64_t *table = (uint64_t *)(memory_window + p->tables);
+    for (int shift = 39;; shift -= 9) {
+        uint64_t *entry = table + (address >> shift & 511);
+        if (shift == 12)
+            return entry;
+        if (!*entry) {
+            uint8_t *new = make_tables ? take_page(p) : NULL;
+            if (!new)
+                return NULL;
+            *entry = (new - memory_window) | FOR_PROGRAMS;
+        }
+        table = (uint64_t *)(memory_window + *entry / PAGE * PAGE);
     }
-    drew = keyboard_escape = 0;
-    const size_t stack = PROGRAM_START - PROGRAM_MEMORY;
-    size_t size;
-    const char *problem = file_load(file, space->memory + stack, sizeof space->memory - stack, &size);
-    if (problem || !size) {
-        print(problem ? problem : "There is no program with that name. Type files to see them all.\n");
-        memory_give_back(space);
-        return;
-    }
+}
 
+static int is_in_range(uint64_t address, size_t bytes) {
+    return address >= PAGE && address <= PROGRAM_TOP && bytes <= PROGRAM_TOP - address;
+}
+
+int program_map(struct program *p, uint64_t address, size_t bytes) {
+    if (!is_in_range(address, bytes))
+        return 0;
+    for (uint64_t at = address / PAGE * PAGE; at < address + bytes; at += PAGE) {
+        uint64_t *entry = find_page(p, at, 1);
+        uint8_t *page = entry && !*entry ? take_page(p) : NULL;
+        if (!entry || (!*entry && !page))
+            return 0;
+        if (page)
+            *entry = (page - memory_window) | FOR_PROGRAMS;
+    }
+    return 1;
+}
+
+void program_unmap(struct program *p, uint64_t address, size_t bytes) {
+    if (!is_in_range(address, bytes))
+        return;
+    for (uint64_t at = address / PAGE * PAGE; at < address + bytes; at += PAGE) {
+        uint64_t *entry = find_page(p, at, 0);
+        if (!entry) {
+            at |= 511 * PAGE;  // there is no table for these 512 pages, so go on after them
+            at = at / PAGE * PAGE;
+        } else if (*entry) {
+            memory_give_back(memory_window + *entry / PAGE * PAGE);
+            *entry = 0;
+            p->pages--;
+        }
+    }
+    use_tables(p->tables);  // the processor remembers old ones otherwise
+}
+
+int program_owns(struct program *p, uint64_t address, size_t bytes) {
+    if (!is_in_range(address, bytes))
+        return 0;
+    for (uint64_t at = address / PAGE * PAGE; at < address + bytes; at += PAGE) {
+        uint64_t *entry = find_page(p, at, 0);
+        if (!entry || !*entry)
+            return 0;
+    }
+    return 1;
+}
+
+// Gives back a table, and all that the lower half of the first one leads to. The upper half is the kernel's.
+static void give_back(uint64_t tables, int level) {
+    uint64_t *table = (uint64_t *)(memory_window + tables);
+    for (int i = 0; level && i < (level == 4 ? 256 : 512); i++)
+        if (table[i])
+            give_back(table[i] / PAGE * PAGE, level - 1);
+    memory_give_back(table);
+}
+
+void program_pause(struct program *p) {
+    asm volatile("fxsave64 %0" : "=m"(p->numbers));
+    p->kernel_stack = interrupts_swap_stack(0);
+    use_tables(0);
+}
+
+void program_go_on(struct program *p) {
+    asm volatile("fxrstor64 %0" : : "m"(p->numbers));
+    interrupts_swap_stack(p->kernel_stack);
+    set_register(THREAD_ADDRESS, p->thread);
+    use_tables(p->tables);
+}
+
+static int stops(struct program *p) {
+    return p->stop || (p->text == terminal && keyboard_escape);
+}
+
+int program_stops(void) {
+    return stops(job_program());
+}
+
+void program_check(struct program *p) {
+    if (stops(p))
+        program_end(NULL);
+}
+
+uint64_t program_stack_bottom(void) {
+    return job_program()->stack_bottom;
+}
+
+static void say(struct program *p, const char *text) {
+    while (*text)
+        print_to(p->text, *text++);
+}
+
+// Puts what's in the program's file into its memory. Returns why that doesn't work, or NULL.
+static const char *load(struct program *p, uint64_t *code, uint64_t *stack) {
+    static const char too_little[] = "There isn't enough memory for it.";
+    uint64_t *tables = take_page(p);
+    if (!tables)
+        return too_little;
     // The upper half of the first table is the kernel's own. It's off limits for programs, but interrupts need it.
-    uint64_t kernel_tables;
-    asm volatile("mov %%cr3, %0" : "=r"(kernel_tables));
-    memcpy(space->tables[0] + PAGE / 16, memory_window + kernel_tables + PAGE / 2, PAGE / 2);
-    space->tables[0][0] = table_entry(space->tables[1]);
-    space->tables[1][0] = table_entry(space->tables[2]);
-    space->tables[2][PROGRAM_MEMORY / PAGE / 512] = table_entry(space->tables[3]);
-    for (size_t i = 0; i < PROGRAM_MEMORY_SIZE / PAGE; i++)
-        space->tables[3][i] = table_entry(space->memory + i * PAGE);
+    memcpy(tables + 256, memory_window + kernel_tables + PAGE / 2, PAGE / 2);
+    p->tables = (uint8_t *)tables - memory_window;
+    use_tables(p->tables);
+    if (p->is_standard)
+        return linux_load(p, code, stack);
+    if (p->size > PROGRAM_MEMORY + PROGRAM_MEMORY_SIZE - PROGRAM_START)
+        return "It's too big.";
+    if (!program_map(p, PROGRAM_MEMORY, PROGRAM_MEMORY_SIZE))
+        return too_little;
+    memcpy((void *)PROGRAM_START, p->file, p->size);
+    p->stack_bottom = PROGRAM_MEMORY;
+    *code = PROGRAM_START;
+    *stack = PROGRAM_START - 8;
+    return NULL;
+}
 
-    asm volatile("mov %0, %%cr3" : : "r"((uint8_t *)space - memory_window) : "memory");
-    problem = program_enter(PROGRAM_START, PROGRAM_START - 8);
-    asm volatile("mov %0, %%cr3\n sti" : : "r"(kernel_tables) : "memory");
-    memory_give_back(space);
-
-    while (keyboard_read(FOR_TERMINAL))  // these keys were meant for the program
-        ;
-    if (drew)
-        text_clear(terminal);
-    if (problem) {
-        print(name);
-        print(" crashed. ");
-        print(problem);
-        print("\n");
+// The job of a program, from start to end.
+static void work(void) {
+    struct program *p = job_program();
+    uint64_t code, stack;
+    const char *problem = load(p, &code, &stack);
+    memory_give_back(p->file);
+    if (!problem) {
+        problem = program_enter(code, stack);
+        asm volatile("sti");
     }
+    linux_close_files(p);
+    uint64_t tables = p->tables;
+    p->tables = 0;
+    use_tables(0);
+    if (tables)
+        give_back(tables, 4);
+
+    if (p->drew && p->text == terminal)
+        text_clear(terminal);
+    if (!p->stop) {
+        if (p->text->column)
+            say(p, "\n");
+        if (problem) {
+            say(p, p->name);
+            say(p, " crashed. ");
+            say(p, problem);
+            say(p, "\n");
+        }
+        if (p->text != terminal)
+            say(p, "This program has ended. Esc closes its window.\n");
+    }
+    p->ended = 1;
+    job_end();
+}
+
+void program_run(const char *name, const char *words) {
+    // Names that you type can't have a space in them, so nothing you do with files can touch a program.
+    char file[NAME_ROOM] = "";
+    int number = 0;
+    while (number < PROGRAMS && programs[number].text)
+        number++;
+    if (number == PROGRAMS) {
+        print("Too many programs are running. Close the window of one first.\n");
+        return;
+    }
+    size_t size = 0;
+    if (*name && strlen(name) + sizeof PROGRAM_ENDING <= sizeof file) {
+        memcpy(file, name, strlen(name));
+        memcpy(file + strlen(name), PROGRAM_ENDING, sizeof PROGRAM_ENDING);
+        file_load(file, NULL, 0, &size);
+    }
+    if (!size) {
+        print("There is no program with that name. Type files to see them all.\n");
+        return;
+    }
+    const size_t room = (size + SECTOR - 1) / SECTOR * SECTOR;
+    uint8_t *data = memory_take(room);
+    const char *problem = data ? file_load(file, data, room, &size) : "There isn't enough memory for a program.\n";
+    if (!kernel_tables)
+        asm volatile("mov %%cr3, %0" : "=r"(kernel_tables));
+
+    struct program *p = &programs[number];
+    *p = (struct program){ .file = data, .size = size };
+    memcpy(p->name, name, strlen(name));
+    memcpy(p->words, words, strlen(words));
+    p->is_standard = size > 4 && !memcmp(data, "\x7f" "ELF", 4);
+    p->numbers[0] = 0x7f;     // the usual way to calculate: rounding to the nearest number, without interrupting anyone
+    p->numbers[1] = 0x03;
+    p->numbers[24] = 0x80;
+    p->numbers[25] = 0x1f;
+    keyboard_escape = 0;
+    if (!problem) {
+        p->text = desktop_open(number, p->name);
+        if (!p->text)
+            problem = "There isn't enough memory for its window.\n";
+        else if (!job_start(work, p)) {
+            problem = "There isn't enough memory for a program.\n";
+            p->stop = p->ended = 1;
+            if (p->text == terminal)
+                p->text = NULL;
+        }
+    }
+    if (problem) {
+        print(problem);
+        if (data)
+            memory_give_back(data);
+        return;
+    }
+    if (p->text == terminal) {  // there is no desktop, so the command line has to wait
+        while (!p->ended)
+            job_sleep(1);
+        while (keyboard_read(FOR_TERMINAL))  // these keys were meant for the program
+            ;
+        p->text = NULL;
+    }
+}
+
+static void add_key(struct program *p, char key) {
+    if ((uint8_t)(p->added - p->taken) < sizeof p->keys)  // if it hasn't read its keys for a while, new ones get lost
+        p->keys[p->added++ % sizeof p->keys] = key;
+}
+
+void program_key(int number, char key) {
+    struct program *p = &programs[number];
+    key &= ~KEY_SHIFT;
+    if (p->ended)
+        p->stop |= key == KEY_ESCAPE || key == '\n';
+    else if (key == (p->is_standard ? KEY_COPY : KEY_ESCAPE))  // Ctrl+C, because others may need Esc for something else
+        p->stop = 1;
+    else if (key == KEY_PASTE)
+        for (size_t i = 0; i < clipboard_length; i++)
+            add_key(p, clipboard[i]);
+    else
+        add_key(p, key);
+}
+
+char program_read_key(struct program *p) {
+    if (p->text == terminal)
+        return keyboard_read(FOR_TERMINAL);
+    return p->added == p->taken ? 0 : p->keys[p->taken++ % sizeof p->keys];
+}
+
+void program_close(int number) {
+    programs[number].stop = 1;
+}
+
+int program_is_over(int number) {
+    return programs[number].ended && programs[number].stop;
+}
+
+void program_forget(int number) {
+    programs[number].text = NULL;
 }
 
 // Does what a program asked for. What it asks for may be nonsense, but it mustn't get at anything that isn't its own.
 uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_t d) {
+    struct program *p = job_program();
     uint64_t answer = 0;
     switch (what) {
     case ASK_END:
         program_end(NULL);
     case ASK_PRINT:
-        if (a < PROGRAM_MEMORY || a > PROGRAM_MEMORY + PROGRAM_MEMORY_SIZE || b > PROGRAM_MEMORY + PROGRAM_MEMORY_SIZE - a)
+        if (!program_owns(p, a, b))
             program_end(NOT_ITS_MEMORY);
-        for (uint64_t i = 0; i < b && !keyboard_escape; i++)
-            print_char(((const char *)a)[i]);
+        for (uint64_t i = 0; i < b && !stops(p); i++)
+            print_to(p->text, ((const char *)a)[i]);
         break;
     case ASK_PUT:
-        drew = 1;
-        text_put(terminal, a, b, c, d);
+        p->drew = 1;
+        text_put(p->text, a, b, c, d);
         break;
     case ASK_CLEAR:
-        text_clear(terminal);
+        text_clear(p->text);
         break;
     case ASK_COLUMNS:
-        answer = terminal->columns;
+        answer = p->text->columns;
         break;
     case ASK_ROWS:
-        answer = terminal->rows;
+        answer = p->text->rows;
         break;
     case ASK_KEY:
-        answer = keyboard_read(FOR_TERMINAL);
+        answer = program_read_key(p);
         break;
     case ASK_SLEEP:
-        for (uint64_t end = ticks + a; ticks < end && !keyboard_escape;)
+        for (uint64_t end = ticks + a; ticks < end && !stops(p);)
             job_sleep(1);
         break;
     case ASK_TICKS:
@@ -126,7 +343,6 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
     default:
         program_end("It asked RYGAN for something that doesn't exist.");
     }
-    if (keyboard_escape)
-        program_end(NULL);
+    program_check(p);
     return answer;
 }

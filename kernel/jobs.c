@@ -8,6 +8,8 @@ struct job {
     struct job *next;  // the jobs stand in a circle
     uint64_t *stack;   // where its registers are while others have their turn
     uint64_t wake_at;  // it sleeps until this tick
+    struct program *program;  // the one that it runs, or NULL
+    int ended;
 };
 
 static struct job first = { .next = &first };  // what the kernel is doing already, which ends in the command line
@@ -34,8 +36,13 @@ static void next_job(void) {
             idle_cycles += cycles();
         }
     current = job;
-    if (job != old)
-        switch_stacks(&old->stack, job->stack);
+    if (job == old)
+        return;
+    if (old->program)
+        program_pause(old->program);
+    if (job->program)
+        program_go_on(job->program);
+    switch_stacks(&old->stack, job->stack);
 }
 
 void job_tick(void) {
@@ -61,16 +68,41 @@ void job_let_go(char **lock) {
 }
 
 // shortcut: only the first job has a guard page below its stack, give them all one when RYGAN sets up all of its page tables itself
-// shortcut: a job that ends crashes RYGAN, clean up after it once a job has a reason to end
-void job_start(void (*work)(void)) {
+int job_start(void (*work)(void), struct program *program) {
     struct job *job = memory_take(JOB_SIZE);
+    if (!job)
+        return 0;
     uint64_t *top = (uint64_t *)((uint8_t *)job + JOB_SIZE);
     top[-2] = (uint64_t)work;  // switch_stacks() finds what it expects here: the flags, six registers and where to go
     top[-9] = INTERRUPTS_ON;
     job->stack = top - 9;
+    job->program = program;
 
     uint64_t flags = interrupts_off();
+    for (struct job *before = &first; before->next != &first;) {  // a job can't give back its own memory, so that's done here
+        struct job *ended = before->next;
+        if (!ended->ended) {
+            before = ended;
+            continue;
+        }
+        before->next = ended->next;
+        memory_give_back(ended);
+    }
     job->next = current->next;
     current->next = job;
     interrupts_restore(flags);
+    return 1;
+}
+
+struct program *job_program(void) {
+    return current->program;
+}
+
+void job_end(void) {
+    interrupts_off();
+    current->program = NULL;
+    current->ended = 1;
+    current->wake_at = -1;
+    next_job();
+    __builtin_unreachable();
 }

@@ -19,7 +19,7 @@ picture() {
         enter up && saw 3 "MB free" &&
         enter spc shift-w h a t && saw 1 "doesn't know \"What\"" &&
         enter u p t i m e && saw 1 "running for 0:0[0-9]:0*[1-9]" &&
-        enter r u n spc o o p s && saw 1 "^oops crashed. It used memory" &&
+        enter r u n spc o o p s && saw 1 "^oops crashed. It used memory" && press esc && sleep 0.5 &&
         enter r e m o v e spc o o p s && saw 1 "^Removed.$" &&
         app 4 && app 1 && enter b u s y && saw 1 "^Working" && picture 3 && sleep 1 && picture 4 && saw 1 "^Done" &&
         enter w r i t e spc l i s t spc m i l k && saw 1 "^Saved in list.$" &&
@@ -103,7 +103,7 @@ own_bootloader() {
         done
         saw 1 "^Memory: 511 MB, [45][0-9][0-9] MB free. Self-test passed.$" && saw 1 "^Disk: 8 MB, 2 files.$" &&
             saw 1 "^Type help" && sleep 1 && picture 2 && app 1 &&
-            enter r u n spc o o p s && saw 1 "^oops crashed. It used memory" &&
+            enter r u n spc o o p s && saw 1 "^oops crashed. It used memory" && press esc && sleep 0.5 &&
             enter c r a s h && saw 1 "It ran out of stack space"
         echo quit
     } | iso=$1 vm $2

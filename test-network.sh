@@ -74,24 +74,6 @@ echo "newer" >> "$site/store/snake"
 sed -i "s/^.* snake /$(sha256sum < "$site/store/snake" | cut -c -64) snake /; s/^.* life /$(sha256sum < "$site/page" | cut -c -64) life /" \
     "$site/store/list"
 
-# Types a line, and then Enter.
-line() {
-    echo "$1" | sed 's/./&\n/g' | while IFS= read -r key; do
-        case $key in
-            "") ;;
-            " ") press spc ;;
-            /) press slash ;;
-            .) press dot ;;
-            :) press shift-semicolon ;;
-            -) press minus ;;
-            "<") press shift-comma ;;
-            ">") press shift-dot ;;
-            *) press "$key" ;;
-        esac
-    done
-    press ret
-}
-
 # Whether RYGAN's website has this page, with this status and this text in it.
 page() {
     [ "$(curl -s -m 20 -o "$answer" -w '%{http_code}' "http://127.0.0.1:$web$1")" = "$2" ] && grep -aq "$3" "$answer" && return
@@ -123,7 +105,7 @@ address="http://10.0.2.2:$port"
         line "get https://10.0.2.2:$port/page x" && saw 1 "can't agree on how to encrypt" &&
         line "get $address/big.png web/big.png" && saw 1 "^Saved 3000000 bytes in web/big.png.$" &&
         line "install $address/crasher" && saw 1 "^Installed. To start it, type: run crasher$" &&
-        line "run crasher" && saw 1 "^crasher crashed. It used memory" &&
+        line "run crasher" && saw 1 "^crasher crashed. It used memory" && press esc && sleep 0.5 &&
         line "write store-address https://10.0.2.2:$good/store" && saw 1 "^Saved in store-address" &&
         line "store" && saw 1 "^guess                 Find the number" && saw 1 "^oops      installed   Crashes on purpose" &&
         saw 1 "^snake     update      Eat the apples" &&

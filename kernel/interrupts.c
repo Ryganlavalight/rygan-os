@@ -10,7 +10,10 @@
 #define CODE_SEGMENT    0x08       // positions in the segments table below
 #define DATA_SEGMENT    0x10
 #define TASK_SEGMENT    0x18
-#define SYSCALL_SWITCH  0xc0000080 // the processor's register for the instruction of that name
+#define SYSCALL_SWITCH  0xc0000080 // the processor's registers for the instruction of that name
+#define SYSCALL_SEGMENTS 0xc0000081
+#define SYSCALL_ADDRESS 0xc0000082
+#define SYSCALL_FLAGS   0xc0000084
 #define CRASH_STACK     1
 
 volatile uint64_t ticks;
@@ -77,7 +80,7 @@ _Noreturn static void crash(int trap, uint64_t error, struct frame *frame) {
     int by_program = frame->segment & 3;
     uint64_t memory;
     asm volatile("mov %%cr2, %0" : "=r"(memory));
-    if (trap == 14 && memory - (by_program ? PROGRAM_MEMORY - PAGE : (uint64_t)stack_guard) < PAGE)
+    if (trap == 14 && memory - (by_program ? program_stack_bottom() - PAGE : (uint64_t)stack_guard) < PAGE)
         reason = "It ran out of stack space.";
     if (by_program)
         program_end(reason);
@@ -124,7 +127,7 @@ __attribute__((interrupt)) static void timer(struct frame *frame) {
     secure_noise();
     outb(PIC1, PIC_DONE);  // first, because the interrupted job may have to wait for its next turn
     job_tick();
-    if (frame->segment & 3 && keyboard_escape)
+    if (frame->segment & 3 && program_stops())
         program_end(NULL);
 }
 
@@ -169,6 +172,31 @@ asm("ask:\n"
     "add $8, %rsp\n"
     "iretq");
 
+// Standard programs ask with the instruction "syscall" instead. That leaves everything as it is, except for rcx and r11, and
+// interrupts are off until we are on the right stack. From there on, it looks like an interrupt.
+void linux_entry(void);
+asm(".lcomm program_stack, 8\n"
+    "linux_entry:\n"
+    "mov %rsp, program_stack(%rip)\n"
+    "mov task+4(%rip), %rsp\n"
+    "push $0x33\n push program_stack(%rip)\n push %r11\n push $0x2b\n push %rcx\n"
+    "push %rdi\n push %rsi\n push %rdx\n push %r10\n push %r8\n push %r9\n"
+    "mov %rsp, %rdi\n mov %rax, %rsi\n"
+    "sti\n"
+    "call linux_asks\n"
+    "pop %r9\n pop %r8\n pop %r10\n pop %rdx\n pop %rsi\n pop %rdi\n"
+    "iretq");
+
+uint64_t interrupts_swap_stack(uint64_t stack) {
+    uint64_t old = task.kernel_stack;
+    task.kernel_stack = stack;
+    return old;
+}
+
+void set_register(uint32_t number, uint64_t value) {
+    asm volatile("wrmsr" : : "c"(number), "a"((uint32_t)value), "d"((uint32_t)(value >> 32)));
+}
+
 static void set_gate(int number, void *handler) {
     uint64_t address = (uint64_t)handler;
     int stack = number < FIRST_IRQ ? CRASH_STACK : 0;
@@ -206,8 +234,13 @@ void interrupts_start(void) {
     gates[ASK].type |= 3 << 5;  // programs may set this one off themselves
     struct table table = { sizeof gates - 1, (uint64_t)gates };
     asm volatile("lidt %0" : : "m"(table));
-    // The syscall instruction is another way from a program into the kernel. RYGAN doesn't use it, so make sure it's off.
-    asm volatile("rdmsr\n and $~1, %%eax\n wrmsr" : : "c"(SYSCALL_SWITCH) : "rax", "rdx");
+    set_register(SYSCALL_SEGMENTS, (uint64_t)CODE_SEGMENT << 32);
+    set_register(SYSCALL_ADDRESS, (uint64_t)linux_entry);
+    set_register(SYSCALL_FLAGS, 0x44700);  // these get switched off: interrupts and everything that would confuse the kernel
+    asm volatile("rdmsr\n or $1, %%eax\n wrmsr" : : "c"(SYSCALL_SWITCH) : "rax", "rdx");
+    // Programs may calculate with fractions. The kernel never does.
+    asm volatile("mov %%cr0, %%rax\n and $~0xc, %%rax\n or $0x22, %%rax\n mov %%rax, %%cr0\n"
+                 "mov %%cr4, %%rax\n or $0x600, %%rax\n mov %%rax, %%cr4" : : : "rax");
 
     outb(PIC1, 0x11);          // start setting up both controllers
     outb(PIC2, 0x11);

@@ -307,7 +307,7 @@ void network_start(void) {
                 : "Network: none. RYGAN needs an Intel E1000 network card.\n");
     if (!works)
         return;
-    job_start(work);
+    job_start(work, NULL);
     website_start();
 }
 

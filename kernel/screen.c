@@ -164,9 +164,13 @@ static void serial_char(char c) {
     outb(COM1, c);
 }
 
-void print_char(char c) {
+void print_to(struct text *text, char c) {
     serial_char(c);
-    text_char(terminal, c);
+    text_char(text, c);
+}
+
+void print_char(char c) {
+    print_to(terminal, c);
 }
 
 void print(const char *string) {

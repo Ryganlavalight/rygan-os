@@ -42,14 +42,15 @@ struct window {
     uint32_t *picture;             // what's in it, even where another window covers it
 };
 
-enum { TERMINAL, FILER, EDITOR, MONITOR, APPS };
-static struct window apps[APPS] = {
+enum { TERMINAL, FILER, EDITOR, MONITOR, APPS, WINDOWS = APPS + PROGRAMS };  // the programs that run come after the apps
+static struct window apps[WINDOWS] = {
     { .name = "Terminal", .text = { .columns = 80, .rows = 25, .cursor = 1 } },
     { .name = "Files", .text = { .columns = 64, .rows = 20 } },
     { .name = "Editor", .text = { .columns = 64, .rows = 26, .cursor = 1 } },
     { .name = "System monitor", .text = { .columns = 39, .rows = 7 } },
 };
-static int open[APPS], count;      // the apps that are open, from the back to the front
+static int open[WINDOWS], count;   // the apps that are open, from the back to the front
+static volatile int is_new[PROGRAMS];  // 1 if a program just got a window, and it isn't open yet
 
 static struct window wallpaper, taskbar, menu;
 static int menu_open, chosen;      // chosen is the app in the menu that the pointer is on, or -1
@@ -142,7 +143,7 @@ static void draw_frame(struct window *window, int front) {
 
 // Finds the app with this place on the taskbar, where 0 is the menu's button and the open apps come after it.
 static int app_at(uint32_t place) {
-    for (int app = 0; app < APPS; app++)
+    for (int app = 0; app < WINDOWS; app++)
         for (int i = 0; i < count; i++)
             if (open[i] == app && !--place)
                 return app;
@@ -150,8 +151,13 @@ static int app_at(uint32_t place) {
 }
 
 static void draw_button(uint32_t place, const char *name, int lit) {
+    char start[TAB / CHAR_W - 1] = "";  // of the name, if all of it doesn't fit
+    for (size_t i = 0; name[i] && i < sizeof start - 1; i++)
+        start[i] = name[i];
+    if ((place + 1) * TAB > width)
+        return;
     fill(&taskbar, place * TAB, 0, TAB, BAR, lit ? GREY : SHADE);
-    write(&taskbar, place * TAB + MARGIN, 0, name, lit ? BLACK : GREY, lit ? GREY : SHADE);
+    write(&taskbar, place * TAB + MARGIN, 0, start, lit ? BLACK : GREY, lit ? GREY : SHADE);
 }
 
 static void draw_taskbar(void) {
@@ -323,6 +329,8 @@ static void after_filer(int wants) {
 
 static void press_key(char key) {
     int app = count ? open[count - 1] : -1;
+    if (app >= APPS)
+        program_key(app - APPS, key);
     if (app == EDITOR)
         editor_key(key);
     if (app == TERMINAL && key == KEY_COPY)
@@ -376,7 +384,9 @@ static void press(void) {
             dragging = 1;
         } else {
             close(app);
-            keyboard_escape |= app == TERMINAL;  // stops a program that runs in there
+            keyboard_escape |= app == TERMINAL;  // stops what's going on in there
+            if (app >= APPS)
+                program_close(app - APPS);
             app = -1;
         }
     }
@@ -384,6 +394,25 @@ static void press(void) {
         raise(app);
     after_filer(wants);
     show_front();
+}
+
+// Opens the windows of programs that just started, and takes away those of programs that are over.
+static void look_after_programs(void) {
+    for (int i = 0; i < PROGRAMS; i++) {
+        struct window *window = &apps[APPS + i];
+        if (is_new[i]) {
+            is_new[i] = dragging = selecting = 0;  // those are about the window that was at the front
+            raise(APPS + i);
+            show_front();
+        } else if (window->picture && program_is_over(i)) {
+            close(APPS + i);
+            dragging = selecting = 0;
+            memory_give_back(window->picture);
+            window->picture = NULL;
+            program_forget(i);
+            show_front();
+        }
+    }
 }
 
 static void work(void) {
@@ -413,6 +442,7 @@ static void work(void) {
         }
         editor_show();
         filer_show();
+        look_after_programs();
         if (ticks >= next_second) {
             next_second = ticks - ticks % TICKS_PER_SECOND + TICKS_PER_SECOND;
             monitor_show(&apps[MONITOR].text);
@@ -440,6 +470,32 @@ static uint32_t dot(uint32_t x, uint32_t y) {
         return BLACK;
     // A letter is 8 dots wide, and every ninth column stays dark.
     return column < 45 && row < 16 && font[(uint8_t)"RYGAN"[column / 9]][row] & (0x80 >> column % 9) ? GREEN : PANEL;
+}
+
+// Gives a window's text its place in the window's picture.
+static void set_up(struct window *window) {
+    struct text *text = &window->text;
+    text->at = window->picture + (BAR + MARGIN) * window->width + MARGIN;
+    text->width = window->width;
+    text->ink = GREY;
+    text->scale = 1;
+}
+
+struct text *desktop_open(int number, const char *name) {
+    if (terminal != &apps[TERMINAL].text)
+        return terminal;
+    struct window *window = &apps[APPS + number];
+    const struct window *like = &apps[TERMINAL];
+    uint32_t *memory = memory_take(like->width * like->height * sizeof *memory);
+    if (!memory)
+        return NULL;
+    *window = (struct window){ .name = name, .width = like->width, .height = like->height, .picture = memory,
+        .text = { .columns = like->text.columns, .rows = like->text.rows, .cursor = 1 },
+        .x = within(100 + number * 40, width - like->width), .y = within(80 + number * 40, taskbar.y - like->height) };
+    set_up(window);
+    text_clear(&window->text);
+    is_new[number] = 1;
+    return &window->text;
 }
 
 const char *desktop_start(void) {
@@ -477,15 +533,12 @@ const char *desktop_start(void) {
     }
     for (int app = 0; app < APPS; app++) {
         text = &apps[app].text;
-        text->at = apps[app].picture + (BAR + MARGIN) * apps[app].width + MARGIN;
-        text->width = apps[app].width;
+        set_up(&apps[app]);
         if (app == TERMINAL) {
             text->at = next;
             text->width = text->columns * CHAR_W;
             text->below = ROWS - text->rows;
         }
-        text->ink = GREY;
-        text->scale = 1;
         text_clear(text);
     }
     for (uint32_t y = 0; y < height; y++)
@@ -500,6 +553,6 @@ const char *desktop_start(void) {
     filer_page = &apps[FILER].text;
     keyboard_for = FOR_DESKTOP;
     show_all();
-    job_start(work);
+    job_start(work, NULL);
     return NULL;
 }

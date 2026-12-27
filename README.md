@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 1.4. It's on the network: it downloads files, with https too, installs programs from its store and has a website. It starts with its desktop. **Apps**, at the bottom left, opens the terminal, your files, the editor and the system monitor. Drag a window by its bar, and close it with **[X]**. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
+**Where we are:** RYGAN 1.5. It's on the network: it downloads files, with https too, installs programs from its store, runs several of them at once and has a website. It starts with its desktop. **Apps**, at the bottom left, opens the terminal, your files, the editor and the system monitor. Drag a window by its bar, and close it with **[X]**. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
 
 ## Set up the PC (once)
 
@@ -11,7 +11,7 @@ Our own operating system, built from scratch in C. The full plan is in [RYGAN OS
 3. In Ubuntu, install the tools, sign in to GitHub and download the code:
 
    ```bash
-   sudo apt update && sudo apt install -y git gh make gcc curl python3 xorriso qemu-system-x86
+   sudo apt update && sudo apt install -y git gh make gcc curl python3 xorriso qemu-system-x86 musl-tools
    gh auth login -h github.com -p https -w
    gh repo clone Ryganlavalight/rygan-os
    ```
@@ -33,6 +33,8 @@ explorer.exe .
 ## Write a program
 
 Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a short example, and `programs/rygan.h` has everything a program can ask RYGAN for. Its first line says what it does, for the store. Two of the programs, snake and oops, are also on the ISO, and RYGAN copies them to a new disk.
+
+RYGAN also runs programs that weren't made for it, as long as they only need a C library and the command line. Build them for Linux with `musl-gcc -static -no-pie`. The rule for `lua` in the `Makefile` is an example, and `kernel/linux.c` says what's still missing: folders, threads and programs that start others.
 
 ## Set up the test VM on Proxmox (once)
 
@@ -64,6 +66,12 @@ After each new build, upload `rygan.iso` again (it replaces the old one), type `
 - In the terminal, drag over text and press Ctrl+C to copy it. Ctrl+V pastes one line.
 - A name can have 47 characters, together with the folders it's in. There can be 256 files and folders. What you delete is gone for good.
 
+## Run programs
+
+- `run snake` opens a program in a window of its own, and up to 4 can run at once. **[X]** ends a program. Esc does too, or Ctrl+C for programs like Lua that may need Esc themselves.
+- **Write your own:** `install lua`, then make a file like `hello.lua` in the Files app and type `print("Hello, I'm " .. 6 * 7)` in the editor. `run lua hello.lua` runs it. `run lua` alone lets you try things line by line. [Programming in Lua](https://www.lua.org/pil/contents.html) explains the language.
+- A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others.
+
 ## Use the network
 
 RYGAN gets its address from your router. Type `network` to see it.
@@ -71,7 +79,7 @@ RYGAN gets its address from your router. Type `network` to see it.
 - **Download a file:** `get https://example.com page` saves that page in the file `page`. With `https`, RYGAN checks that it's really that website, and stops if not. That needs the right date on the VM's clock.
 - **Use the store:** `store` lists its programs, `install guess` gets one, and `run guess` starts it. `update` gets the newest version of those you have, and `remove guess` deletes one. The store is the public repository [rygan-apps](https://github.com/Ryganlavalight/rygan-apps). To put in what's new, run `make store`, copy everything from `build/store` there and push it to `main`. GitHub can take 5 minutes to pass it on.
 - **Make a store of your own:** put the files from `build/store` on any website, and type `write store-address http://192.168.1.10:8000/` with its address. `delete store-address` goes back to the usual one.
-- **Install a program from anywhere else:** `install http://192.168.1.10:8000/snake` downloads it. If the store has another program with that name, `update` replaces it. Only install programs from people you trust. RYGAN keeps them away from your files, but only https protects them on their way to you.
+- **Install a program from anywhere else:** `install http://192.168.1.10:8000/snake` downloads it. If the store has another program with that name, `update` replaces it. Only install programs from people you trust. RYGAN keeps them away from the files that you don't name, but only https protects them on their way to you.
 - **Show a website:** open RYGAN's address in a browser. To put your own page there, make a folder `web` with a file `index.html` in it, and open that in the editor. Everyone on your network can see the files in `web`, and no others.
 
 The encryption is the one part of the kernel that isn't ours: it's [BearSSL](https://bearssl.org), because home-made encryption is rarely safe. `kernel/roots.h` lists the authorities that vouch for websites. The top of `roots.py` says how to renew it, about once a year.

@@ -1,7 +1,6 @@
 // The command line: reads what you type and runs the command with that name.
 #include "kernel.h"
 
-#define LINE_SIZE  200  // the longest command, which is a few rows
 #define REMEMBERED 10   // how many commands the up arrow can bring back
 
 static char next_key(void) {
@@ -152,7 +151,8 @@ static void copy(void) {
 }
 
 static void run_program(void) {
-    program_run(take_word());
+    const char *name = take_word();
+    program_run(name, words);
 }
 
 static void ping(void) {
@@ -239,7 +239,7 @@ static const struct {
     { "rename", "renames or moves a file, like: rename page web/index.html", rename },
     { "copy", "copies a file or a folder, like: copy shopping old", copy },
     { "delete", "deletes a file or an empty folder, like: delete shopping", delete },
-    { "run", "starts a program, like: run snake. Esc stops it", run_program },
+    { "run", "starts a program in a window of its own, like: run snake", run_program },
     { "network", "shows RYGAN's address and its website", network_print },
     { "ping", "checks whether a computer answers, like: ping example.com", ping },
     { "get", "downloads a file, like: get http://example.com page", get },

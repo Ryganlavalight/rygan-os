@@ -17,11 +17,15 @@ BEARSSL        := build/bearssl-0.6.tar.xz
 # and no floating point, and lives in the top 2 GiB.
 CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fcf-protection=none \
 	-fno-tree-loop-distribute-patterns -fno-pic -mcmodel=kernel -mno-red-zone -mgeneral-regs-only
+LUA_VERSION := 5.4.7
+LUA_SHA256  := 5c39111b3fc4c1c9e56671008955a1730f54a15b95e1f1bd0752b868b929d8e3
+LUA         := build/lua-$(LUA_VERSION).tar.gz
+
 LDFLAGS := -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x1000
 
 # Every .c file in programs/ is a program. New ones also need two lines in limine.conf.
 PROGRAMS := build/programs/oops build/programs/snake
-STORE    := $(patsubst programs/%.c,%,$(wildcard programs/*.c))
+STORE    := $(patsubst programs/%.c,%,$(wildcard programs/*.c)) lua
 
 .PHONY: all run run-bootloader store test clean
 .DELETE_ON_ERROR:
@@ -54,12 +58,23 @@ build/programs/%: programs/%.c Makefile $(wildcard programs/*.h) programs/progra
 	mkdir -p build/programs
 	gcc $(CFLAGS) $(LDFLAGS) -T programs/program.ld -o $@ $<
 
+$(LUA):
+	mkdir -p build
+	curl -fL -o $@ https://codeload.github.com/lua/lua/tar.gz/refs/tags/v$(LUA_VERSION)
+	echo "$(LUA_SHA256)  $@" | sha256sum -c -
+
+# Someone else's program, without any change. It only gets another C library, musl, because that fits in a single file.
+build/programs/lua: Makefile $(LUA)
+	mkdir -p build/programs build/lua
+	tar -xzf $(LUA) --strip-components=1 -C build/lua
+	musl-gcc -static -no-pie -O2 -s -DMAKE_LUA -o $@ build/lua/onelua.c -lm
+
 # The website for the store: all programs, and a list with what the first line of each one says about it.
 store: $(addprefix build/programs/,$(STORE))
 	mkdir -p build/store
-	cp $^ build/store/
+	cp $^ programs/licenses.txt build/store/
 	for name in $(STORE); do \
-	    echo "$$(sha256sum < build/store/$$name | cut -c -64) $$name $$(head -n 1 programs/$$name.c | cut -c 4-)"; \
+	    echo "$$(sha256sum < build/store/$$name | cut -c -64) $$name $$(head -n 1 programs/$$name.[ct]* | cut -c 4-)"; \
 	done > build/store/list
 
 # The xorriso options are the ones from Limine's USAGE.md.
@@ -100,8 +115,8 @@ run-bootloader: bootloader.iso disk.img
 	$(PC) -cdrom bootloader.iso
 
 test: rygan.iso bootloader.iso store
-	sh test-network.sh & network=$$!; sh test-files.sh & files=$$!; \
-	    sh test.sh; desktop=$$?; wait $$network && wait $$files && exit $$desktop
+	sh test-network.sh & network=$$!; sh test-files.sh & files=$$!; sh test-programs.sh & programs=$$!; \
+	    sh test.sh; desktop=$$?; wait $$network && wait $$files && wait $$programs && exit $$desktop
 
 clean:
 	rm -rf build rygan.iso bootloader.iso

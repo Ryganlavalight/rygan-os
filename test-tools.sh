@@ -11,10 +11,11 @@ vm() {
             -serial file:"$log" -qmp stdio > /dev/null
 }
 
-# Waits up to 30 seconds until something is in the log this many times.
+# Waits up to 30 seconds until something is in the log this many times. A program may write behind the prompt, so that's
+# left out.
 saw() {
     for i in $(seq 150); do
-        [ "$(grep -c "$2" "$log")" -ge "$1" ] && return
+        [ "$(sed 's/^> //' "$log" | grep -c "$2")" -ge "$1" ] && return
         sleep 0.2
     done
     echo "FAILED: the log doesn't have \"$2\" $1 times" >&2
@@ -64,4 +65,22 @@ click() {
 # Clicks on the app in this line of the menu.
 app() {
     click 60 788 && click 60 $((666 + 24 * $1))
+}
+
+# Types a line, and then Enter.
+line() {
+    echo "$1" | sed 's/./&\n/g' | while IFS= read -r key; do
+        case $key in
+            "") ;;
+            " ") press spc ;;
+            /) press slash ;;
+            .) press dot ;;
+            :) press shift-semicolon ;;
+            -) press minus ;;
+            "<") press shift-comma ;;
+            ">") press shift-dot ;;
+            *) press "$key" ;;
+        esac
+    done
+    press ret
 }

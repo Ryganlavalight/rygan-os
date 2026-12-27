@@ -309,5 +309,5 @@ static void work(void) {
 }
 
 void editor_start(void) {
-    job_start(work);
+    job_start(work, NULL);
 }

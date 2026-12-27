@@ -349,5 +349,5 @@ static void work(void) {
 }
 
 void website_start(void) {
-    job_start(work);
+    job_start(work, NULL);
 }

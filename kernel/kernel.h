@@ -6,9 +6,11 @@
 
 #define PAGE 4096                // the processor manages memory in pieces of this many bytes
 #define SECTOR 512               // and the disk works in these
+#define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
 
 struct text;                     // see screen.c below
 struct connection;               // see tcp.c below
+struct program;                  // see program.h
 
 // card.c
 #define PACKET 1514              // the longest one there can be, in bytes
@@ -22,6 +24,10 @@ const char *clock_time(char text[9]);  // writes something like "2:35 PM" and re
 
 // desktop.c
 const char *desktop_start(void); // from now on print() writes in a window. Returns why there is no desktop, or NULL
+
+// The next one opens a window for a program and returns what it can write on, or NULL if there isn't enough memory. Without a
+// desktop, that's the terminal.
+struct text *desktop_open(int number, const char *name);
 
 // disk.c
 extern uint32_t disk_sectors;    // how many there are
@@ -62,6 +68,7 @@ struct item {                    // in a folder
 void files_start(void);          // also prints what it found
 void files_print(const char *folder);  // the outermost one if the name is empty
 size_t folder_list(const char *folder, struct item items[FILES]);  // returns how many there are. The folder ends with a /
+int file_exists(const char *name);
 const char *files_problem(void);  // why there are no files, or NULL
 const char *file_add(const char *name, const char *text, size_t length);  // these return what went wrong, or NULL
 const char *file_save(const char *name, const char *text, size_t length);  // in place of what was in the file
@@ -81,9 +88,14 @@ const char *uptime(char text[32]);  // writes something like "0:01:23" and retur
 #define NOT_ITS_MEMORY "It used memory that doesn't belong to it."
 const char *program_enter(uint64_t code, uint64_t stack);  // runs a program, and returns why it crashed or NULL
 _Noreturn void program_end(const char *problem);           // makes program_enter() return this
+uint64_t interrupts_swap_stack(uint64_t stack);  // sets where the processor goes when it interrupts a program
+void set_register(uint32_t number, uint64_t value);  // one of the processor's special ones
 
 // jobs.c
-void job_start(void (*work)(void));  // work() runs next to the other jobs from now on, and must never end
+int job_start(void (*work)(void), struct program *program);  // work() runs next to the other jobs from now on, and must never
+                                 // return. 0 if there isn't enough memory
+struct program *job_program(void);  // the one that the current job was started for
+_Noreturn void job_end(void);
 void job_sleep(uint64_t count);  // lets the other jobs run for this many ticks
 void job_tick(void);             // for the timer: gives the next job its turn
 extern uint64_t idle_cycles;     // how long the processor had nothing to do
@@ -147,7 +159,16 @@ void network_ping(const char *name);
 #define PROGRAM_ENDING " (program)"  // of the names of their files
 void programs_start(void);       // copies the programs from the ISO to a new disk
 const char *program_save(const char *file, const char *data, size_t size);  // like file_save()
-void program_run(const char *name);  // until it ends, crashes or someone presses Esc
+#define PROGRAMS 4               // how many can run at the same time
+void program_run(const char *name, const char *words);  // starts it, in a window of its own
+void program_key(int number, char key);
+void program_close(int number);  // makes it stop
+int program_is_over(int number); // 1 if it has ended and nobody wants to see what it wrote any more
+void program_forget(int number);
+void program_pause(struct program *p);  // when another job gets its turn
+void program_go_on(struct program *p);
+int program_stops(void);         // whether the current job's program should end
+uint64_t program_stack_bottom(void);
 
 // screen.c
 #define CHAR_W 8                 // the size of the font's characters
@@ -182,6 +203,7 @@ void text_print(struct text *text, const char *string);
 void text_put(struct text *text, size_t column, size_t row, char c, uint32_t ink);
 void text_move(struct text *text, int distance);  // moves the cursor this many characters, back if it's negative
 void print(const char *string);  // these also write to the log
+void print_to(struct text *text, char c);  // also to the log, like the others
 void print_char(char c);
 void print_number(uint64_t number);
 void print_hex(uint64_t number);

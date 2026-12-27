@@ -207,6 +207,11 @@ size_t folder_list(const char *folder, struct item items[FILES]) {
     return count;
 }
 
+int file_exists(const char *name) {
+    HOLD(lock);
+    return files && *name && !is_folder(name) && find(name);
+}
+
 const char *files_problem(void) {
     return files ? NULL : why_not;
 }
