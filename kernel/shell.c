@@ -119,6 +119,20 @@ static void run_program(void) {
     program_run(take_word());
 }
 
+static void ping(void) {
+    network_ping(take_word());
+}
+
+static void get(void) {
+    char *url = take_word();
+    web_get(url, take_word(), 0);
+}
+
+static void install(void) {
+    char *url = take_word();
+    web_get(url, take_word(), 1);
+}
+
 static void mem(void) {
     memory_print();
     print("\n");
@@ -175,6 +189,10 @@ static const struct {
     { "read", "shows a file, like: read shopping", read },
     { "delete", "deletes a file, like: delete shopping", delete },
     { "run", "starts a program, like: run snake. Esc stops it", run_program },
+    { "network", "shows RYGAN's address and its website", network_print },
+    { "ping", "checks whether a computer answers, like: ping example.com", ping },
+    { "get", "downloads a file, like: get http://example.com page", get },
+    { "install", "downloads a program, so that run can start it", install },
     { "mem", "shows how much memory there is and how much is free", mem },
     { "uptime", "shows how long RYGAN has been running", show_uptime },
     { "busy", "keeps the processor busy for 5 seconds", busy },

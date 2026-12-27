@@ -115,6 +115,34 @@ void memory_give_back(void *block) {
     interrupts_restore(flags);
 }
 
+// Limine shows the kernel the VM's memory, but not the devices' memory. This adds the pages that are missing.
+void *memory_device(uint64_t place, size_t bytes) {
+    enum { PRESENT = 1, WRITE = 2, DIRECT = 0x18, LARGE = 0x80 };  // DIRECT means that nothing may be kept in the cache
+    const uint64_t address_bits = 0xffffffffff000;
+    uint64_t top;
+    asm volatile("mov %%cr3, %0" : "=r"(top));
+    for (uint64_t at = place; at < place + bytes; at += PAGE) {
+        uint64_t address = (uint64_t)memory_window + at, *entry = &top;
+        for (int shift = 39; shift >= 12; shift -= 9) {
+            uint64_t *table = (uint64_t *)(memory_window + (*entry & address_bits));
+            entry = table + (address >> shift & 511);
+            if (*entry & PRESENT && (*entry & LARGE || shift == 12))
+                break;  // it's there already
+            if (*entry & PRESENT)
+                continue;
+            if (shift == 12) {
+                *entry = at | DIRECT | WRITE | PRESENT;
+                break;
+            }
+            uint8_t *new = memory_take(PAGE);
+            if (!new)
+                return NULL;
+            *entry = (new - memory_window) | WRITE | PRESENT;
+        }
+    }
+    return memory_window + place;
+}
+
 // Takes all the memory there is, in blocks of 1 MB down to one page, and writes on every page which one it is.
 // If each page still says so afterwards, no two blocks overlap and all of the memory works.
 int memory_test(void) {

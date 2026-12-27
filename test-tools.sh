@@ -1,0 +1,56 @@
+# What test.sh and test-network.sh have in common: a VM without a window, and ways to use its mouse and keyboard.
+log=$(mktemp)
+trap 'rm -f "$log" "$log".[1-9] "$log.disk" "$log.copy"' EXIT
+truncate -s 8M "$log.disk"
+
+# QEMU only moves the exact mouse for commands in JSON, so sed puts the simple ones into JSON as well.
+vm() {
+    sed -u -e '1i {"execute": "qmp_capabilities"}' \
+        -e '/^{/!s/.*/{"execute": "human-monitor-command", "arguments": {"command-line": "&"}}/' |
+        qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot d -drive file="$log.disk",format=raw -display none "$@" \
+            -serial file:"$log" -qmp stdio > /dev/null
+}
+
+# Waits up to 30 seconds until something is in the log this many times.
+saw() {
+    for i in $(seq 150); do
+        [ "$(grep -c "$2" "$log")" -ge "$1" ] && return
+        sleep 0.2
+    done
+    echo "FAILED: the log doesn't have \"$2\" $1 times" >&2
+    return 1
+}
+
+# Presses these keys.
+press() {
+    for key in "$@"; do
+        echo "sendkey $key 20"
+    done
+}
+
+# Presses these keys, and then Enter.
+enter() {
+    press "$@" ret
+}
+
+# Moves the mouse to this place on the 1280x800 screen, with its button up (false) or down (true).
+mouse() {
+    echo "{\"execute\": \"input-send-event\", \"arguments\": {\"events\": [" \
+        "{\"type\": \"abs\", \"data\": {\"axis\": \"x\", \"value\": $(($1 * 32768 / 1280 + 1))}}," \
+        "{\"type\": \"abs\", \"data\": {\"axis\": \"y\", \"value\": $(($2 * 32768 / 800 + 1))}}," \
+        "{\"type\": \"btn\", \"data\": {\"button\": \"left\", \"down\": $3}}]}}"
+}
+
+# Drags from one place to another.
+drag() {
+    mouse $1 $2 false && mouse $1 $2 true && mouse $3 $4 true && mouse $3 $4 false && sleep 0.3
+}
+
+click() {
+    drag $1 $2 $1 $2
+}
+
+# Clicks on the app in this line of the menu.
+app() {
+    click 60 788 && click 60 $((690 + 24 * $1))
+}

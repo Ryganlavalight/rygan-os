@@ -46,7 +46,7 @@ static uint64_t table_entry(void *memory) {
 // shortcut: one program at a time, because all jobs share its tables and its way back, give each job its own when that's not enough
 void program_run(const char *name) {
     // Names that you type can't have a space in them, so nothing you do with files can touch a program.
-    static const char ending[] = " (program)";
+    static const char ending[] = PROGRAM_ENDING;
     char file[48];
     size_t length = 0;
     while (name[length] && length < sizeof file - sizeof ending)

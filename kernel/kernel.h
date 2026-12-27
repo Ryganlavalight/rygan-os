@@ -9,6 +9,12 @@
 
 struct text;                     // see screen.c below
 
+// card.c
+#define PACKET 1514              // the longest one there can be, in bytes
+int card_start(uint8_t mac[6]);  // finds out the card's own address. 0 if there is no card
+int card_send(const uint8_t *packet, size_t length);  // 0 if the card is too busy
+size_t card_receive(uint8_t packet[PACKET]);  // returns how long the next packet is, or 0 if there is none
+
 // clock.c
 const char *clock_time(char text[9]);  // writes something like "2:35 PM" and returns where it starts
 
@@ -64,6 +70,7 @@ int memory_test(void);           // 1 if it passes
 void memory_print(void);         // how much there is and how much is free
 void *memory_take(size_t bytes); // a block filled with zeros, or NULL if there isn't enough left
 void memory_give_back(void *block);
+void *memory_device(uint64_t place, size_t bytes);  // makes a device's memory visible, or returns NULL
 void *memset(void *to, int value, size_t count);
 void *memcpy(void *to, const void *from, size_t count);
 
@@ -74,6 +81,23 @@ void monitor_show(struct text *page);  // writes everything anew. Has to be call
 int mouse_start(void);           // 0 if there is no mouse
 int mouse_read(uint32_t *x, uint32_t *y, int *button);  // 1 if there is news. The right and bottom edges are at 65536
 
+// network.c
+#define TCP_PACKET 6
+extern char network_lock;        // hold it for everything up to network_send(), and for all of tcp.c
+extern uint8_t *const network_out;  // where to put what network_send() sends
+uint16_t get16(const uint8_t *at);  // numbers in packets start with their biggest part
+uint32_t get32(const uint8_t *at);
+void put16(uint8_t *at, uint16_t number);
+void put32(uint8_t *at, uint32_t number);
+uint16_t network_checksum(uint32_t other, int kind, const uint8_t *data, size_t length);  // 0 if it's right already
+int network_send(uint32_t to, int kind, size_t length);  // 0 if it isn't on its way, so write it again soon
+void network_start(void);        // also prints whether there is a network card
+void network_print(void);
+void network_print_address(uint32_t number);
+const char *network_problem(void);  // why there is no network, or NULL
+const char *network_find(const char *name, uint32_t *found);  // looks up an address. Returns what went wrong, or NULL
+void network_ping(const char *name);
+
 // notes.c
 extern struct text *notes_page;  // where the notes are shown
 void notes_start(void);          // reads them from the disk
@@ -83,6 +107,7 @@ void notes_show(void);           // if something changed
 void notes_save(void);           // right now, if they aren't saved yet
 
 // programs.c
+#define PROGRAM_ENDING " (program)"  // of the names of their files
 void programs_start(void);       // makes sure that the programs from the ISO are on the disk
 void program_run(const char *name);  // until it ends, crashes or someone presses Esc
 
@@ -124,6 +149,23 @@ char *digits(char *end, uint64_t number, int base);  // writes a number just bef
 // shell.c
 _Noreturn void shell(void);
 
+// tcp.c
+#define WEB_PORT 80
+struct connection;
+void tcp_receive(uint32_t from, const uint8_t *tcp, size_t length);  // these two are for network.c
+void tcp_tick(void);
+struct connection *tcp_call(uint32_t address, uint16_t port, const char *text, size_t length);  // the text has to stay until
+                                                                                       // tcp_close(). NULL if there is no room
+enum { TCP_GOES_ON, TCP_ENDED, TCP_FAILED };
+int tcp_read(struct connection *c, uint8_t *to, size_t room, size_t *size);  // what's there already. Returns one of these
+void tcp_close(struct connection *c);
+struct connection *tcp_request(char *line, size_t room);  // the first line of the next request to our website, or NULL
+void tcp_answer(struct connection *c, void *block, const uint8_t *data, size_t length);  // gives the block back later
+
+// web.c
+void web_get(const char *url, const char *name, int is_program);  // downloads a file. The name may be empty
+void website_start(void);
+
 // No other job gets a turn between these two.
 static inline uint64_t interrupts_off(void) {
     uint64_t flags;
@@ -147,6 +189,16 @@ static inline void outb(uint16_t port, uint8_t value) {
 
 static inline void outw(uint16_t port, uint16_t value) {
     asm volatile("outw %0, %1" : : "a"(value), "Nd"(port));
+}
+
+static inline void outl(uint16_t port, uint32_t value) {
+    asm volatile("outl %0, %1" : : "a"(value), "Nd"(port));
+}
+
+static inline uint32_t inl(uint16_t port) {
+    uint32_t value;
+    asm volatile("inl %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
 }
 
 static inline uint8_t inb(uint16_t port) {

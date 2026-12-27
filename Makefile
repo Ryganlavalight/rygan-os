@@ -60,13 +60,14 @@ disk.img:
 	truncate -s 64M $@
 
 run: rygan.iso disk.img
-	qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot d -drive file=disk.img,format=raw -rtc base=localtime
+	qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot d -drive file=disk.img,format=raw -rtc base=localtime \
+		-nic user,model=e1000,hostfwd=tcp:127.0.0.1:8080-:80
 
 run-bootloader: bootloader.iso
 	qemu-system-x86_64 -cdrom bootloader.iso
 
 test: rygan.iso bootloader.iso
-	sh test.sh
+	sh test-network.sh & network=$$!; sh test.sh; desktop=$$?; wait $$network && exit $$desktop
 
 clean:
 	rm -rf build rygan.iso bootloader.iso

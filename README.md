@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 1.0. It starts with its desktop. **Apps**, at the bottom left, opens the terminal, Notes and the system monitor. Drag a window by its bar, and close it with **[X]**. Notes saves by itself, in the file `notes`. Type `help` in the terminal to see its commands.
+**Where we are:** RYGAN 1.1. It's on the network: it downloads files, installs programs and has a website. It starts with its desktop. **Apps**, at the bottom left, opens the terminal, Notes and the system monitor. Drag a window by its bar, and close it with **[X]**. Notes saves by itself, in the file `notes`. Type `help` in the terminal to see its commands.
 
 ## Set up the PC (once)
 
@@ -11,7 +11,7 @@ Our own operating system, built from scratch in C. The full plan is in [RYGAN OS
 3. In Ubuntu, install the tools, sign in to GitHub and download the code:
 
    ```bash
-   sudo apt update && sudo apt install -y git gh make gcc curl xorriso qemu-system-x86
+   sudo apt update && sudo apt install -y git gh make gcc curl python3 xorriso qemu-system-x86
    gh auth login -h github.com -p https -w
    gh repo clone Ryganlavalight/rygan-os
    ```
@@ -28,7 +28,7 @@ make run
 explorer.exe .
 ```
 
-`git pull` gets the newest version, `make` builds `rygan.iso` and `make run` boots it in a window, with `disk.img` as its disk. `explorer.exe .` opens the folder in Windows, so you can get at the ISO.
+`git pull` gets the newest version, `make` builds `rygan.iso` and `make run` boots it in a window, with `disk.img` as its disk. RYGAN's website is at http://localhost:8080 then. `explorer.exe .` opens the folder in Windows, so you can get at the ISO.
 
 ## Write a program
 
@@ -46,14 +46,24 @@ Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a shor
    | Disks | Bus/Device: **IDE** and **0**. Disk size: 1 |
    | CPU | 1 core |
    | Memory | 512 |
-   | Network | Tick **No network device** |
+   | Network | Model: **Intel E1000** |
 
 3. Open the VM's **Options**, double-click **Use local time for RTC** and pick **Yes**. Otherwise RYGAN's clock is off by your time zone.
 4. Start the VM and open its **Console**.
 
 If your VM doesn't have a disk yet, type `shutdown` in RYGAN's terminal. Then open the VM's **Hardware**, choose **Add** and **Hard Disk** and use the settings from the Disks row. RYGAN sets up a new, empty disk on its own the next time it starts, and never touches a disk with something else on it.
 
+If your VM doesn't have a network card yet, type `shutdown` in RYGAN's terminal. Then open the VM's **Hardware**, choose **Add** and **Network Device**, and pick the model **Intel E1000**.
+
 After each new build, upload `rygan.iso` again (it replaces the old one), type `shutdown` in RYGAN's terminal and start the VM again. `reboot` isn't enough, because the VM only opens the new file properly when it starts. If RYGAN doesn't answer, use **Stop** in Proxmox, not **Shutdown**: RYGAN can't hear that button yet.
+
+## Use the network
+
+RYGAN gets its address from your router. Type `network` to see it.
+
+- **Download a file:** `get http://example.com page` saves that page in the file `page`. Only `http` addresses work so far, not `https`.
+- **Install a program:** `install http://192.168.1.10:8000/snake` downloads it, and then `run snake` starts it. To offer your own programs from your PC, build them with `make` and run `python3 -m http.server -d build/programs` there. Only install programs from people you trust. RYGAN keeps them away from your files, but http doesn't protect them on their way to you.
+- **Show a website:** open RYGAN's address in a browser. `write web/index.html <h1>My page</h1>` puts your own page there. Everyone on your network can see the files with names that start with `web/`, and no others.
 
 ## Side quest: our own bootloader
 
