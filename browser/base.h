@@ -18,6 +18,9 @@ void pool_empty(struct pool *pool);
 _Noreturn void page_failed(const char *why);      // this page can't be shown. main.c or the test says what happens then
 void page_steps(size_t count);                    // counts how much work the page was, and gives up when it never ends
 
+// What only counts while something is being worked out, like how deep in the page it is. page_rescue() sets all of it to 0.
+#define FLEETING __attribute__((section("fleeting")))
+
 extern struct pool page_pool;    // for what lives as long as the page
 extern struct pool style_pool;   // until its styles are worked out again
 extern struct pool drawing_pool; // the styles of drawings, as long as the page

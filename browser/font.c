@@ -404,7 +404,7 @@ static const struct mask *glyph_mask(const struct font *f, int glyph, float size
         page_failed("There isn't enough memory for that.");
     *d = (struct drawn){ .next = *place, .font = f, .size = size, .glyph = glyph, .part = part, .slanted = slanted };
     const struct matrix lean = { 1, 0, slanted ? -0.2f : 0, 1, 0, 0 };
-    d->mask = mask_of(&shape, lean, 0, (struct dots){ -4096, -4096, 8192, 8192 });
+    d->mask = mask_of(&shape, lean, SIMPLE, (struct dots){ -4096, -4096, 8192, 8192 });
     kept += sizeof *d + (size_t)d->mask.at.wide * d->mask.at.high;
     return &(*place = d)->mask;
 }

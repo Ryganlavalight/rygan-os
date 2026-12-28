@@ -108,6 +108,11 @@ static void keep_names(struct node *node, const struct attribute *a) {
 
 void node_set(struct node *node, word name, const char *value, size_t length) {
     struct attribute *a = attribute(node, name);
+    if (!value) {
+        if (a)
+            *a = node->attributes[--node->attribute_count];
+        return;
+    }
     if (!a) {
         struct attribute *more = pool_take(&page_pool, (node->attribute_count + 1) * sizeof *more);
         if (node->attribute_count)

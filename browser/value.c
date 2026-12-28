@@ -269,7 +269,7 @@ static const struct sum *read_product(struct tokens *t, const struct context *c)
 }
 
 static const struct sum *read_sum(struct tokens *t, const struct context *c) {
-    static int depth;
+    static int FLEETING depth;
     if (depth > 30)
         return NULL;
     depth++;

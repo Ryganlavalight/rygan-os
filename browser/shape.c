@@ -166,6 +166,15 @@ static void add_piece(struct shape *to, const struct point *points, int count) {
     to->parts.items[to->parts.count - 1].closed = 1;
 }
 
+static void add_slice(struct shape *to, struct point at, float r, float from, float by) {  // of a circle, like a slice of a cake
+    struct point points[40] = { at };
+    const float count = ceilf(fabsf(by) * sqrtf(r * (to->detail ? to->detail : 1)) * 1.2f);
+    const int lines = count < 1 ? 1 : count > 38 ? 38 : count;
+    for (int i = 0; i <= lines; i++)
+        points[i + 1] = (struct point){ at.x + r * cosf(from + by * i / lines), at.y + r * sinf(from + by * i / lines) };
+    add_piece(to, points, lines + 2);
+}
+
 static void add_corner(struct shape *to, struct point before, struct point at, struct point after, const struct stroke *s) {
     const float half = s->width / 2;
     float ax = at.x - before.x, ay = at.y - before.y, bx = after.x - at.x, by = after.y - at.y;
@@ -175,9 +184,7 @@ static void add_corner(struct shape *to, struct point before, struct point at, s
     ax /= a, ay /= a, bx /= b, by /= b;
     const float cross = ax * by - ay * bx, along = ax * bx + ay * by, side = cross > 0 ? -1 : 1;
     if (s->join == W_round) {
-        shape_oval(to, at.x, at.y, half, half);
-        to->parts.count--;  // without the start of a new part that closing leaves behind
-        to->points.count--;
+        add_slice(to, at, half, atan2f(ax * side, -ay * side), atan2f(cross, along));
         return;
     }
     struct point corner[4] = { at, { at.x - ay * half * side, at.y + ax * half * side }, { 0, 0 },
@@ -198,7 +205,7 @@ static void add_line(struct shape *to, const struct point *points, size_t count,
     if (count == 1 || (count == 2 && points[0].x == points[1].x && points[0].y == points[1].y)) {
         if (s->cap == W_round) {
             shape_oval(to, points->x, points->y, half, half);
-            to->parts.count--;
+            to->parts.count--;  // without the start of a new part that closing leaves behind
             to->points.count--;
         } else if (s->cap == W_square) {
             const struct point p = *points;
@@ -221,14 +228,11 @@ static void add_line(struct shape *to, const struct point *points, size_t count,
                                         { a.x + dy, a.y - dx } }, 4);
         if (closed || i + 2 < count)
             add_corner(to, points[i], points[(i + 1) % count], points[(i + 2) % count], s);
-        if (!closed && s->cap == W_round && (!i || i + 2 == count))
-            for (int end = 0; end < 2; end++)
-                if (end ? i + 2 == count : !i) {
-                    const struct point p = end ? points[i + 1] : points[i];
-                    shape_oval(to, p.x, p.y, half, half);
-                    to->parts.count--;
-                    to->points.count--;
-                }
+        const float way = atan2f(dy, dx), half_turn = (float)M_PI;
+        if (!closed && s->cap == W_round && !i)
+            add_slice(to, points[0], half, way + half_turn / 2, half_turn);
+        if (!closed && s->cap == W_round && i + 2 == count)
+            add_slice(to, points[i + 1], half, way - half_turn / 2, half_turn);
     }
 }
 
@@ -327,7 +331,63 @@ static void add_edge(float *row, int wide, float xa, float xb, float d) {
     row[last] += d * z;
 }
 
-struct mask mask_of(const struct shape *shape, struct matrix m, int even_odd, struct dots limit) {
+struct crossing { const struct edge *edge; float x; };
+
+static float x_at(const struct edge *e, float y) { return e->x + (y - e->y) * e->slope; }
+
+static int by_size(const void *a, const void *b) {
+    const float d = *(const float *)a - *(const float *)b;
+    return d < 0 ? -1 : d > 0;
+}
+
+// The same for lines that lie on or across each other. The row is cut into strips where lines start or end, and in a strip
+// they only have to be put in order to find out where the shape starts and ends.
+// shortcut: where lines cross inside of a strip, the cover isn't exact; strips are at most a quarter of a dot high.
+static void add_strips(float *row, int wide, int left, const struct edge *edges, const size_t *active, size_t count, float above, int even_odd) {
+    float *cuts = malloc((2 * count + 5) * sizeof *cuts);
+    struct crossing *all = malloc((count + 1) * sizeof *all);
+    size_t cut_count = 0;
+    if (!cuts || !all)
+        page_failed("There isn't enough memory for that.");
+    for (int i = 0; i <= 4; i++)
+        cuts[cut_count++] = above + i / 4.0f;
+    for (size_t i = 0; i < count; i++) {
+        const struct edge *e = &edges[active[i]];
+        if (e->y > above)
+            cuts[cut_count++] = e->y;
+        if (e->low > above && e->low < above + 1)
+            cuts[cut_count++] = e->low;
+    }
+    qsort(cuts, cut_count, sizeof *cuts, by_size);
+    for (size_t c = 0; c + 1 < cut_count; c++) {
+        const float from = cuts[c], to = cuts[c + 1], middle = (from + to) / 2;
+        size_t found = 0;
+        if (to - from < 1e-4f)
+            continue;
+        for (size_t i = 0; i < count; i++) {
+            const struct edge *e = &edges[active[i]];
+            if (e->y >= middle || e->low <= middle)
+                continue;
+            const float x = x_at(e, middle);
+            size_t at = found++;
+            for (; at && all[at - 1].x > x; at--)
+                all[at] = all[at - 1];
+            all[at] = (struct crossing){ e, x };
+        }
+        int around = 0;  // how often the shape goes around the place
+        for (size_t i = 0; i < found; i++) {
+            const struct edge *e = all[i].edge;
+            const int before = even_odd ? around & 1 : around != 0, after = even_odd ? !before : (around += e->way) != 0;
+            around += even_odd;
+            if (before != after)
+                add_edge(row, wide, x_at(e, from) - left, x_at(e, to) - left, after ? to - from : from - to);
+        }
+    }
+    free(cuts);
+    free(all);
+}
+
+struct mask mask_of(const struct shape *shape, struct matrix m, enum filling filling, struct dots limit) {
     struct mask mask = { 0 };
     LIST(struct edge) edges = { 0 };
     float left = 1e9f, right = -1e9f, top = 1e9f, bottom = -1e9f;
@@ -366,14 +426,14 @@ struct mask mask_of(const struct shape *shape, struct matrix m, int even_odd, st
         const float above = mask.at.y + y, below = above + 1;
         for (; next < edges.count && edges.items[next].y < below; next++)
             active[active_count++] = next;
+        if (filling != SIMPLE)
+            add_strips(row, wide, mask.at.x, edges.items, active, active_count, above, filling == EVEN_ODD);
         size_t kept = 0;
         for (size_t i = 0; i < active_count; i++) {
             const struct edge *e = &edges.items[active[i]];
-            if (e->low <= above)
-                continue;
             const float from = max2(e->y, above), to = min2(e->low, below);
-            add_edge(row, wide, e->x + (from - e->y) * e->slope - mask.at.x, e->x + (to - e->y) * e->slope - mask.at.x,
-                     (to - from) * e->way);
+            if (filling == SIMPLE && from < to)
+                add_edge(row, wide, x_at(e, from) - mask.at.x, x_at(e, to) - mask.at.x, (to - from) * e->way);
             if (e->low > below)
                 active[kept++] = active[i];
         }
@@ -382,11 +442,7 @@ struct mask mask_of(const struct shape *shape, struct matrix m, int even_odd, st
         uint8_t *cover = mask.cover + (size_t)y * wide;
         for (int x = 0; x < wide; x++) {
             sum += row[x];
-            float full = fabsf(sum);
-            if (even_odd) {
-                full = fmodf(full, 2);
-                full = full > 1 ? 2 - full : full;
-            }
+            const float full = fabsf(sum);
             cover[x] = full >= 1 ? 255 : full * 255 + 0.5f;
         }
         memset(row, 0, (wide + 2) * sizeof *row);
@@ -411,8 +467,47 @@ static void blur_row(const uint8_t *from, uint8_t *to, int count, int step, int 
     }
 }
 
+// Nobody can tell that a strong blur was made from a smaller picture, and it's many times faster.
+static void blur_small(struct mask *mask, float radius, int by) {
+    const struct dots old = mask->at;
+    struct mask small = { { 0, 0, (old.wide + by - 1) / by, (old.high + by - 1) / by }, NULL };
+    uint32_t *sums = calloc((size_t)small.at.wide * small.at.high, sizeof *sums);
+    small.cover = malloc((size_t)small.at.wide * small.at.high);
+    if (!sums || !small.cover)
+        page_failed("There isn't enough memory for that.");
+    for (int y = 0; y < old.high; y++)
+        for (int x = 0; x < old.wide; x++)
+            sums[y / by * small.at.wide + x / by] += mask->cover[(size_t)y * old.wide + x];
+    for (size_t i = 0; i < (size_t)small.at.wide * small.at.high; i++)
+        small.cover[i] = sums[i] / (by * by);
+    free(sums);
+    free(mask->cover);
+    mask_blur(&small, radius / by);
+
+    const int wide = small.at.wide;
+    mask->at = (struct dots){ old.x + small.at.x * by, old.y + small.at.y * by, wide * by, small.at.high * by };
+    mask->cover = malloc((size_t)mask->at.wide * mask->at.high);
+    if (!mask->cover)
+        page_failed("There isn't enough memory for that.");
+    for (int y = 0; y < mask->at.high; y++) {
+        const int down = 2 * y + 1 + by, y1 = min2(down / (2 * by), small.at.high - 1), y0 = y1 ? y1 - 1 : 0, low = down % (2 * by) * 128 / by;
+        const uint8_t *above = small.cover + (size_t)y0 * wide, *below = small.cover + (size_t)y1 * wide;
+        for (int x = 0; x < mask->at.wide; x++) {
+            const int across = 2 * x + 1 + by, x1 = across / (2 * by) < wide ? across / (2 * by) : wide - 1, x0 = x1 ? x1 - 1 : 0;
+            const int right = across % (2 * by) * 128 / by;
+            const int top = above[x0] * (256 - right) + above[x1] * right, bottom = below[x0] * (256 - right) + below[x1] * right;
+            mask->cover[(size_t)y * mask->at.wide + x] = (top * (256 - low) + bottom * low) >> 16;
+        }
+    }
+    free(small.cover);
+}
+
 // Three of them in both directions look almost like the real thing. The radius is that of the bell curve.
 void mask_blur(struct mask *mask, float radius) {
+    if (radius >= 8 && mask->cover) {
+        blur_small(mask, radius, radius >= 32 ? 8 : radius >= 16 ? 4 : 2);
+        return;
+    }
     const int size = (int)(radius * 3 * sqrtf(2 * (float)M_PI) / 4 + 0.5f) | 1;  // an even one would move it by half a dot
     if (size < 2 || !mask->cover)
         return;

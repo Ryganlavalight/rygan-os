@@ -1,5 +1,5 @@
-# The browser's fonts, as they are in the files, and how things look when a page doesn't say anything about it. Those with the same width as Arial, Times and Courier are for text, and
-# the last one has thousands of symbols.
+# The browser's fonts, as they are in the files, how things look when a page doesn't say anything about it, and the start page.
+# The first fonts have letters as wide as those of Arial, Times and Courier. The last one has thousands of symbols.
 .macro font name, file
     .global font_\name, font_\name\()_end
     .balign 4
@@ -27,4 +27,10 @@ font symbols_file, "DejaVuSans.ttf"
 browser_css:
     .incbin "browser.css"
 browser_css_end:
+
+.global start_page, start_page_end
+start_page:
+    .incbin "start.html"
+start_page_end:
+
 .section .note.GNU-stack, "", @progbits

@@ -2,7 +2,9 @@
 #include "paint.h"
 
 #define DOTS "\xe2\x80\xa6"      // where a text was cut off
-uint32_t paint_text_as;
+#define SELECTED 0x803399ff  // the color behind it
+
+uint32_t FLEETING paint_text_as;
 
 static void draw_letter(const struct style *s, const struct letter *l, float x, float base, uint32_t color) {
     draw_glyph(l->font, l->glyph, l->size, x, base, s->italic && !l->font->italic, color);
@@ -87,7 +89,7 @@ static void line_piece(float from, float to, float y, float high, word style, ui
         shape_stroke(&thick, &shape, &(struct stroke){ .width = high, .miter = 4, .cap = W_butt, .join = W_round });
         const struct clip before = clip_to((struct area){ from, y - 2 * step, to - from, high + 5 * step }, NULL);
         const struct paint paint = plain(color);
-        draw_shape(&thick, same_place, 0, &paint);
+        draw_shape(&thick, same_place, NOT_ZERO, &paint);
         clip_back(before);
         shape_free(&shape);
         shape_free(&thick);
@@ -167,6 +169,17 @@ void paint_text(const struct box *b, const struct piece *p, struct move move, fl
     if (!p->length || x > c.x + c.wide + s->font_size || x + p->w < c.x - s->font_size)
         return;
     limit += b->page_x + move.x;
+    uint32_t from, to;
+    if (select_in(b, p->start, p->length, &from, &to)) {
+        struct letters l = { .at = b->lines->text + p->start, .end = b->lines->text + from, .style = s, .stretch = p->stretch };
+        while (next_letter(&l))
+            ;
+        const float left = x + l.x + l.wide;
+        l.end = b->lines->text + to;
+        while (next_letter(&l))
+            ;
+        draw_box((struct area){ left, b->page_y + move.y + p->y, min2(x + l.x + l.wide, limit) - left, p->h }, SELECTED);
+    }
     if (s->text_shadow && !paint_text_as)
         text_shadows(b, p, x, base, limit);
     float end = x + p->w;
@@ -174,7 +187,7 @@ void paint_text(const struct box *b, const struct piece *p, struct move move, fl
         end = min2(end, piece_letters(b, p, x, base, limit, 0) + (limit < INFINITY ? 0 : INFINITY));
         text_lines(b, p, x, base, end, 0);
     }
-    const uint32_t color = paint_text_as ? paint_text_as : s->color;
+    const uint32_t color = paint_text_as ? paint_text_as : real_color(s->text_fill, s);
     if (color >> 24)
         piece_letters(b, p, x, base, limit, color);
     if (s->underlines)
@@ -199,7 +212,7 @@ void paint_ellipsis(const struct box *b, const struct line *line, struct move mo
         }
     }
     if (base != NOTHING)
-        paint_letters(b->style, DOTS, 3, left + end, b->page_y + move.y + base, paint_text_as ? paint_text_as : b->style->color);
+        paint_letters(b->style, DOTS, 3, left + end, b->page_y + move.y + base, paint_text_as ? paint_text_as : real_color(b->style->text_fill, b->style));
 }
 
 void paint_mark(const struct marker *m, const struct style *s, float x, float y, float size) {
@@ -229,7 +242,7 @@ void paint_mark(const struct marker *m, const struct style *s, float x, float y,
         break;
     }
     (void)s;
-    draw_shape(&shape, same_place, 1, &paint);
+    draw_shape(&shape, same_place, EVEN_ODD, &paint);
     shape_free(&shape);
 }
 

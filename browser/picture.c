@@ -130,6 +130,9 @@ struct file *picture_file(struct node *n) {
     if (!n->file) {
         const char *link = source_of(n, &length);
         n->file = link ? page_file(link, length, PICTURES) : NULL;
+        const char *loading = node_value(n, W_loading);
+        if (n->file && loading)
+            n->file->can_wait = same(loading, strlen(loading), "lazy");
     }
     return n->file;
 }
@@ -168,7 +171,9 @@ void svg_size(const struct node *svg, float *w, float *h, float *ratio) {
             *sizes[i] = length_of(length, 0);
     }
     const char *view = node_value(svg, W_viewbox);
-    if (view) {
+    if (*w != NOTHING && *h != NOTHING && *h > 0) {
+        *ratio = *w / *h;
+    } else if (view) {
         float numbers[4] = { 0 };
         const char *end = view + strlen(view);
         for (int i = 0; i < 4 && view < end; i++) {
@@ -179,8 +184,6 @@ void svg_size(const struct node *svg, float *w, float *h, float *ratio) {
         if (numbers[2] > 0 && numbers[3] > 0)
             *ratio = numbers[2] / numbers[3];
     }
-    if (!*ratio && *w != NOTHING && *h != NOTHING && *h > 0)
-        *ratio = *w / *h;
 }
 
 static struct picture *open_picture(struct file *f) {

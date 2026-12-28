@@ -59,7 +59,8 @@ struct letter letter_of(const struct style *s, uint32_t c) {
         l.size *= 0.7f;
     }
     l.glyph = font_glyph(l.font, c);
-    if (!l.glyph && c > 126) {
+    const int is_private = c >= 0xe000 && c <= 0xf8ff;  // every font has something else there, mostly icons
+    if (!l.glyph && c > 126 && !is_private) {
         const int symbol = font_glyph(font_symbols(), c);
         if (symbol) {
             l.glyph = symbol;
@@ -68,6 +69,8 @@ struct letter letter_of(const struct style *s, uint32_t c) {
     }
     l.size = letter_size(l.size);
     l.advance = font_advance(l.font, l.glyph) * floorf(l.size * 64) / 64;
+    if (!l.glyph && is_private)
+        l.glyph = font_glyph(l.font, ' ');  // empty room looks better than a box for "missing"
     return l;
 }
 
@@ -277,7 +280,7 @@ static int has_side(const struct box *b, int side) {  // an inline box that take
 }
 
 static void collect(struct collector *c, struct box *b) {
-    static int depth;
+    static int FLEETING depth;
     if (++depth > 600) {
         depth--;
         return;

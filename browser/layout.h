@@ -101,6 +101,7 @@ struct box {
     struct edges { float left, top, right, bottom; } ink;  // around everything in it, for leaving out what can't be seen
     struct box *frame;           // the closest one around it that cuts off, scrolls or moves what's in it
     struct box *over, *last_over, *next_over;  // what's painted after the rest of it, because it's above that (or before it, if it's below)
+    uint32_t number;             // of a box with lines: its place in page_texts
     uint8_t is_over;             // it's in such a list itself
     uint8_t is_pinned;           // it stays where it is when the page scrolls
 };
@@ -120,6 +121,7 @@ int only_sizes(void);                                 // whether that's going on
 void set_sides(struct box *b, float around);          // margins, borders and paddings
 float across(const struct box *b);                    // left and right border and padding
 float upright(const struct box *b);                   // top and bottom
+void scroll_room(const struct box *b, float *right, float *down);  // how far it can be scrolled
 float inside_width(struct box *b, int most);          // with its border: how wide what's in it has to be, or would like to be
 float content_width(struct box *b, int most);         // the same, if it doesn't say itself how wide it is
 float fitting_width(struct box *b, float room);       // as wide as what's in it, but not wider than the room

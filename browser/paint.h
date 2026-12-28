@@ -6,9 +6,12 @@ struct move { float x, y; };
 
 // paint.c
 void paint_prepare(void);                       // what's above what. Once for each layout
+extern LIST(struct box *) page_texts;           // all boxes with lines of text, in the order of the page
+struct move move_inside(const struct box *b);     // from the places of what's in a box to those in the window
 void paint_page(struct dots view, float x, float y);  // into this part of the window. The page was scrolled by x and y
 struct node *paint_find(struct dots view, float x, float y, int at_x, int at_y);  // the part that's there in the window, or NULL
 struct matrix turns_of(const struct style *s, struct area area);  // what "transform" does with something in this area
+struct edges turned_edges(struct edges edges, struct matrix matrix);
 int box_turns(const struct box *b, struct matrix *matrix);  // what "transform" does with it. Returns 0 if there's nothing like that
 int box_clips(const struct box *b);             // whether what's outside of it is cut off
 void paint_text_of(const struct box *b);        // only what's written in it
@@ -40,6 +43,15 @@ void paint_marker(const struct box *b, struct move move);
 void paint_mark(const struct marker *m, const struct style *s, float x, float y, float size);  // a small sign, like the dot of a list
 float paint_letters(const struct style *s, const char *text, size_t length, float x, float base, uint32_t color);  // returns how wide they are
 extern uint32_t paint_text_as;                  // a color for all text, or 0
+
+// select.c: text that's selected, for copying it. All places are in the window
+void select_start(struct node *on, float x, float y);  // this part of the page is there
+void select_go_on(struct node *on, float x, float y);
+void select_all(void);
+void select_nothing(void);
+size_t select_copy(char *to, size_t room);      // with a 0 at its end. Returns how long it is
+int select_in(const struct box *b, uint32_t start, uint32_t length, uint32_t *from, uint32_t *to);  // which letters between these two
+                                                // are selected, counted in the text of the box. 0 if there are none
 
 // svg.c
 void paint_svg(const struct node *svg, struct area area, float w, float h);  // it's w x h big, and gets as big as the area

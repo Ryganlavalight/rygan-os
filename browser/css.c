@@ -538,7 +538,7 @@ static struct selector *read_selector(struct tokens t, const struct reading *how
 }
 
 static struct selector **read_selectors(struct tokens t, int *count, const struct reading *how) {
-    static int depth;
+    static int FLEETING depth;
     LIST(struct selector *) list = { 0 };
     int good = depth < 20;
     depth++;
@@ -1009,7 +1009,7 @@ static void at_rule(word name, struct tokens prelude, struct tokens body, int ha
 // Inside of a rule, `body` takes the declarations. They can be between other rules there.
 static void read_rules(struct tokens t, const struct place *place, void *list) {
     declarations *body = list;
-    static int depth;
+    static int FLEETING depth;
     if (depth > 30)
         return;
     depth++;
@@ -1099,7 +1099,7 @@ void css_add(const char *text, size_t length, int origin) {
 }
 
 // Which rules are for a part. The names of everything around it are in here, so that most rules are a quick no.
-static uint16_t around[4096];
+static uint16_t FLEETING around[4096];
 
 static void count_names(const struct node *n, int by) {
     around[name_hash(TAG, n->name) >> 12 & 4095] += by;

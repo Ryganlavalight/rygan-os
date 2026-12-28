@@ -3,7 +3,7 @@
 #include "paint.h"
 
 struct sight { float w, h; };    // how big the drawing is, in its own numbers. Sizes in % go by that
-static int only_covers;          // shapes only say what they cover, for cutting something else to their form
+static int FLEETING only_covers;          // shapes only say what they cover, for cutting something else to their form
 
 static void draw_part(const struct node *n, struct matrix m, struct sight in);
 
@@ -314,7 +314,7 @@ static int pattern_of(const struct node *p, struct area box, struct matrix m, st
     const float w = is_free ? in.w : 1, h = is_free ? in.h : 1, by_x = is_free ? 1 : box.wide, by_y = is_free ? 1 : box.high;
     struct area area = { read_size(said(p, W_x), 16, w, 0) * by_x, read_size(said(p, W_y), 16, h, 0) * by_y, read_size(said(p, W_width), 16, w, 0) * by_x,
                          read_size(said(p, W_height), 16, h, 0) * by_y };
-    static int depth;
+    static int FLEETING depth;
     const struct node *from = with_parts(p);
     if (!from || area.wide <= 0 || area.high <= 0 || depth > 3)
         return 0;
@@ -359,7 +359,7 @@ static void draw_outline(const struct node *n, const struct shape *shape, struct
         return;
     if (only_covers) {
         paint = plain(0xff000000);
-        draw_shape(shape, m, s->clip_rule == W_evenodd, &paint);
+        draw_shape(shape, m, s->clip_rule == W_evenodd ? EVEN_ODD : NOT_ZERO, &paint);
         return;
     }
     for (int i = 0; i < 2; i++) {
@@ -372,10 +372,10 @@ static void draw_outline(const struct node *n, const struct shape *shape, struct
             const struct stroke stroke = { wide, s->miter, s->line_cap, s->line_join, s->dashes, s->dash_count, s->dash_start };
             struct shape line = { .detail = shape->detail };
             shape_stroke(&line, shape, &stroke);
-            draw_shape(&line, m, 0, &paint);
+            draw_shape(&line, m, NOT_ZERO, &paint);
             shape_free(&line);
         } else {
-            draw_shape(shape, m, s->fill_rule == W_evenodd, &paint);
+            draw_shape(shape, m, s->fill_rule == W_evenodd ? EVEN_ODD : NOT_ZERO, &paint);
         }
         if (paint.kind == PICTURE)
             free((void *)paint.dots);
@@ -496,7 +496,7 @@ static void draw_view(const struct node *n, struct matrix m, float w, float h) {
     }
     struct shape room = { 0 };
     shape_round(&room, (struct area){ 0, 0, w, h }, NULL);
-    struct mask mask = mask_of(&room, m, 0, layer->clip);
+    struct mask mask = mask_of(&room, m, SIMPLE, layer->clip);
     shape_free(&room);
     if (!mask.cover)
         return;
@@ -524,7 +524,7 @@ static void draw_picture(const struct node *n, struct matrix m, struct sight in)
     paint.from_window = matrix_back(matrix_then((struct matrix){ new_w / dots_w, 0, 0, new_h / dots_h, x, y }, m));
     struct shape shape = { 0 };
     shape_round(&shape, (struct area){ x, y, new_w, new_h }, NULL);
-    draw_shape(&shape, m, 0, &paint);
+    draw_shape(&shape, m, SIMPLE, &paint);
     shape_free(&shape);
 }
 
@@ -599,7 +599,7 @@ static void draw_kind(const struct node *n, struct matrix m, struct sight in) {
 }
 
 static void draw_part(const struct node *n, struct matrix m, struct sight in) {
-    static int depth;
+    static int FLEETING depth;
     const struct style *s = n->style;
     if (n->kind != ELEMENT || n->space != SVG || !s || s->display == W_none || s->opacity <= 0 || depth > 60 || !layer->clip.wide || !layer->clip.high)
         return;
@@ -648,10 +648,11 @@ uint32_t *svg_dots(struct node *svg, int w, int h) {
     float own_w = w, own_h = h, ratio;
     if (!svg->style)
         style_drawing(svg);
-    if (!node_value(svg, W_viewbox)) {  // then all of it gets bigger or smaller
-        svg_size(svg, &own_w, &own_h, &ratio);
+    svg_size(svg, &own_w, &own_h, &ratio);
+    if (node_value(svg, W_viewbox))  // rounding to whole dots changed the shape a bit, and that shouldn't leave an empty rim
+        own_w = w, own_h = ratio && fabsf(w / ratio - h) < 1 ? w / ratio : h;
+    else  // then all of it gets bigger or smaller
         own_w = own_w == NOTHING ? w : own_w, own_h = own_h == NOTHING ? h : own_h;
-    }
     const int before = only_covers;
     only_covers = 0;
     layer_start(&all, (struct dots){ 0, 0, w, h });

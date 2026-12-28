@@ -153,11 +153,11 @@ static void rounded(struct area a, float radius, uint32_t inside, uint32_t line)
     struct shape shape = { 0 }, thick = { 0 };
     struct paint paint = plain(inside);
     shape_round(&shape, (struct area){ a.x + half, a.y + half, a.wide - 2 * half, a.high - 2 * half }, (float[8]){ r, r, r, r, r, r, r, r });
-    draw_shape(&shape, same_place, 0, &paint);
+    draw_shape(&shape, same_place, SIMPLE, &paint);
     if (line) {
         shape_stroke(&thick, &shape, &(struct stroke){ .width = 1, .miter = 4, .cap = W_butt, .join = W_miter });
         paint = plain(line);
-        draw_shape(&thick, same_place, 0, &paint);
+        draw_shape(&thick, same_place, NOT_ZERO, &paint);
     }
     shape_free(&shape);
     shape_free(&thick);
@@ -208,7 +208,7 @@ static void paint_check(struct area a, int is_round, int is_on, int is_off) {  /
     shape_line(&shape, x + 0.4f * w, y + 0.7f * h);
     shape_line(&shape, x + 0.8f * w, y + 0.2f * h);
     shape_stroke(&thick, &shape, &(struct stroke){ .width = 0.16f * w, .miter = 4, .cap = W_butt, .join = W_miter });
-    draw_shape(&thick, same_place, 0, &white);
+    draw_shape(&thick, same_place, NOT_ZERO, &white);
     shape_free(&shape);
     shape_free(&thick);
 }
@@ -277,7 +277,7 @@ static void paint_words(const struct style *s, const char *text, size_t length, 
     const float wide = text_width(s, text, length), room = max2(0, a.wide - wide);
     const word way = s->text_align;
     const int is_right = way == W_right || way == W_end || way == W__webkit_right, is_middle = way == W_center || way == W__webkit_center;
-    paint_letters(s, text, length, a.x + (is_right ? room : is_middle ? room / 2 : 0), base, s->color);
+    paint_letters(s, text, length, a.x + (is_right ? room : is_middle ? room / 2 : 0), base, real_color(s->text_fill, s));
 }
 
 static void paint_texts(const struct box *b, struct area a, int kind) {
@@ -373,7 +373,7 @@ static void paint_choice(const struct box *b, struct area a) {
     shape_line(&shape, x + 4, y + 4);
     shape_line(&shape, x + 8, y);
     shape_stroke(&thick, &shape, &(struct stroke){ .width = 2, .miter = 4, .cap = W_butt, .join = W_miter });
-    draw_shape(&thick, same_place, 0, &paint);
+    draw_shape(&thick, same_place, NOT_ZERO, &paint);
     shape_free(&shape);
     shape_free(&thick);
 }

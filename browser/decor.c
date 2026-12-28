@@ -335,7 +335,7 @@ static void paint_line(float x, float y, float to_x, float to_y, float wide, wor
         else if (to > from)
             shape_round(&shape, is_level ? (struct area){ x + from, y - half, to - from, wide } : (struct area){ x - half, y + from, wide, to - from }, NULL);
     }
-    draw_shape(&shape, same_place, 0, &paint);
+    draw_shape(&shape, same_place, SIMPLE, &paint);
     shape_free(&shape);
 }
 
@@ -440,7 +440,7 @@ static void paint_border(const struct look *l) {
         ring(&shape, l, 0, is_double ? 1 / 3.0f : 1);
         if (is_double)
             ring(&shape, l, 2 / 3.0f, 1);
-        draw_shape(&shape, same_place, 0, &paint);
+        draw_shape(&shape, same_place, SIMPLE, &paint);
         shape_free(&shape);
         return;
     }
@@ -481,7 +481,7 @@ static void paint_border(const struct look *l) {
         } else if (is_round(l->radii)) {
             ring(&shape, l, 0, 1);
         }
-        struct mask mask = mask_of(&cut, same_place, 0, layer->clip);
+        struct mask mask = mask_of(&cut, same_place, SIMPLE, layer->clip);
         if (!mask.cover) {
             shape_free(&cut);
             shape_free(&shape);
@@ -495,12 +495,12 @@ static void paint_border(const struct look *l) {
             const int is_carved = style == W_groove || style == W_ridge;
             const int is_dark = (side == TOP || side == LEFT) == (style == W_groove);
             const struct paint outside = plain(is_carved ? shaded(s->border_color[side], is_dark) : colors[side]);
-            draw_shape(&shape, same_place, 0, &outside);
+            draw_shape(&shape, same_place, SIMPLE, &outside);
             if (is_carved) {
                 shape_clear(&shape);
                 ring(&shape, l, 0.5f, 1);
                 const struct paint inside = plain(shaded(s->border_color[side], !is_dark));
-                draw_shape(&shape, same_place, 0, &inside);
+                draw_shape(&shape, same_place, SIMPLE, &inside);
             }
             clip_back(before);
         }

@@ -1,8 +1,8 @@
 // Gives everything on the page its place: blocks below each other, floats at the sides, and boxes that have a place of their own.
-#include "picture.h"
+#include "paint.h"
 
 struct box *page_box;
-static int measuring;            // places don't matter now, only sizes do
+static int FLEETING measuring;            // places don't matter now, only sizes do
 static size_t left_out;          // how often something was left out because of that
 
 float snap(float size) {
@@ -616,7 +616,7 @@ void layout(struct box *b, float w, float h, int h_counts, float around_w, float
     const size_t before = left_out;
     const float asked = h;
     const int asked_counts = h_counts;
-    static int depth;
+    static int FLEETING depth;
     set_sides(b, around_w);
     b->w = w;
     if (is_known(b, w, h, h_counts, around_w, around_h))
@@ -682,7 +682,7 @@ void layout(struct box *b, float w, float h, int h_counts, float around_w, float
     const float natural = inside + sides;
     b->h = snap(h != NOTHING ? h : limited_height(b, by_ratio == NOTHING ? natural : scrolls(b) ? by_ratio : max2(natural, by_ratio), around_h));
     b->known.inside = natural;
-    b->reach_bottom = natural;
+    b->reach_bottom = scrolls(b) ? natural - b->border[BOTTOM] : natural;
     center_inside(b);
     b->known.w = b->w = w, b->known.h = asked, b->known.h_counts = asked_counts, b->known.around_w = around_w, b->known.around_h = around_h;
     b->known.is_set = left_out == before;
@@ -866,7 +866,7 @@ static void settle_lines(struct box *b, float w, float h) {
             in->w = right - in->x, in->h = bottom - in->y;
         }
         if (in->kind == INLINE_BOX || in->kind == TEXT_BOX) {
-            b->reach_right = max2(b->reach_right, p->x + p->w);
+            b->reach_right = max2(b->reach_right, p->x + p->w + (scrolls(b) ? b->padding[RIGHT] : 0));
             b->reach_bottom = max2(b->reach_bottom, p->y + p->h);
         }
     }
@@ -874,7 +874,7 @@ static void settle_lines(struct box *b, float w, float h) {
 
 static void settle(struct box *b, struct box *parent, struct around away, struct around fixed) {
     const struct style *s = b->style;
-    static int depth;
+    static int FLEETING depth;
     if (depth > 700)
         return;
     if (is_out(b))
@@ -888,8 +888,8 @@ static void settle(struct box *b, struct box *parent, struct around away, struct
         away = inside_of(b);
     if (holds_away(s))
         fixed = inside_of(b);
-    b->reach_right = max2(b->reach_right, b->w);
-    b->reach_bottom = max2(b->reach_bottom, b->h);
+    b->reach_right = max2(b->reach_right, scrolls(b) ? b->w - b->border[RIGHT] : b->w);
+    b->reach_bottom = max2(b->reach_bottom, scrolls(b) ? b->h - b->border[BOTTOM] : b->h);
     if (b->has_lines)
         settle_lines(b, b->w - across(b), s->height.kind == AUTO ? NOTHING : b->h - upright(b));
     settle_inline(b, b, away, fixed);
@@ -899,9 +899,20 @@ static void settle(struct box *b, struct box *parent, struct around away, struct
     // How far everything in the one around it reaches.
     if (s->position != W_fixed) {
         const float right = scrolls(b) ? b->w : b->reach_right, down = scrolls(b) ? b->h : b->reach_bottom;
-        parent->reach_right = max2(parent->reach_right, b->x + b->move_x + right);
-        parent->reach_bottom = max2(parent->reach_bottom, b->y + b->move_y + down);
+        struct edges all = { b->page_x, b->page_y, b->page_x + right, b->page_y + down };
+        struct matrix matrix;
+        if (box_turns(b, &matrix))
+            all = turned_edges(all, matrix);
+        parent->reach_right = max2(parent->reach_right, all.right - parent->page_x);
+        parent->reach_bottom = max2(parent->reach_bottom, all.bottom - parent->page_y);
+        if (scrolls(parent) && s->position != W_absolute)  // the empty space at the end can be scrolled to, too
+            parent->reach_right = max2(parent->reach_right, b->x + b->w + b->margin[RIGHT] + parent->padding[RIGHT]);
     }
+}
+
+void scroll_room(const struct box *b, float *right, float *down) {
+    *right = b->reach_right - (b->w - b->border[RIGHT]);
+    *down = b->reach_bottom - (b->h - b->border[BOTTOM]);
 }
 
 void layout_forget(void) {

@@ -67,7 +67,7 @@ struct counts { word name; int number; };
 
 struct style {
     // What parts inside of it get, too.
-    uint32_t color;
+    uint32_t color, text_fill;  // the letters can have another color than everything else
     const struct font *font;
     const word *families;
     float font_size;
@@ -157,6 +157,8 @@ struct style {
     int animation_stays;
 };
 
+static inline uint32_t real_color(uint32_t color, const struct style *s) { return color == CURRENT ? s->color : color; }
+
 void style_start(void);                                  // the colors' names and the browser's own rules
 void style_page(struct page *page);                      // works out the style of everything
 struct style *style_part(struct node *node, const struct style *around);  // of this one and all in it
@@ -166,6 +168,8 @@ float line_height_of(const struct style *style);          // in dots
 float usual_line_height(const struct style *style);       // if the page doesn't say how high
 float letters_up(const struct style *style);
 float letters_down(const struct style *style);
+void style_again(struct node *top);                     // the same with a new state, like when the mouse is on it
+void style_rescue(void);                                // after a page has failed
 int style_differs(const struct style *a, const struct style *b);  // 0 if not, 1 if it only has other colors, 2 if its place changes
 extern int page_quirks;
 extern float root_font_size;

@@ -164,7 +164,7 @@ static const struct field {
     LIST_OF(W_outline_style, outline_style, line_styles), LIST_OF(W_column_rule_style, column_rule_style, line_styles),
     COLOR(W_border_top_color, border_color[TOP]), COLOR(W_border_right_color, border_color[RIGHT]), COLOR(W_border_bottom_color, border_color[BOTTOM]),
     COLOR(W_border_left_color, border_color[LEFT]), COLOR(W_background_color, background_color), COLOR(W_outline_color, outline_color),
-    COLOR(W_column_rule_color, column_rule_color), COLOR(W_text_decoration_color, line_color), COLOR(W_stop_color, stop_color),
+    COLOR(W__webkit_text_fill_color, text_fill), COLOR(W_column_rule_color, column_rule_color), COLOR(W_text_decoration_color, line_color), COLOR(W_stop_color, stop_color),
     PIXELS(W_outline_offset, outline_offset), PIXELS(W_word_spacing, word_spacing), PIXELS(W_letter_spacing, letter_spacing),
     AMOUNT(W_opacity, opacity), AMOUNT(W_flex_grow, grow), AMOUNT(W_flex_shrink, shrink), AMOUNT(W_fill_opacity, fill_opacity),
     AMOUNT(W_stroke_opacity, stroke_opacity), AMOUNT(W_stop_opacity, stop_opacity), AMOUNT(W_stroke_miterlimit, miter),
@@ -2320,10 +2320,6 @@ static const struct body *hints_of(struct node *n) {
 }
 
 // The last touches, once everything is applied.
-static uint32_t real_color(uint32_t color, const struct style *s) {
-    return color == CURRENT ? s->color : color;
-}
-
 static void finish(struct making *m, int is_root) {
     struct style *s = m->style;
     const int leaves = s->position == W_absolute || s->position == W_fixed;
@@ -2465,8 +2461,18 @@ static void forget_styles(struct node *n) {
     n->style = n->before_style = n->after_style = n->marker_style = n->placeholder_style = n->letter_style = NULL;
 }
 
+// What the parts in this one get their styles from.
+static const struct style *inner_style(const struct node *n) {
+    if (!node_is(n, W_details))
+        return n->style;
+    struct style block = usual_style;      // there's another box around what's in it
+    memcpy(&block, n->style, OFFSET(own));
+    block.display = W_block;
+    return share_style(&block);
+}
+
 struct style *style_part(struct node *top, const struct style *around) {
-    static int depth;
+    static int FLEETING depth;
     top->state &= ~HOVER_MATTERS;
     forget_styles(top);
     struct style *s = top->style = make_style(top, around, 0);
@@ -2486,19 +2492,24 @@ struct style *style_part(struct node *top, const struct style *around) {
     if (top->space == SVG && top->name == W_use)
         svg_copy(top);
     css_enter(top);
-    const struct style *inner = s;
-    if (node_is(top, W_details)) {         // there's another box around what's in it
-        struct style block = usual_style;
-        memcpy(&block, s, OFFSET(own));
-        block.display = W_block;
-        inner = share_style(&block);
-    }
+    const struct style *inner = inner_style(top);
     for (struct node *n = top->first; n; n = n->after)
         if (n->kind == ELEMENT)
             style_part(n, inner);
     css_leave(top);
     depth--;
     return s;
+}
+
+// Gives this part and all in it new styles, for when the mouse is on it. What's around it keeps its own.
+void style_again(struct node *top) {
+    if (!top->parent || !top->parent->style)
+        return;
+    for (const struct node *n = top->parent; n && n->kind == ELEMENT; n = n->parent)
+        css_enter(n);
+    style_part(top, inner_style(top->parent));
+    for (const struct node *n = top->parent; n && n->kind == ELEMENT; n = n->parent)
+        css_leave(n);
 }
 
 void style_page(struct page *page) {
@@ -2515,10 +2526,28 @@ void style_page(struct page *page) {
     style_part(page->html, &usual_style);
 }
 
+// The page's own rules and styles wait while a drawing gets its own.
+static struct { struct pool styles; float font_size; int quirks; } waiting;
+static int FLEETING is_waiting;
+
+static void go_back_to_page(void) {
+    memset(shared, 0, sizeof shared);
+    root_font_size = waiting.font_size;
+    page_quirks = waiting.quirks;
+    css_aside(0);
+    drawing_pool = style_pool;
+    style_pool = waiting.styles;
+    is_waiting = 0;
+}
+
+void style_rescue(void) {
+    if (is_waiting)
+        go_back_to_page();
+}
+
 void style_drawing(struct node *svg) {
-    const struct pool page_styles = style_pool;
-    const float size = root_font_size;
-    const int quirks = page_quirks;
+    waiting = (typeof(waiting)){ style_pool, root_font_size, page_quirks };
+    is_waiting = 1;
     style_pool = drawing_pool;
     css_aside(1);
     for (struct node *n = svg; n; n = node_next(n, svg)) {
@@ -2535,12 +2564,7 @@ void style_drawing(struct node *svg) {
     root_font_size = 16;
     page_quirks = 0;
     style_part(svg, &usual_style);
-    memset(shared, 0, sizeof shared);
-    root_font_size = size;
-    page_quirks = quirks;
-    css_aside(0);
-    drawing_pool = style_pool;
-    style_pool = page_styles;
+    go_back_to_page();
 }
 
 extern const char browser_css[], browser_css_end[];
@@ -2564,7 +2588,7 @@ void style_start(void) {
     static const struct length automatic = { .kind = AUTO }, none = { .kind = NONE };
     struct style *s = &usual_style;
     *s = (struct style){
-        .color = 0xff000000, .families = families, .font_size = 16, .size_word = 4, .line_height = NOTHING, .line_factor = NOTHING, .tab_size = 8, .weight = 400,
+        .color = 0xff000000, .text_fill = CURRENT, .families = families, .font_size = 16, .size_word = 4, .line_height = NOTHING, .line_factor = NOTHING, .tab_size = 8, .weight = 400,
         .text_align = W_start, .text_align_last = W_auto, .text_transform = W_none, .white_space = W_collapse, .text_wrap = W_wrap,
         .word_break = W_normal, .overflow_wrap = W_normal, .visibility = W_visible, .cursor = W_auto, .direction = W_ltr, .list_type = W_disc,
         .list_position = W_outside, .border_collapse = W_separate, .caption_side = W_top, .empty_cells = W_show, .pointer_events = W_auto,
@@ -2593,7 +2617,7 @@ int style_differs(const struct style *a, const struct style *b) {
     struct style x = *a;
     if (!memcmp(a, b, sizeof x))
         return 0;
-    x.color = b->color, x.background_color = b->background_color, x.outline_color = b->outline_color, x.line_color = b->line_color;
+    x.color = b->color, x.text_fill = b->text_fill, x.background_color = b->background_color, x.outline_color = b->outline_color, x.line_color = b->line_color;
     memcpy(x.border_color, b->border_color, sizeof x.border_color);
     x.opacity = b->opacity, x.cursor = b->cursor, x.fill = b->fill, x.stroke = b->stroke, x.shadow = b->shadow, x.text_shadow = b->text_shadow;
     x.underlines = b->underlines, x.line = b->line, x.line_more = b->line_more, x.line_style = b->line_style, x.variables = b->variables;

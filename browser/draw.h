@@ -40,8 +40,10 @@ struct stroke {
 void shape_stroke(struct shape *to, const struct shape *from, const struct stroke *stroke);  // the outline of a thick line
 
 // How much of each dot something covers: 0 is nothing, and 255 is all of it.
+// What's inside of a shape: SIMPLE is the fastest, for shapes whose lines never lie on or across each other.
+enum filling { SIMPLE, EVEN_ODD, NOT_ZERO };
 struct mask { struct dots at; uint8_t *cover; };
-struct mask mask_of(const struct shape *shape, struct matrix matrix, int even_odd, struct dots limit);  // the cover is NULL
+struct mask mask_of(const struct shape *shape, struct matrix matrix, enum filling filling, struct dots limit);  // the cover is NULL
                                  // if it's empty. Free it later
 void mask_blur(struct mask *mask, float radius);  // makes it bigger, too
 
@@ -84,7 +86,7 @@ void clip_back(struct clip before);
 void draw_area(struct dots at, const struct mask *mask, const struct paint *paint);  // only where the mask is, if there's one
 void draw_box(struct area area, uint32_t color);
 void draw_round(struct area area, const float radii[8], const struct paint *paint);
-void draw_shape(const struct shape *shape, struct matrix matrix, int even_odd, const struct paint *paint);
+void draw_shape(const struct shape *shape, struct matrix matrix, enum filling filling, const struct paint *paint);
 void draw_shadow(struct area area, const float radii[8], float blur, uint32_t color, struct area without, const float without_radii[8]);
 void draw_inner_shadow(struct area area, const float radii[8], struct area hole, const float hole_radii[8], float blur, uint32_t color);
 uint32_t multiplied(uint32_t color);

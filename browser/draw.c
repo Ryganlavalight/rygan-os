@@ -131,8 +131,8 @@ void draw_box(struct area area, uint32_t color) {
     draw_area(dots_of(area), NULL, &paint);
 }
 
-void draw_shape(const struct shape *shape, struct matrix matrix, int even_odd, const struct paint *paint) {
-    struct mask mask = mask_of(shape, matrix, even_odd, layer->clip);
+void draw_shape(const struct shape *shape, struct matrix matrix, enum filling filling, const struct paint *paint) {
+    struct mask mask = mask_of(shape, matrix, filling, layer->clip);
     draw_area(mask.at, &mask, paint);
     free(mask.cover);
 }
@@ -158,7 +158,7 @@ void draw_round(struct area area, const float radii[8], const struct paint *pain
         above = at.high, below = 0;
     for (int end = 0; end < 2; end++) {
         const struct dots rows = { at.x, end ? at.y + at.high - below : at.y, at.wide, end ? below : above };
-        struct mask mask = mask_of(&shape, same_place, 0, dots_both(rows, layer->clip));
+        struct mask mask = mask_of(&shape, same_place, SIMPLE, dots_both(rows, layer->clip));
         draw_area(mask.at, &mask, paint);
         free(mask.cover);
     }
@@ -229,7 +229,7 @@ struct clip clip_to(struct area area, const float radii[8]) {
     }
     struct shape shape = { 0 };
     shape_round(&shape, (struct area){ at.x, at.y, at.wide, at.high }, radii);
-    struct mask mask = mask_of(&shape, same_place, 0, layer->clip);
+    struct mask mask = mask_of(&shape, same_place, SIMPLE, layer->clip);
     shape_free(&shape);
     return clip_to_mask(mask);
 }
@@ -259,7 +259,7 @@ void draw_shadow(struct area area, const float radii[8], float blur, uint32_t co
     const struct dots small = { 0, 0, at.wide < 2 * edge + 1 ? at.wide : 2 * edge + 1, at.high < 2 * edge + 1 ? at.high : 2 * edge + 1 };
     struct shape shape = { 0 };
     shape_round(&shape, (struct area){ 0, 0, small.wide, small.high }, radii);
-    struct mask mask = mask_of(&shape, same_place, 0, small);
+    struct mask mask = mask_of(&shape, same_place, SIMPLE, small);
     shape_free(&shape);
     mask_blur(&mask, blur / 2);
     struct mask big = { all, calloc(all.wide, all.high) };
@@ -283,7 +283,7 @@ void draw_shadow(struct area area, const float radii[8], float blur, uint32_t co
     struct shape hole = { 0 };
     const struct dots inside = dots_of(without);
     shape_round(&hole, (struct area){ inside.x, inside.y, inside.wide, inside.high }, without_radii);
-    struct mask cut = mask_of(&hole, same_place, 0, all);
+    struct mask cut = mask_of(&hole, same_place, SIMPLE, all);
     shape_free(&hole);
     for (int y = 0; cut.cover && y < cut.at.high; y++)
         for (int x = 0; x < cut.at.wide; x++) {
@@ -307,7 +307,7 @@ void draw_inner_shadow(struct area area, const float radii[8], struct area hole,
     const struct dots around = { seen.x - more, seen.y - more, seen.wide + 2 * more, seen.high + 2 * more };
     shape_round(&shape, (struct area){ around.x, around.y, around.wide, around.high }, NULL);
     shape_round(&shape, hole, hole_radii);
-    struct mask mask = mask_of(&shape, same_place, 1, around);
+    struct mask mask = mask_of(&shape, same_place, EVEN_ODD, around);
     shape_free(&shape);
     mask_blur(&mask, blur / 2);
     const struct clip before = clip_to(area, radii);

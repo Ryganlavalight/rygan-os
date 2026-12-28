@@ -1,98 +1,133 @@
-// The browser's window: the address at the top, the page below it, and what happens when you type or click.
-#include "browser.h"
+// The browser's window: the address at the top, the page below it, and what happens when you type, click or scroll.
+#include "paint.h"
+#include "../programs/ask.h"
 #include <ctype.h>
+#include <setjmp.h>
 #include <stdio.h>
 
-#define BAR     24           // how high the row with the address is
-#define SPACE   16           // left and right of the page
-#define VISITS  50           // how many pages it remembers
-#define BACK    (5 * LETTER_W)  // how wide the button for that is
-#define SEARCH  "https://en.wikipedia.org/w/index.php?search="
+#define BAR      32          // how high the row with the address is
+#define BUTTON   36          // how wide its buttons are
+#define EDGE     8           // so close to the right side of the window, you get hold of the page's bar
+#define VISITS   50          // how many pages it remembers
+#define STEP     100         // how far the page moves with each step of the wheel
+#define ROW      40          // and with an arrow key
+#define PATIENCE (3 * TICKS_PER_SECOND)  // so long a new page waits for its style sheets
+#define PAUSE    (TICKS_PER_SECOND / 4)  // pictures change where things are, but not more often than this
+#define SEARCH   "https://en.wikipedia.org/w/index.php?search="
 
-static const char start_page[] =
-    "<title>Browser</title><h1>Where to?</h1><p>Type an address and press Enter, like <b>example.com</b>. Type anything "
-    "else, and you get to read about it on Wikipedia.</p><ul>"
-    "<li><a href='https://en.wikipedia.org/wiki/Main_Page'>Wikipedia</a>"
-    "<li><a href='https://en.wikipedia.org/wiki/Special:Random'>Surprise me</a></ul><h2>Good to know</h2><ul>"
-    "<li>The wheel, the arrows and Page Up and Down move the page. Backspace or <b>[&lt;]</b> goes back."
-    "<li>Ctrl+L lets you type a new address. Ctrl+C copies the text that you selected with the mouse or with Ctrl+A."
-    "<li>Esc stops a page that takes too long.<li><b>[+ Menu]</b> opens a menu of the page."
-    "<li>This browser shows text, links and pictures. Pages that are more like an app don't work.</ul>";
+#define SHADE    0xff222222
+#define DARK     0xff101010
+#define FAINT    0xff666666
+#define GREY     0xffaaaaaa
+#define LIGHT    0xffeeeeee
+#define GREEN    0xff44cc44
+
+extern const uint8_t start_page[], start_page_end[];  // start.html
 
 static struct visit {        // a page that you've been to
     char address[ADDRESS_ROOM];
-    int scroll;
+    float scroll;
 } visits[VISITS];
-static int visit;            // the current one. 0 is the start page
+static int visit, last_visit;  // the current one, and the newest. The first one is the start page
 static char coming[ADDRESS_ROOM], part[256];  // where the next page comes from, and which part of it you want to see
-static int is_loading, goes_back, has_failed;
-static size_t orders[FETCHES];  // the pictures that RYGAN is getting, counted from 1. The first order is for pages
-static char typed[ADDRESS_ROOM];
-static int is_typing;
-static int is_all;           // 1 if all of that is selected, so the next letter takes its place
-static int is_selecting, first_letter;  // whether the pointer selects text on the page, and from where on
-static size_t cursor;
-static int width, height, scroll;
+static int is_loading, goes_to = -1;  // the visit that it goes back to
+static float wanted_scroll = -1;  // how far down you were there
+static struct file *orders[FETCHES];  // what RYGAN is getting for this page. The first order is always for a page
 static struct fetched fetched;
 
-static int view(void) {      // how much of the page fits in the window
-    return height - BAR;
+static char typed[ADDRESS_ROOM];
+static int is_typing, is_all;  // is_all: all of that is selected, so the next letter takes its place
+static size_t cursor;
+
+static struct layer window = { .fade = 1 };
+static struct style letters = { .font_size = 14 };  // for the row at the top
+static float scroll_x, scroll_y;
+static struct node *on;      // the part of the page that the mouse is on
+static const char *link;     // where it leads to, or NULL
+static int mouse_x, mouse_y;
+static enum { NOT_DOWN, SELECTING, MOVING_BAR } holds;  // what the button does while it's down
+static float grabbed;        // where someone got hold of the bar, from its top
+enum { PAINT = 1, PLACES = 2, STYLES_TOO = 4 };
+static int news;             // what isn't up to date
+static int is_shown;         // whether you can see this page already. Until then, the old one stays in the window
+static uint64_t shown_by, next_places;  // when to stop waiting
+
+static jmp_buf gave_up;
+static const char *problem;
+static int failures;         // how many pages in a row couldn't be shown
+
+_Noreturn void page_failed(const char *why) {
+    problem = why;
+    longjmp(gave_up, 1);
 }
 
-static void scroll_to(int to) {
-    int most = page_height + SPACE * 2 - view();
-    scroll = to > most ? most : to;
-    scroll = scroll < 0 ? 0 : scroll;
+static uint64_t now_is(void) { return ask(ASK_TICKS, 0, 0, 0, 0); }
+static struct dots view(void) { return (struct dots){ 0, BAR, window.at.wide, window.at.high - BAR }; }
+
+static void scroll_to(float x, float y) {
+    if (!page_box)
+        return;
+    const struct dots v = view();
+    x = roundf(max2(0, min2(x, page_box->reach_right - v.wide)));
+    y = roundf(max2(0, min2(y, page_box->reach_bottom - v.high)));
+    if (x != scroll_x || y != scroll_y)
+        news |= PAINT;
+    scroll_x = x, scroll_y = y;
 }
 
-static void lay_out(void) {
-    scroll_to(page_lay_out(width - 2 * SPACE, NULL, scroll));
+static void set_name(void) {
+    char title[200] = "", name[100] = "";
+    size_t length = 0;
+    for (const struct node *n = now.page.root; n; n = node_next(n, NULL))
+        if (node_is(n, W_title)) {
+            node_text(n, title, sizeof title);
+            break;
+        }
+    for (const char *from = title; *from && length < sizeof name - 1; from++)
+        if (!is_blank(*from))
+            name[length++] = *from;
+        else if (length && name[length - 1] != ' ')
+            name[length++] = ' ';
+    length -= length && name[length - 1] == ' ';
+    ask(ASK_NAME, (uint64_t)(length ? name : now.address), length ? length : strlen(now.address), 0, 0);
 }
 
-// Goes to the part that someone wants to see. If there is none with this name, everything stays where it is.
-static void show_part(void) {
-    scroll = *part ? scroll : 0;
-    scroll_to(page_lay_out(width - 2 * SPACE, *part ? part : NULL, scroll));
+static void show_page(const uint8_t *data, size_t size, const char *address) {
+    for (int i = 1; i < FETCHES; i++) {  // nobody needs the files of the old page any more
+        ask(ASK_FETCH, i, 0, 0, 0);
+        orders[i] = NULL;
+    }
+    on = NULL;
+    link = NULL;
+    holds = NOT_DOWN;
+    select_nothing();
+    scroll_x = scroll_y = 0;
+    is_shown = 0;
+    shown_by = now_is() + PATIENCE;
+    news = PLACES;
+    page_open(data, size, address);
+    set_name();
+}
+
+// A page of the browser's own. The arguments may have anything in them.
+static void show_text(const char *format, const char *a, const char *b) {
+    static char text[3 * ADDRESS_ROOM * 6], clean[2][ADDRESS_ROOM * 6];
+    for (int i = 0; i < 2; i++) {
+        size_t length = 0;
+        for (const char *from = i ? b : a; *from && length < sizeof *clean - 7; from++)
+            length += sprintf(clean[i] + length, *from == '<' || *from == '&' || *from == '"' ? "&#%d;" : "%c", *from);
+        clean[i][length] = 0;
+    }
+    const int length = snprintf(text, sizeof text, format, clean[0], clean[1]);
+    show_page((const uint8_t *)text, length, visits[visit].address);
 }
 
 // From now on, nobody types an address or waits for another page any more.
 static void stop(void) {
     ask(ASK_FETCH, 0, 0, 0, 0);
-    is_typing = is_loading = goes_back = 0;
-}
-
-static void set_name(void) {
-    char name[48] = "";
-    size_t length = 0;
-    for (const char *from = page_title; *from && length < sizeof name - 1;) {
-        uint32_t character;
-        from = read_character(from, &character, 0);
-        const char c = plain(character);
-        if (c > ' ')
-            name[length++] = c;
-        else if (length && name[length - 1] != ' ')
-            name[length++] = ' ';
-    }
-    length -= length && name[length - 1] == ' ';
-    ask(ASK_NAME, (uint64_t)(length ? name : visits[visit].address), length ? length : strlen(visits[visit].address), 0, 0);
-}
-
-static void show_page(char *text, size_t length, int is_html) {
-    for (int i = 1; i < FETCHES; i++) {  // the pictures of the old page
-        ask(ASK_FETCH, i, 0, 0, 0);
-        orders[i] = 0;
-    }
-    page_load(text, length, is_html);
-    scroll = 0;
-    show_part();
-    set_name();
-}
-
-static void show_text(const char *format, const char *a, const char *b) {
-    char *text = malloc(strlen(format) + strlen(a) + strlen(b) + 1);
-    if (!text)
-        exit(1);
-    show_page(text, sprintf(text, format, a, b), 1);
+    is_typing = is_loading = 0;
+    goes_to = -1;
+    news |= PAINT;
 }
 
 // Remembers which part of the page someone wants to see: what's behind the # in an address, where %20 is a space.
@@ -109,31 +144,44 @@ static void set_part(const char *anchor) {
     part[length] = 0;
 }
 
+// If there's no part with this name, everything stays where it is.
+static void show_part(void) {
+    struct node *n = *part ? node_by_id(now.page.html, part, strlen(part)) : NULL;
+    for (struct node *a = *part && !n ? now.page.root : NULL; a && !n; a = node_next(a, NULL))
+        if (node_is(a, W_a) && node_value(a, W_name) && !strcmp(node_value(a, W_name), part))
+            n = a;
+    while (n && !n->box)
+        n = n->parent;
+    if (n)
+        scroll_to(scroll_x, n->box->page_y);
+}
+
 // Starts loading a page. The old one stays until the new one is here.
-static void go(const char *address, const char *anchor, int back) {
+static void go(const char *address, const char *anchor, int to) {
     stop();
-    goes_back = back;
+    goes_to = to;
     snprintf(coming, sizeof coming, "%s", address);
     set_part(anchor);
     is_loading = 1;
     ask(ASK_FETCH, 0, (uint64_t)coming, strlen(coming), 0);
 }
 
-static void go_back(void) {
-    if (!visit)
+// Back to a page that you've been to, or forward again.
+static void go_to_visit(int to) {
+    if (to < 0 || to > last_visit)
         return;
-    const struct visit *before = &visits[visit - 1];
-    if (visit > 1 && (has_failed || strcmp(before->address, visits[visit].address))) {
-        go(before->address, "", 1);
+    visits[visit].scroll = scroll_y;
+    if (to && (!now.address[0] || strcmp(visits[to].address, now.address))) {
+        go(visits[to].address, "", to);
         return;
     }
     stop();
-    if (--visit) {  // that was just another part of the same page
-        scroll_to(before->scroll);
-        return;
-    }
+    visit = to;
     *part = 0;
-    show_text(start_page, "", "");
+    if (to)  // that was just another part of the same page
+        scroll_to(0, visits[to].scroll);
+    else
+        show_page(start_page, start_page_end - start_page, "");
 }
 
 // Goes where someone typed. Without a dot or a colon it isn't an address, but something to look up.
@@ -145,12 +193,12 @@ static void go_typed(void) {
         from++;
     if (!*from)
         return;
-    size_t host = strcspn(from, "/?#");
+    const size_t host = strcspn(from, "/?#");
     if (scheme_of(from)) {
         snprintf(address, sizeof address, "%s", from);
     } else if (!strchr(from, ' ') && (strcspn(from, ".:") < host)) {
         // Computers without a name, or with a number after it, are mostly at home. They rarely know https.
-        int is_home = strspn(from, "0123456789.") >= host || strcspn(from, ":") < host;
+        const int is_home = strspn(from, "0123456789.") >= host || strcspn(from, ":") < host;
         snprintf(address, sizeof address, "%s%s", is_home ? "http://" : "https://", from);
     } else {
         length = sprintf(address, SEARCH);
@@ -159,50 +207,46 @@ static void go_typed(void) {
     }
     const char *anchor = strchr(address, '#');
     if (follow_link(clean, address))
-        go(clean, anchor ? anchor + 1 : "", 0);
+        go(clean, anchor ? anchor + 1 : "", -1);
 }
 
-// Makes this the address of the current page, and remembers how far down you were on the last one. If it's still the same
-// address, that's a page that got loaded once more, or a jump to another part of it. Only a jump counts as a visit.
+// Makes this the address of the current page. If it's still the same, that's a page that got loaded once more, or a jump to
+// another part of it. Only a jump counts as a visit.
 static void arrive(const char *address, int is_jump) {
-    if (goes_back) {
-        visit--;
+    wanted_scroll = -1;
+    if (goes_to >= 0) {
+        visit = goes_to;
+        wanted_scroll = visits[visit].scroll;
     } else if (is_jump || strcmp(address, visits[visit].address)) {
-        visits[visit].scroll = scroll;
+        visits[visit].scroll = scroll_y;
         if (visit == VISITS - 1)
             memmove(visits + 1, visits + 2, (VISITS - 2) * sizeof *visits);
         else
             visit++;
+        last_visit = visit;
     }
     snprintf(visits[visit].address, sizeof visits[visit].address, "%s", address);
-    is_loading = goes_back = 0;
+    is_loading = 0;
+    goes_to = -1;
 }
 
-static void follow(const struct link *link) {
-    char to[ADDRESS_ROOM], address[ADDRESS_ROOM];
-    if (!link->address) {
-        page_menu(link->menu);
-        lay_out();
-        return;
-    }
-    read_text(to, sizeof to, link->address, link->length);
-    memcpy(address, visits[visit].address, sizeof address);
-    if (page_base) {
-        char base[ADDRESS_ROOM];
-        read_text(base, sizeof base, page_base, page_base_length);
-        follow_link(address, base);
-    }
+static void follow(const char *to) {
+    char address[ADDRESS_ROOM];
+    memcpy(address, now.base, sizeof address);
     if (!follow_link(address, to))
         return;
-    char *anchor = strchr(to, '#');
-    if (anchor && !strcmp(address, visits[visit].address)) {
-        stop();
-        arrive(address, 1);
-        set_part(anchor + 1);
-        show_part();
+    const char *anchor = strchr(to, '#');
+    if (!anchor || strcmp(address, now.address)) {
+        go(address, anchor ? anchor + 1 : "", -1);
         return;
     }
-    go(address, anchor ? anchor + 1 : "", 0);
+    set_part(anchor + 1);
+    stop();
+    arrive(address, 1);
+    if (*part)
+        show_part();
+    else
+        scroll_to(0, 0);
 }
 
 // Finds the value of a line in the header of an answer.
@@ -213,98 +257,220 @@ static const char *header_line(const char *header, const char *name) {
     return "";
 }
 
-// Gets what came for this order. Returns NULL if nothing did, and *size is 0 then. The answer has a 0 at the end.
+// What a website says in the first line, like 200 if everything is fine, or 404 if there's no such page.
+static int status_of(const char *header) {
+    return atoi(header + strcspn(header, " "));
+}
+
+// Gets what came for this order. Returns NULL if nothing did, and the size is 0 then. The answer has a 0 at the end.
 static uint8_t *take(int order) {
     uint8_t *data = calloc(1, fetched.size + 1);
-    ask(ASK_FETCHED, order, (uint64_t)&fetched, data ? (uint64_t)data : 0, 0);
+    ask(ASK_FETCHED, order, (uint64_t)&fetched, (uint64_t)data, 0);
     return data;
 }
 
 static void take_page(void) {
     uint8_t *data = take(0);
-    int back = goes_back;
-    has_failed = *fetched.problem || !data;
-    if (has_failed) {
-        free(data);
-        ask(ASK_FETCH, 0, 0, 0, 0);
-        arrive(fetched.address, 0);
+    arrive(fetched.address, 0);
+    if (!data || *fetched.problem) {
         *part = 0;
-        show_text("<title>That didn't work</title><h1>That didn't work</h1><p>%s</p><p>%s</p>",
-                  data ? fetched.problem : "This page is too big for the browser.",
+        ask(ASK_FETCH, 0, 0, 0, 0);
+        show_text("<title>That didn't work</title><style>body{max-width:40em;margin:4em auto;font-family:sans-serif;line-height:1.5}</style>"
+                  "<h1>That didn't work</h1><p>%s<p>%s", data ? fetched.problem : "This page is too big for the browser.",
                   scheme_of(fetched.address) == 8 && strstr(fetched.problem, "answer")
                       ? "If this website is an old one, or one at home, type http:// before its address." : "");
+        free(data);
         return;
     }
     const char *type = header_line((char *)data, "content-type:");
-    size_t length = fetched.size - fetched.body;
-    int is_html = starts(type, "text/html") || starts(type, "application/xhtml") || !*type;
-    arrive(fetched.address, 0);
-    if (starts(type, "image/")) {
-        show_text("<title>%s</title><img alt=\"RYGAN can't show this kind of picture\" src=\"%s\">",
-                  fetched.address, fetched.address);
-    } else if (is_html || starts(type, "text/") || starts(type, "application/json") || starts(type, "application/xml")) {
-        memmove(data, data + fetched.body, length + 1);
-        show_page((char *)data, length, is_html);
-        data = NULL;
+    const size_t size = fetched.size - fetched.body;
+    char status[8];
+    sprintf(status, "%d", status_of((char *)data) % 1000);
+    if (!size) {
+        show_text("<title>%s</title><h1>There's nothing on this page</h1><p>The website only says: %s", status, status);
+    } else if (starts(type, "text/html") || starts(type, "application/xhtml") || !*type) {
+        show_page(data + fetched.body, size, fetched.address);
+    } else if (starts(type, "image/")) {
+        show_text("<title>%s</title><body style='margin:0;background:#111'><img alt=\"RYGAN can't show this kind of picture\" src=\"%s\" "
+                  "style='display:block;margin:auto;max-width:100%%;color:#eee'>", fetched.address, fetched.address);
+    } else if (starts(type, "text/") || starts(type, "application/json") || starts(type, "application/xml")) {
+        show_page((const uint8_t *)"<body>", 6, fetched.address);
+        struct node *pre = node_new(ELEMENT), *text = node_new(TEXT);
+        pre->name = W_pre;
+        text->text = html_clean(data + fetched.body, size, &text->length);
+        node_put(pre, NULL, text);
+        node_put(now.page.body, NULL, pre);
+        page_restyle();
     } else {
-        show_text("<title>A file</title><h1>This is a file, not a page</h1><p>To download it, type this in the terminal:</p>"
-                  "<p>get %s</p>", fetched.address, "");
+        show_text("<title>A file</title><h1>This is a file, not a page</h1><p>To download it, type this in the terminal:<pre>get %s</pre>",
+                  fetched.address, "");
     }
     free(data);
-    if (back)
-        scroll_to(visits[visit].scroll);
 }
 
-static void take_picture(int order) {
-    struct picture *picture = &pictures[orders[order] - 1];
+static void take_file(int order) {
+    struct file *f = orders[order];
     uint8_t *data = take(order);
-    orders[order] = 0;
-    int wide = picture->asked_wide, high = picture->asked_high, was_known = picture->wide != 0;
-    if (data && !*fetched.problem)
-        picture->dots = picture_read(data + fetched.body, fetched.size - fetched.body, width - 2 * SPACE, &wide, &high);
-    free(data);
-    picture->state = picture->dots ? READY : BROKEN;
-    if (picture->dots) {
-        picture->wide = wide;
-        picture->high = high;
+    orders[order] = NULL;
+    const char *type = data ? header_line((char *)data, "content-type:") : "";
+    // Some websites send a page that says "not found" instead of a style sheet.
+    if (!data || *fetched.problem || status_of((char *)data) != 200 || (f->kind == STYLES && starts(type, "text/html"))) {
+        free(data);
+        data = NULL;
+        ask(ASK_FETCH, order, 0, 0, 0);
+    } else {
+        fetched.size -= fetched.body;
+        memmove(data, data + fetched.body, fetched.size + 1);
     }
-    if (!was_known || !picture->dots)
-        lay_out();
+    page_take(f, data, fetched.size);
+    news |= f->kind == STYLES ? STYLES_TOO : PLACES;
 }
 
-// Orders the pictures that you can see, or that you'll see soon. Returns whether it changed anything on the page.
-static int order_pictures(void) {
+static void look_after_orders(void) {
+    if (is_loading && ask(ASK_FETCHED, 0, (uint64_t)&fetched, 0, 0))
+        take_page();
     for (int i = 1; i < FETCHES; i++) {
-        size_t next = orders[i] ? picture_count : page_picture(scroll - view(), scroll + 2 * view());
-        if (next == picture_count)
+        if (orders[i] && ask(ASK_FETCHED, i, (uint64_t)&fetched, 0, 0))
+            take_file(i);
+        if (orders[i] || !(orders[i] = page_wants(scroll_y, scroll_y + view().high)))
             continue;
-        struct picture *picture = &pictures[next];
-        char source[ADDRESS_ROOM], address[ADDRESS_ROOM];
-        read_text(source, sizeof source, picture->source, picture->length);
-        memcpy(address, visits[visit].address, sizeof address);
-        if (!follow_link(address, source)) {
-            picture->state = BROKEN;
-            lay_out();
-            return 1;
-        }
-        picture->state = ORDERED;
-        orders[i] = next + 1;
-        ask(ASK_FETCH, i, (uint64_t)address, strlen(address), 0);
+        orders[i]->state = ORDERED;
+        ask(ASK_FETCH, i, (uint64_t)orders[i]->address, strlen(orders[i]->address), 0);
+        news |= PAINT;  // the bar shows how many there are
     }
+}
+
+static float write(const char *text, float x, float base, uint32_t color) {
+    return x + paint_letters(&letters, text, strlen(text), x, base, color);
+}
+
+static float width_of(const char *text) { return text_width(&letters, text, strlen(text)); }
+
+// Where the page's own bar is, or nothing if all of it fits.
+static struct area bar_of_page(void) {
+    const struct dots v = view();
+    if (!page_box || page_box->reach_bottom <= v.high)
+        return (struct area){ 0 };
+    const float high = max2(24, v.high * (float)v.high / page_box->reach_bottom);
+    return (struct area){ v.wide - 7, v.y + scroll_y / (page_box->reach_bottom - v.high) * (v.high - high), 5, high };
+}
+
+static struct area field(void) { return (struct area){ 3 * BUTTON + 4, 4, window.at.wide - 3 * BUTTON - 12, BAR - 8 }; }
+
+// How far the address is moved to the left while someone types, so that the cursor is always there to see.
+static float hidden(void) { return max2(0, text_width(&letters, typed, cursor) - field().wide + 24); }
+
+static void paint_top(void) {
+    const float corners[8] = { 5, 5, 5, 5, 5, 5, 5, 5 }, base = 21;
+    const struct area f = field();
+    const struct paint inside = { .color = is_typing ? 0xff000000 : DARK, .alpha = 1 };
+    draw_box((struct area){ 0, 0, window.at.wide, BAR }, SHADE);
+    write("\u2190", 12, base, visit ? LIGHT : FAINT);
+    write("\u2192", BUTTON + 12, base, visit < last_visit ? LIGHT : FAINT);
+    write(is_loading ? "\u2715" : "\u21bb", 2 * BUTTON + 12, base, visit || is_loading ? LIGHT : FAINT);
+    draw_round(f, corners, &inside);
+
+    int files = 0, missing = 0;
+    for (const struct file *i = now.files; i; i = i->next) {
+        files += i->state != WANTED || !i->can_wait;
+        missing += i->state == ORDERED || (i->state == WANTED && !i->can_wait);
+    }
+    if (is_loading || missing)  // how much of the page is here
+        draw_box((struct area){ 0, BAR - 2, is_loading ? 40 : window.at.wide * (files - missing) / max2(files, 1), 2 }, GREEN);
+    const struct clip before = clip_to((struct area){ f.x + 8, f.y, f.wide - 16, f.high }, NULL);
+    if (is_typing) {
+        const float x = f.x + 10 - hidden(), end = x + width_of(typed);
+        if (is_all)
+            draw_box((struct area){ x, f.y + 4, end - x, f.high - 8 }, 0xff335588);
+        write(typed, x, base, LIGHT);
+        draw_box((struct area){ x + text_width(&letters, typed, cursor), f.y + 4, 2, f.high - 8 }, GREEN);
+    } else {
+        const char *address = is_loading ? coming : visits[visit].address;
+        write(*address ? address : "Type where you want to go", f.x + 10, base, *address ? GREY : FAINT);
+    }
+    clip_back(before);
+}
+
+static void paint(void) {
+    layer = &window;
+    if (is_shown) {
+        const struct area bar = bar_of_page();
+        window.clip = view();
+        paint_page(view(), scroll_x, scroll_y);
+        if (bar.high)
+            draw_round(bar, (float[8]){ 2, 2, 2, 2, 2, 2, 2, 2 }, &(struct paint){ .color = 0x80808080, .alpha = 1 });
+        if (link) {  // where a click would lead to
+            const float wide = min2(window.at.wide * 0.7f, width_of(link) + 16), y = window.at.high - 22;
+            const struct area at = { 0, y, wide, 22 };
+            draw_box(at, SHADE);
+            const struct clip before = clip_to(at, NULL);
+            write(link, 8, y + 16, GREY);
+            clip_back(before);
+        }
+    }
+    window.clip = window.at;
+    paint_top();
+    ask(ASK_DRAW, (uint64_t)window.dots, window.at.wide, window.at.high, 0);
+}
+
+// Gives everything on the page its place. What's in the middle of the window stays there, even if pictures above it get bigger.
+static void find_places(void) {
+    const struct dots v = view();
+    struct node *middle = is_shown && scroll_y > 0 ? paint_find(v, scroll_x, scroll_y, v.wide / 2, v.y + v.high / 2) : NULL;
+    while (middle && !middle->box)
+        middle = middle->parent;
+    for (const struct box *b = middle ? middle->box : NULL; b; b = b->parent)
+        if (b->style->position == W_fixed || b->style->position == W_sticky)
+            middle = NULL;
+    const float before = middle ? middle->box->page_y : 0;
+    layout_page();
+    paint_prepare();
+    is_shown = 1;
+    if (wanted_scroll >= 0)
+        scroll_to(0, wanted_scroll);
+    else if (*part)
+        show_part();
+    else
+        scroll_to(scroll_x, scroll_y + (middle && middle->box ? middle->box->page_y - before : 0));
+    next_places = now_is() + PAUSE;
+    news = (news & ~PLACES) | PAINT;
+}
+
+// What the mouse is on changes when it moves, and also when the page does. If that changes the look of something, everything
+// gets a new place right away, because the old places go by the old look.
+static void look_under_mouse(void) {
+    const char *before = link;
+    on = is_shown && mouse_y >= BAR ? paint_find(view(), scroll_x, scroll_y, mouse_x, mouse_y) : NULL;
+    if (page_hover(on))
+        find_places();
+    link = page_link(on);
+    if (link != before)
+        news |= PAINT;
+}
+
+static int is_busy(void) {   // whether RYGAN is still getting something for this page
+    for (int i = 1; i < FETCHES; i++)
+        if (orders[i])
+            return 1;
     return 0;
 }
 
-static int look_after_orders(void) {
-    int news = 0;
-    for (int i = 0; i < FETCHES; i++)
-        if (ask(ASK_FETCHED, i, (uint64_t)&fetched, 0, 0)) {
-            if (i)
-                take_picture(i);
-            else
-                take_page();
-            news = 1;
-        }
-    return news | order_pictures();
+// Does everything that has to be done before the window is up to date. Returns 0 if that was nothing.
+static int catch_up(void) {
+    const uint64_t time = now_is();
+    if (news & (PLACES | STYLES_TOO) && (is_shown ? time >= next_places || !is_busy() : !page_waits() || time >= shown_by)) {
+        if (news & STYLES_TOO)
+            page_restyle();
+        news &= ~STYLES_TOO;
+        if (is_shown || !page_waits() || time >= shown_by)  // a style sheet can ask for others
+            find_places();
+    }
+    if (!(news & PAINT))
+        return 0;
+    news &= ~PAINT;
+    paint();
+    failures = 0;
+    return 1;
 }
 
 static void start_typing(int keep) {
@@ -314,151 +480,197 @@ static void start_typing(int keep) {
         cursor = strlen(typed);
     }
     is_typing = 1;
+    news |= PAINT;
 }
 
-// The button went down at this place in the window, or the pointer moved here while it's down.
-static void point(int is_down, int x, int y) {
-    const int letter = page_letter(x - SPACE, y - BAR - SPACE + scroll);
-    if (!is_down) {
-        if (is_selecting)
-            page_select(first_letter, letter);
+static void click_top(int x) {
+    if (x < BUTTON) {
+        go_to_visit(visit - 1);
+    } else if (x < 2 * BUTTON) {
+        go_to_visit(visit + 1);
+    } else if (x < 3 * BUTTON) {
+        if (is_loading)
+            stop();
+        else if (visit)
+            go(visits[visit].address, "", visit);
+    } else if (is_typing) {
+        const float at = x - field().x - 10 + hidden();
+        struct letters l = { .at = typed, .end = typed + strlen(typed), .style = &letters };
+        for (cursor = 0; next_letter(&l) && at > l.x + l.wide / 2;)
+            cursor = l.at - typed;
+        is_all = 0;
+        news |= PAINT;
+    } else {
+        start_typing(1);
+    }
+}
+
+// The button went down.
+static void press_button(void) {
+    const struct area bar = bar_of_page();
+    if (mouse_y < BAR) {
+        click_top(mouse_x);
         return;
     }
-    const struct link *link = y >= BAR ? page_link(x - SPACE, y - BAR - SPACE + scroll) : NULL;
-    is_typing &= y < BAR;
-    is_selecting = y >= BAR && !link;
-    first_letter = letter;
-    page_select(0, 0);
-    if (y < BAR && x < BACK)
-        go_back();
-    else if (y < BAR)
-        start_typing(1);
-    else if (link)
+    is_typing = 0;
+    news |= PAINT;
+    select_nothing();
+    if (bar.high && mouse_x >= window.at.wide - EDGE) {
+        holds = MOVING_BAR;
+        grabbed = mouse_y >= bar.y && mouse_y < bar.y + bar.high ? mouse_y - bar.y : bar.high / 2;
+    } else if (link) {
         follow(link);
+    } else if (page_click(on)) {
+        find_places();
+    } else {
+        holds = SELECTING;
+        select_start(on, mouse_x, mouse_y);
+    }
+}
+
+static void drag(void) {
+    const struct dots v = view();
+    const struct area bar = bar_of_page();
+    if (holds == MOVING_BAR && bar.high) {
+        wanted_scroll = -1;
+        *part = 0;
+        scroll_to(scroll_x, (mouse_y - grabbed - v.y) / max2(1, v.high - bar.high) * (page_box->reach_bottom - v.high));
+    }
+    if (holds == SELECTING) {
+        select_go_on(paint_find(v, scroll_x, scroll_y, mouse_x, max2(mouse_y, BAR)), mouse_x, mouse_y);
+        news |= PAINT;
+    }
+}
+
+// Moves what the mouse is on, or else the page.
+static void scroll(float right, float down) {
+    wanted_scroll = -1;
+    *part = 0;
+    if (page_scroll(on, right, down))
+        news |= PAINT;
+    else
+        scroll_to(scroll_x + right, scroll_y + down);
+    look_under_mouse();
 }
 
 static void copy(void) {
     static char text[64 << 10];
-    const size_t length = is_typing ? strlen(typed) : page_copy(text, sizeof text);
+    const size_t length = is_typing ? strlen(typed) : select_copy(text, sizeof text);
     if (length)
         ask(ASK_COPY, (uint64_t)(is_typing ? typed : text), length, 0, 0);
 }
 
-static void press(uint32_t key) {
-    if ((key & 0xff) == KEY_CLICK || (key & 0xff) == KEY_DRAG) {
-        point((key & 0xff) == KEY_CLICK, key >> 8 & 0xfff, key >> 20);
-        return;
-    }
-    if (is_typing && is_all && (key == '\b' || key == KEY_DELETE || (key >= ' ' && key < 127)))
-        *typed = cursor = 0;
-    is_all &= key == KEY_COPY;
+static void type(uint32_t key) {  // while someone types an address
     size_t length = strlen(typed);
-    if (key == KEY_ESCAPE) {
-        stop();
-        page_select(0, 0);
-    } else if (key == KEY_COPY) {
-        copy();
-    } else if (key == KEY_ALL) {
-        is_all = is_typing;
-        page_select(0, is_typing ? 0 : ALL);
-    } else if (key == KEY_LINE) {
-        is_typing = 0;
-        start_typing(1);
-    } else if (key == KEY_UP || key == KEY_DOWN) {
-        scroll_to(scroll + (key == KEY_UP ? -LINE_H : LINE_H));
-    } else if (key == KEY_PAGE_UP || key == KEY_PAGE_DOWN || (key == ' ' && !is_typing)) {
-        scroll_to(scroll + (key == KEY_PAGE_UP ? -1 : 1) * (view() - 2 * LINE_H));
-    } else if (key == KEY_HOME && !is_typing) {
-        scroll_to(0);
-    } else if (key == KEY_END && !is_typing) {
-        scroll_to(page_height + height);
-    } else if (key == '\b' && !is_typing) {
-        go_back();
-    } else if (key == '\n' && is_typing) {
+    if (is_all && (key == '\b' || key == KEY_DELETE || key >= ' '))
+        *typed = cursor = length = 0;
+    is_all = is_all && key == KEY_COPY;
+    news |= PAINT;
+    if (key == '\n') {
         go_typed();
-    } else if (key == KEY_HOME) {
-        cursor = 0;
-    } else if (key == KEY_END) {
-        cursor = length;
+    } else if (key == KEY_HOME || key == KEY_END) {
+        cursor = key == KEY_HOME ? 0 : length;
     } else if (key == KEY_LEFT) {
-        cursor -= is_typing && cursor;
+        cursor -= cursor > 0;
     } else if (key == KEY_RIGHT) {
-        cursor += is_typing && cursor < length;
+        cursor += cursor < length;
     } else if (key == '\b' && cursor) {
         memmove(typed + cursor - 1, typed + cursor, length - cursor + 1);
         cursor--;
     } else if (key == KEY_DELETE && cursor < length) {
         memmove(typed + cursor, typed + cursor + 1, length - cursor);
-    } else if (key > ' ' || (key == ' ' && is_typing)) {
-        start_typing(0);
-        length = strlen(typed);
-        if (key < 127 && length < sizeof typed - 1) {
-            memmove(typed + cursor + 1, typed + cursor, length - cursor + 1);
-            typed[cursor++] = key;
+    } else if (key >= ' ' && key < 127 && length < sizeof typed - 1) {
+        memmove(typed + cursor + 1, typed + cursor, length - cursor + 1);
+        typed[cursor++] = key;
+    }
+}
+
+static void press(uint32_t key) {
+    const uint32_t kind = key & 0xff;
+    const float page = view().high - 2 * ROW;
+    if (kind == KEY_CLICK || kind == KEY_DRAG || kind == KEY_MOVE || kind == KEY_WHEEL_UP || kind == KEY_WHEEL_DOWN) {
+        mouse_x = key >> 8 & 0xfff, mouse_y = key >> 20;
+        if (kind == KEY_DRAG) {
+            drag();
+            return;
         }
+        holds = NOT_DOWN;
+        look_under_mouse();
+        if (kind == KEY_CLICK)
+            press_button();
+        if (kind == KEY_WHEEL_UP || kind == KEY_WHEEL_DOWN)
+            scroll(0, kind == KEY_WHEEL_UP ? -STEP : STEP);
+    } else if (key == KEY_ESCAPE) {
+        stop();
+        select_nothing();
+    } else if (key == KEY_COPY) {
+        copy();
+    } else if (key == KEY_LINE) {
+        is_typing = 0;
+        start_typing(1);
+    } else if (key == KEY_UP || key == KEY_DOWN) {
+        scroll(0, key == KEY_UP ? -ROW : ROW);
+    } else if (key == KEY_PAGE_UP || key == KEY_PAGE_DOWN || (key == ' ' && !is_typing)) {
+        scroll(0, key == KEY_PAGE_UP ? -page : page);
+    } else if (key == KEY_ALL) {
+        is_all = is_typing;
+        news |= PAINT;
+        if (!is_typing)
+            select_all();
+    } else if (is_typing) {
+        type(key);
+    } else if (key == KEY_LEFT || key == KEY_RIGHT) {
+        scroll(key == KEY_LEFT ? -ROW : ROW, 0);
+    } else if (key == KEY_HOME || key == KEY_END) {
+        wanted_scroll = -1;
+        *part = 0;
+        scroll_to(scroll_x, key == KEY_HOME ? 0 : INFINITY);
+    } else if (key == '\b') {
+        go_to_visit(visit - 1);
+    } else if (key > ' ' && key < 127) {
+        start_typing(0);
+        type(key);
     }
 }
 
-// Writes in the row at the top.
-static void write_bar(int x, const char *text, uint32_t ink) {
-    for (; *text && x + LETTER_W <= width; text++, x += LETTER_W) {
-        uint16_t letter = letter_of((unsigned char)*text);
-        draw_letters(x, (BAR - LETTER_H) / 2, &letter, 1, 1, 0, ink);
-    }
-}
-
-static void draw(void) {
-    static const char loading[] = " Loading. Esc stops it. ";
-    draw_from(BAR);
-    draw_box(0, BAR, width, view(), BLACK);
-    page_draw(SPACE, BAR + SPACE - scroll, height);
-    int whole = page_height + 2 * SPACE;
-    if (whole > view()) {  // where on the page you are
-        int bar = view() * view() / whole;
-        bar = bar < BAR ? BAR : bar;
-        draw_box(width - 4, BAR + (int64_t)(view() - bar) * scroll / (whole - view()), 4, bar, DARK);
-    }
-    draw_from(0);
-    draw_box(0, 0, width, BAR, is_typing ? GREY : SHADE);
-    draw_box(0, 0, BACK, BAR, SHADE);
-    write_bar(LETTER_W, "[<]", visit ? GREY : DARK);
-    const int room = (width - BACK) / LETTER_W - 2;
-    if (is_typing) {
-        int hidden = (int)cursor > room ? cursor - room : 0;  // what doesn't fit at the left
-        if (is_all)
-            draw_box(BACK + LETTER_W, (BAR - LETTER_H) / 2, strlen(typed + hidden) * LETTER_W, LETTER_H, BLACK);
-        write_bar(BACK + LETTER_W, typed + hidden, is_all ? GREY : BLACK);
-        draw_box(BACK + LETTER_W * (1 + cursor - hidden), BAR - 5, LETTER_W, 2, BLACK);
-    } else {
-        const char *address = is_loading ? coming : visits[visit].address;
-        write_bar(BACK + LETTER_W, *address ? address : "Type where you want to go", *address ? GREY : FAINT);
-    }
-    if (is_loading) {
-        int wide = strlen(loading) * LETTER_W;
-        draw_box(width - wide, 0, wide, BAR, FAINT);
-        write_bar(width - wide, loading, WHITE);
-    }
-    draw_show();
+// Someone may have made the window bigger or smaller.
+static void look_at_size(void) {
+    const int wide = ask(ASK_COLUMNS, 0, 0, 0, 0) * 8, high = ask(ASK_ROWS, 0, 0, 0, 0) * 16;
+    if (wide == window.at.wide && high == window.at.high)
+        return;
+    free(window.dots);
+    window.at = (struct dots){ 0, 0, wide, high };
+    window.dots = calloc((size_t)wide * high, sizeof *window.dots);
+    if (!window.dots)
+        exit(1);
+    screen.wide = wide, screen.high = high - BAR;
+    news |= STYLES_TOO | PLACES;
 }
 
 int main(int count, char **words) {
-    width = ask(ASK_COLUMNS, 0, 0, 0, 0) * LETTER_W;
-    height = ask(ASK_ROWS, 0, 0, 0, 0) * LETTER_H;
-    draw_start(width, height);
-    show_text(start_page, "", "");
-    for (int i = 1; i < count && strlen(typed) + strlen(words[i]) + 2 < sizeof typed; i++) {
-        strcat(typed, i > 1 ? " " : "");
-        strcat(typed, words[i]);
+    words_start();
+    fonts_start();
+    letters.font = font_find(W_sans_serif, 400, 0);
+    look_at_size();
+    if (setjmp(gave_up)) {
+        if (++failures > 3)
+            return 1;
+        page_rescue();
+        show_text("<title>That didn't work</title><h1>This page is too much for RYGAN's browser</h1><p>%s", problem, "");
+    } else {
+        show_page(start_page, start_page_end - start_page, "");
+        for (int i = 1; i < count && strlen(typed) + strlen(words[i]) + 2 < sizeof typed; i++) {
+            strcat(typed, i > 1 ? " " : "");
+            strcat(typed, words[i]);
+        }
+        go_typed();
     }
-    go_typed();
-    for (int news = 1;;) {
-        for (uint32_t key; (key = ask(ASK_KEY, 0, 0, 0, 0)); news = 1)
+    for (;;) {
+        look_at_size();
+        for (uint32_t key; (key = ask(ASK_KEY, 0, 0, 0, 0));)
             press(key);
-        news |= look_after_orders();
-        if (news)
-            draw();
-        else
+        look_after_orders();
+        if (!catch_up())
             ask(ASK_SLEEP, 1, 0, 0, 0);
-        news = 0;
     }
 }

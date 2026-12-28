@@ -18,6 +18,8 @@ static struct box *new_box(int kind, struct node *node, const struct style *styl
     b->node = node;
     b->style = style;
     b->is_anonymous = !node;
+    if (node && !node->box)
+        node->box = b;
     b->base = b->last_base = b->natural_w = b->natural_h = b->least = b->most = NOTHING;
     return b;
 }
@@ -489,7 +491,7 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
 
 static void add_inside(struct builder *b, struct node *n) {
     struct counter *before = counters;
-    static int depth;
+    static int FLEETING depth;
     if (depth > 500)
         return;
     depth++;
@@ -644,6 +646,8 @@ static void add_node(struct builder *b, struct node *n) {
 struct box *boxes_make(struct node *root) {
     counters = NULL;
     quote_depth = 0;
+    for (struct node *n = root; n; n = node_next(n, root))
+        n->box = NULL;
     first_letter.style = NULL;
     memset(made, 0, sizeof made);
     struct box *all = anonymous(FLOW_BOX, root->style, W_block);

@@ -48,6 +48,6 @@ const char *node_value(const struct node *node, word name);                  // 
 int node_has(const struct node *node, word name);
 struct node *node_copy(const struct node *node);                             // with all that's in it
 struct node *node_by_id(const struct node *near, const char *id, size_t length);  // on the same page, or NULL
-void node_set(struct node *node, word name, const char *value, size_t length);
+void node_set(struct node *node, word name, const char *value, size_t length);  // NULL takes the attribute away
 int node_is(const struct node *node, word name);                             // an HTML element with this name
 size_t node_text(const struct node *node, char *to, size_t room);            // all texts in it, one after the other
