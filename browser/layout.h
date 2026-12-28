@@ -85,6 +85,8 @@ struct box {
     struct marker *marker;
     struct box *legend;          // of a fieldset. It's not in the list of boxes
     int columns, clamped;        // how many columns it has, and how many lines are shown if there's a limit
+    struct stretch { float x, y, h; } *parts;  // only if it goes over several columns: where, from its own place. h above is the first one's
+    int part_count;
     struct file *image;          // in a REPLACED_BOX
     struct table *table;         // table.c
     struct item *items;          // flex.c

@@ -160,7 +160,11 @@ static void find_edges(struct box *b) {
 
 void table_start(struct box *b) {
     struct table *t = b->table = pool_take(&layout_pool, sizeof *t);
-    struct maker m = { .t = t, .busy = pool_take(&layout_pool, MOST_COLUMNS * sizeof *m.busy) };
+    static int busy[MOST_COLUMNS];
+    static struct column columns[MOST_COLUMNS];
+    memset(busy, 0, sizeof busy);
+    memset(columns, 0, sizeof columns);
+    struct maker m = { .t = t, .busy = busy };
     struct box *header = NULL, *footer = NULL;
     int cells = 0, rows = 0;
     for (struct box *g = b->first; g; g = g->next) {
@@ -176,7 +180,7 @@ void table_start(struct box *b) {
     }
     t->cells = pool_take(&layout_pool, (cells + 1) * sizeof *t->cells);
     t->rows = pool_take(&layout_pool, (rows + 1) * sizeof *t->rows);
-    struct column *columns = t->columns = pool_take(&layout_pool, MOST_COLUMNS * sizeof *t->columns);
+    t->columns = columns;
     add_columns(t, b);
     if (header)
         add_group(&m, header);

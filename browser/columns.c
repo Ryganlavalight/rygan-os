@@ -96,8 +96,16 @@ static void move_parts(struct box *b, float y, float dx, float dy) {
         if (is_out(c))
             continue;
         move_parts(c, at, x_by, y_by);
-        if (column_of(at + c->h - 0.05f) > column && !is_whole(c))  // only the first part of it is here
-            c->h = max2(top_of_all + column_high - (at + y_by), 0);
+        const int last = column_of(at + c->h - 0.05f);
+        if (last <= column || is_whole(c))
+            continue;
+        c->part_count = last - column + 1;
+        c->parts = pool_take(&layout_pool, c->part_count * sizeof *c->parts);
+        for (int k = column; k <= last; k++) {
+            const float from = max2(at, tops.items[k]), to = k == last ? at + c->h : tops.items[k] + column_high;
+            c->parts[k - column] = (struct stretch){ (k - column) * step, from - tops.items[k] - (at - tops.items[column]), max2(to - from, 0) };
+        }
+        c->h = c->parts[0].h;
     }
 }
 

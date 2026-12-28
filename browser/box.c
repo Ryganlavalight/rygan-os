@@ -22,8 +22,15 @@ static struct box *new_box(int kind, struct node *node, const struct style *styl
     return b;
 }
 
+static struct { const struct style *around, *made; word display; } made[256];  // many of them are the same
+
 static struct box *anonymous(int kind, const struct style *around, word display) {
-    return new_box(kind, NULL, style_anonymous(around, display));
+    const size_t i = ((uintptr_t)around / 16 + display) % 256;
+    if (made[i].around != around || made[i].display != display) {
+        made[i].made = style_anonymous(around, display);
+        made[i].around = around, made[i].display = display;
+    }
+    return new_box(kind, NULL, made[i].made);
 }
 
 static void append(struct box *parent, struct box *b) {
@@ -638,6 +645,7 @@ struct box *boxes_make(struct node *root) {
     counters = NULL;
     quote_depth = 0;
     first_letter.style = NULL;
+    memset(made, 0, sizeof made);
     struct box *all = anonymous(FLOW_BOX, root->style, W_block);
     all->own_flow = 1;
     struct builder b = { .block = all };

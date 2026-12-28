@@ -367,7 +367,9 @@ float usual_line_height(const struct style *s) {
 }
 
 float line_height_of(const struct style *s) {
-    return s->line_height != NOTHING ? s->line_height : s->line_factor != NOTHING ? s->line_factor * s->font_size : usual_line_height(s);
+    if (s->line_height == NOTHING && s->line_factor != NOTHING)
+        return floorf(s->line_factor * roundf(s->font_size * 64)) / 64;
+    return s->line_height != NOTHING ? s->line_height : usual_line_height(s);
 }
 
 // Fonts that this browser has under another name, or has one that's as wide.
@@ -2382,16 +2384,26 @@ static void finish(struct making *m, int is_root) {
     }
 }
 
-static struct style *new_style(const struct style *around) {
-    struct style *s = pool_take(&style_pool, sizeof *s);
-    *s = usual_style;
-    if (around)
-        memcpy(s, around, OFFSET(own));
-    return s;
+// Most parts look exactly like another one. Those share a style, because it's big.
+static struct style *shared[1 << 12];
+
+static struct style *share_style(const struct style *s) {
+    uint64_t hash = 0, words[sizeof *s / 8];
+    memcpy(words, s, sizeof words);
+    for (size_t i = 0; i < sizeof words / 8; i++)
+        hash = (hash ^ words[i]) * 0x9e3779b97f4a7c15, hash ^= hash >> 32;
+    struct style **place = &shared[hash % (sizeof shared / sizeof *shared)];
+    if (!*place || memcmp(*place, s, sizeof *s)) {
+        *place = pool_take(&style_pool, sizeof *s);
+        **place = *s;
+    }
+    return *place;
 }
 
 struct style *style_anonymous(const struct style *around, word display) {
-    struct style *s = new_style(around);
+    struct style *s = pool_take(&layout_pool, sizeof *s);
+    *s = usual_style;
+    memcpy(s, around, OFFSET(own));
     s->display = display;
     memset(s->border, 0, sizeof s->border);
     s->outline_width = s->column_rule_width = 0;
@@ -2403,7 +2415,8 @@ static struct style *make_style(struct node *n, const struct style *around, word
     size_t count = css_find(n, pseudo, &matches);
     if (pseudo && !count)
         return NULL;
-    struct style *s = new_style(around);
+    struct style new = usual_style, *s = &new;
+    memcpy(s, around, OFFSET(own));
     if (n->space == SVG && !(n->name == W_svg && n->parent && n->parent->space == HTML))
         s->turn_origin = (struct position){ 0 };
     struct making m = { .style = s, .parent = around, .usual = &usual_style, .context = { s, around, n->space == SVG }, .node = n,
@@ -2442,7 +2455,7 @@ static struct style *make_style(struct node *n, const struct style *around, word
     if (f && f->last)
         use_all(&m, &(struct source){ f->last, FROM_PAGE }, 1, 0);
     finish(&m, n->parent && n->parent->kind == DOCUMENT && !pseudo);
-    return s;
+    return share_style(s);
 }
 
 static void forget_styles(struct node *n) {
@@ -2468,7 +2481,13 @@ struct style *style_part(struct node *top, const struct style *around) {
         top->placeholder_style = make_style(top, s, W_placeholder);
     top->letter_style = make_style(top, s, W_first_letter);
     css_enter(top);
-    const struct style *inner = node_is(top, W_details) ? style_anonymous(s, W_block) : s;  // there's another box around what's in it
+    const struct style *inner = s;
+    if (node_is(top, W_details)) {         // there's another box around what's in it
+        struct style block = usual_style;
+        memcpy(&block, s, OFFSET(own));
+        block.display = W_block;
+        inner = share_style(&block);
+    }
     for (struct node *n = top->first; n; n = n->after)
         if (n->kind == ELEMENT)
             style_part(n, inner);
@@ -2481,6 +2500,7 @@ void style_page(struct page *page) {
     for (struct node *n = page->root; n; n = node_next(n, NULL))
         forget_styles(n);
     pool_empty(&style_pool);
+    memset(shared, 0, sizeof shared);
     page_quirks = page->quirks;
     root_font_size = 16;
     if (!usual_style.font)

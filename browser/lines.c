@@ -133,6 +133,7 @@ struct collector {
     int after_blank;             // the next blanks are too many
     int starts_word;             // for "text-transform: capitalize"
     uint32_t last, before_last;  // letters
+    int may_break;               // between the last letter and the next one, even if that one is in a part without line breaks
     struct letter before;        // the last one with its font, for letters that are closer to each other, like in "To"
     size_t solid;                // the number of the last bit that isn't the side of a box, plus 1
 };
@@ -209,6 +210,10 @@ static void collect_text(struct collector *c, struct box *t) {
             continue;
         }
         if (is_invisible(letter)) {
+            if (letter > 0xa0 && (!c->solid || c->l->bits[c->solid - 1].kind != WORD)) {  // even a line with nothing else has its height
+                c->solid = word = add_bit(c, WORD, t) + 1;
+                c->after_blank = 0;
+            }
             if ((letter == 0xad || letter == 0x200b) && c->solid && wraps) {
                 if (!c->l->bits[c->solid - 1].can_end)
                     c->l->bits[c->solid - 1].can_end = letter == 0xad ? 2 : 1;
@@ -222,7 +227,7 @@ static void collect_text(struct collector *c, struct box *t) {
             letter = letter_lower(letter);
         c->starts_word = !is_word_letter(letter) && letter != '\'' && letter != 0x2019;
         const int sharp_s = letter == 0xdf && s->text_transform == W_uppercase;
-        if (wraps && c->solid && !is_blank_letter(c->last)
+        if ((wraps || c->may_break) && c->solid && !is_blank_letter(c->last)
             && (c->l->bits[c->solid - 1].kind == WHOLE || (c->last && breaks_between(c->last, letter, c->before_last)))) {
             c->l->bits[c->solid - 1].can_end = 1;
             word = 0;
@@ -245,6 +250,7 @@ static void collect_text(struct collector *c, struct box *t) {
         c->after_blank = 0;
         c->before_last = c->last;
         c->last = letter;
+        c->may_break = wraps;
     }
 }
 
@@ -285,6 +291,7 @@ static void collect(struct collector *c, struct box *b) {
                 c->before.font = NULL;
             collect(c, i);
             add_bit(c, ENDS, i);
+            c->may_break |= b->style->text_wrap == W_wrap;
             if (has_side(i, RIGHT))
                 c->before.font = NULL;
         } else {
@@ -499,7 +506,7 @@ static struct stop stop_at(const struct maker *m, size_t bit, float used) {
 // Finds out how much goes on this line. It starts at `start`, after some letters if a long word was cut.
 static struct stop fill(struct maker *m, size_t start, uint32_t letters, float indent) {
     const struct lines *l = m->l;
-    struct stop stop = { 0 };
+    struct stop stop = { 0 }, before = { 0 };  // the last two places where it can end
     float used = indent, blanks = 0;
     int is_solid = 0;            // whether there's something on it
     size_t done = start;         // floats before this one have their place
@@ -528,13 +535,18 @@ static struct stop fill(struct maker *m, size_t start, uint32_t letters, float i
             set_sides(b, m->w);
             used += b->cut_left ? 0 : b->margin[LEFT] + b->border[LEFT] + b->padding[LEFT];
             continue;
-        case ENDS:
-            used += b->cut_right ? 0 : b->margin[RIGHT] + b->border[RIGHT] + b->padding[RIGHT];
-            if (stop.is_set && stop.bit == i) {  // it still belongs to what's in front of it
+        case ENDS: {
+            const float side = b->cut_right ? 0 : b->margin[RIGHT] + b->border[RIGHT] + b->padding[RIGHT];
+            const int belongs = stop.is_set && stop.bit == i;  // to what's in front of it
+            used += side;
+            if (side > 0 && used > min2(m->right - m->left, m->limit) + 0.02f && (belongs ? before : stop).is_set)
+                return belongs ? before : stop;
+            if (belongs) {
                 stop.bit = i + 1;
                 stop.used = used;
             }
             continue;
+        }
         case NEW_LINE: {
             size_t next = i + 1;
             while (next < l->bit_count && l->bits[next].kind == ENDS && !has_side(l->bits[next].box, RIGHT))
@@ -549,7 +561,7 @@ static struct stop fill(struct maker *m, size_t start, uint32_t letters, float i
                 continue;
             blanks += w;
             if (bit->can_end)
-                stop = stop_at(m, i + 1, used);
+                before = stop, stop = stop_at(m, i + 1, used);
             continue;
         case WHOLE:
             lay_loose(b, m->w, m->around_h);
@@ -596,7 +608,8 @@ static struct stop fill(struct maker *m, size_t start, uint32_t letters, float i
         used += blanks + w;
         blanks = 0;
         is_solid = 1;
-        if (bit->can_end == 1 || (bit->can_end == 2 && used + hyphen_width(bit) <= room)) {
+        if (bit->can_end == 1 || (bit->can_end == 2 && (!stop.is_set || used + hyphen_width(bit) <= room))) {
+            before = stop;
             stop = stop_at(m, i + 1, used);
             stop.hyphen = bit->can_end == 2;
         }
