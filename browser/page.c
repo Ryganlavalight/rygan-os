@@ -34,8 +34,9 @@ static struct look {         // how text looks right now
     int typed;               // 1 if spaces and line breaks count
     int hidden;
     int in_menu;             // 1 in a menu that's open
+    int folded;              // 1 if the page wants a part of this to be closed at first
     int boxes;               // how many of them this is in
-    int flat;                // 1 in a table that's only measured, or that's too deep inside others. Its rows are just lines
+    int flat;                // 1 in a table that's too deep inside others, or that's measured with them. Its rows are lines
     size_t link;             // 0 for none
 } look;
 
@@ -49,16 +50,18 @@ static struct flow {         // where things go
     int run_x;
     int bottom;              // where the last line ended
     int side, side_end;      // there is a box at the right side, from here on and up to this height
+    int narrow;              // how wide this row of a flat table is at least
 } flow;
 
 static struct element {      // a tag that's open
     char name[12];
-    enum { PLAIN, BLOCK, INDENTED, BOX, TABLE, CELL } kind;
+    enum { PLAIN, BLOCK, INDENTED, BOX, TABLE, CELL, FLAT_CELL } kind;
     struct look look;        // from before it, like the next one
     struct flow flow;
     int number;              // of the last item, if it's a list
     int left;                // where it starts, if it's a box. 0 if it turned out too wide for one
     int column, columns;     // where it starts and how many it takes, if it's a cell
+    int widest, longest;     // from before it, if it's a cell in a flat table
 } open[DEPTH];
 static size_t depth, base;   // while we measure a tag, `base` is how many are open around it
 
@@ -102,6 +105,7 @@ static clock_t started;
 static int steps, is_late;
 static char menu_open[MENUS];
 static size_t menu_count;
+static struct flow after_menu;  // where the last closed menu ended. `first` is how many pieces there were then
 static const char *wanted;   // the part that someone is looking for, and where it is
 static int wanted_at;
 
@@ -139,7 +143,7 @@ static void end_line(void) {
     flow.y += flow.high;
     flow.bottom = flow.y;
     flow.x = flow.left;
-    flow.high = flow.space = 0;
+    flow.high = flow.space = flow.narrow = 0;
     flow.first = piece_count;
 }
 
@@ -300,11 +304,15 @@ static int add_name(const struct tag *menu, const char *id, size_t length) {
 }
 
 // Menus are often longer than the page itself, so they are closed at first: you only see their name, and can click on it.
+// If there's nothing between two of them, they share a line.
 static void start_menu(const struct tag *tag) {
     size_t number = menu_count++, link = look.link, length, id_length;
     const char *name = tag_find(tag, "aria-label", &length), *id = tag_find(tag, "aria-labelledby", &id_length);
     look.in_menu = number < MENUS && menu_open[number];
     end_word();
+    if (!measuring && after_menu.first == piece_count && after_menu.left == flow.left && after_menu.right == flow.right
+        && after_menu.y < flow.y)
+        flow = after_menu;
     flow.space = 1;
     look.link = add_link(NULL, 0, number);
     add_text(look.in_menu ? "[- " : "[+ ", 3);
@@ -312,7 +320,7 @@ static void start_menu(const struct tag *tag) {
         const char *stop = memchr(name, '.', length);  // some have whole sentences
         add_text(name, smaller(stop ? stop - name : (int)length, 60));
     } else if (!id || !id_length || number >= MENUS || !add_name(tag, id, id_length)) {
-        add_text("Menu", 4);
+        add_text(look.folded ? "More" : "Menu", 4);
     }
     end_word();
     flow.space = 0;
@@ -321,8 +329,12 @@ static void start_menu(const struct tag *tag) {
     flow.space = 1;
     look.link = link;
     look.hidden = !look.in_menu;
-    if (look.in_menu)
+    if (look.in_menu) {
         break_line();
+    } else if (!measuring) {
+        after_menu = flow;
+        after_menu.first = piece_count;
+    }
 }
 
 static struct element *push(const struct tag *tag, int kind) {
@@ -350,6 +362,25 @@ static void end_cell(const struct element *element) {
         table->least = larger(table->least, longest + BETWEEN);
     }
     table->bottom = larger(table->bottom, flow.bottom);
+}
+
+// Measures the cells of a flat table as if they stood next to each other.
+static void start_flat_cell(const struct tag *tag) {
+    struct element *element = push(tag, FLAT_CELL);
+    element->widest = widest;
+    element->longest = longest;
+    look.bold |= tag_is(tag, " th ");
+    widest = longest = 0;
+    flow = (struct flow){ .right = ENDLESS };
+}
+
+static void end_flat_cell(const struct element *element) {
+    break_line();
+    flow = element->flow;
+    flow.x += widest + BETWEEN;
+    flow.narrow += longest + BETWEEN;
+    widest = larger(element->widest, flow.x);
+    longest = larger(element->longest, flow.narrow);
 }
 
 // What comes after a table goes below it.
@@ -387,6 +418,8 @@ static void pop(void) {
     }
     if (element->kind == CELL)
         end_cell(element);
+    if (element->kind == FLAT_CELL)
+        end_flat_cell(element);
     if (element->kind == TABLE)
         end_table(element);
     if (element->kind == BOX && element->left)
@@ -496,8 +529,8 @@ static void start_table(const struct tag *tag, const char *at) {
     }
     if (box)
         start_box(larger(smaller(wide, SIDE), smaller(larger(table->least, narrow), SIDE * 3 / 2)));
-    else if (flow.left + wide > edge() && flow.y < flow.side_end)
-        flow.y = flow.side_end;
+    else if (flow.y < flow.side_end && edge() + BETWEEN - flow.left < larger(wide * 2 / 3, narrow))
+        flow.y = flow.side_end;  // next to the box, it would get too tight
     place_columns(table, wide, narrow);
     table->top = table->bottom = flow.y;
     table->rows = 0;
@@ -639,7 +672,12 @@ static int is_hidden(const struct tag *tag) {
     size_t length;
     return (tag_is(tag, unread) && !look.typed) || tag_find(tag, "hidden", &length) || tag_says(tag, "style", "display:none")
         || tag_says(tag, "style", "display: none") || tag_says(tag, "class", "mw-editsection")
-        || tag_says(tag, "class", "mw-jump-link");
+        || tag_says(tag, "class", "mw-jump-link") || tag_says(tag, "class", "mw-indicators");
+}
+
+// Whether this has a place of its own inside a table, like a name on a map. Without that place, it makes no sense.
+static int is_placed(const struct tag *tag) {
+    return table_count && (tag_says(tag, "style", "position:absolute") || tag_says(tag, "style", "position: absolute"));
 }
 
 static void open_single(const struct tag *tag) {
@@ -682,6 +720,7 @@ static void dress(const struct tag *tag) {
     look.bold |= tag_is(tag, " b strong th dt caption ") || tag_is(tag, headings);
     look.slanted |= tag_is(tag, " i em var dfn ");
     look.typed |= tag_is(tag, " pre ");
+    look.folded |= tag_says(tag, "class", "mw-collapsed");
     look.scale = tag_is(tag, " h1 ") ? 2 : look.scale;
     if (tag_is(tag, " sup sub ")) {
         look.faint = 1;
@@ -711,6 +750,11 @@ static void open_usual(const struct tag *tag) {
     dress(tag);
 }
 
+static int is_menu(const struct tag *tag) {
+    return tag_is(tag, " nav ") || tag_says(tag, "role", "navigation")
+        || (look.folded && tag_says(tag, "class", "mw-collapsible-content"));
+}
+
 // Whether this is the part of the page that someone is looking for.
 static int is_wanted(const struct tag *tag) {
     if (!wanted || wanted_at >= 0 || measuring)
@@ -733,10 +777,10 @@ static void open_tag(const struct tag *tag, const char *at) {
     if (tag_is(tag, singles)) {
         if (!look.hidden)
             open_single(tag);
-    } else if (look.hidden || is_hidden(tag)) {
+    } else if (look.hidden || is_hidden(tag) || is_placed(tag)) {
         push(tag, PLAIN);
         look.hidden = 1;
-    } else if (!look.in_menu && (tag_is(tag, " nav ") || tag_says(tag, "role", "navigation"))) {
+    } else if (!look.in_menu && is_menu(tag)) {
         push(tag, PLAIN);
         start_menu(tag);
     } else if (tag_is(tag, " table ")) {
@@ -746,6 +790,8 @@ static void open_tag(const struct tag *tag, const char *at) {
         push(tag, PLAIN);
     } else if (table && tag_is(tag, " td th caption ")) {
         start_cell(table, tag);
+    } else if (measuring && look.flat && tag_is(tag, " td th ") && depth < DEPTH) {
+        start_flat_cell(tag);
     } else if (tag_is(tag, blocks) && is_box(tag)) {
         gap(0);
         push(NULL, BOX);
@@ -825,6 +871,7 @@ int page_lay_out(int wide, const char *part, int scroll) {
     depth = base = table_count = piece_count = letter_count = word = menu_count = link_count = 0;
     look = (struct look){ .scale = 1, .typed = !page_is_html };
     flow = (struct flow){ .right = wide, .bottom = -100 };
+    after_menu = (struct flow){ 0 };
     wanted = part;
     wanted_at = -1;
     started = clock();

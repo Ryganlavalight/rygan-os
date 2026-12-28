@@ -164,11 +164,12 @@ static void go_typed(void) {
         go(clean, anchor ? anchor + 1 : "", 0);
 }
 
-// Makes this the address of the current page, and remembers how far down you were on the last one.
-static void arrive(const char *address) {
+// Makes this the address of the current page, and remembers how far down you were on the last one. If it's still the same
+// address, that's a page that got loaded once more, or a jump to another part of it. Only a jump counts as a visit.
+static void arrive(const char *address, int is_jump) {
     if (goes_back) {
         visit--;
-    } else {
+    } else if (is_jump || strcmp(address, visits[visit].address)) {
         visits[visit].scroll = scroll;
         if (visit == VISITS - 1)
             memmove(visits + 1, visits + 2, (VISITS - 2) * sizeof *visits);
@@ -198,7 +199,7 @@ static void follow(const struct link *link) {
     char *anchor = strchr(to, '#');
     if (anchor && !strcmp(address, visits[visit].address)) {
         stop();
-        arrive(address);
+        arrive(address, 1);
         set_part(anchor + 1);
         show_part();
         return;
@@ -228,7 +229,7 @@ static void take_page(void) {
     if (has_failed) {
         free(data);
         ask(ASK_FETCH, 0, 0, 0, 0);
-        arrive(fetched.address);
+        arrive(fetched.address, 0);
         *part = 0;
         show_text("<title>That didn't work</title><h1>That didn't work</h1><p>%s</p><p>%s</p>",
                   data ? fetched.problem : "This page is too big for the browser.",
@@ -239,7 +240,7 @@ static void take_page(void) {
     const char *type = header_line((char *)data, "content-type:");
     size_t length = fetched.size - fetched.body;
     int is_html = starts(type, "text/html") || starts(type, "application/xhtml") || !*type;
-    arrive(fetched.address);
+    arrive(fetched.address, 0);
     if (starts(type, "image/")) {
         show_text("<title>%s</title><img alt=\"RYGAN can't show this kind of picture\" src=\"%s\">",
                   fetched.address, fetched.address);

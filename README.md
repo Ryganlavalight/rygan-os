@@ -77,7 +77,7 @@ After each new build, upload `rygan.iso` again (it replaces the old one), type `
 **Apps**, then **Browser** opens RYGAN's own web browser. Type an address, like `example.com`, and press Enter. If you type anything else, like `black cat`, you get to read about it on Wikipedia.
 
 - Click on something green to go there. **[<]** or Backspace goes back. The wheel, the arrows, Page Up and Page Down move the page, and Esc stops one that takes too long.
-- The menus of a page are closed at first. Click on one, like **[+ Contents]**, to open it.
+- Menus and some other long parts of a page are closed at first. Click on one, like **[+ Contents]** or **[+ More]**, to open it.
 - `browse example.com` in the terminal opens the browser with that page.
 - The browser goes for https, but for addresses that are only numbers, like `192.168.1.10`, it takes http. Type `https://` or `http://` before an address if you want the other one.
 - It shows text, links, lists, tables and pictures (JPEG, PNG and GIF). It can't run scripts, so logins, forms, videos and web apps don't work, and some websites stay empty.

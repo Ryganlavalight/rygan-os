@@ -27,6 +27,10 @@ pages = {
         <blockquote><img src="/yellow.png" width=2000 height=2000></blockquote>""",
     "/second": """<title>Second page</title><p><a href="#the%20end">To the end</a><p>""" + "a line<br>" * 100
         + """<p id="the end"><img src="yellow.png" width="100" height="100"></p>""" + "another line<br>" * 100,
+    "/menus": """<title>Menus page</title><nav>one</nav><div><nav>two</nav></div>
+        <div class="mw-collapsed"><div class="mw-collapsible-content"><img src="red.gif" width="100" height="100"></div></div>
+        <p><img src="yellow.png" width="100" height="100"><table><tr><td><div style="position: absolute">a name on a map</div>
+        <table><tr><td><div>left</div><td><div>right</div></table><td><img src="yellow.png" width="100" height="100"></table>""",
     "/hostile": """<title>Hostile page</title><img src=huge.png><img src=half.jpg><img src=loop><img src=file:///x><img src="
         "red.gif width=99999999 height=99999999><img src=yellow.png width=1000%>""" + "<table><tr><td colspan=999 rowspan=999>" * 300
         + "<ul><li>" * 300 + "</b></table></p>" * 300 + "&#999999999;&#0;&nothing;<a href=" + "x" * 9000 + ">x</a><div style=float:right>" * 300,
@@ -92,16 +96,20 @@ free() {
 # The first click is between two words of a link. The browser's window covers the terminal, so that comes back from the taskbar.
 {
     saw 1 "^Network: on" && saw 1 "^Type help" && sleep 2 && app 1 && line "mem" && saw 1 "MB, .*MB free.$" && free > "$log.4" &&
-        line "browse $site" && saw 1 "^First page$" && sleep 1 && dot 174 236 110 && dot 274 236 001 && dot 374 236 100 &&
-        dot 374 400 110 && click 176 166 && saw 1 "^Second page$" && dot 222 154 000 && click 150 114 && dot 222 154 110 &&
+        line "browse $site" && saw 1 "^First page$" && line "$site" && saw 2 "^First page$" && sleep 1 &&
+        dot 174 236 110 && dot 274 236 001 && dot 374 236 100 && dot 374 400 110 &&
+        click 176 166 && saw 1 "^Second page$" && dot 222 154 000 && click 150 114 && dot 222 154 110 &&
         mouse 500 400 false && wheel down 3 && dot 222 154 000 && press backspace && sleep 0.5 && click 150 114 &&
-        dot 222 154 110 && press backspace && press backspace && saw 2 "^First page$" && dot 174 236 110 &&
+        dot 222 154 110 && press backspace && press backspace && saw 3 "^First page$" && dot 174 236 110 &&
+        press backspace && saw 2 "^Browser$" &&
+        line "$site/menus" && saw 1 "^Menus page$" && dot 174 140 110 && dot 250 300 110 && dot 335 300 110 &&
+        click 220 114 && dot 174 140 000 &&
         line "$site/hostile" && saw 1 "^Hostile page$" && sleep 1 &&
         line "$site/slow" && sleep 1 && press esc && line "$site/nothing" && saw 1 "^Not here$" &&
         line "$site/text" && saw 1 "^http://$site/text$" && line "$site/file" && saw 1 "^A file$" &&
         line "$site/blue.jpg" && saw 1 "^http://$site/blue.jpg$" && dot 130 110 001 &&
         line "10.0.2.2:1" && saw 1 "^That didn't work$" &&
-        line "$site/busy" && sleep 3 && click 935 43 && sleep 0.5 && app 4 && saw 1 "^Browser$" && click 935 43 && sleep 0.5 &&
+        line "$site/busy" && sleep 3 && click 935 43 && sleep 0.5 && app 4 && saw 3 "^Browser$" && click 935 43 && sleep 0.5 &&
         line "mem" && sleep 1 && line "uptime" && saw 1 "running for" && free > "$log.5"
     echo quit 2> /dev/null
 } | vm -nic user,model=e1000
