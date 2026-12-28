@@ -421,7 +421,9 @@ static void keys(void) {
           "\nIn the editor:\n"
           "Ctrl+X, Ctrl+Z      cuts what you selected, and takes the last change back\n"
           "F5                  compiles and runs C code, or shows where a mistake is\n"
-          "\nIn the browser, Ctrl+L lets you type a new address.\n");
+          "\nIn the browser:\n"
+          "Ctrl+L              lets you type a new address\n"
+          "Backspace, F5       goes back to the last page, and loads this one again\n");
 }
 
 static void do_file(void);

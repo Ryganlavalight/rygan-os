@@ -256,7 +256,7 @@ static void paint_backgrounds(const struct look *look, struct dots *all) {
         const struct picture_size size = s->size_count ? s->sizes[i % s->size_count] : (struct picture_size){ 0, { .kind = AUTO }, { .kind = AUTO } };
         const struct position at = s->position_count ? s->positions[i % s->position_count] : (struct position){ 0 };
         const struct repeats repeats = s->repeat_count ? s->image_repeats[i % s->repeat_count] : (struct repeats){ W_repeat, W_repeat };
-        struct area from = by_word(look, origin, radii), to = by_word(look, clip == W_text ? W_border_box : clip, radii);
+        struct area from = by_word(look->whole ? look->whole : look, origin, radii), to = by_word(look, clip == W_text ? W_border_box : clip, radii);
         if (is_fixed)
             from = area_of(paint_view);
         if (all)

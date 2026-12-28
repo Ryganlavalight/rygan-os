@@ -705,7 +705,19 @@ static void paint_piece(const struct box *b, const struct piece *p) {
         border[LEFT] = padding[LEFT] = 0;
     if (!p->ends)
         border[RIGHT] = padding[RIGHT] = 0;
-    const struct look look = look_of(in->style, area, border, padding);
+    struct look look = look_of(in->style, area, border, padding), whole;
+    for (int i = 0; i < 8; i++)                               // the first and the last two numbers are for the corners at the left
+        if (i < 2 || i > 5 ? !p->starts : !p->ends)
+            look.radii[i] = look.inner_radii[i] = 0;
+    if (in->style->image_count && !(p->starts && p->ends)) {  // an icon at the end is only in the last piece
+        float before = 0, wide = 0;
+        for (const struct piece *i = b->lines->pieces; i < b->lines->pieces + b->lines->piece_count; i++) {
+            before += i->box == in && i < p ? i->w : 0;
+            wide += i->box == in ? i->w : 0;
+        }
+        whole = look_of(in->style, (struct area){ area.x - before, area.y, wide, area.high }, in->border, in->padding);
+        look.whole = &whole;
+    }
     paint_look(&look, in);
     paint_outline(&look);
 }
