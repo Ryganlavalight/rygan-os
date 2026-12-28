@@ -146,7 +146,7 @@ static void find(void) {
             print("\n");
             count++;
         }
-        if (!begins(name, SETTINGS))  // RYGAN remembers what you typed, so it would always find that
+        if (!begins(name, SETTINGS) && !begins(name, COMPILER))  // it remembers what you typed, so it would always find that
             count += find_in(name);
     }
     if (!count)
@@ -205,6 +205,10 @@ static void run_program(void) {
 
 static void stop(void) {
     program_stop(take_word());
+}
+
+static void compile(void) {
+    compiler_run(words);
 }
 
 static void install(void) {
@@ -433,6 +437,7 @@ static const struct command {
     { "run", "", "pf", run_program, "starts a program in a window of its own, like: run snake" },
     { "running", "ps", "", programs_print, "shows which programs are running" },
     { "stop", "kill", "p", stop, "ends a program, like: stop snake" },
+    { "compile", "cc gcc", "fffff", compile, "turns C code into a program, like: compile hello.c" },
     { "store", "", "", store_print, "lists the programs that you can install" },
     { "install", "", "", install, "gets a program from the store, like: install guess" },
     { "update", "", "", store_update, "gets the newest version of your programs" },

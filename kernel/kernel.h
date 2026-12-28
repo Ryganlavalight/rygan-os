@@ -7,8 +7,9 @@
 
 #define PAGE 4096                // the processor manages memory in pieces of this many bytes
 #define SECTOR 512               // and the disk works in these
+#define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "2.1"
+#define VERSION "2.3"
 
 struct text;                     // see screen.c below
 struct connection;               // see tcp.c below
@@ -32,8 +33,13 @@ void clock_print(void);          // with the date
 void clock_print_calendar(const char *month, int year);  // the month is a name or a number, or empty for the current one
 void clock_set_zone(const char *name);  // prints them all if the name is empty
 const char *clock_zone(size_t number);  // the name of this time zone, or NULL after the last one
+uint64_t clock_now(void);        // how many seconds it is since 1970 in UTC, like Linux counts them
 #define CLOCK_SETTING 15
 void clock_setting(char text[CLOCK_SETTING]);  // the time zone, the way that the C library of standard programs wants it
+
+// compiler.c
+#define COMPILER "compiler/"     // the folder with the compiler and all that it needs
+void compiler_run(const char *files);  // turns C code into a program
 
 // desktop.c
 const char *desktop_start(void); // from now on print() writes in a window. Returns why there is no desktop, or NULL
@@ -48,6 +54,7 @@ extern uint32_t disk_sectors;    // how many there are
 int disk_start(void);            // 0 if there is no hard disk
 int disk_read(uint32_t sector, void *to, uint32_t count);  // 0 if the disk failed, like the next one
 int disk_write(uint32_t sector, const void *from, uint32_t count);  // it's safely on the disk afterwards
+int cd_read(uint32_t sector, void *to, uint32_t count);  // 0 if there is no CD in the drive, or it can't be read
 
 // editor.c
 extern struct text *editor_page;  // where the text is shown, or NULL if there is no desktop
@@ -73,8 +80,8 @@ void filer_scroll(int rows);
 void filer_show(void);
 
 // files.c
-#define FILES     256            // the most there can be
-#define NAME_ROOM 48             // for the name of a file with all its folders, and a 0 at the end
+#define FILES     4096           // the most there can be
+#define NAME_ROOM 104            // for the name of a file with all its folders, and a 0 at the end
 #define SETTINGS  "settings/"    // the folder with what RYGAN remembers for itself
 struct item {                    // in a folder
     char name[NAME_ROOM];        // with a / at the end if it's a folder itself
@@ -93,6 +100,8 @@ const char *file_new(const char *name);  // an empty one
 const char *file_delete(const char *name, int with_contents);  // or a folder, and everything in it if that's 1
 const char *file_move(const char *from, const char *to, int keep);  // gives it a new name, or makes a copy if keep is 1
 const char *folder_add(const char *name);
+const char *folder_from_cd(const char *folder);  // the same as on RYGAN's CD, unless what's on the disk is newer
+int cd_is_ours(void);            // 0 if another CD is in the drive, or none
 const char *file_load(const char *name, void *to, size_t room, size_t *size);  // a file that isn't there counts as empty
 extern volatile uint64_t file_changes;  // how many there have been
 uint64_t files_size(uint64_t *count);  // how many bytes all the files have together
@@ -181,9 +190,13 @@ void network_ping(const char *name);
 void programs_start(void);       // copies the programs from the ISO to a new disk
 const char *program_save(const char *file, const char *data, size_t size);  // like file_save()
 #define PROGRAMS 4               // how many can run at the same time
-int program_run(const char *name, const char *words);  // starts it, in a window of its own. 0 if there is none
+int program_run(const char *name, const char *typed);  // starts it, in a window of its own. 0 if there is none
 void programs_print(void);       // those that are running
 void program_stop(const char *name);
+#define WORDS_ROOM (2 * LINE_SIZE)  // for a list of the words that a program gets, with a 0 after each and one more at the end
+size_t program_words(char *to, const char *typed);  // makes a list like that where there are only zeros. Returns its length
+int program_compiler(const char *file, const char words[WORDS_ROOM]);  // runs RYGAN's compiler, which is in this file, in the
+                                 // terminal. Returns its result, or -1 if it didn't get to its end
 int program_browse(const char *address);  // opens the web browser. 0 if that didn't work, and it printed why
 void program_key(int number, char key);
 void program_point(int number, int key, uint32_t x, uint32_t y);  // these two only matter to the browser. The key is

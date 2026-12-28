@@ -29,6 +29,11 @@ ADVENTURE         := build/open-adventure-$(ADVENTURE_VERSION).tar.gz
 STB_SHA256 := dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020
 STB        := build/stb_image.h
 
+# The compiler that runs on RYGAN is Tiny C, which Fabrice Bellard began. This is the newest version from December 2026.
+TCC_COMMIT := ec246b34fea6d0ff5851f954194a9cfa392067ce
+TCC_SHA256 := 2ec0af349db3f884080e94e2a9819946ae5016bc423766a7d943394658a3af61
+TCC        := build/tinycc.tar.gz
+
 # The kernel has no C library (so the compiler mustn't replace loops with calls to one)
 # and no floating point, and lives in the top 2 GiB.
 CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fcf-protection=none \
@@ -125,6 +130,32 @@ build/programs/browser: Makefile $(wildcard browser/*) $(wildcard programs/*.h) 
 	mkdir -p build/programs
 	musl-gcc -static -no-pie -O2 -s -Wall -Wextra -isystem build -o $@ $(wildcard browser/*.c)
 
+$(TCC):
+	mkdir -p build
+	curl -fL -o $@ https://codeload.github.com/TinyCC/tinycc/tar.gz/$(TCC_COMMIT)
+	echo "$(TCC_SHA256)  $@" | sha256sum -c -
+
+# The compiler with all that it needs, as it will be on RYGAN's disk: Tiny C, its own library, musl and what programs can ask
+# RYGAN for. Tiny C builds its own library, and runs in build/ for that, because it looks for everything in the folder compiler.
+build/compiler/tcc: Makefile $(TCC) compiler/start.c programs/rygan.h programs/ask.h programs/calls.h
+	rm -rf build/tcc build/compiler
+	mkdir -p build/tcc build/compiler/lib
+	tar -xzf $(TCC) --strip-components=1 -C build/tcc
+	cd build/tcc && ./configure --cc=musl-gcc --extra-cflags=-O2 --extra-ldflags="-static -no-pie -s" --config-musl --enable-static \
+		--tccdir=compiler --sysincludepaths=compiler/include --libpaths=compiler/lib --crtprefix=compiler/lib --elfinterp=none
+	$(MAKE) -C build/tcc tcc
+	cp -r /usr/include/x86_64-linux-musl build/compiler/include
+	cp build/tcc/include/*.h programs/rygan.h programs/ask.h programs/calls.h build/compiler/include/
+	for name in crt1.o crti.o crtn.o libc.a libm.a; do cp /usr/lib/x86_64-linux-musl/$$name build/compiler/lib/ || exit; done
+	musl-gcc -O2 -c -o build/compiler/lib/start.o compiler/start.c
+	cp build/tcc/tcc $@
+	cd build && for name in libtcc1.c stdatomic.c builtin.c dsohandle.c va_list.c atomic.S alloca.S; do \
+	    compiler/tcc -Itcc -c -o tcc/lib/$$name.o tcc/lib/$$name || exit; done && compiler/tcc -ar compiler/lib/libtcc1.a tcc/lib/*.o
+
+# What RYGAN copies from its CD to its disk when it needs that. The CD has it as a disk in RYGAN's own format.
+build/files.img: files.py build/compiler/tcc
+	python3 files.py $@ compiler=build/compiler
+
 # The website for the store: all programs, and a list with what the first line of each one says about it.
 store: $(addprefix build/programs/,$(STORE))
 	mkdir -p build/store
@@ -136,7 +167,7 @@ store: $(addprefix build/programs/,$(STORE))
 # The bootloader, RYGAN and the programs are one file. The CD holds it as a floppy disk, because that's when the BIOS starts
 # it like any other disk: with the first 512 bytes.
 # shortcut: needs a classic BIOS, add a second bootloader if RYGAN ever has to start on a PC with UEFI
-rygan.iso: Makefile $(wildcard bootloader/*) kernel/limine.h build/rygan $(PROGRAMS)
+rygan.iso: Makefile $(wildcard bootloader/*) kernel/limine.h build/rygan $(PROGRAMS) build/files.img
 	mkdir -p build/bootloader/cd
 	strip -o build/bootloader/rygan build/rygan
 	gcc $(CFLAGS) $(LDFLAGS) '-DPROGRAMS(X)=$(patsubst build/programs/%,X(%),$(PROGRAMS))' -T bootloader/boot.ld \
@@ -144,6 +175,8 @@ rygan.iso: Makefile $(wildcard bootloader/*) kernel/limine.h build/rygan $(PROGR
 	truncate -s 1440K build/bootloader/cd/floppy.img
 	cp build/bearssl/LICENSE.txt build/bootloader/cd/bearssl-license.txt
 	cp browser/licenses.txt build/bootloader/cd/browser-licenses.txt
+	cat compiler/licenses.txt build/tcc/COPYING > build/bootloader/cd/compiler-licenses.txt
+	cp build/files.img build/bootloader/cd/files.img
 	xorriso -as mkisofs -r -J -b floppy.img build/bootloader/cd -o $@
 
 disk.img:

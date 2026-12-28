@@ -293,6 +293,7 @@ void filer_show(void) {
             char size[21] = { 0 };
             const char *unit = item->size < 1000 ? " bytes" : " KB   ";
             char *start = digits(size + 20, item->size < 1000 ? item->size : (item->size + 1023) / 1024, 10);
+            put(end - 14, LIST + row, "              ", ink);  // in case the name is that long
             put(put(end - 7 - strlen(start), LIST + row, start, ink), LIST + row, unit, ink);
         }
     }

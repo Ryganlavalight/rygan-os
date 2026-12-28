@@ -1,26 +1,43 @@
-// Files, kept on the disk in RYGAN's own format. The first sector says that the disk is RYGAN's. Then comes the list of
-// files, and after that the files themselves, each in one piece.
+// Files, kept on the disk in RYGAN's own format. The first sector says that the disk is RYGAN's, and where the list of files
+// is. The files themselves can be anywhere, each in one piece.
 // Folders are a part of the names, like web/index.html. A name that ends with a / is an empty folder, or one that was.
-// shortcut: a name has 47 characters with all its folders, make the list bigger when that's too short
 #include "kernel.h"
 
 struct file {
     char name[NAME_ROOM];  // empty if this place in the list is free
-    uint64_t size;   // in bytes
-    uint64_t start;  // its first sector
+    uint64_t size;         // in bytes
+    uint64_t start;        // its first sector
+    uint64_t changed;      // when, in seconds since 1970. 0 if RYGAN didn't keep that yet
 };
 #define PER_SECTOR   (SECTOR / sizeof(struct file))
-#define FIRST_SECTOR (1 + FILES / PER_SECTOR)  // the first one after the list
+#define LIST_SECTORS (FILES / PER_SECTOR)
 
-static const char label[SECTOR] = "This disk belongs to the operating system RYGAN and has files on it, version 1.\n";
+struct first_sector {
+    uint8_t free[384];     // room for the code that will start RYGAN from its disk one day
+    char label[112];
+    uint64_t list;         // the first sector of the list
+    uint8_t free_too[8];
+};
+static const char label[112] = "This disk belongs to the operating system RYGAN and has files on it, version 2.\n";
+
+// Before RYGAN 2.2, the first sector had nothing but a label, and the list with room for these came right after it.
+struct old_file {
+    char name[48];
+    uint64_t size, start;
+};
+#define OLD_FILES 256
+static const char old_label[SECTOR] = "This disk belongs to the operating system RYGAN and has files on it, version 1.\n";
 
 static struct file *files;  // a copy of the list, or NULL if there is no disk to use
+static uint64_t list_at;    // the first sector of the list on the disk
 static char lock;           // whoever works with the files has it
 volatile uint64_t file_changes;
 static const char *why_not = "RYGAN has no disk to keep files on.\n";
 static const char full[] = "The list of files is full. Delete one first.\n";
 static const char there_already[] = "There already is a file or a folder with that name.\n";
 static const char too_long[] = "That name is too long.\n";
+static const char disk_full[] = "The disk is full. Delete a file first.\n";
+static const char cd_failed[] = "RYGAN's CD isn't in the drive, or it can't be read.\n";
 
 // From now on RYGAN leaves the disk alone. It could still answer late, and that answer mustn't pass for the next one.
 static const char *failed(void) {
@@ -89,14 +106,19 @@ static struct file *find(const char *name) {
     return NULL;
 }
 
-// Finds a place on the disk where no file is, or returns 0 if there is none.
+// Finds a place on the disk where nothing is, or returns 0 if there is none.
 static uint64_t find_gap(uint64_t count) {
-    uint64_t start = FIRST_SECTOR;
-    for (int i = 0; i < FILES; i++) {
-        uint64_t end = files[i].start + sectors(files[i].size);
-        if (*files[i].name && files[i].start < start + count && start < end) {
-            start = end;  // this file is in the way, so try the place after it and look at all the files again
-            i = -1;
+    uint64_t start = 1;
+    for (int i = 0, clear = 0; clear <= FILES; i = (i + 1) % (FILES + 1)) {  // until nothing was in the way for a whole round
+        uint64_t from = list_at, end = list_at + LIST_SECTORS;  // FILES stands for the list itself
+        if (i < FILES) {
+            from = files[i].start;
+            end = *files[i].name ? from + sectors(files[i].size) : 0;
+        }
+        clear++;
+        if (from < start + count && start < end) {
+            start = end;  // try the place after it
+            clear = 0;
         }
     }
     return start + count <= disk_sectors ? start : 0;
@@ -107,7 +129,7 @@ static const char *change(struct file *file, struct file to) {
     *file = to;
     file_changes++;
     size_t sector = (file - files) / PER_SECTOR;
-    return disk_write(1 + sector, files + sector * PER_SECTOR, 1) ? NULL : failed();
+    return disk_write(list_at + sector, files + sector * PER_SECTOR, 1) ? NULL : failed();
 }
 
 // Whether there is nothing in the first MB of the disk. Other systems leave their marks there.
@@ -123,31 +145,74 @@ static int is_empty(void) {
     return 1;
 }
 
+// Whether each file in the list is somewhere on a disk with this many sectors.
+static int makes_sense(const struct file *list, uint64_t disk_end) {
+    for (const struct file *file = list; file < list + FILES; file++)
+        if (*file->name && (file->name[NAME_ROOM - 1] || !file->start || file->start > disk_end
+            || file->size > (disk_end - file->start) * SECTOR))
+            return 0;
+    return 1;
+}
+
+// Reads the list as it was before RYGAN 2.2.
+static int read_old_list(struct file *list) {
+    struct old_file old[SECTOR / sizeof(struct old_file)];
+    const size_t count = sizeof old / sizeof *old;
+    for (size_t i = 0; i < OLD_FILES; i++) {
+        if (i % count == 0 && !disk_read(1 + i / count, old, 1))
+            return 0;
+        list[i].size = old[i % count].size;
+        list[i].start = old[i % count].start;
+        memcpy(list[i].name, old[i % count].name, sizeof old->name);
+    }
+    return 1;
+}
+
+static int write_first_sector(uint64_t list) {
+    struct first_sector first = { .list = list };
+    memcpy(first.label, label, sizeof label);
+    return disk_write(0, &first, 1);
+}
+
+// Gives an old disk the new list, which has room for more files and longer names. The old one stays as it is until the first
+// sector says where the new one is, and that sector changes as a whole. So nothing gets lost if the power goes off meanwhile.
+static const char *convert(void) {
+    uint64_t place = find_gap(LIST_SECTORS);
+    if (!place)
+        return "but it's too full for the list that RYGAN needs now, so RYGAN leaves it alone";
+    if (!disk_write(place, files, LIST_SECTORS) || !write_first_sector(place))
+        return "but it can't be written to";
+    list_at = place;
+    return NULL;
+}
+
 static int is_new;  // 1 if the disk was empty when RYGAN started
 
 // Reads the list of files. Returns what's wrong with the disk, or NULL.
 static const char *open(void) {
-    char start[SECTOR];
-    if (!disk_read(0, start, 1))
+    struct first_sector first;
+    if (disk_sectors <= LIST_SECTORS)
+        return "which is too small";
+    if (!disk_read(0, &first, 1))
         return "but it can't be read";
-    int is_ours = 1;
-    for (int i = 0; i < SECTOR; i++)
-        is_ours &= start[i] == label[i];
-    if (!is_ours && !is_empty())
+    const int is_ours = !memcmp(first.label, label, sizeof label), is_old = !memcmp(&first, old_label, sizeof first);
+    is_new = !is_ours && !is_old;
+    if (is_new && !is_empty())
         return "but something else is on it, so RYGAN leaves it alone";
-    is_new = !is_ours;
-    if (is_new && !disk_write(0, label, 1))  // the disk is new, so the list after the label is empty already
+    if (is_new && !write_first_sector(1))  // the disk is new, so the list after this sector is empty already
         return "but it can't be written to";
 
+    list_at = is_ours ? first.list : 1;
     struct file *list = memory_take(FILES * sizeof *list);
-    if (!list || !disk_read(1, list, FILES / PER_SECTOR))
+    if (!list || !(is_old ? read_old_list(list) : disk_read(list_at, list, LIST_SECTORS)))
         return "but its list of files can't be read";
-    for (struct file *file = list; file < list + FILES; file++)
-        if (*file->name && (file->name[sizeof file->name - 1] || file->start < FIRST_SECTOR || file->start > disk_sectors
-            || file->size > (disk_sectors - file->start) * SECTOR))
-            return "but its list of files is damaged, so RYGAN leaves it alone";
+    if (!makes_sense(list, disk_sectors))
+        return "but its list of files is damaged, so RYGAN leaves it alone";
     files = list;
-    return NULL;
+    const char *problem = is_old ? convert() : NULL;
+    if (problem)
+        files = NULL;
+    return problem;
 }
 
 void files_start(void) {
@@ -282,9 +347,10 @@ static const char *put(const char *name, uint64_t kept, const char *text, size_t
     }
     kept = kept < old.size ? kept : old.size;
     new.size = kept + length;
+    new.changed = clock_now();
     new.start = find_gap(sectors(new.size));
     if (!new.start)
-        return "The disk is full. Delete a file first.\n";
+        return disk_full;
     char *data = memory_take(new.size + SECTOR);  // with room to fill up the last sector
     if (!data)
         return "There isn't enough memory for such a big file.\n";
@@ -367,7 +433,7 @@ const char *file_delete(const char *name, int with_contents) {
 
 const char *folder_add(const char *name) {
     HOLD(lock);
-    struct file new = { .start = FIRST_SECTOR };
+    struct file new = { .start = 1, .changed = clock_now() };
     if (!files)
         return why_not;
     if (!copy_name(new.name, name))
@@ -386,7 +452,7 @@ static const char *copy(const struct file *from, struct file to) {
     uint64_t count = sectors(from->size);
     to.start = find_gap(count);
     if (!to.start)
-        return "The disk is full. Delete a file first.\n";
+        return disk_full;
     char *data = memory_take(most * SECTOR);
     if (!data)
         return "There isn't enough memory to copy that.\n";
@@ -426,10 +492,110 @@ const char *file_move(const char *from, const char *to, int keep) {
         return full;
     for (struct file *file = files; !problem && file < files + FILES; file++)
         if (belongs(file, old)) {
-            struct file moved = { .size = file->size, .start = file->start };
+            struct file moved = { .size = file->size, .start = file->start, .changed = file->changed };
             memcpy(moved.name, new, new_length);
             memcpy(moved.name + new_length, file->name + old_length, strlen(file->name) - old_length);
             problem = keep ? copy(file, moved) : change(file, moved);
         }
+    return problem;
+}
+
+// RYGAN's CD has a file that is a whole disk in RYGAN's own format. files.py makes it, and there, everything starts with a
+// sector of the CD. Returns the first sector of that file, or 0 if it isn't there.
+static uint32_t find_on_cd(uint8_t *sector) {
+    enum { DESCRIPTION = 16, FOLDER = 156, PLACE = 2, SIZE = 10, NAME_SIZE = 32, NAME = 33 };  // the usual format, ISO 9660
+    static const char name[] = "FILES.IMG";
+    const size_t length = sizeof name - 1;
+    uint32_t at, left;
+    if (!cd_read(DESCRIPTION, sector, 1))
+        return 0;
+    memcpy(&at, sector + FOLDER + PLACE, sizeof at);
+    memcpy(&left, sector + FOLDER + SIZE, sizeof left);
+    for (; left; left -= left < CD_SECTOR ? left : CD_SECTOR) {
+        if (!cd_read(at++, sector, 1))
+            return 0;
+        for (size_t i = 0; i < CD_SECTOR && sector[i]; i += sector[i])  // each entry starts with its own size
+            if (sector[i + NAME_SIZE] >= length && !memcmp(sector + i + NAME, name, length)) {
+                memcpy(&at, sector + i + PLACE, sizeof at);
+                return at;
+            }
+    }
+    return 0;
+}
+
+int cd_is_ours(void) {
+    HOLD(lock);  // the disk may be on the same cable
+    uint8_t sector[CD_SECTOR];
+    return find_on_cd(sector) != 0;
+}
+
+// Copies a folder from a disk that's on the CD, from this sector on, to our own disk. `theirs` is that disk's list of files.
+static const char *copy_folder(const char *folder, struct file *theirs, uint32_t cd_start, uint8_t *data, size_t room) {
+    const uint32_t per_cd_sector = CD_SECTOR / SECTOR;
+    uint64_t start = -1, end = 0;
+    size_t missing = 0, old = 0, free = 0, first = FILES, last = 0;
+    for (struct file *file = theirs; file < theirs + FILES; file++) {
+        if (!begins(file->name, folder)) {
+            *file->name = 0;  // this one can stay where it is
+            continue;
+        }
+        const struct file *ours = find(file->name);
+        const char *problem = ours ? NULL : check_new(file->name);
+        if (problem)
+            return problem;
+        missing += !ours;
+        old += ours && ours->changed < file->changed;
+        start = file->start < start ? file->start : start;
+        end = file->start + sectors(file->size) > end ? file->start + sectors(file->size) : end;
+    }
+    if (!missing && !old)
+        return end ? NULL : "This CD doesn't have that folder.\n";
+    for (struct file *file = files; file < files + FILES; file++)
+        free += !*file->name;
+    const uint64_t to = find_gap(end - start);
+    if (free < missing || !to)
+        return free < missing ? full : disk_full;
+
+    print("Copying the folder ");
+    print(folder);
+    print(" from the CD to the disk.\n");
+    for (uint64_t at = start, some; at < end; at += some) {  // all of these files are next to each other
+        some = end - at < room / SECTOR ? end - at : room / SECTOR;
+        if (!cd_read(cd_start + at / per_cd_sector, data, (some + per_cd_sector - 1) / per_cd_sector))
+            return cd_failed;
+        if (!disk_write(to + at - start, data, some))
+            return failed();
+    }
+    for (struct file *file = theirs; file < theirs + FILES; file++)
+        if (*file->name) {
+            struct file *place = find(file->name);
+            place = place ? place : find("");
+            *place = *file;
+            place->start += to - start;
+            const size_t sector = (place - files) / PER_SECTOR;
+            first = sector < first ? sector : first;
+            last = sector > last ? sector : last;
+        }
+    file_changes++;
+    return disk_write(list_at + first, files + first * PER_SECTOR, last - first + 1) ? NULL : failed();
+}
+
+// Gets a folder from RYGAN's CD, unless all of its files are on the disk already and none of them is older.
+const char *folder_from_cd(const char *folder) {
+    HOLD(lock);
+    if (!files)
+        return why_not;
+    const size_t room = 64 * CD_SECTOR, per_cd_sector = CD_SECTOR / SECTOR;
+    uint8_t *data = memory_take(room + LIST_SECTORS * SECTOR);
+    if (!data)
+        return "There isn't enough memory to read the CD.\n";
+    struct file *theirs = (struct file *)(data + room);
+    const struct first_sector *first = (const struct first_sector *)data;
+    const uint32_t start = find_on_cd(data);
+    const char *problem = cd_failed;
+    if (start && cd_read(start, data, 1) && !memcmp(first->label, label, sizeof label)
+        && cd_read(start + first->list / per_cd_sector, theirs, LIST_SECTORS / per_cd_sector) && makes_sense(theirs, (uint32_t)-1))
+        problem = copy_folder(folder, theirs, start, data, room);
+    memory_give_back(data);
     return problem;
 }

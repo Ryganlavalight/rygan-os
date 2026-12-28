@@ -4,6 +4,7 @@
 #include "kernel.h"
 
 #define ROOM (64 << 10)  // the biggest file that fits, in bytes
+#define GUTTER 6         // how many columns at the left are for the line numbers, because compilers talk about those
 
 struct text *editor_page;
 char clipboard[ROOM];
@@ -33,7 +34,7 @@ void clipboard_set(const char *from, size_t size) {
 }
 
 // Finds where the next row starts, or a place past the end if there is none. A row ends with a line break or the last word
-// that fits. It's one character shorter than the page is wide, so that there is always room for the cursor.
+// that fits. It's one character shorter than there is room for, so that the cursor always fits, too.
 static size_t next_row(size_t start) {
     size_t word = 0;
     for (size_t i = start; i < length; i++) {
@@ -41,7 +42,7 @@ static size_t next_row(size_t start) {
             return i + 1;
         if (text[i] == ' ')
             word = i + 1;
-        if (i - start == editor_page->columns - 1)
+        if (i - start == editor_page->columns - GUTTER - 1)
             return word ? word : i;
     }
     return length + 1;
@@ -165,7 +166,7 @@ void editor_key(char key) {
 
 void editor_click(size_t column, size_t row, int selects) {
     HOLD(lock);
-    cursor = find_place(first_row + row, column);
+    cursor = find_place(first_row + row, column < GUTTER ? 0 : column - GUTTER);
     if (!selects)
         mark = cursor;
     changed = 1;
@@ -193,13 +194,22 @@ void editor_show(void) {
     editor_page->cursor = row >= first_row && row < first_row + rows;
     text_clear(editor_page);
     start = find_place(first_row, 0);
+    size_t line = 1;
+    for (size_t i = 0; i < start; i++)
+        line += text[i] == '\n';
     for (size_t i = 0; i < rows && start <= length; i++) {
         size_t next = next_row(start);
+        char number[GUTTER + 1] = "      ";
+        editor_page->paper = BLACK;
+        if (!start || text[start - 1] == '\n')  // a long line has more rows, but only one number
+            digits(number + GUTTER - 1, line++, 10);
+        for (size_t column = 0; column < GUTTER; column++)
+            text_put(editor_page, column, i, number[column], DIM);
         for (size_t place = start; place < next && place < length; place++) {
             int selected = (place >= mark) != (place >= cursor);
             editor_page->paper = selected ? GREY : BLACK;
             if (text[place] != '\n' || selected)
-                text_put(editor_page, place - start, i, text[place] >= 0 && text[place] < ' ' ? ' ' : text[place],
+                text_put(editor_page, GUTTER + place - start, i, text[place] >= 0 && text[place] < ' ' ? ' ' : text[place],
                          selected ? BLACK : GREY);
         }
         start = next;
@@ -209,7 +219,7 @@ void editor_show(void) {
     for (size_t i = 0; status[i] != '\n'; i++)
         text_put(editor_page, i, editor_page->rows - 1, status[i], problem ? WHITE : DIM);
     if (editor_page->cursor)
-        text_move(editor_page, (row - first_row) * editor_page->columns + column);
+        text_move(editor_page, (row - first_row) * editor_page->columns + GUTTER + column);
 }
 
 void editor_save(void) {

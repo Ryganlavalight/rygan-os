@@ -247,7 +247,7 @@ const struct fetch *web_download(const char *address) {
 }
 
 void web_get(const char *url, const char *name, int is_program) {
-    char file[48];
+    char file[NAME_ROOM];
     if (!*url) {
         print("Type get and an address, like: get https://example.com page\n");
         return;
@@ -319,7 +319,7 @@ static const char welcome[] =
 static const char missing[] = "There is no page with that name.\n";
 
 static void answer(struct connection *c, const char *line) {
-    char name[48] = FOLDER;
+    char name[NAME_ROOM] = FOLDER;
     size_t length = sizeof FOLDER - 1, size = 0;
     int only_header = starts(line, "head "), known = only_header || starts(line, "get ");
     const char *path = line + (only_header ? 5 : 4), *fixed = missing, *status = "404 Not Found";

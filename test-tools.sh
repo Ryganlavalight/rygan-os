@@ -83,6 +83,18 @@ letters() {
             ")") press shift-0 ;;
             "<") press shift-comma ;;
             ">") press shift-dot ;;
+            "{") press shift-bracket_left ;;
+            "}") press shift-bracket_right ;;
+            "[") press bracket_left ;;
+            "]") press bracket_right ;;
+            "#") press shift-3 ;;
+            "%") press shift-5 ;;
+            "!") press shift-1 ;;
+            "?") press shift-slash ;;
+            "=") press equal ;;
+            ",") press comma ;;
+            ";") press semicolon ;;
+            '"') press shift-apostrophe ;;
             [[:upper:]]) press "shift-$(echo "$key" | tr A-Z a-z)" ;;
             *) press "$key" ;;
         esac

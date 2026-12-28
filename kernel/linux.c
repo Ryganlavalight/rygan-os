@@ -7,7 +7,6 @@
 
 #define STACK_SIZE   (1 << 20)
 #define FIRST_FILE   3              // 0 is the keyboard, 1 and 2 are the window
-#define DAYS_TO_1970 719528         // from the year 0
 #define EIO          -5             // these are Linux's numbers for what can go wrong
 #define EBADF        -9
 #define ENOMEM       -12
@@ -71,21 +70,17 @@ const char *linux_load(struct program *p, uint64_t *code, uint64_t *stack) {
 
     // At the top of the stack, the C library finds the words you typed and the time zone, and below that a list of where
     // they are.
-    char *text = (char *)PROGRAM_TOP - sizeof p->name - sizeof p->words, *zone = text - CLOCK_SETTING;
+    char *text = (char *)PROGRAM_TOP - sizeof p->name - sizeof p->words, *word = text + strlen(p->name) + 1;
+    char *zone = text - CLOCK_SETTING;
     clock_setting(zone);
-    size_t name_length = strlen(p->name), length = name_length + 1 + strlen(p->words);
-    memcpy(text, p->name, name_length);
-    text[name_length] = ' ';
-    memcpy(text + name_length + 1, p->words, strlen(p->words));
-    uint64_t *random = (uint64_t *)((uint64_t)zone / 16 * 16) - 2, places[LINE_SIZE], count = 0;
+    memcpy(text, p->name, strlen(p->name));
+    memcpy(word, p->words, sizeof p->words);
+    uint64_t *random = (uint64_t *)((uint64_t)zone / 16 * 16) - 2, places[1 + WORDS_ROOM / 2], count = 0;
     random[0] = cycles() * 0x9e3779b97f4a7c15;
     random[1] = random[0] ^ ticks;
-    for (size_t i = 0; i < length; i++) {
-        if (text[i] == ' ')
-            text[i] = 0;
-        else if (!i || !text[i - 1])
-            places[count++] = (uint64_t)text + i;
-    }
+    places[count++] = (uint64_t)text;
+    for (; *word; word += strlen(word) + 1)
+        places[count++] = (uint64_t)word;
     const uint64_t facts[] = { 0, (uint64_t)zone, 0,  // the end of the words, and the only setting
         3, parts_address, 4, sizeof(struct part), 5, elf->parts, 6, PAGE, 25, (uint64_t)random, 0, 0 };
     uint64_t *list = random - (1 + count + sizeof facts / 8);
@@ -201,16 +196,9 @@ static int copy_name(struct program *p, char to[NAME_ROOM], uint64_t from) {
 static int may_use(struct program *p, const char *name) {
     if (p->is_browser)  // what you type there are addresses, and web pages can be nasty
         return 0;
-    size_t length = strlen(name);
-    for (const char *word = p->words; *word;) {
-        size_t size = 0;
-        while (word[size] && word[size] != ' ')
-            size++;
-        if (size == length && !memcmp(word, name, size))
+    for (const char *word = p->words; *word; word += strlen(word) + 1)
+        if (strlen(word) == strlen(name) && !memcmp(word, name, strlen(name)))
             return 1;
-        for (word += size; *word == ' ';)
-            word++;
-    }
     return 0;
 }
 
@@ -232,7 +220,7 @@ static int64_t open(struct program *p, uint64_t from, int how) {
     if (is_noise)
         how = 0;
     int exists = is_noise || file_exists(name), will_write = how & 3;
-    if (!is_noise && !may_use(p, name))
+    if (!is_noise && !may_use(p, name) && !(p->is_compiler && !will_write))
         return exists ? EACCES : ENOENT;
     if (!exists && !(how & CREATE))
         return ENOENT;
@@ -284,7 +272,7 @@ static int64_t look_at(struct program *p, uint64_t from, uint64_t to) {
     if (!file_exists(name))
         return ENOENT;
     file_load(name, NULL, 0, &size);
-    return may_use(p, name) ? describe(p, to, IS_FILE, size) : EACCES;
+    return may_use(p, name) || p->is_compiler ? describe(p, to, IS_FILE, size) : EACCES;
 }
 
 static int64_t look_at_open(struct program *p, uint64_t number, uint64_t to) {
@@ -418,11 +406,10 @@ static uint64_t move_heap(struct program *p, uint64_t end) {
 
 // The time as seconds and billionths of a second.
 static int64_t tell_time(struct program *p, int since_start, uint64_t to, int per_second) {
-    uint32_t seconds;
     if (!program_owns(p, to, 16))
         return EFAULT;
     uint64_t *time = (uint64_t *)to;
-    time[0] = since_start ? ticks / TICKS_PER_SECOND : (clock_date(&seconds) - DAYS_TO_1970) * 86400ull + seconds;
+    time[0] = since_start ? ticks / TICKS_PER_SECOND : clock_now();
     time[1] = since_start ? ticks % TICKS_PER_SECOND * (per_second / TICKS_PER_SECOND) : 0;
     return 0;
 }
@@ -511,7 +498,9 @@ int64_t linux_asks(const uint64_t with[6], uint64_t what) {
         break;
     case 24: job_sleep(0); answer = 0; break;
     case 35: answer = wait(p, a, 1000000000); break;
-    case 60: case 231: program_end(NULL);
+    case 60: case 231:
+        p->result = a & 0xff;
+        program_end(NULL);
     case 79: answer = tell_folder(p, a, b); break;
     case 82: answer = rename(p, a, b); break;
     case 87: answer = delete(p, a); break;
