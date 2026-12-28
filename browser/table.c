@@ -485,7 +485,7 @@ float layout_table(struct box *b, float w, float h) {
             page_steps(10);
             set_sides(c->box, w);
             const float wide = cell_width(t, c, gap_x);
-            float high = natural_height(c->box, wide, wide, NOTHING);
+            float high = natural_height(c->box, wide, w, NOTHING);
             if (c->rows == 1 && cell_align(c->box) == W_baseline) {
                 const float base = c->box->base == NOTHING ? c->box->natural.inside - c->box->border[BOTTOM] - c->box->padding[BOTTOM] : c->box->base;
                 r->base = max2(r->base, base);
@@ -559,10 +559,10 @@ float layout_table(struct box *b, float w, float h) {
         struct box *box = c->box;
         const struct table_row *r = &t->rows[c->row], *last = r + c->rows - 1;
         const float high = last->y + last->h - r->y, wide = cell_width(t, c, gap_x);
-        natural_height(box, wide, wide, NOTHING);
+        natural_height(box, wide, w, NOTHING);
         const float base = box->base == NOTHING ? box->natural.inside - box->border[BOTTOM] - box->padding[BOTTOM] : box->base;
         const int counts = h != NOTHING || box->style->height.kind != AUTO || r->box->style->height.kind != AUTO;
-        layout(box, wide, high, counts, wide, NOTHING);
+        layout(box, wide, high, counts, w, NOTHING);
         const float free = max2(high - box->known.inside, 0);
         const word align = cell_align(box);
         const float down = align == W_top ? 0 : align == W_middle ? free / 2 : align == W_bottom ? free : c->rows == 1 ? max2(r->base - base, 0) : 0;

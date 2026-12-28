@@ -94,6 +94,7 @@ struct font {
     word family;
     int weight, italic;
     int units, ascent, descent, gap, x_height, cap_height, underline, underline_size;
+    int average, widest;         // how wide a letter usually is, and the widest one
     uint32_t glyf, loca, hmtx, kern, map;  // where its tables are. 0 if it doesn't have one
     int glyph_count, advance_count, long_places, pair_count, map_kind;
     uint16_t quick[256];         // the glyphs for the first characters

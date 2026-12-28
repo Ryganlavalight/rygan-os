@@ -70,6 +70,7 @@ struct box {
     uint8_t centers;             // like in a button, what's in it is in the middle
     uint8_t is_anonymous;
     uint8_t is_placed;           // of an inline box: x, y, w and h are around all pieces of it
+    uint8_t is_missing;          // the symbol for a picture that isn't there
     float x, y, w, h;            // with its border, in the closest box around it that isn't an inline one, before it's moved
     float margin[4], border[4], padding[4];
     float move_x, move_y;        // position: relative
@@ -147,7 +148,7 @@ struct letter letter_of(const struct style *s, uint32_t character);
 float text_width(const struct style *s, const char *text, size_t length);
 
 // The other ways to put boxes next to each other. They return how high what's in the box is.
-float layout_flex(struct box *b, float w, float h, float least_h, float most_h);
+float layout_flex(struct box *b, float w, float h, float part_h, float least_h, float most_h);  // part_h: what "50%" goes by
 float flex_width(struct box *b, int most);
 float gap_of(struct length gap, float whole);
 float share(word way, float free, int count, float *between);
@@ -156,3 +157,4 @@ float grid_width(struct box *b, int most);
 float layout_table(struct box *b, float w, float h);
 float table_width(struct box *b, int most);
 void table_start(struct box *b);                      // which cell is where, and which borders they share
+float cut_into_columns(struct box *b, float inside, int count, float width_and_gap, float most_h);

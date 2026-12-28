@@ -61,8 +61,12 @@ struct letter letter_of(const struct style *s, uint32_t c) {
             l.font = font_symbols();
         }
     }
-    l.advance = font_advance(l.font, l.glyph) * l.size;
+    l.advance = font_advance(l.font, l.glyph) * floorf(l.size * 64) / 64;  // others do that, too
     return l;
+}
+
+static float closer(const struct letter *a, const struct letter *b) {
+    return a->font == b->font && a->size == b->size ? font_kern(a->font, a->glyph, b->glyph) * b->size : 0;
 }
 
 float text_width(const struct style *s, const char *text, size_t length) {
@@ -70,7 +74,7 @@ float text_width(const struct style *s, const char *text, size_t length) {
     float w = 0;
     for (const char *at = text, *end = text + length; at < end;) {
         const struct letter l = letter_of(s, read_utf8(&at, end));
-        w += l.advance + s->letter_spacing + (before.font == l.font ? font_kern(l.font, before.glyph, l.glyph) * l.size : 0);
+        w += l.advance + s->letter_spacing + closer(&before, &l);
         before = l;
     }
     return w;
@@ -129,6 +133,7 @@ struct collector {
     int after_blank;             // the next blanks are too many
     int starts_word;             // for "text-transform: capitalize"
     uint32_t last, before_last;  // letters
+    struct letter before;        // the last one with its font, for letters that are closer to each other, like in "To"
     size_t solid;                // the number of the last bit that isn't the side of a box, plus 1
 };
 
@@ -159,8 +164,9 @@ static void collect_text(struct collector *c, struct box *t) {
     const struct style *s = t->style;
     const int keeps_lines = s->white_space != W_collapse, keeps = keeps_lines && s->white_space != W_preserve_breaks;
     const int wraps = s->text_wrap == W_wrap || s->white_space == W_break_spaces;
-    struct letter before = { 0 };
     size_t word = 0;             // the bit that gets the next letters, plus 1
+    if (c->before.font != s->font || c->before.size != s->font_size)
+        c->before.font = NULL;
     for (const char *at = t->text, *end = at + t->length; at < end;) {
         uint32_t letter = read_utf8(&at, end);
         if (is_blank_letter(letter)) {
@@ -172,7 +178,7 @@ static void collect_text(struct collector *c, struct box *t) {
                 c->solid = add_bit(c, NEW_LINE, t) + 1;
                 c->after_blank = !keeps;
                 c->last = letter;
-                before.font = NULL;
+                c->before.font = NULL;
                 continue;
             }
             if (letter == '\r' || (!keeps && c->after_blank))
@@ -182,18 +188,20 @@ static void collect_text(struct collector *c, struct box *t) {
                 add_letter(c, tab, ' ');
                 c->l->bits[tab].can_end = wraps;
                 c->solid = tab + 1;
-                before.font = NULL;
+                c->before.font = NULL;
                 continue;
             }
             const int goes_on = keeps && c->solid == c->l->bit_count && c->solid && c->l->bits[c->solid - 1].kind == BLANKS && c->l->bits[c->solid - 1].box == t;
             const size_t blank = goes_on ? c->solid - 1 : add_bit(c, BLANKS, t);
             const struct letter l = letter_of(s, ' ');
             struct bit *b = &c->l->bits[blank];
-            b->w += l.advance + s->letter_spacing + s->word_spacing + (before.font == l.font ? font_kern(l.font, before.glyph, l.glyph) * l.size : 0);
+            if (c->solid)
+                c->l->bits[c->solid - 1].w += closer(&c->before, &l);
+            b->w += l.advance + s->letter_spacing + s->word_spacing;
             b->can_end = wraps;
             b->drops = !keeps;
             add_letter(c, blank, ' ');
-            before = l;
+            c->before = l;
             c->solid = blank + 1;
             c->after_blank = !keeps;
             c->before_last = c->last;
@@ -221,23 +229,31 @@ static void collect_text(struct collector *c, struct box *t) {
         }
         for (int i = 0; i <= sharp_s; i++) {
             const struct letter l = letter_of(s, sharp_s ? 'S' : letter);
-            const float kern = before.font == l.font ? font_kern(l.font, before.glyph, l.glyph) * l.size : 0;
+            const float kern = closer(&c->before, &l);
             if (!word) {
                 word = add_bit(c, WORD, t) + 1;
-                if (kern && c->solid && c->l->bits[c->solid - 1].box == t)
+                if (kern && c->solid)
                     c->l->bits[c->solid - 1].w += kern;
             } else {
                 c->l->bits[word - 1].w += kern;
             }
             c->l->bits[word - 1].w += l.advance + s->letter_spacing + (letter == 0xa0 ? s->word_spacing : 0);
             add_letter(c, word - 1, sharp_s ? 'S' : letter);
-            before = l;
+            c->before = l;
         }
         c->solid = word;
         c->after_blank = 0;
         c->before_last = c->last;
         c->last = letter;
     }
+}
+
+static int has_side(const struct box *b, int side) {  // an inline box that takes some space there
+    const struct style *s = b->style;
+    if (side == LEFT ? b->cut_left : b->cut_right)
+        return 0;
+    return s->border[side] || s->padding[side].px || s->padding[side].part || s->margin[side].px || s->margin[side].part || s->margin[side].kind == SUM
+           || s->padding[side].kind == SUM;
 }
 
 static void collect(struct collector *c, struct box *b) {
@@ -252,6 +268,7 @@ static void collect(struct collector *c, struct box *b) {
             collect_text(c, i);
         } else if (i->kind == BREAK_BOX) {
             c->solid = add_bit(c, NEW_LINE, i) + 1;
+            c->before.font = NULL;
             c->after_blank = 1;
             c->last = '\n';
             c->starts_word = 1;
@@ -264,14 +281,19 @@ static void collect(struct collector *c, struct box *b) {
             add_bit(c, SIDE, i);
         } else if (i->kind == INLINE_BOX) {
             add_bit(c, STARTS, i);
+            if (has_side(i, LEFT))
+                c->before.font = NULL;
             collect(c, i);
             add_bit(c, ENDS, i);
+            if (has_side(i, RIGHT))
+                c->before.font = NULL;
         } else {
             const int wraps = b->style->text_wrap == W_wrap;
             if (c->solid && wraps && c->l->bits[c->solid - 1].kind != NEW_LINE)
                 c->l->bits[c->solid - 1].can_end = 1;
             c->solid = add_bit(c, WHOLE, i) + 1;
             c->l->bits[c->solid - 1].can_end = wraps;
+            c->before.font = NULL;
             c->after_blank = 0;
             c->last = 0xfffc;
             c->starts_word = 1;
@@ -290,14 +312,21 @@ static struct lines *lines_of(struct box *b) {
     l->next = all_lines;
     all_lines = l;
     collect(&c, b);
+    for (size_t i = 0; i < l->bit_count;) {  // all texts are a whole number of 64ths wide
+        const struct box *text = l->bits[i].box;
+        float w = 0;
+        for (; i < l->bit_count && l->bits[i].box == text && (l->bits[i].kind == WORD || l->bits[i].kind == BLANKS); i++)
+            w += l->bits[i].w;
+        if (w)
+            l->bits[i - 1].w += ceilf(w * 64 - 0.01f) / 64 - w;
+        else
+            i++;
+    }
     l->is_empty = 1;
     for (size_t i = 0; i < l->bit_count && l->is_empty; i++) {
         const struct bit *bit = &l->bits[i];
-        const struct style *s = bit->box->style;
         if (bit->kind == STARTS || bit->kind == ENDS) {
-            const int side = bit->kind == STARTS ? LEFT : RIGHT;
-            const int is_cut = bit->kind == STARTS ? bit->box->cut_left : bit->box->cut_right;
-            l->is_empty = is_cut || (!s->border[side] && !s->padding[side].px && !s->padding[side].part && !s->margin[side].px && !s->margin[side].part);
+            l->is_empty = !has_side(bit->box, bit->kind == STARTS ? LEFT : RIGHT);
         } else {
             l->is_empty = bit->kind == SIDE || bit->kind == AWAY || (bit->kind == BLANKS && bit->drops);
         }
@@ -322,7 +351,7 @@ static uint32_t letters_that_fit(const struct lines *l, const struct bit *bit, u
     while (at < end) {
         const char *next = at;
         const struct letter now = letter_of(s, read_utf8(&next, end));
-        const float more = now.advance + s->letter_spacing + (before.font == now.font ? font_kern(now.font, before.glyph, now.glyph) * now.size : 0);
+        const float more = now.advance + s->letter_spacing + closer(&before, &now);
         if (*w + more > room)
             break;
         *w += more;
@@ -421,14 +450,17 @@ struct maker {
     float x, y, w, around_h;     // where the content of the box is in the flow, and how big
     float top;                   // of this line
     float left, right;           // how much of it is free
+    float limit;                 // lines can't be longer than this, even if there's more room
     size_t first_level, first_group, first_later;
 };
 // Boxes in lines can have lines themselves. So these are for all lines that are being made, and everyone puts back what it took.
 static LIST(struct level) levels;
 static LIST(struct group) groups;
 static LIST(struct box *) later; // floats that didn't fit next to their line
+#define MOST_BALANCED 6
 struct stop {                    // where a line ends
     size_t bit;                  // the first one on the next line
+    const struct box *newline;   // the <br> or the text that ends it here
     uint32_t letters;            // so many of it are still on this one
     float used;
     int is_set, hyphen, forced;
@@ -503,10 +535,15 @@ static struct stop fill(struct maker *m, size_t start, uint32_t letters, float i
                 stop.used = used;
             }
             continue;
-        case NEW_LINE:
-            stop = stop_at(m, i + 1, used);
+        case NEW_LINE: {
+            size_t next = i + 1;
+            while (next < l->bit_count && l->bits[next].kind == ENDS && !has_side(l->bits[next].box, RIGHT))
+                next++;
+            stop = stop_at(m, next, used);  // boxes that end here don't go on in the next line
             stop.forced = 1;
+            stop.newline = b;
             return stop;
+        }
         case BLANKS:
             if (bit->drops && !is_solid)
                 continue;
@@ -524,7 +561,7 @@ static struct stop fill(struct maker *m, size_t start, uint32_t letters, float i
         }
         if (from)
             letters_that_fit(l, bit, from, INFINITY, &w);
-        const float room = m->right - m->left;
+        const float room = min2(m->right - m->left, m->limit);
         if (used + blanks + w > room + 0.02f) {
             const struct style *s = b->style;
             const int can_wrap = bit->kind == WORD && s->text_wrap == W_wrap;
@@ -714,7 +751,7 @@ static float align(struct maker *m, struct line *line, float used, int is_last) 
     return way == W_center || way == W__webkit_center ? left / 2 : way == W_right || way == W__webkit_right ? left : 0;
 }
 
-// Blanks only count if something comes after them on the same line.
+// Blanks only count if something comes after them on the same line. Boxes without anything in them don't.
 static void use_blanks(struct piece *p, uint32_t end, float *x, float *blanks) {
     if (!*blanks)
         return;
@@ -722,6 +759,15 @@ static void use_blanks(struct piece *p, uint32_t end, float *x, float *blanks) {
     *blanks = 0;
     p->length = end - p->start;
     p->w = *x - p->x;
+}
+
+static int more_comes(const struct lines *l, size_t i, const struct stop *stop) {
+    for (; i < stop->bit + (stop->letters > 0) && i < l->bit_count; i++) {
+        const struct bit *bit = &l->bits[i];
+        if (bit->kind == WORD || bit->kind == WHOLE || bit->kind == TAB || (bit->kind == BLANKS && !bit->drops))
+            return 1;
+    }
+    return 0;
 }
 
 // Puts the bits from one place to another on a line. Returns its height.
@@ -756,13 +802,15 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
         case SIDE:
             break;
         case AWAY: {
-            struct piece *p = add_piece(m, b, x + blanks);
+            struct piece *p = add_piece(m, b, blanks && more_comes(l, i, stop) ? x + blanks : x);
             p->group = 0;
             text = NULL;
             break;
         }
         case STARTS:
-            use_blanks(&l->pieces[blank_text], blank_end, &x, &blanks);
+            if (blanks && more_comes(l, i, stop))
+                use_blanks(&l->pieces[blank_text], blank_end, &x, &blanks);
+            blanks = 0;
             x += b->cut_left ? 0 : b->margin[LEFT];
             open_level(m, b, x, !b->cut_left);
             x += b->cut_left ? 0 : b->border[LEFT] + b->padding[LEFT];
@@ -770,10 +818,9 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
             text = NULL;
             break;
         case ENDS:
-            // blanks at the end of an inline box are in it, if more comes after them on this line
-            for (size_t j = i + 1; blanks && j < stop->bit; j++)
-                if (l->bits[j].kind == WORD || l->bits[j].kind == WHOLE || l->bits[j].kind == TAB)
-                    use_blanks(&l->pieces[blank_text], blank_end, &x, &blanks);
+            if (blanks && more_comes(l, i, stop))  // then they are in the box that ends here
+                use_blanks(&l->pieces[blank_text], blank_end, &x, &blanks);
+            blanks = 0;
             x += b->cut_right ? 0 : b->border[RIGHT] + b->padding[RIGHT];
             close_level(m, x, !b->cut_right);
             x += b->cut_right ? 0 : b->margin[RIGHT];
@@ -904,13 +951,81 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
     line->base = up;
     line->right = line_x + shift_x + x;
     line->count = l->piece_count - line->first;
-    if (!is_solid)
+    if (!is_solid) {             // there's nothing on it
+        for (size_t j = line->first; j < l->piece_count; j++)
+            l->pieces[j].w = l->pieces[j].h = 0;
         l->count--;
+        return 0;
+    }
     return line->h;
 }
 
+// "text-wrap: balance": all lines get about as long as the others. It tries all ways to put the words on as few lines as possible,
+// and takes the one where the squares of what's left free at the ends are the smallest together. Returns how many lines it has
+// a limit for, or 0 if that can't be done here.
+struct end { size_t bit; float before, after; };  // where a line could end: how far that is without the blanks there, and with them
+
+static int balance(struct maker *m, float indent, float *limits) {
+    const struct lines *l = m->l;
+    LIST(struct end) ends = { 0 };
+    LIST(float) costs = { 0 };
+    LIST(int) from = { 0 };
+    float used = indent, blanks = 0;
+    int is_plain = 1, lines = 0;
+    ADD(&ends) = (struct end){ 0, 0, 0 };
+    for (size_t i = 0; i < l->bit_count && is_plain; i++) {
+        const struct bit *bit = &l->bits[i];
+        struct box *b = bit->box;
+        is_plain = bit->kind != SIDE && bit->kind != NEW_LINE && bit->kind != TAB && ends.count < 1000;
+        set_sides(b, m->w);
+        if (bit->kind == STARTS && !b->cut_left)
+            used += b->margin[LEFT] + b->border[LEFT] + b->padding[LEFT];
+        else if (bit->kind == ENDS && !b->cut_right)
+            used += b->margin[RIGHT] + b->border[RIGHT] + b->padding[RIGHT];
+        if (bit->kind == WHOLE)
+            lay_loose(b, m->w, m->around_h);
+        if (bit->kind == WHOLE || bit->kind == WORD) {
+            used += blanks + (bit->kind == WHOLE ? outer_width(b) : bit->w);
+            blanks = 0;
+        } else if (bit->kind == BLANKS) {
+            blanks += used > 0 ? bit->w : 0;
+        }
+        if (bit->can_end)
+            ADD(&ends) = (struct end){ i, used, used + blanks };
+    }
+    ADD(&ends) = (struct end){ l->bit_count, used, used };
+    const float room = m->right - m->left;
+    const int count = ends.count;
+    for (int k = 0; k < MOST_BALANCED && is_plain && !lines; k++) {  // the best way to get to each end with k + 1 lines
+        for (int to = 0; to < count; to++) {
+            float best = INFINITY;
+            int best_from = 0;
+            for (int i = to - 1; i >= 0; i--) {
+                const float left = room - (ends.items[to].before - ends.items[i].after), before = k ? costs.items[(k - 1) * count + i] : i ? INFINITY : 0;
+                if (left < -0.02f)
+                    break;
+                if (before + left * left < best)
+                    best = before + left * left, best_from = i;
+            }
+            page_steps(1);
+            ADD(&costs) = best;
+            ADD(&from) = best_from;
+        }
+        lines = costs.items[k * count + count - 1] < INFINITY ? k + 1 : 0;
+    }
+    for (int k = lines - 1, to = count - 1; k >= 0; k--) {
+        const int start = from.items[k * count + to];
+        limits[k] = ends.items[to].before - ends.items[start].after + 0.1f;
+        to = start;
+    }
+    free(ends.items);
+    free(costs.items);
+    free(from.items);
+    return lines > 1 ? lines : 0;
+}
+
 float layout_lines(struct box *b, struct flow *f, float x, float y, float w, float around_h) {
-    struct maker m = { .b = b, .l = lines_of(b), .flow = f, .x = x, .y = y, .w = w, .around_h = around_h };
+    struct maker m = { .b = b, .l = lines_of(b), .flow = f, .x = x, .y = y, .w = w, .around_h = around_h, .limit = INFINITY };
     struct lines *l = m.l;
     size_t i = 0;
     uint32_t letters = 0;
@@ -918,9 +1033,13 @@ float layout_lines(struct box *b, struct flow *f, float x, float y, float w, flo
     l->count = l->piece_count = 0;
     m.first_level = levels.count, m.first_group = groups.count, m.first_later = later.count;
     ADD(&levels) = (struct level){ .box = b };
-    while (i < l->bit_count) {
+    float limits[MOST_BALANCED];
+    free_room(&m);
+    const int balanced = b->style->balances && !f->count ? balance(&m, indent, limits) : 0;
+    for (int number = 0; i < l->bit_count; number++) {
         page_steps(1);
         free_room(&m);
+        m.limit = number < balanced ? limits[number] : INFINITY;
         const struct stop stop = fill(&m, i, letters, indent);
         if (stop.floats < f->count) {  // these belong to the next line
             f->count = stop.floats;
@@ -935,9 +1054,8 @@ float layout_lines(struct box *b, struct flow *f, float x, float y, float w, flo
         for (size_t j = m.first_later; j < later.count; j++)
             put_float(&m, later.items[j]);
         later.count = m.first_later;
-        const struct bit *last = &l->bits[stop.bit ? stop.bit - 1 : 0];
-        if (stop.forced && last->kind == NEW_LINE && last->box->kind == BREAK_BOX && last->box->style->clear != W_none) {
-            const float bottom = flow_bottom(f, last->box->style->clear);
+        if (stop.newline && stop.newline->kind == BREAK_BOX && stop.newline->style->clear != W_none) {
+            const float bottom = flow_bottom(f, stop.newline->style->clear);
             m.top = bottom == NOTHING ? m.top : max2(m.top, bottom - y);
         }
         i = stop.bit;

@@ -1,4 +1,4 @@
-// Finds out which pictures a page needs, and reads them. stb_image does the hard part.
+// Finds out which pictures a page needs, and reads them. stb_image and libwebp do the hard part.
 #include "picture.h"
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_STDIO
@@ -16,21 +16,24 @@
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "stb_image.h"
 #pragma GCC diagnostic pop
+#include "webp/decode.h"
 
 #define MOST_DOTS (48u << 20)    // bytes for pictures that are ready to draw. More are made again when they're needed
 
 struct picture {
     int w, h;
     struct node *svg;
-    int is_broken;
+    int is_broken, is_webp;
     uint32_t *dots;              // in the size that it was asked for last
     int dots_w, dots_h;
     unsigned used;               // when that was
 };
 
 // "a.png 1x, b.png 2x" or "small.jpg 300w, big.jpg 900w": the smallest one that's sharp in `shown` dots.
-static const char *best_source(const char *list, float shown, size_t *length) {
+// `usual` is the one to take if there are only sharper ones, or NULL.
+static const char *best_source(const char *list, float shown, const char *usual, size_t *length) {
     const char *best = NULL;
+    int has_widths = 0;
     float best_sharp = 0;
     while (*list) {
         while (is_blank(*list) || *list == ',')
@@ -47,6 +50,7 @@ static const char *best_source(const char *list, float shown, size_t *length) {
                 list++;
             if (is_digit(*list) || *list == '.') {
                 sharp = read_float(&list, list + strlen(list));
+                has_widths |= *list == 'w';
                 sharp = *list == 'w' ? sharp / max2(shown, 1) : sharp;
             }
             while (*list && *list != ',')
@@ -57,6 +61,10 @@ static const char *best_source(const char *list, float shown, size_t *length) {
             best_sharp = sharp;
             *length = size;
         }
+    }
+    if (best && usual && !has_widths && best_sharp > 1) {
+        *length = strlen(usual);
+        return usual;
     }
     return best;
 }
@@ -79,7 +87,8 @@ static float shown_width(const struct node *n) {
 }
 
 static int is_known_type(const char *type) {
-    static const char *const known[] = { "image/png", "image/jpeg", "image/jpg", "image/gif", "image/svg+xml", "image/bmp", "image/apng" };
+    static const char *const known[] = { "image/png", "image/jpeg", "image/jpg", "image/gif", "image/svg+xml", "image/bmp", "image/apng",
+                                         "image/webp" };
     for (size_t i = 0; type && i < sizeof known / sizeof *known; i++)
         if (!strncmp(type, known[i], strlen(known[i])))
             return 1;
@@ -92,11 +101,11 @@ static const char *source_of(struct node *n, size_t *length) {
         for (struct node *s = n->parent->first; s && s != n; s = s->after) {
             const char *list = node_is(s, W_source) ? node_value(s, W_srcset) : NULL, *media = node_value(s, W_media);
             const char *best = list && is_known_type(node_value(s, W_type)) && (!media || css_media(css_tokens(media, strlen(media))))
-                               ? best_source(list, shown_width(s), length) : NULL;
+                               ? best_source(list, shown_width(s), NULL, length) : NULL;
             if (best)
                 return best;
         }
-    const char *list = node_value(n, W_srcset), *best = list ? best_source(list, shown_width(n), length) : NULL;
+    const char *list = node_value(n, W_srcset), *best = list ? best_source(list, shown_width(n), node_value(n, W_src), length) : NULL;
     if (best)
         return best;
     if (n->name == W_video) {
@@ -131,13 +140,12 @@ int is_picture(struct node *n) {
     if (n->space != HTML)
         return 0;
     float w, h, ratio;
-    const char *alt = node_value(n, W_alt);
     switch (n->name) {
     case W_video: case W_iframe: case W_canvas: case W_audio: case W_embed:
         return 1;
     case W_img: {
         const struct file *f = picture_file(n);
-        return !(alt && *alt) || (f && (f->state != HERE || picture_size(n->file, &w, &h, &ratio)) && f->state != MISSING);
+        return f ? f->state != MISSING && (f->state != HERE || picture_size(n->file, &w, &h, &ratio)) : !node_value(n, W_alt);
     }
     case W_object:
         return !n->first || picture_size(picture_file(n), &w, &h, &ratio);
@@ -182,7 +190,8 @@ static struct picture *open_picture(struct file *f) {
         return f->picture->is_broken ? NULL : f->picture;
     struct picture *p = f->picture = pool_take(&page_pool, sizeof *p);
     int parts;
-    if (stbi_info_from_memory(f->data, f->size, &p->w, &p->h, &parts))
+    p->is_webp = WebPGetInfo(f->data, f->size, &p->w, &p->h);
+    if (p->is_webp || stbi_info_from_memory(f->data, f->size, &p->w, &p->h, &parts))
         return p;
     size_t length;
     const char *start = memmem(f->data, f->size, "<svg", 4);
@@ -277,6 +286,16 @@ void pictures_close(void) {
             forget_dots(f->picture);
 }
 
+static uint32_t *read_dots(const struct file *f, int *w, int *h) {
+    int parts;
+    uint32_t *dots = (uint32_t *)(f->picture->is_webp ? WebPDecodeRGBA(f->data, f->size, w, h) : stbi_load_from_memory(f->data, f->size, w, h, &parts, 4));
+    for (size_t i = 0; dots && i < (size_t)*w * *h; i++) {  // red and blue change places, and the colors are multiplied by alpha
+        const uint32_t c = dots[i];
+        dots[i] = multiplied((c & 0xff00ff00) | (c & 255) << 16 | (c >> 16 & 255));
+    }
+    return dots;
+}
+
 const uint32_t *picture_dots(struct file *f, int w, int h) {
     struct picture *p = open_picture(f);
     if (!p || p->svg || w <= 0 || h <= 0 || (size_t)w * h * 4 > MOST_DOTS)
@@ -294,13 +313,9 @@ const uint32_t *picture_dots(struct file *f, int w, int h) {
             break;
         forget_dots(oldest);
     }
-    int real_w, real_h, parts;
-    uint32_t *all = (uint32_t *)stbi_load_from_memory(f->data, f->size, &real_w, &real_h, &parts, 4), *dots = NULL;
+    int real_w, real_h;
+    uint32_t *all = read_dots(f, &real_w, &real_h), *dots = NULL;
     if (all) {
-        for (size_t i = 0; i < (size_t)real_w * real_h; i++) {  // red and blue change places, and the colors are multiplied by alpha
-            const uint32_t c = all[i];
-            all[i] = multiplied((c & 0xff00ff00) | (c & 255) << 16 | (c >> 16 & 255));
-        }
         dots = real_w == w && real_h == h ? all : malloc((size_t)w * h * 4);
         if (dots && dots != all)
             scale(all, real_w, real_h, dots, w, h);

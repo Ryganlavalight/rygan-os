@@ -178,7 +178,7 @@ static const struct { word name; uint16_t offset, size; } more_fields[] = {
     MORE(W_color, color), MORE(W_display, display), MORE(W_font_size, font_size), MORE(W_font_size, size_word),
     MORE(W_font_size, size_is_fixed), MORE(W_font_family, font), MORE(W_font_family, families),
     MORE(W_font_weight, weight), MORE(W_font_style, italic), MORE(W_line_height, line_height), MORE(W_line_height, line_factor),
-    MORE(W_white_space, white_space), MORE(W_white_space, text_wrap), MORE(W_text_wrap, text_wrap), MORE(W_cursor, cursor), MORE(W_list_style_type, list_type),
+    MORE(W_white_space, white_space), MORE(W_white_space, text_wrap), MORE(W_text_wrap, text_wrap), MORE(W_text_wrap, balances), MORE(W_cursor, cursor), MORE(W_list_style_type, list_type),
     MORE(W_list_style_type, list_mark), MORE(W_list_style_image, list_image), MORE(W_border_spacing, spacing), MORE(W_text_shadow, text_shadow),
     MORE(W_quotes, quotes), MORE(W_quotes, quote_count), MORE(W_fill, fill), MORE(W_stroke, stroke), MORE(W_stroke_dasharray, dashes),
     MORE(W_stroke_dasharray, dash_count), MORE(W_background_image, images), MORE(W_background_image, image_count),
@@ -266,7 +266,7 @@ static const struct { word name, same; } other_names[] = {
     { W_border_start_end_radius, W_border_top_right_radius }, { W_border_end_end_radius, W_border_bottom_right_radius },
     { W_border_end_start_radius, W_border_bottom_left_radius }, { W_grid_gap, W_gap }, { W_grid_row_gap, W_row_gap },
     { W_grid_column_gap, W_column_gap }, { W_word_wrap, W_overflow_wrap }, { W_white_space_collapse, W_white_space },
-    { W_text_wrap_mode, W_text_wrap }, { W__webkit_text_decoration, W_text_decoration },
+    { W_text_wrap_mode, W_text_wrap }, { W_text_wrap_style, W_text_wrap }, { W__webkit_text_decoration, W_text_decoration },
 };
 static word same_as[WORD_COUNT];
 static uint8_t group_of[WORD_COUNT];
@@ -362,12 +362,12 @@ float letters_down(const struct style *s) {
     return roundf(down) + (up >= 1 && roundf(down) < down);
 }
 
-float line_height_of(const struct style *s) {
-    if (s->line_height != NOTHING)
-        return s->line_height;
-    if (s->line_factor != NOTHING)
-        return s->line_factor * s->font_size;
+float usual_line_height(const struct style *s) {
     return letters_up(s) + letters_down(s) + roundf(s->font->gap * s->font_size / s->font->units);
+}
+
+float line_height_of(const struct style *s) {
+    return s->line_height != NOTHING ? s->line_height : s->line_factor != NOTHING ? s->line_factor * s->font_size : usual_line_height(s);
 }
 
 // Fonts that this browser has under another name, or has one that's as wide.
@@ -1062,12 +1062,13 @@ static int read_areas(struct tokens *t, struct making *m) {
     }
     for (; good && t->at < t->end && t->at->kind == STRING; t->at++, rows++) {
         int count = 0;
+        const char *text = t->at->text;
         for (uint32_t i = 0; i < t->at->length;) {
-            uint32_t start = i;
-            while (i < t->at->length && !is_blank(t->at->text[i]))
+            const uint32_t start = i;
+            while (i < t->at->length && !is_blank(text[i]) && (text[i] == '.') == (text[start] == '.'))
                 i++;
-            if (i > start) {
-                ADD(&names) = t->at->text[start] == '.' ? 0 : word_small(t->at->text + start, i - start);
+            if (i > start) {     // a dot is an empty field
+                ADD(&names) = text[start] == '.' ? 0 : word_small(text + start, i - start);
                 count++;
             } else {
                 i++;
@@ -1763,7 +1764,7 @@ static int read_property(struct making *m, word property, struct tokens *t) {
             if (!read_word(t, CHOICES(W_wrap, W_nowrap, W_balance, W_pretty, W_stable, W_auto), &w))
                 return 0;
             else
-                s->text_wrap = w == W_nowrap ? W_nowrap : W_wrap;
+                s->text_wrap = w == W_nowrap ? W_nowrap : W_wrap, s->balances = w == W_balance;
         return 1;
     case W_cursor:
         for (; t->at < t->end; t->at++)
@@ -1875,7 +1876,7 @@ static int read_property(struct making *m, word property, struct tokens *t) {
     case W_user_select: case W_resize: case W_will_change: case W_transition: case W_touch_action: case W_font_feature_settings: case W_caret_color:
     case W_accent_color: case W_scrollbar_width: case W_scrollbar_color: case W_scrollbar_gutter: case W_hyphens: case W_font_kerning: case W_orphans:
     case W_widows: case W_break_after: case W_break_before: case W_text_rendering: case W_font_stretch: case W_vector_effect: case W_zoom:
-    case W_contain: case W_column_span: case W_text_wrap_style: case W_perspective: case W_perspective_origin: case W_font_smooth: case W_mix_blend_mode:
+    case W_contain: case W_column_span: case W_perspective: case W_perspective_origin: case W_font_smooth: case W_mix_blend_mode:
     case W_border_image: case W_writing_mode:
         t->at = t->end;
         return 1;
@@ -2167,6 +2168,14 @@ static void hint_svg(letters *text, const struct node *n) {
         for (const word *k = known; *k; k++)
             if (*k == n->attributes[i].name && !(*k == W_transform && n->name == W_svg && !n->parent) && !strpbrk(n->attributes[i].value, ";{}"))
                 hint(text, word_text(*k), n->attributes[i].value, "");
+    const word sizes[] = { W_width, W_height };
+    for (int i = 0; i < 2 && n->name == W_svg && n->parent && n->parent->space != SVG; i++) {
+        const char *size = node_value(n, sizes[i]), *at = size;
+        if (size && !strpbrk(size, ";{}")) {
+            read_float(&at, size + strlen(size));
+            hint(text, word_text(sizes[i]), size, *at ? "" : "px");
+        }
+    }
 }
 
 static void hint_list(letters *text, const struct node *n) {
@@ -2459,9 +2468,10 @@ struct style *style_part(struct node *top, const struct style *around) {
         top->placeholder_style = make_style(top, s, W_placeholder);
     top->letter_style = make_style(top, s, W_first_letter);
     css_enter(top);
+    const struct style *inner = node_is(top, W_details) ? style_anonymous(s, W_block) : s;  // there's another box around what's in it
     for (struct node *n = top->first; n; n = n->after)
         if (n->kind == ELEMENT)
-            style_part(n, s);
+            style_part(n, inner);
     css_leave(top);
     depth--;
     return s;

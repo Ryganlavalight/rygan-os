@@ -4,7 +4,14 @@
 #define MOST_TRACKS 2000
 #define MOST_FIELDS 4000000      // of one grid
 
-struct grid_item { struct box *box; int start[2], span[2], is_late; };  // for columns and rows. A start of -1 isn't known yet
+struct grid_item {
+    struct box *box;
+    int start[2], span[2];       // for columns and rows. A start of -1 isn't known yet
+    int is_late;
+    struct box *home;            // the grid that it's in, and its place there. That's another one if a grid shares its tracks with this one
+    const struct grid_item *own;
+    float more;                  // how much the sides of that grid add to it
+};
 struct track_size {
     struct length least, most;
     float share;                 // like 1fr
@@ -12,9 +19,12 @@ struct track_size {
     int is_empty;                // it was made by auto-fit, and disappears
 };
 struct grid {
-    struct grid_item *items;
-    int count, repeats[2], chosen[2], before[2], tracks[2];  // tracks that the style asks for, those in front of them, and all together
+    struct grid_item *items, *sized[2];  // and those that decide how big the tracks are, with the ones in subgrids
+    int count, sized_count[2], repeats[2], chosen[2], before[2], tracks[2];  // tracks that the style asks for, those in front of them, and all together
     struct track_size *sizes[2];
+    float gap[2];
+    const struct grid *around;   // of a subgrid: the one that has its tracks,
+    int from[2], span[2];        // and which ones. The span is 0 if it has its own ones
 };
 enum { COLUMNS, ROWS };
 enum { AS_SMALL, AS_BIG, IN_ROOM };  // how much space there is: as little as possible, as much as needed, or a certain size
@@ -39,6 +49,8 @@ static int repeats_of(const struct tracks *t, float room, float gap) {
 }
 
 static int count_tracks(const struct box *b, int side, int repeats) {
+    if (b->grid->span[side])
+        return b->grid->span[side];
     const struct tracks *t = tracks_of(b, side);
     const struct areas *a = b->style->areas;
     const int count = t ? t->count + (repeats - 1) * t->again_count : 0, others = a ? side ? a->rows : a->columns : 0;
@@ -249,27 +261,87 @@ static void place_items(struct box *b, const int *repeats) {
     g->repeats[0] = repeats[0], g->repeats[1] = repeats[1];
 }
 
-static struct grid *grid_of(struct box *b, float w, float h) {
-    if (!b->grid) {
-        struct grid *g = b->grid = pool_take(&layout_pool, sizeof *g);
-        int count = 0;
-        for (struct box *c = b->first; c; c = c->next)
-            count += !is_out(c);
-        g->items = pool_take(&layout_pool, (count + 1) * sizeof *g->items);
-        for (struct box *c = b->first; c; c = c->next) {
-            if (is_out(c))
+static void find_items(struct box *b) {
+    struct grid *g = b->grid = pool_take(&layout_pool, sizeof *g);
+    int count = 0;
+    for (struct box *c = b->first; c; c = c->next)
+        count += !is_out(c);
+    g->items = pool_take(&layout_pool, (count + 1) * sizeof *g->items);
+    for (struct box *c = b->first; c; c = c->next) {
+        if (is_out(c))
+            continue;
+        int at = g->count++;
+        for (; at && g->items[at - 1].box->style->order > c->style->order; at--)
+            g->items[at] = g->items[at - 1];
+        g->items[at] = (struct grid_item){ .box = c, .home = b };
+    }
+}
+
+static int is_subgrid(const struct box *c, int side) {
+    const struct tracks *t = side ? c->style->grid_rows : c->style->grid_columns;
+    return c->kind == GRID_BOX && t && t->subgrid;
+}
+
+static struct grid *grid_of(struct box *b, float w, float h);
+
+// What's in a subgrid counts for the tracks of the grid around it.
+static void find_sized(struct box *b, int side) {
+    struct grid *g = b->grid;
+    int count = 0;
+    for (int i = 0; i < g->count; i++) {
+        struct grid_item *t = &g->items[i];
+        t->own = t;
+        count++;
+        if (!is_subgrid(t->box, side))
+            continue;
+        if (!t->box->grid)
+            find_items(t->box);
+        struct grid *sub = t->box->grid;
+        sub->around = g;
+        sub->from[side] = t->start[side];
+        sub->span[side] = t->span[side];
+        sub->repeats[0] = 0;     // so that its items get their places again
+        t->box->known.is_set = t->box->natural.is_set = 0;
+        count += grid_of(t->box, NOTHING, NOTHING)->sized_count[side];
+    }
+    g->sized[side] = pool_take(&layout_pool, (count + 1) * sizeof *g->sized[side]);
+    g->sized_count[side] = 0;
+    for (int i = 0; i < g->count; i++) {
+        const struct grid_item *t = &g->items[i];
+        const struct grid *sub = t->box->grid;
+        if (!is_subgrid(t->box, side)) {
+            g->sized[side][g->sized_count[side]++] = *t;
+            continue;
+        }
+        const int start = side ? TOP : LEFT, end = side ? BOTTOM : RIGHT;
+        const struct box *c = t->box;
+        const float gap = (sub->gap[side] - g->gap[side]) / 2;
+        set_sides(t->box, NOTHING);
+        for (int k = 0; k < sub->sized_count[side]; k++) {
+            struct grid_item in = sub->sized[side][k];
+            if (in.start[side] + in.span[side] > t->span[side])
                 continue;
-            int at = g->count++;
-            for (; at && g->items[at - 1].box->style->order > c->style->order; at--)
-                g->items[at] = g->items[at - 1];
-            g->items[at] = (struct grid_item){ .box = c };
+            in.more += in.start[side] ? gap : c->margin[start] + c->border[start] + c->padding[start];
+            in.more += in.start[side] + in.span[side] < t->span[side] ? gap : c->margin[end] + c->border[end] + c->padding[end];
+            in.start[side] += t->start[side];
+            g->sized[side][g->sized_count[side]++] = in;
         }
     }
+}
+
+static struct grid *grid_of(struct box *b, float w, float h) {
+    const struct length gaps[2] = { b->style->column_gap, b->style->row_gap };
+    if (!b->grid)
+        find_items(b);
+    for (int side = 0; side < 2; side++)
+        b->grid->gap[side] = b->grid->span[side] && gaps[side].kind == AUTO ? b->grid->around->gap[side] : gap_of(gaps[side], side ? h : w);
     const int repeats[2] = { repeats_of(tracks_of(b, 0), w, gap_of(b->style->column_gap, w)), repeats_of(tracks_of(b, 1), h, gap_of(b->style->row_gap, h)) };
     if (b->grid->repeats[0] != repeats[0] || b->grid->repeats[1] != repeats[1]) {
         for (int i = 0; i < b->grid->count; i++)
             b->grid->items[i].is_late = 0;
         place_items(b, repeats);
+        find_sized(b, COLUMNS);
+        find_sized(b, ROWS);
     }
     return b->grid;
 }
@@ -300,28 +372,28 @@ static float item_width(const struct box *b, struct box *c, float field, float f
     return w;
 }
 
-static float gaps_in(const struct grid *g, int side, int from, int span, float gap) {
+static float gaps_in(const struct grid *g, int side, int from, int span) {
     int count = 0;
     for (int i = from; i < from + span; i++)
         count += !g->sizes[side][i].is_empty;
-    return gap * max2(count - 1, 0);
+    return g->gap[side] * max2(count - 1, 0);
 }
 
-static float field_size(const struct grid *g, int side, const struct grid_item *t, float gap) {
-    float size = gaps_in(g, side, t->start[side], t->span[side], gap);
+static float field_size(const struct grid *g, int side, const struct grid_item *t) {
+    float size = gaps_in(g, side, t->start[side], t->span[side]);
     for (int i = 0; i < t->span[side]; i++)
         size += g->sizes[side][t->start[side] + i].size;
     return size;
 }
 
 enum { LEAST, MINIMUM, MOST };
-static float contribution(const struct box *b, const struct grid *g, const struct grid_item *t, int side, int which, float column_gap) {
+static float contribution(const struct grid_item *t, int side, int which) {
     struct box *c = t->box;
     const struct style *s = c->style;
     const int clips = scrolls(c) && s->overflow_x != W_clip;
     if (side == COLUMNS) {
         set_sides(c, NOTHING);
-        const float margins = c->margin[LEFT] + c->margin[RIGHT];
+        const float margins = c->margin[LEFT] + c->margin[RIGHT] + t->more;
         if (which == MINIMUM && (s->width.kind == AUTO || length_has_part(s->width))) {
             const float least = chosen_width(c, s->min_width, NOTHING);
             if (least != NOTHING)
@@ -330,11 +402,12 @@ static float contribution(const struct box *b, const struct grid *g, const struc
         }
         return content_width(c, which == MOST) + margins;
     }
-    const float field = field_size(g, COLUMNS, t, column_gap);
+    const float field = field_size(t->home->grid, COLUMNS, t->own);
     set_sides(c, field);
+    const float margins = c->margin[TOP] + c->margin[BOTTOM] + t->more;
     if (which == MINIMUM && clips && s->height.kind == AUTO)
-        return max2(chosen_height(c, s->min_height, NOTHING), upright(c)) + c->margin[TOP] + c->margin[BOTTOM];
-    return natural_height(c, item_width(b, c, field, NOTHING), field, NOTHING) + c->margin[TOP] + c->margin[BOTTOM];
+        return max2(chosen_height(c, s->min_height, NOTHING), upright(c)) + margins;
+    return natural_height(c, item_width(t->home, c, field, NOTHING), field, NOTHING) + margins;
 }
 
 static int is_open(struct length length, float room) {  // it goes by what's in it
@@ -370,20 +443,20 @@ static void grow(struct track_size **list, int count, float space, int is_limit)
     }
 }
 
-static void fit_items(const struct box *b, struct grid *g, int side, int way, float room, float gap, float column_gap) {
+static void fit_items(struct grid *g, int side, int way, float room) {
     struct track_size *sizes = g->sizes[side], *list[MOST_TRACKS];
     int widest = 1;
-    for (int i = 0; i < g->count; i++)
-        widest = widest > g->items[i].span[side] ? widest : g->items[i].span[side];
+    for (int i = 0; i < g->sized_count[side]; i++)
+        widest = widest > g->sized[side][i].span[side] ? widest : g->sized[side][i].span[side];
     for (int span = 1; span <= widest; span++) {
-        for (int i = 0; i < g->count; i++) {
-            const struct grid_item *t = &g->items[i];
+        for (int i = 0; i < g->sized_count[side]; i++) {
+            const struct grid_item *t = &g->sized[side][i];
             struct track_size *s = &sizes[t->start[side]];
             if (t->span[side] != span || span > MOST_TRACKS)
                 continue;
             page_steps(span);
             int open_least = 0, open_most = 0, shares = 0, wants_most = 0;
-            float all = gaps_in(g, side, t->start[side], span, gap), limits = all;
+            float all = gaps_in(g, side, t->start[side], span), limits = all;
             for (int k = 0; k < span; k++) {
                 open_least += is_open(s[k].least, room);
                 open_most += is_open(s[k].most, room) && !s[k].share;
@@ -393,7 +466,7 @@ static void fit_items(const struct box *b, struct grid *g, int side, int way, fl
             }
             if (open_least) {
                 const int which = wants_most ? MOST : s[0].least.kind == MIN_CONTENT || way == AS_SMALL ? LEAST : MINIMUM;
-                float needs = contribution(b, g, t, side, which, column_gap);
+                float needs = contribution(t, side, which);
                 if (which == MINIMUM && !shares) {  // not more than what the tracks can have
                     float most = 0;
                     for (int k = 0; k < span; k++)
@@ -422,7 +495,7 @@ static void fit_items(const struct box *b, struct grid *g, int side, int way, fl
                 for (int k = 0; k < span; k++)
                     if (is_open(s[k].most, room))
                         list[count++] = &s[k];
-                float needs = contribution(b, g, t, side, which, column_gap);
+                float needs = contribution(t, side, which);
                 for (int k = 0; k < count; k++) {
                     const struct length most = list[k]->most;
                     if (span == 1 && most.kind == FIT_CONTENT && (most.px || most.part))
@@ -436,7 +509,7 @@ static void fit_items(const struct box *b, struct grid *g, int side, int way, fl
     }
 }
 
-static float share_size(const struct box *b, const struct grid *g, int side, float room, float gap, float column_gap) {  // how big 1fr is
+static float share_size(const struct grid *g, int side, float room) {  // how big 1fr is
     const struct track_size *s = g->sizes[side];
     const int count = g->tracks[side];
     float fr = 0;
@@ -444,18 +517,18 @@ static float share_size(const struct box *b, const struct grid *g, int side, flo
         for (int i = 0; i < count; i++)
             if (s[i].share)
                 fr = max2(fr, s[i].size / max2(s[i].share, 1));
-        for (int i = 0; i < g->count; i++) {
-            const struct grid_item *t = &g->items[i];
-            float shares = 0, others = gaps_in(g, side, t->start[side], t->span[side], gap);
+        for (int i = 0; i < g->sized_count[side]; i++) {
+            const struct grid_item *t = &g->sized[side][i];
+            float shares = 0, others = gaps_in(g, side, t->start[side], t->span[side]);
             for (int k = t->start[side]; k < t->start[side] + t->span[side]; k++)
                 shares += s[k].share, others += s[k].share ? 0 : s[k].size;
             if (shares)
-                fr = max2(fr, (contribution(b, g, t, side, MOST, column_gap) - others) / max2(shares, 1));
+                fr = max2(fr, (contribution(t, side, MOST) - others) / max2(shares, 1));
         }
         return fr;
     }
     for (int round = 0; round <= count; round++) {  // tracks that need more than their share don't count
-        float shares = 0, left = room - gaps_in(g, side, 0, count, gap);
+        float shares = 0, left = room - gaps_in(g, side, 0, count);
         const float before = fr;
         for (int i = 0; i < count; i++) {
             const int counts = s[i].share && (!round || s[i].size <= before * s[i].share + 0.005f);
@@ -469,18 +542,54 @@ static float share_size(const struct box *b, const struct grid *g, int side, flo
     return fr;
 }
 
+// A subgrid has the tracks of the grid around it. Its sides take some of the first and the last one.
+static float shared_tracks(struct box *b, struct grid *g, int side) {
+    const struct grid *a = g->around;
+    const float gap = g->gap[side] - a->gap[side];
+    float all = gaps_in(g, side, 0, g->tracks[side]);
+    for (int i = 0; i < g->tracks[side]; i++) {
+        struct track_size *s = &g->sizes[side][i];
+        const int is_first = !i, is_last = i == g->span[side] - 1, start = side ? TOP : LEFT, end = side ? BOTTOM : RIGHT;
+        s->size = i < g->span[side] ? a->sizes[side][g->from[side] + i].size - (is_first ? 0 : gap / 2) - (is_last ? 0 : gap / 2) : 0;
+        s->size -= is_first ? b->margin[start] + b->border[start] + b->padding[start] : 0;
+        s->size = max2(s->size - (is_last ? b->margin[end] + b->border[end] + b->padding[end] : 0), 0);
+        all += s->size;
+    }
+    return all;
+}
+
+static float size_tracks(struct box *b, struct grid *g, int side, int way, float room, float least_room);
+
+// The rows can only be known when those that share them know how wide their columns are.
+static void size_columns(const struct box *b, const struct grid *g, const struct grid_item *t) {
+    struct box *c = t->box;
+    if (!is_subgrid(c, ROWS))
+        return;
+    const float field = field_size(g, COLUMNS, t);
+    set_sides(c, field);
+    const float room = max2(item_width(b, c, field, NOTHING) - across(c), 0);
+    struct grid *sub = grid_of(c, room, NOTHING);
+    size_tracks(c, sub, COLUMNS, IN_ROOM, room, 0);
+    for (int i = 0; i < sub->count; i++)
+        size_columns(c, sub, &sub->items[i]);
+}
+
 // Works out how big the columns or the rows are. Returns the size of all together, with the gaps.
-static float size_tracks(struct box *b, struct grid *g, int side, int way, float room, float least_room, float gap, float column_gap) {
+static float size_tracks(struct box *b, struct grid *g, int side, int way, float room, float least_room) {
     struct track_size *s = g->sizes[side];
     const int count = g->tracks[side];
-    float all = gaps_in(g, side, 0, count, gap);
+    if (g->span[side])
+        return shared_tracks(b, g, side);
+    for (int i = 0; i < g->count && side == ROWS; i++)
+        size_columns(b, g, &g->items[i]);
+    float all = gaps_in(g, side, 0, count);
     for (int i = 0; i < count; i++) {
         s[i].size = is_open(s[i].least, room) ? 0 : max2(length_of(s[i].least, room), 0);
         s[i].limit = is_open(s[i].most, room) || s[i].share ? INFINITY : max2(length_of(s[i].most, room), s[i].size);
         if (s[i].is_empty)
             s[i].size = s[i].limit = 0;
     }
-    fit_items(b, g, side, way, room, gap, column_gap);
+    fit_items(g, side, way, room);
     int has_shares = 0;
     for (int i = 0; i < count; i++) {
         if (s[i].limit == INFINITY && !s[i].share)
@@ -505,8 +614,8 @@ static float size_tracks(struct box *b, struct grid *g, int side, int way, float
             }
     }
     for (int pass = 0; pass < 2 && has_shares && way != AS_SMALL; pass++) {
-        const float fr = share_size(b, g, side, pass ? least_room : way == AS_BIG ? NOTHING : room, gap, column_gap);
-        all = gaps_in(g, side, 0, count, gap);
+        const float fr = share_size(g, side, pass ? least_room : way == AS_BIG ? NOTHING : room);
+        all = gaps_in(g, side, 0, count);
         for (int i = 0; i < count; i++) {
             if (s[i].share)
                 s[i].size = max2(s[i].size, fr * s[i].share);
@@ -515,7 +624,7 @@ static float size_tracks(struct box *b, struct grid *g, int side, int way, float
         if (way != AS_BIG || all >= least_room)
             break;
     }
-    all = gaps_in(g, side, 0, count, gap);
+    all = gaps_in(g, side, 0, count);
     int open = 0;
     for (int i = 0; i < count; i++) {
         all += s[i].size;
@@ -534,16 +643,15 @@ static float size_tracks(struct box *b, struct grid *g, int side, int way, float
 
 float grid_width(struct box *b, int most) {
     struct grid *g = grid_of(b, NOTHING, NOTHING);
-    const float gap = gap_of(b->style->column_gap, NOTHING);
-    return size_tracks(b, g, COLUMNS, most ? AS_BIG : AS_SMALL, NOTHING, 0, gap, gap);
+    return size_tracks(b, g, COLUMNS, most ? AS_BIG : AS_SMALL, NOTHING, 0);
 }
 
-static void place_tracks(const struct box *b, struct grid *g, int side, float room, float all, float gap) {
+static void place_tracks(const struct box *b, struct grid *g, int side, float room, float all) {
     float between, at = share(side ? b->style->align_content : b->style->justify_content, room - all, g->tracks[side], &between);
     for (int i = 0; i < g->tracks[side]; i++) {
         struct track_size *s = &g->sizes[side][i];
         s->at = at;
-        at += s->size + (s->is_empty ? 0 : gap + between);
+        at += s->size + (s->is_empty ? 0 : g->gap[side] + between);
     }
 }
 
@@ -559,26 +667,32 @@ static float place_in(const struct box *b, const struct box *c, int side, float 
 
 float layout_grid(struct box *b, float w, float h, float least_h) {
     struct grid *g = grid_of(b, w, h);
-    const float gap_x = gap_of(b->style->column_gap, w), gap_y = gap_of(b->style->row_gap, h);
     const float left = b->border[LEFT] + b->padding[LEFT], top = b->border[TOP] + b->padding[TOP];
-    const float all_w = size_tracks(b, g, COLUMNS, IN_ROOM, w, 0, gap_x, gap_x);
-    const float all_h = size_tracks(b, g, ROWS, h == NOTHING ? AS_BIG : IN_ROOM, h, h == NOTHING ? least_h : 0, gap_y, gap_x);
+    const float all_w = size_tracks(b, g, COLUMNS, IN_ROOM, w, 0);
+    const float all_h = size_tracks(b, g, ROWS, h == NOTHING ? AS_BIG : IN_ROOM, h, h == NOTHING ? least_h : 0);
     const struct grid_item *first = NULL;
     for (int i = 0; i < g->count; i++) {  // the one in the corner gives the grid its line
         const struct grid_item *t = &g->items[i];
         if (!first || t->start[ROWS] < first->start[ROWS] || (t->start[ROWS] == first->start[ROWS] && t->start[COLUMNS] < first->start[COLUMNS]))
             first = t;
     }
+    place_tracks(b, g, ROWS, max2(h == NOTHING ? all_h : h, least_h), all_h);
     if (only_sizes()) {
-        b->base = first ? first->box->base == NOTHING ? NOTHING : top + first->box->base : NOTHING;
+        if (first) {
+            struct box *c = first->box;
+            const float field_w = field_size(g, COLUMNS, first), field_h = field_size(g, ROWS, first);
+            set_sides(c, field_w);
+            const float natural = natural_height(c, item_width(b, c, field_w, NOTHING), field_w, NOTHING), chosen = chosen_height(c, c->style->height, field_h);
+            const float high = chosen != NOTHING ? chosen : fills(b, c, ROWS) ? field_h - c->margin[TOP] - c->margin[BOTTOM] : natural;
+            b->base = top + g->sizes[ROWS][first->start[ROWS]].at + place_in(b, c, ROWS, field_h, high) + (c->base == NOTHING ? high : c->base);
+        }
         return all_h;
     }
-    place_tracks(b, g, COLUMNS, w, all_w, gap_x);
-    place_tracks(b, g, ROWS, max2(h == NOTHING ? all_h : h, least_h), all_h, gap_y);
+    place_tracks(b, g, COLUMNS, w, all_w);
     for (int i = 0; i < g->count; i++) {
         const struct grid_item *t = &g->items[i];
         struct box *c = t->box;
-        const float field_w = field_size(g, COLUMNS, t, gap_x), field_h = field_size(g, ROWS, t, gap_y);
+        const float field_w = field_size(g, COLUMNS, t), field_h = field_size(g, ROWS, t);
         page_steps(10);
         set_sides(c, field_w);
         const float wide = item_width(b, c, field_w, field_h);

@@ -145,6 +145,8 @@ struct font *font_add(const uint8_t *data, size_t size, word family, int weight,
         f->descent = -s16(f, os2 + 70);
         f->gap = s16(f, os2 + 72);
     }
+    f->average = os2 ? s16(f, os2 + 2) : f->units / 2;
+    f->widest = s16(f, head + 40) - s16(f, head + 36);
     f->underline = post ? -s16(f, post + 8) : f->units / 10;
     f->underline_size = post ? s16(f, post + 10) : f->units / 20;
     find_map(f);

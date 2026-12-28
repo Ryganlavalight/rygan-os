@@ -34,12 +34,9 @@ const char *field_label(const struct node *n) {  // of a button
     return same(type, strlen(type), "reset") ? "Reset" : same(type, strlen(type), "button") ? "" : "Submit";
 }
 
-static int is_mono(const struct style *s) {  // all letters are as wide
-    return font_advance(s->font, font_glyph(s->font, 'i')) == font_advance(s->font, font_glyph(s->font, 'm'));
-}
-
 static float letter_width(const struct style *s) {  // of a usual one
-    return font_advance(s->font, font_glyph(s->font, '0')) * s->font_size * (is_mono(s) ? 1 : 1.045f);
+    const float w = s->font->average * (floorf(s->font_size * 64) / 64) / s->font->units;
+    return max2(w, roundf(w));
 }
 
 static int number_in(const struct node *n, word name, int usual) {
@@ -80,7 +77,7 @@ struct box *field_box(struct node *n) {
     const struct style *s = n->style;
     if (kind == NO_FIELD || (kind == IMAGE_FIELD && picture_file(n) && picture_file(n)->state != MISSING))
         return NULL;
-    const float line = line_height_of(s), letter = letter_width(s);
+    const float line = line_height_of(s), usual_line = usual_line_height(s), letter = letter_width(s);
     struct box *b = pool_take(&layout_pool, sizeof *b);
     b->node = n;
     b->style = s;
@@ -98,8 +95,8 @@ struct box *field_box(struct node *n) {
         break;
     }
     case TEXT_FIELD:
-        b->natural_w = ceilf(letter - 0.01f) * number_in(n, W_size, 20) + (is_mono(s) ? ceilf(letter - 0.01f) : ceilf(s->font_size * 1.25f - 0.51f));
-        b->natural_h = line;
+        b->natural_w = ceilf(letter * (number_in(n, W_size, 20) - 1) + roundf(s->font->widest * s->font_size / s->font->units) - 0.01f);
+        b->natural_h = length_has_part(s->height) ? usual_line : max2(line, usual_line);  // the way it is in other browsers
         break;
     case AREA_FIELD:
         b->natural_w = letter * number_in(n, W_cols, 20) + 15;

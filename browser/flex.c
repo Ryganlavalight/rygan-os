@@ -261,7 +261,7 @@ static void place_row(struct box *b, const struct row *r, float room, float gap,
     }
 }
 
-float layout_flex(struct box *b, float w, float h, float least_h, float most_h) {
+float layout_flex(struct box *b, float w, float h, float part_h, float least_h, float most_h) {
     const struct style *s = b->style;
     const int column = is_upright(b), wraps = s->flex_wrap != W_nowrap;
     const int is_back = s->flex_direction == W_row_reverse || s->flex_direction == W_column_reverse ? !(s->direction == W_rtl && !column)
@@ -273,7 +273,7 @@ float layout_flex(struct box *b, float w, float h, float least_h, float most_h) 
     for (int i = 0; i < count; i++) {
         page_steps(10);
         set_sides(items[i].box, w);
-        set_base(b, &items[i], w, h, !wraps);
+        set_base(b, &items[i], w, part_h, !wraps);
     }
 
     // Which items are in which row.
@@ -321,15 +321,15 @@ float layout_flex(struct box *b, float w, float h, float least_h, float most_h) 
             const word align = align_of(b, c);
             t->is_stretched = align == W_stretch && !has_auto_margin(c, !column) && (column ? c->style->width : c->style->height).kind == AUTO;
             if (column) {
-                t->cross = cross_width(b, c, w, h, !wraps);
+                t->cross = cross_width(b, c, w, part_h, !wraps);
             } else {
                 t->main = snap(t->main);
-                const float chosen = chosen_height(c, c->style->height, h);
-                t->cross = chosen != NOTHING ? limited_height(c, chosen, h) : row_count == 1 && !wraps && h != NOTHING && t->is_stretched
-                           && align != W_baseline ? 0 : natural_height(c, t->main, w, h);
+                const float chosen = chosen_height(c, c->style->height, part_h);
+                t->cross = chosen != NOTHING ? limited_height(c, chosen, part_h) : row_count == 1 && !wraps && h != NOTHING && t->is_stretched
+                           && align != W_baseline ? 0 : natural_height(c, t->main, w, part_h);
                 if ((align == W_baseline || align == W_first) && !has_auto_margin(c, 1)) {
                     if (chosen != NOTHING)
-                        natural_height(c, t->main, w, h);
+                        natural_height(c, t->main, w, part_h);
                     t->up = c->margin[TOP] + (c->base == NOTHING ? t->cross : c->base);
                     r->up = max2(r->up, t->up);
                     down = max2(down, t->cross + cross_margins(c, 0) - t->up);
@@ -347,18 +347,6 @@ float layout_flex(struct box *b, float w, float h, float least_h, float most_h) 
     }
     const float high = column ? room : whole != NOTHING ? whole : min2(max2(all_rows, wraps ? least_h : 0), wraps ? max2(most_h, 0) : INFINITY);
     const float content = column ? room : all_rows;
-    if (b->base == NOTHING && count) {   // the first item gives the box its line, unless another one is on a line itself
-        const struct item *t = &items[rows[0].first];
-        for (int i = 0; i < rows[0].count && !column; i++)
-            if (align_of(b, items[rows[0].first + i].box) == W_baseline) {
-                t = &items[rows[0].first + i];
-                break;
-            }
-        b->base = t->box->base;
-    }
-    if (only_sizes())
-        return content;
-
     // The places of the rows, and then those of the items.
     float between = 0, top = 0, stretch = 0;
     const float free = (column ? w : high) - all_rows;
@@ -368,6 +356,24 @@ float layout_flex(struct box *b, float w, float h, float least_h, float most_h) 
             stretch = free / row_count;
         else
             top = share(turned(way, s->flex_wrap == W_wrap_reverse), free, row_count, &between);
+    }
+    if (only_sizes()) {
+        if (count) {             // the first item gives the box its line, unless another one is on a line itself
+            struct item *t = &items[rows[0].first];
+            for (int i = rows[0].first; i < rows[0].first + rows[0].count && !column; i++)
+                if (align_of(b, items[i].box) == W_baseline) {
+                    t = &items[i];
+                    break;
+                }
+            rows[0].cross += stretch;
+            if (t->is_stretched)
+                t->cross = rows[0].cross - cross_margins(t->box, column);
+            place_row(b, &rows[0], room, gap, top, is_back, column);
+            natural_height(t->box, column ? snap(t->cross) : t->main, w, part_h);
+            b->base = b->border[TOP] + b->padding[TOP] + (column ? t->place + (t->box->base == NOTHING ? t->main : t->box->base)
+                                                                 : t->cross_place + (t->box->base == NOTHING ? t->cross : t->box->base));
+        }
+        return content;
     }
     b->base = NOTHING;
     for (int k = 0; k < row_count; k++) {
@@ -381,11 +387,11 @@ float layout_flex(struct box *b, float w, float h, float least_h, float most_h) 
             if (t->is_stretched && column)
                 t->cross = limited_width(c, max2(r->cross - sides, across(c)), w);
             else if (t->is_stretched)
-                t->cross = limited_height(c, max2(r->cross - sides, upright(c)), h);
+                t->cross = limited_height(c, max2(r->cross - sides, upright(c)), part_h);
             if (column)
-                layout(c, snap(t->cross), snap(t->main), h != NOTHING || chosen_height(c, c->style->height, h) != NOTHING, w, h);
+                layout(c, snap(t->cross), snap(t->main), part_h != NOTHING || chosen_height(c, c->style->height, part_h) != NOTHING, w, part_h);
             else
-                layout(c, t->main, snap(t->cross), t->is_stretched || chosen_height(c, c->style->height, h) != NOTHING, w, h);
+                layout(c, t->main, snap(t->cross), t->is_stretched || chosen_height(c, c->style->height, part_h) != NOTHING, w, part_h);
             float cross_at = t->cross_place;
             if (s->flex_wrap == W_wrap_reverse)
                 cross_at = (column ? w : high) - (top + r->cross) + (cross_at - top);

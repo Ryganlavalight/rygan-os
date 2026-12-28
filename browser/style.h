@@ -76,6 +76,7 @@ struct style {
     float line_factor;           // or as a part of the font size, or NOTHING
     float letter_spacing, word_spacing, tab_size;
     float spacing[2];            // between the cells of a table
+    int balances;                // lines that are all about as long
     struct length indent;
     int weight, italic;
     word text_align, text_align_last, text_transform, white_space, text_wrap, word_break, overflow_wrap, visibility, cursor;
@@ -161,6 +162,7 @@ void style_page(struct page *page);                      // works out the style 
 struct style *style_part(struct node *node, const struct style *around);  // of this one and all in it
 struct style *style_anonymous(const struct style *around, word display);  // for boxes that aren't a part of the page
 float line_height_of(const struct style *style);          // in dots
+float usual_line_height(const struct style *style);       // if the page doesn't say how high
 float letters_up(const struct style *style);
 float letters_down(const struct style *style);
 int style_differs(const struct style *a, const struct style *b);  // 0 if not, 1 if it only has other colors, 2 if its place changes

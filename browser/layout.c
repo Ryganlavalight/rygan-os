@@ -652,7 +652,7 @@ void layout(struct box *b, float w, float h, int h_counts, float around_w, float
     const float least = max2(limited_height(b, 0, around_h) - sides, 0), most = max2(limited_height(b, 1e9f, around_h) - sides, 0);
     switch (b->kind) {
     case FLEX_BOX:
-        inside = layout_flex(b, inner_w, h == NOTHING ? NOTHING : max2(h - sides, 0), least, most);
+        inside = layout_flex(b, inner_w, h == NOTHING ? NOTHING : max2(h - sides, 0), inner_h, least, most);
         break;
     case GRID_BOX:
         inside = layout_grid(b, inner_w, h == NOTHING ? NOTHING : max2(h - sides, 0), least);
@@ -704,64 +704,14 @@ float natural_height(struct box *b, float w, float around_w, float around_h) {
     return b->natural.h;
 }
 
-// Several columns. Everything goes into one that's very high, and then that's cut into pieces.
-// shortcut: a line or a box always stays whole, and so do tables, flex boxes and grids. That's only visible with very high ones.
-struct cutter { float top, high; int column, count; float step; };
-
-static int cut(struct cutter *c, struct box *b, float offset, float *added);
-
-static float place_in_columns(struct box *b, float high, int count, float step, float inside, int *used) {
-    // Returns how high the highest column is.
-    float column_top = 0, highest = 0, x = 0;
-    int column = 0;
-    const float top = b->border[TOP] + b->padding[TOP];
-    (void)inside;
-    (void)count;
-    if (b->has_lines) {
-        for (size_t i = 0; i < b->lines->count; i++) {
-            struct line *line = &b->lines->items[i];
-            const float y = line->y - top;
-            if (y + line->h - column_top > high + 0.02f && y > column_top) {
-                column++, x += step;
-                column_top = y;
-            }
-            highest = max2(highest, y + line->h - column_top);
-            line->y -= column_top;
-            line->column = column;
-            for (uint32_t p = line->first; p < line->first + line->count; p++) {
-                struct piece *piece = &b->lines->pieces[p];
-                piece->x += x;
-                piece->y -= column_top;
-                if (piece->box->kind != INLINE_BOX && piece->box->kind != TEXT_BOX) {
-                    piece->box->x += x;
-                    piece->box->y -= column_top;
-                }
-            }
-        }
-    }
-    for (struct box *c = b->has_lines ? NULL : b->first; c; c = c->next) {
-        if (is_out(c))
-            continue;
-        const float y = c->y - top;
-        if (y + c->h - column_top > high + 0.02f && y > column_top) {
-            column++, x += step;
-            column_top = y;
-        }
-        highest = max2(highest, y + c->h - column_top);
-        c->x += x;
-        c->y -= column_top;
-    }
-    *used = column + 1;
-    return highest;
-}
-
-static float lay_columns(struct box *b, float w, float h) {
+// Several columns, if there's room for them.
+static float lay_columns(struct box *b, float w, float most_h) {
     const struct style *s = b->style;
-    const float gap = s->column_gap.kind == AUTO ? s->font_size : max2(length_of(s->column_gap, w), 0);
+    const float gap = s->column_gap.kind == AUTO ? s->font_size : max2(length_of(s->column_gap, w), 0), whole = b->w;
     const float wide = s->column_width.kind == FIXED ? max2(s->column_width.px, 1) : 0;
-    int count = wide ? max2(1, floorf((w + gap) / (wide + gap))) : 1e6f;
+    int count = wide ? max2(1, floorf((w + gap) / (wide + gap))) : s->columns;
     count = s->columns ? min2(count, s->columns) : count;
-    const float each = max2((w - gap * (count - 1)) / count, 0), whole = b->w;
+    const float each = max2((w - gap * (count - 1)) / count, 0);
     struct flow f = new_flow();
     struct strut under;
     b->w = each + across(b);
@@ -770,38 +720,7 @@ static float lay_columns(struct box *b, float w, float h) {
     floats.count = f.first;
     b->w = whole;
     b->columns = count;
-    if (count < 2 || inside <= 0)
-        return inside;
-    // The lowest height that's enough for all columns.
-    const float top = b->border[TOP] + b->padding[TOP];
-    float high = inside / count;
-    for (int tries = 0; tries < 200; tries++) {
-        float column_top = 0, more = 1e9f;
-        int column = 0;
-        #define TRY(at, size) do { \
-            const float y_ = (at) - top, h_ = (size); \
-            if (y_ + h_ - column_top > high + 0.02f && y_ > column_top) { \
-                more = min2(more, y_ + h_ - column_top - high); \
-                column++; \
-                column_top = y_; \
-            } \
-            if (y_ + h_ - column_top > high) \
-                more = min2(more, y_ + h_ - column_top - high); \
-        } while (0)
-        if (b->has_lines)
-            for (size_t i = 0; i < b->lines->count; i++)
-                TRY(b->lines->items[i].y, b->lines->items[i].h);
-        else
-            for (struct box *c = b->first; c; c = c->next)
-                if (!is_out(c))
-                    TRY(c->y, c->h);
-        #undef TRY
-        if (column < count || more > 1e8f)
-            break;
-        high += max2(more, 1 / 64.0f);
-    }
-    int used;
-    return place_in_columns(b, h < high && 0 ? h : high, count, each + gap, inside, &used);
+    return count < 2 || inside <= 0 ? inside : cut_into_columns(b, inside, count, each + gap, max2(most_h, 0));
 }
 
 // What comes in the end: where everything is on the page, and the boxes that have a place of their own.
@@ -940,6 +859,8 @@ static void settle_lines(struct box *b, float w, float h) {
                 in->is_placed = 1;
                 continue;
             }
+            if (!p->w && !p->h)
+                continue;
             const float right = max2(in->x + in->w, p->x + p->w), bottom = max2(in->y + in->h, p->y + p->h);
             in->x = min2(in->x, p->x), in->y = min2(in->y, p->y);
             in->w = right - in->x, in->h = bottom - in->y;

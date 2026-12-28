@@ -315,7 +315,7 @@ static void add_text(struct builder *b, const char *text, size_t length, const s
         const struct builder *in = b;
         while (in->between)
             in = in->between;
-        if ((!in->lines && !is_part) || (is_part && !in->lines) || (in != b && !is_part))
+        if (is_part || in != b || !in->lines)
             return;
     }
     struct builder *at = place_for(b, TEXT_BOX);
@@ -436,12 +436,45 @@ static void add_marker(struct builder *b, struct node *n) {
         append(mark, text_box(m->text, m->length, style_kept_blanks(s), n, 3));
         return;
     }
-    struct box *mark = m->kind == MARK_IMAGE ? image_box(n, style_anonymous(item, W_inline), m->image, 3) : new_box(REPLACED_BOX, n, style_anonymous(item, W_inline));
-    if (m->kind != MARK_IMAGE)
+    struct style *shape = style_anonymous(item, W_inline);
+    struct box *mark = m->kind == MARK_IMAGE ? image_box(n, shape, m->image, 3) : new_box(REPLACED_BOX, n, shape);
+    if (m->kind != MARK_IMAGE) {
+        const float up = letters_up(item);
+        const int is_arrow = m->kind == OPENED || m->kind == CLOSED;
         mark->marker = m;
+        mark->natural_w = mark->natural_h = is_arrow ? item->font_size * 0.66f : floorf((floorf(up * 2 / 3) + 1) / 2);
+        shape->margin[LEFT] = (struct length){ .px = is_arrow ? 0 : -1 };
+        shape->margin[RIGHT] = (struct length){ .px = item->font_size * (is_arrow ? 0.4f : 1) };
+        shape->vertical_align = W_length;
+        shape->vertical = (struct length){ .px = is_arrow ? 0 : up - floorf(3 * (up - floorf(up * 2 / 3)) / 2) - mark->natural_h };
+    }
     mark->part = 3;
     mark->on_line = 1;
     append(line_place(b), mark);
+}
+
+// Instead of a picture that isn't there: a small symbol, and the text that says what's on it.
+static struct box *missing_picture(struct node *n) {
+    const char *alt = node_value(n, W_alt);
+    struct style *s = pool_take(&layout_pool, sizeof *s), *left = style_anonymous(n->style, W_block);
+    *s = *n->style;
+    if (s->display == W_inline) {  // its size only counts for the picture
+        s->display = W_inline_block;
+        s->width = s->height = (struct length){ .kind = AUTO };
+    }
+    s->ratio = 0;
+    struct box *b = new_box(FLOW_BOX, n, s);
+    b->has_lines = 1;
+    if (alt ? !*alt : !node_value(n, W_src))
+        return b;
+    left->floats = W_left;
+    struct box *symbol = new_box(REPLACED_BOX, NULL, left);
+    symbol->natural_w = symbol->natural_h = 16;
+    symbol->is_missing = 1;
+    append(b, symbol);
+    if (alt)
+        append(b, text_box(alt, strlen(alt), s, n, 0));
+    return b;
 }
 
 static void add_node(struct builder *b, struct node *n);
@@ -457,15 +490,15 @@ static void add_inside(struct builder *b, struct node *n) {
         add_marker(b, n);
     if (n->before_style)
         add_box(b, n, n->before_style, 1);
-    if (node_is(n, W_img) || node_is(n, W_area)) {  // the picture is missing
-        const char *alt = node_value(n, W_alt);
-        if (alt)
-            add_text(b, alt, strlen(alt), n->style, n, 0);
-    }
     for (struct node *c = n->first; c; c = c->after)
         add_node(b, c);
     if (n->after_style)
         add_box(b, n, n->after_style, 2);
+    if (node_is(n, W_details) && !node_has(n, W_open)) {  // there's an empty box instead of what's hidden, so the last margin stays inside
+        struct box *rest = new_box(FLOW_BOX, NULL, style_anonymous(n->style, W_block));
+        rest->own_flow = rest->is_anonymous = 1;
+        put_block(place_for(b, FLOW_BOX), rest);
+    }
     depth--;
     counters = before;
 }
@@ -543,6 +576,8 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
     struct box *box = part ? NULL : field_box(n);
     if (!box && !part && is_picture(n))
         box = image_box(n, s, n->space == SVG ? NULL : picture_file(n), 0);
+    else if (!box && !part && node_is(n, W_img))
+        box = missing_picture(n);
     if (box && box->kind == REPLACED_BOX && !part && n->space == SVG)
         svg_size(n, &box->natural_w, &box->natural_h, &box->ratio);
     const int is_made = box != NULL;
@@ -570,6 +605,7 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
     }
     if (is_made)
         return;
+    box->centers = box->kind == FLOW_BOX && !part && node_is(n, W_button);
     struct builder in = { .block = box };
     if (!part && n->letter_style && box->kind == FLOW_BOX)
         first_letter.style = n->letter_style, first_letter.node = n;
