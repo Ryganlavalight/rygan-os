@@ -47,6 +47,11 @@ static uint32_t letter_lower(uint32_t c) {
     return c;
 }
 
+static float letter_size(float size) {  // that's how exact other browsers are, and they cut it twice
+    size = floorf(size * 100 + 0.01f) / 100;
+    return floorf(size * 100) / 100;
+}
+
 struct letter letter_of(const struct style *s, uint32_t c) {
     struct letter l = { s->font, 0, s->font_size, 0 };
     if (s->small_caps && letter_upper(c) != c) {
@@ -61,7 +66,8 @@ struct letter letter_of(const struct style *s, uint32_t c) {
             l.font = font_symbols();
         }
     }
-    l.advance = font_advance(l.font, l.glyph) * floorf(l.size * 64) / 64;  // others do that, too
+    l.size = letter_size(l.size);
+    l.advance = font_advance(l.font, l.glyph) * floorf(l.size * 64) / 64;
     return l;
 }
 
@@ -166,7 +172,7 @@ static void collect_text(struct collector *c, struct box *t) {
     const int keeps_lines = s->white_space != W_collapse, keeps = keeps_lines && s->white_space != W_preserve_breaks;
     const int wraps = s->text_wrap == W_wrap || s->white_space == W_break_spaces;
     size_t word = 0;             // the bit that gets the next letters, plus 1
-    if (c->before.font != s->font || c->before.size != s->font_size)
+    if (c->before.font != s->font || c->before.size != letter_size(s->font_size))
         c->before.font = NULL;
     for (const char *at = t->text, *end = at + t->length; at < end;) {
         uint32_t letter = read_utf8(&at, end);
