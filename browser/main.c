@@ -473,6 +473,11 @@ static int catch_up(void) {
     return 1;
 }
 
+static void load_again(void) {
+    if (visit)
+        go(visits[visit].address, "", visit);
+}
+
 static void start_typing(int keep) {
     is_all = keep && !is_typing;
     if (!is_typing) {
@@ -491,8 +496,8 @@ static void click_top(int x) {
     } else if (x < 3 * BUTTON) {
         if (is_loading)
             stop();
-        else if (visit)
-            go(visits[visit].address, "", visit);
+        else
+            load_again();
     } else if (is_typing) {
         const float at = x - field().x - 10 + hidden();
         struct letters l = { .at = typed, .end = typed + strlen(typed), .style = &letters };
@@ -603,6 +608,8 @@ static void press(uint32_t key) {
     } else if (key == KEY_ESCAPE) {
         stop();
         select_nothing();
+    } else if (key == KEY_F5) {
+        load_again();
     } else if (key == KEY_COPY) {
         copy();
     } else if (key == KEY_LINE) {

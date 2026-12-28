@@ -19,21 +19,30 @@ jpeg = base64.b64decode(
     "PwIf/8QAFBABAAAAAAAAAAAAAAAAAAAAIP/aAAgBAQABPyEf/9oADAMBAAIAAwAAABD7/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAwEBPxB//8QAFBEBAAAA"
     "AAAAAAAAAAAAAAAAAP/aAAgBAgEBPxB//8QAFBABAAAAAAAAAAAAAAAAAAAAIP/aAAgBAQABPxAf/9k=")
 gif = base64.b64decode("R0lGODdhAQABAIEAAP8AAAAAAAAAAAAAACwAAAAAAQABAAAIBAABBAQAOw==")
+webp = base64.b64decode("UklGRhwAAABXRUJQVlA4TBAAAAAvB8ABAAfQ/+h//wMR0f8A")
+svg = b"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0h10v10z" fill="#f0f"/><circle cx="2" cy="8" r="2"/></svg>"""
+places = "".join(f"img:nth-of-type({i + 1}) {{ left: {100 + 150 * i}px }}" for i in range(5))
 pages = {
     "/": """<!DOCTYPE html><title>
-        First p&aacute;ge </title><script>document.write("<title>WRONG</title>")</script><style>p { color: red }</style>
-        <h1>First page</h1><p><a href="folder/../second?x=1&amp;y=2">Second <b>page</b></a></p>
-        <img src="/yellow.png" width=100 height=100><img src=blue.jpg width=100 height=100><img src="red.gif" width="100" height="100">
-        <blockquote><img src="/yellow.png" width=2000 height=2000></blockquote>""",
-    "/second": """<title>Second page</title><p><a href="#the%20end">To the end</a><p>""" + "a line<br>" * 100
+        First p&aacute;ge </title><link rel=stylesheet href=style.css>
+        <script>document.write("<title>WRONG</title>")</script><style>a { color: red }</style>
+        <a href="folder/../second?x=1&amp;y=2">Second <b>page</b></a>
+        <img src="/yellow.png"><img src=blue.jpg><img src="red.gif"><img src="cyan.webp"><img src="purple.svg">
+        <p>The mouse goes here</p><label for=on>Menu</label><input type=checkbox id=on><nav></nav>""",
+    "/style.css": """@import "more.css"; body { margin: 0 } a, img, p, label, nav { position: absolute; margin: 0 }
+        a { left: 100px; top: 100px; font: 16px sans-serif } img { top: 200px; width: 100px; height: 100px }
+        p { left: 100px; top: 400px; width: 200px; height: 60px; background: #00f } p:hover { background: #0f0 }
+        label { left: 400px; top: 400px } nav { display: none; right: 0; top: 400px; width: 25%; height: 60px; background: #ff0 }
+        :checked + nav { display: block } @media (max-width: 1000px) { body { background: #f0f } }""" + places,
+    "/more.css": "@import \"style.css\"; input { display: none }",
+    "/second": """<title>Second page</title><style>body { font: 16px/20px sans-serif } b { position: fixed; right: 0; top: 0;
+        width: 50px; height: 50px; background: red }</style><b></b><p><a href="#the%20end">To the end</a><p>""" + "a line<br>" * 100
         + """<p id="the end"><img src="yellow.png" width="100" height="100"></p>""" + "another line<br>" * 100,
-    "/menus": """<title>Menus page</title><nav>one</nav><div><nav>two</nav></div>
-        <div class="mw-collapsed"><div class="mw-collapsible-content"><img src="red.gif" width="100" height="100"></div></div>
-        <p><img src="yellow.png" width="100" height="100"><table><tr><td><div style="position: absolute">a name on a map</div>
-        <table><tr><td><div>left</div><td><div>right</div></table><td><img src="yellow.png" width="100" height="100"></table>""",
-    "/hostile": """<title>Hostile page</title><img src=huge.png><img src=half.jpg><img src=loop><img src=file:///x><img src="
-        "red.gif width=99999999 height=99999999><img src=yellow.png width=1000%>""" + "<table><tr><td colspan=999 rowspan=999>" * 300
-        + "<ul><li>" * 300 + "</b></table></p>" * 300 + "&#999999999;&#0;&nothing;<a href=" + "x" * 9000 + ">x</a><div style=float:right>" * 300,
+    "/hostile": """<title>Hostile page</title><img src=huge.png><img src=half.jpg><img src=loop><img src=file:///x>
+        <img src=red.gif width=99999999 height=99999999><img src=yellow.png width=1000%><style>@import url(style.css);
+        * { width: calc(""" + "(" * 9000 + "1px" + "; margin: -1e30px; font-size: 1e30px; --a: var(--b) var(--b); --b: var(--a) var(--a) }"
+        + " >" * 9000 + "a {</style>" + "<table><tr><td colspan=999 rowspan=999>" * 300 + "<ul><li>" * 300 + "</b></table></p>" * 300
+        + "&#999999999;&#0;&nothing;<a href=" + "x" * 9000 + ">x</a><div style=float:right>" * 300 + "<svg>" * 300,
     "/again": "<title>Second try</title>",
     "/busy": "<title>Busy page</title>" + "<div style=float:right>x" * 200000,
 }
@@ -56,6 +65,8 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.answer(429, "text/html", b"<title>WRONG</title>", ("Retry-After", "1"))
         elif self.path in ("/second?x=1&y=2", "/loop"):
             self.answer(302, "text/html", b"", ("Location", "second" if self.path != "/loop" else "loop"))
+        elif self.path.endswith(".css"):
+            self.answer(200, "text/css", pages[self.path].encode())
         elif self.path in pages:
             self.answer(200, "text/html; charset=utf-8", pages[self.path].encode())
         elif self.path == "/text":
@@ -70,6 +81,10 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.answer(200, "image/jpeg", jpeg if self.path == "/blue.jpg" else jpeg[:300])
         elif self.path == "/red.gif":
             self.answer(200, "image/gif", gif)
+        elif self.path == "/cyan.webp":
+            self.answer(200, "image/webp", webp)
+        elif self.path == "/purple.svg":
+            self.answer(200, "image/svg+xml", svg)
         else:
             self.answer(404, "text/html", b"<title>Not here</title>")
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
@@ -82,7 +97,7 @@ site="10.0.2.2:$(cat "$log.1")"
 
 # Whether the dot at this place on the screen has about this color: 1 or 0 for red, green and blue.
 dot() {
-    mouse 5 5 false && sleep 0.5 && echo "screendump $log.3" && sleep 0.5
+    sleep 0.5 && echo "screendump $log.3" && sleep 0.5
     python3 -c '
 import sys
 name, x, y, color = sys.argv[1:]
@@ -98,26 +113,30 @@ free() {
     grep -a "MB free.$" "$log" | tail -n 1
 }
 
-# The first click is between two words of a link. The second page gets copied, and its first line goes to the terminal.
+# The page starts at 0 56 on the screen, or at 101 103 when the window is smaller. The browser's first window is only there
+# because RYGAN keeps the browser in memory from then on. The second page gets copied, and its first line goes to the terminal.
 {
-    saw 1 "^Network: on" && saw 1 "^Type help" && sleep 2 && app 1 && line "mem" && saw 1 "MB, .*MB free.$" && free > "$log.4" &&
-        line "browse $site" && saw 1 "^First page$" && line "$site" && saw 2 "^First page$" && sleep 1 &&
-        dot 174 236 110 && dot 274 236 001 && dot 374 236 100 && dot 374 400 110 &&
-        click 176 166 && saw 1 "^Second page$" && dot 222 154 000 &&
+    saw 1 "^Network: on" && saw 1 "^Type help" && sleep 2 && app 4 && saw 1 "^Browser$" && click 1260 12 && sleep 0.5 &&
+        app 1 && line "mem" && saw 1 "MB, .*MB free.$" && free > "$log.4" &&
+        line "browse $site" && saw 1 "^First páge$" && line "$site" && saw 2 "^First páge$" && sleep 1 &&
+        dot 150 306 110 && dot 300 306 001 && dot 450 306 100 && dot 600 306 011 && dot 780 270 101 && dot 720 330 000 &&
+        mouse 150 480 false && dot 280 470 010 && mouse 5 5 false && dot 280 470 001 &&
+        dot 1100 480 111 && click 410 465 && dot 1100 480 110 &&
+        click 1228 12 && sleep 0.5 && dot 800 700 101 && dot 800 530 110 && click 882 58 && sleep 0.5 && dot 800 700 111 &&
+        click 155 165 && saw 1 "^Second page$" && dot 60 300 111 && dot 1260 70 100 &&
         press ctrl-a ctrl-c alt-1 && sleep 0.5 && letters "say " && press ctrl-v ret && saw 1 "^To the end$" && press alt-4 &&
-        sleep 0.5 && click 150 114 && dot 222 154 110 &&
-        mouse 500 400 false && wheel down 3 && dot 222 154 000 && press backspace && sleep 0.5 && click 150 114 &&
-        dot 222 154 110 && press backspace && press backspace && saw 3 "^First page$" && dot 174 236 110 &&
+        sleep 0.5 && click 30 82 && dot 60 80 110 && dot 1260 70 100 &&
+        mouse 500 400 false && wheel down 3 && dot 60 80 111 && press backspace && sleep 0.5 && click 30 82 &&
+        dot 60 80 110 && press backspace && press backspace && saw 3 "^First páge$" && dot 150 306 110 &&
+        click 60 40 && saw 2 "^Second page$" && press backspace && saw 4 "^First páge$" && press f5 && saw 5 "^First páge$" &&
         press backspace && saw 2 "^Browser$" &&
-        line "$site/menus" && saw 1 "^Menus page$" && dot 174 140 110 && dot 250 300 110 && dot 335 300 110 &&
-        click 220 114 && dot 174 140 000 &&
         line "$site/hostile" && saw 1 "^Hostile page$" && sleep 1 &&
         line "$site/slow" && sleep 1 && press esc && line "$site/nothing" && saw 1 "^Not here$" &&
         line "$site/again" && saw 1 "^Second try$" &&
         line "$site/text" && saw 1 "^http://$site/text$" && line "$site/file" && saw 1 "^A file$" &&
-        line "$site/blue.jpg" && saw 1 "^http://$site/blue.jpg$" && dot 130 110 001 &&
+        line "$site/blue.jpg" && saw 1 "^http://$site/blue.jpg$" && dot 640 64 001 &&
         line "10.0.2.2:1" && saw 1 "^That didn't work$" &&
-        line "$site/busy" && sleep 3 && click 935 43 && sleep 0.5 && app 4 && saw 3 "^Browser$" && click 935 43 && sleep 0.5 &&
+        line "$site/busy" && sleep 3 && click 1260 12 && sleep 0.5 && app 4 && saw 3 "^Browser$" && click 1260 12 && sleep 0.5 &&
         line "mem" && sleep 1 && line "uptime" && saw 1 "running for" && free > "$log.5"
     echo quit 2> /dev/null
 } | vm -nic user,model=e1000
@@ -127,4 +146,4 @@ if ! grep -q "running for" "$log" || grep -q "WRONG" "$log" || ! cmp "$log.4" "$
     cat "$log" "$log.2"
     exit 1
 fi
-echo "RYGAN's browser shows pages with links and pictures, and nasty pages can't break it."
+echo "RYGAN's browser shows pages with styles, pictures and menus, and nasty pages can't break it."

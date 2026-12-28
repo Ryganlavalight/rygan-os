@@ -45,7 +45,7 @@ static int replace_variables(const struct variables *v, struct tokens t, token_l
         const struct token *a = t.at;
         if (a->kind != FUNCTION || a->name != W_var) {
             ADD(to) = *t.at++;
-            if (to->count > 100000)
+            if (to->count > 5000)    // nobody needs a value with so many parts
                 return 0;
             continue;
         }
@@ -1966,6 +1966,7 @@ static void use(struct making *m, const struct declaration *d) {
     }
     token_list list = { 0 };
     const int good = replace_variables(m->style->variables, d->value, &list, 0);
+    list.count = good ? list.count : 0;
     const struct tokens value = keep_tokens(&list);
     if ((!good || !apply(m, d->property, value)) && d->property < WORD_COUNT)
         reset(m, d->property == W_font && m->late ? W_line_height : same_as[d->property] ? same_as[d->property] : d->property, W_unset);
