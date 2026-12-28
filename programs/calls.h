@@ -22,12 +22,16 @@ enum {  // keys that aren't characters. No typed character has these numbers
 enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, ASK_SLEEP, ASK_TICKS,
        ASK_NAME, ASK_DRAW, ASK_FETCH, ASK_FETCHED, ASK_COPY };  // the last five are only for RYGAN's browser
 
-// ASK_NAME sets the name of the browser's window, and ASK_DRAW its picture. ASK_FETCH orders something from the web, and
-// ASK_FETCHED finds out whether it's there. The browser can have this many orders at a time. ASK_COPY puts text on the
-// clipboard. For the browser, ASK_KEY also returns what the mouse does: KEY_CLICK when the button goes down, KEY_DRAG for
-// every new place until it goes up, KEY_MOVE for those without the button, and KEY_WHEEL_UP or KEY_WHEEL_DOWN. The place in
-// the picture is in the bits from 8 and 20 on. When the mouse leaves the window, it's on the place 4095, 4095.
+// ASK_NAME sets the name of the browser's window, and ASK_DRAW its picture, with how many dots it's wide and high. Someone can
+// change the size of the window at any time, and pictures with another size aren't shown. ASK_FETCH orders something from the
+// web, and ASK_FETCHED finds out whether it's there. The browser can have this many orders at a time. ASK_COPY puts text on
+// the clipboard.
 #define FETCHES 8
+
+// For the browser, ASK_KEY also returns what the mouse does: KEY_CLICK when the button goes down, KEY_DRAG for every new place
+// until it goes up, KEY_MOVE for those without the button, and KEY_WHEEL_UP or KEY_WHEEL_DOWN for every step of the wheel. The
+// place in the picture is in the bits from 8 and 20 on. When the mouse leaves the window, it's on the place NOWHERE, NOWHERE.
+#define NOWHERE 4095
 struct fetched {
     uint64_t body, size;         // where the page starts in the answer, and where it ends
     char address[ADDRESS_ROOM];  // where it really came from

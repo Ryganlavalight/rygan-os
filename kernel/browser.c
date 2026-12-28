@@ -3,8 +3,9 @@
 // shows what it draws.
 #include "program.h"
 
-#define JOBS 4            // how many things RYGAN gets at the same time, for all browser windows together
+#define JOBS 8            // how many things RYGAN gets at the same time, for all browser windows together
 #define MOST (8 << 20)    // how many bytes one of them can have
+#define MOST_WIDE 65536   // no picture for the window can be wider than this, or higher
 
 enum { NOTHING, WANTED, COMING, HERE };
 static struct order {
@@ -88,9 +89,9 @@ uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, 
         set_name(p, (const char *)a, b);
         break;
     case ASK_DRAW:
-        if (!program_owns(p, a, p->text->columns * CHAR_W * p->text->rows * CHAR_H * sizeof(uint32_t)))
+        if (b > MOST_WIDE || c > MOST_WIDE || !program_owns(p, a, b * c * sizeof(uint32_t)))
             program_end(NOT_ITS_MEMORY);
-        text_picture(p->text, (const uint32_t *)a);
+        text_picture(p->text, (const uint32_t *)a, b, c);
         break;
     case ASK_FETCH:
         if (c >= ADDRESS_ROOM || (c && !program_owns(p, b, c)))

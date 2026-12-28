@@ -340,10 +340,6 @@ static void add_margin(struct strut *s, float margin) {
     s->least = min2(s->least, margin);
 }
 
-static struct strut both(struct strut a, struct strut b) {
-    return (struct strut){ max2(a.most, b.most), min2(a.least, b.least) };
-}
-
 static float sum(struct strut s) {
     return s.most + s.least;
 }

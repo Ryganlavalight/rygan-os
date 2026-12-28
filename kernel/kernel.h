@@ -47,8 +47,8 @@ void compiler_says(char c);      // for everything that the compiler prints
 const char *desktop_start(void); // from now on print() writes in a window. Returns why there is no desktop, or NULL
 
 // The next one opens a window for a program and returns what it can write on, or NULL if there isn't enough memory. Without a
-// desktop, that's the terminal.
-struct text *desktop_open(int number, const char *name, size_t columns, size_t rows);
+// desktop, that's the terminal. If `fills` is 1, the window fills the screen until someone wants it to be this small.
+struct text *desktop_open(int number, const char *name, size_t columns, size_t rows, int fills);
 void desktop_edit(void);         // brings the editor to the front
 
 // disk.c
@@ -105,6 +105,7 @@ const char *file_delete(const char *name, int with_contents);  // or a folder, a
 const char *file_move(const char *from, const char *to, int keep);  // gives it a new name, or makes a copy if keep is 1
 const char *folder_add(const char *name);
 const char *folder_from_cd(const char *folder);  // the same as on RYGAN's CD, unless what's on the disk is newer
+const char *file_from_cd(const char *name, uint8_t **to, size_t *size);  // straight into a block of memory
 int cd_is_ours(void);            // 0 if another CD is in the drive, or none
 const char *file_load(const char *name, void *to, size_t room, size_t *size);  // a file that isn't there counts as empty
 extern volatile uint64_t file_changes;  // how many there have been
@@ -212,9 +213,9 @@ int program_compiler(const char *file, const char words[WORDS_ROOM]);  // runs R
                                  // terminal. Returns its result, or -1 if it didn't get to its end
 int program_browse(const char *address);  // opens the web browser. 0 if that didn't work, and it printed why
 void program_key(int number, char key);
-void program_point(int number, int key, uint32_t x, uint32_t y);  // these two only matter to the browser. The key is
-void program_wheel(int number, int rows);                         // KEY_CLICK or KEY_DRAG
-int program_is_browser(int number);
+void program_point(int number, int key, uint32_t x, uint32_t y);  // for the browser, see calls.h. The key is KEY_CLICK,
+                                 // KEY_DRAG, KEY_MOVE, KEY_WHEEL_UP or KEY_WHEEL_DOWN
+int program_is_browser(int number);  // whether it's one that still runs
 void program_close(int number);  // makes it stop
 int program_is_over(int number); // 1 if it has ended and nobody wants to see what it wrote any more
 void program_forget(int number);
@@ -265,7 +266,8 @@ void text_clear(struct text *text);
 void text_char(struct text *text, char c);
 void text_print(struct text *text, const char *string);
 void text_put(struct text *text, size_t column, size_t row, char c, uint32_t ink);
-void text_picture(struct text *text, const uint32_t *picture);  // in place of the text, and just as big
+void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_t high);  // shows this in place of the text, if
+                                 // it's just as big
 void text_move(struct text *text, int distance);  // moves the cursor this many characters, back if it's negative
 void print(const char *string);  // these also write to the log
 void print_to(struct text *text, char c);  // also to the log, like the others

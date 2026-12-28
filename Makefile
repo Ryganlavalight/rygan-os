@@ -25,9 +25,19 @@ ADVENTURE_VERSION := 1.22
 ADVENTURE_SHA256  := a40127c8296a5872ff69b53ecf4028797999f87cbc0735b9c379cecd1cb446f7
 ADVENTURE         := build/open-adventure-$(ADVENTURE_VERSION).tar.gz
 
-# Pictures in web pages come as PNG, JPEG or GIF files. Sean Barrett's library reads them for the browser.
-STB_SHA256 := dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020
-STB        := build/stb_image.h
+# Pictures in web pages come as PNG, JPEG or GIF files, which Sean Barrett's library reads for the browser, or as WebP files.
+# Those are Google's, and so is the library for them.
+STB_SHA256  := dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020
+STB         := build/stb_image.h
+WEBP_SHA256 := 7d6fab70cf844bf6769077bd5d7a74893f8ffd4dfb42861745750c63c2a5c92c
+WEBP        := build/libwebp-1.5.0.tar.gz
+
+# The browser's fonts: Liberation, which has letters as wide as those of Arial, Times and Courier, and DejaVu for the symbols.
+LIBERATION_SHA256 := 065c2ab1abc9108b17d401016dc594b79750904390f095845c93bb06e1153acc
+LIBERATION        := build/fonts-liberation-2.1.5.deb
+DEJAVU_SHA256     := 40049660c194f3b8a2541fc7369efebb10e9f94bdac836a2f38fafedd10fa73a
+DEJAVU            := build/fonts-dejavu-2.37.deb
+FONTS             := build/fonts/usr/share/fonts/truetype
 
 # The compiler that runs on RYGAN is Tiny C, which Fabrice Bellard began. This is the newest version from December 2026.
 TCC_COMMIT := ec246b34fea6d0ff5851f954194a9cfa392067ce
@@ -41,7 +51,7 @@ CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -f
 LDFLAGS := -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x1000
 
 # Every .c file in programs/ is a program for the store. These ones are on the ISO, too.
-PROGRAMS := build/programs/oops build/programs/snake build/programs/browser
+PROGRAMS := build/programs/oops build/programs/snake
 STORE    := $(patsubst programs/%.c,%,$(wildcard programs/*.c)) lua python adventure
 
 .PHONY: all run store test clean
@@ -126,10 +136,38 @@ $(STB):
 	curl -fL -o $@ https://raw.githubusercontent.com/nothings/stb/21866938dc8288aec83f31bb02e655a0d3847cd7/stb_image.h
 	echo "$(STB_SHA256)  $@" | sha256sum -c -
 
+$(WEBP):
+	mkdir -p build
+	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/main/libw/libwebp/libwebp_1.5.0.orig.tar.gz
+	echo "$(WEBP_SHA256)  $@" | sha256sum -c -
+
+build/webp/webp.a: Makefile $(WEBP)
+	rm -rf build/webp
+	mkdir -p build/webp/objects
+	tar -xzf $(WEBP) --strip-components=1 -C build/webp
+	cd build/webp/objects && find ../src/dec ../src/dsp ../src/utils -name '*.c' | xargs -P 4 -n 8 musl-gcc -O2 -I.. -c
+	ar rcs $@ build/webp/objects/*.o
+
+$(LIBERATION):
+	mkdir -p build
+	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-liberation/fonts-liberation_2.1.5-3_all.deb
+	echo "$(LIBERATION_SHA256)  $@" | sha256sum -c -
+
+$(DEJAVU):
+	mkdir -p build
+	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-dejavu/fonts-dejavu-core_2.37-8_all.deb
+	echo "$(DEJAVU_SHA256)  $@" | sha256sum -c -
+
 # The browser is a standard program, too: RYGAN keeps it away from everything else, as nobody knows what's in a web page.
-build/programs/browser: Makefile $(wildcard browser/*) $(wildcard programs/*.h) $(STB)
-	mkdir -p build/programs
-	musl-gcc -static -no-pie -O2 -s -Wall -Wextra -isystem build -o $@ $(wildcard browser/*.c)
+build/browser/cd/browser: Makefile $(wildcard browser/*) $(wildcard programs/*.h) $(STB) build/webp/webp.a $(LIBERATION) $(DEJAVU)
+	rm -rf build/browser build/fonts
+	mkdir -p build/browser/cd build/browser/objects
+	dpkg-deb -x $(LIBERATION) build/fonts
+	dpkg-deb -x $(DEJAVU) build/fonts
+	cd build/browser/objects && printf '%s\n' $(addprefix ../../../,$(wildcard browser/*.c) browser/files.S) | xargs -P 4 -n 1 \
+		musl-gcc -O2 -Wall -Wextra -isystem ../.. -isystem ../../webp/src -Wa,-I../../../browser \
+		-Wa,-I../../../$(FONTS)/liberation -Wa,-I../../../$(FONTS)/dejavu -c
+	musl-gcc -static -no-pie -s -o $@ build/browser/objects/*.o build/webp/webp.a -lm
 
 $(TCC):
 	mkdir -p build
@@ -155,9 +193,10 @@ build/compiler/tcc: Makefile $(TCC) compiler/start.c compiler/tcc.patch programs
 	cd build && for name in libtcc1.c stdatomic.c builtin.c dsohandle.c va_list.c atomic.S alloca.S; do \
 	    compiler/tcc -Itcc -c -o tcc/lib/$$name.o tcc/lib/$$name || exit; done && compiler/tcc -ar compiler/lib/libtcc1.a tcc/lib/*.o
 
-# What RYGAN copies from its CD to its disk when it needs that. The CD has it as a disk in RYGAN's own format.
-build/files.img: files.py build/compiler/tcc
-	python3 files.py $@ compiler=build/compiler
+# What RYGAN gets from its CD when it needs that: the browser, and the compiler, which it copies to its disk. The CD has all of
+# it as a disk in RYGAN's own format.
+build/files.img: files.py build/compiler/tcc build/browser/cd/browser
+	python3 files.py $@ compiler=build/compiler browser=build/browser/cd
 
 # The website for the store: all programs, and a list with what the first line of each one says about it.
 store: $(addprefix build/programs/,$(STORE))
@@ -177,7 +216,7 @@ rygan.iso: Makefile $(wildcard bootloader/*) kernel/limine.h build/rygan $(PROGR
 		-o build/bootloader/cd/floppy.img bootloader/boot.S bootloader/main.c
 	truncate -s 1440K build/bootloader/cd/floppy.img
 	cp build/bearssl/LICENSE.txt build/bootloader/cd/bearssl-license.txt
-	cp browser/licenses.txt build/bootloader/cd/browser-licenses.txt
+	cat browser/licenses.txt build/webp/COPYING build/fonts/usr/share/doc/*/copyright > build/bootloader/cd/browser-licenses.txt
 	cat compiler/licenses.txt build/tcc/COPYING > build/bootloader/cd/compiler-licenses.txt
 	cp build/files.img build/bootloader/cd/files.img
 	xorriso -as mkisofs -r -J -b floppy.img build/bootloader/cd -o $@

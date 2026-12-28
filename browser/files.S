@@ -1,4 +1,4 @@
-# The browser's fonts, as they are in the files, how things look when a page doesn't say anything about it, and the start page.
+# The browser's fonts, as they are in their files, how things look when a page doesn't say anything about it, and the start page.
 # The first fonts have letters as wide as those of Arial, Times and Courier. The last one has thousands of symbols.
 .macro font name, file
     .global font_\name, font_\name\()_end

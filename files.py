@@ -1,5 +1,5 @@
 # Makes a disk in RYGAN's own format (kernel/files.c), with a list of files in it: python3 files.py files.img compiler=build/compiler
-# RYGAN's CD has one with everything that RYGAN copies to its own disk when it needs that.
+# RYGAN's CD has one with everything that RYGAN gets from there when it needs that.
 import os
 import struct
 import sys

@@ -38,6 +38,7 @@ static const char there_already[] = "There already is a file or a folder with th
 static const char too_long[] = "That name is too long.\n";
 static const char disk_full[] = "The disk is full. Delete a file first.\n";
 static const char cd_failed[] = "RYGAN's CD isn't in the drive, or it can't be read.\n";
+static const char no_memory[] = "There isn't enough memory to read the CD.\n";
 
 // From now on RYGAN leaves the disk alone. It could still answer late, and that answer mustn't pass for the next one.
 static const char *failed(void) {
@@ -589,22 +590,49 @@ static const char *copy_folder(const char *folder, struct file *theirs, uint32_t
     return disk_write(list_at + first, files + first * PER_SECTOR, last - first + 1) ? NULL : failed();
 }
 
+// Reads the list of files on that disk. Returns the sector of the CD where the disk starts, or 0 if that didn't work.
+static uint32_t read_list(uint8_t sector[CD_SECTOR], struct file *theirs) {
+    const uint32_t start = find_on_cd(sector), per_cd_sector = CD_SECTOR / SECTOR;
+    const struct first_sector *first = (const struct first_sector *)sector;
+    return start && cd_read(start, sector, 1) && !memcmp(first->label, label, sizeof label)
+        && cd_read(start + first->list / per_cd_sector, theirs, LIST_SECTORS / per_cd_sector) && makes_sense(theirs, (uint32_t)-1)
+        ? start : 0;
+}
+
 // Gets a folder from RYGAN's CD, unless all of its files are on the disk already and none of them is older.
 const char *folder_from_cd(const char *folder) {
     HOLD(lock);
     if (!files)
         return why_not;
-    const size_t room = 64 * CD_SECTOR, per_cd_sector = CD_SECTOR / SECTOR;
+    const size_t room = 64 * CD_SECTOR;
     uint8_t *data = memory_take(room + LIST_SECTORS * SECTOR);
     if (!data)
-        return "There isn't enough memory to read the CD.\n";
+        return no_memory;
     struct file *theirs = (struct file *)(data + room);
-    const struct first_sector *first = (const struct first_sector *)data;
-    const uint32_t start = find_on_cd(data);
+    const uint32_t start = read_list(data, theirs);
+    const char *problem = start ? copy_folder(folder, theirs, start, data, room) : cd_failed;
+    memory_give_back(data);
+    return problem;
+}
+
+const char *file_from_cd(const char *name, uint8_t **to, size_t *size) {
+    HOLD(lock);
+    uint8_t *data = memory_take(CD_SECTOR + LIST_SECTORS * SECTOR);
+    if (!data)
+        return no_memory;
+    struct file *theirs = (struct file *)(data + CD_SECTOR);
+    const uint32_t start = read_list(data, theirs);
     const char *problem = cd_failed;
-    if (start && cd_read(start, data, 1) && !memcmp(first->label, label, sizeof label)
-        && cd_read(start + first->list / per_cd_sector, theirs, LIST_SECTORS / per_cd_sector) && makes_sense(theirs, (uint32_t)-1))
-        problem = copy_folder(folder, theirs, start, data, room);
+    for (const struct file *file = theirs; start && file < theirs + FILES; file++)
+        if (same(file->name, name)) {
+            const size_t count = (file->size + CD_SECTOR - 1) / CD_SECTOR;
+            *size = file->size;
+            *to = memory_take(count * CD_SECTOR);
+            problem = !*to ? no_memory : cd_read(start + file->start / (CD_SECTOR / SECTOR), *to, count) ? NULL : cd_failed;
+            if (*to && problem)
+                memory_give_back(*to);
+            break;
+        }
     memory_give_back(data);
     return problem;
 }

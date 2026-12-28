@@ -7,7 +7,7 @@
 #define MOST_PAGES     ((128 << 20) / PAGE)  // that a program can have
 #define KEPT_FREE      (32 << 20)      // so many bytes stay free for RYGAN itself
 #define THREAD_ADDRESS 0xc0000100      // one of the processor's special registers
-#define BROWSER        "browser"       // it's on the ISO, too, but it stays there
+#define BROWSER        "browser/browser"  // the browser's file on RYGAN's CD
 
 // The ISO comes with some programs. The Makefile has the list.
 __attribute__((used, section(".limine_requests")))
@@ -19,16 +19,11 @@ static struct program programs[PROGRAMS];
 static int last_result;  // of a program that ran in the terminal
 static uint64_t kernel_tables;
 
-static int is_browser(const struct limine_file *file) {
-    return !memcmp(file->string, BROWSER " ", sizeof BROWSER);
-}
-
 // Copies the programs from the ISO to a new disk. After that, their updates come from the store, and removed ones stay away.
 void programs_start(void) {
     struct limine_module_response *answer = programs_request.response;
     for (uint64_t i = 0; answer && i < answer->module_count; i++)
-        if (!is_browser(answer->modules[i]))
-            file_save(answer->modules[i]->string, answer->modules[i]->address, answer->modules[i]->size);
+        file_save(answer->modules[i]->string, answer->modules[i]->address, answer->modules[i]->size);
 }
 
 const char *program_save(const char *file, const char *data, size_t size) {
@@ -154,9 +149,28 @@ static void say(struct program *p, const char *text) {
         print_to(p->text, *text++);
 }
 
+// The browser is too big for the bootloader, so it stays on the CD until someone opens it. All of its windows use the same file.
+static const char *find_browser(struct program *p) {
+    static char lock;
+    static uint8_t *file;
+    static size_t size;
+    HOLD(lock);
+    if (!file)
+        say(p, "Opening the browser...\n");
+    const char *problem = file ? NULL : file_from_cd(BROWSER, &file, &size);
+    if (problem)
+        file = NULL;
+    p->file = file;
+    p->size = size;
+    return problem;
+}
+
 // Puts what's in the program's file into its memory. Returns why that doesn't work, or NULL.
 static const char *load(struct program *p, uint64_t *code, uint64_t *stack) {
     static const char too_little[] = "There isn't enough memory for it.";
+    const char *problem = p->is_browser ? find_browser(p) : NULL;
+    if (problem)
+        return problem;
     uint64_t *tables = take_page(p);
     if (!tables)
         return too_little;
@@ -182,7 +196,8 @@ static void work(void) {
     struct program *p = job_program();
     uint64_t code, stack;
     const char *problem = load(p, &code, &stack);
-    memory_give_back(p->file);
+    if (!p->is_browser)
+        memory_give_back(p->file);
     if (!problem) {
         problem = program_enter(code, stack);
         asm volatile("sti");
@@ -243,14 +258,14 @@ static const char *start(const char *name, const char words[WORDS_ROOM], uint8_t
                            .title = "Browser", .result = -1 };
     memcpy(p->name, name, strlen(name));
     memcpy(p->words, words, sizeof p->words);
-    p->is_standard = size > 4 && !memcmp(file, "\x7f" "ELF", 4);
+    p->is_standard = is_browser || (size > 4 && !memcmp(file, "\x7f" "ELF", 4));
     p->numbers[0] = 0x7f;     // the usual way to calculate: rounding to the nearest number, without interrupting anyone
     p->numbers[1] = 0x03;
     p->numbers[24] = 0x80;
     p->numbers[25] = 0x1f;
     keyboard_escape = 0;
     struct text *text = p->is_compiler ? terminal
-        : is_browser ? desktop_open(number, p->title, 104, 44) : desktop_open(number, p->name, 80, 25);
+        : is_browser ? desktop_open(number, p->title, 104, 44, 1) : desktop_open(number, p->name, 80, 25, 0);
     if (!text)
         return "There isn't enough memory for its window.\n";
     if (is_browser && text == terminal)
@@ -347,25 +362,12 @@ void program_stop(const char *name) {
 }
 
 int program_browse(const char *address) {
-    struct limine_module_response *answer = programs_request.response;
-    const struct limine_file *file = NULL;
-    for (uint64_t i = 0; answer && i < answer->module_count; i++)
-        if (is_browser(answer->modules[i]))
-            file = answer->modules[i];
-    uint8_t *data = file ? memory_take(file->size) : NULL;
-    const char *problem = file ? "There isn't enough memory for the browser.\n" : "This ISO has no browser.\n";
-    if (data) {
-        char words[WORDS_ROOM] = "";
-        program_words(words, address);
-        memcpy(data, file->address, file->size);
-        browser_start();
-        problem = start(BROWSER, words, data, file->size, THE_BROWSER);
-    }
-    if (problem) {
+    char words[WORDS_ROOM] = "";
+    program_words(words, address);
+    browser_start();
+    const char *problem = start("browser", words, NULL, 0, THE_BROWSER);  // it gets its file later
+    if (problem)
         print(problem);
-        if (data)
-            memory_give_back(data);
-    }
     return !problem;
 }
 
@@ -383,23 +385,24 @@ void program_key(int number, char key) {
         p->stop = 1;                                                             // something else
     else if (key == KEY_PASTE)
         for (size_t i = 0; i < clipboard_length; i++)
-            add_key(p, clipboard[i]);
+            add_key(p, (uint8_t)clipboard[i]);
     else
         add_key(p, key);
 }
 
 void program_point(int number, int key, uint32_t x, uint32_t y) {
-    if (programs[number].is_browser)
-        add_key(&programs[number], key | x << 8 | y << 20);
+    struct program *p = &programs[number];
+    if (!p->is_browser)
+        return;
+    uint64_t flags = interrupts_off();
+    if ((key == KEY_MOVE || key == KEY_DRAG) && p->added != p->taken && (uint8_t)p->keys[(p->added - 1) % PROGRAM_KEYS] == key)
+        p->added--;  // it's too busy to look at every place that the mouse comes by, so the last one will do
+    add_key(p, key | x << 8 | y << 20);
+    interrupts_restore(flags);
 }
 
 int program_is_browser(int number) {
-    return programs[number].is_browser;
-}
-
-void program_wheel(int number, int rows) {
-    for (int i = 0; programs[number].is_browser && i < (rows < 0 ? -rows : rows); i++)
-        add_key(&programs[number], rows < 0 ? KEY_UP : KEY_DOWN);
+    return programs[number].is_browser && !programs[number].ended;
 }
 
 uint32_t program_read_key(struct program *p) {

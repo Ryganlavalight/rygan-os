@@ -6,12 +6,12 @@
 #define PANEL  0x0b140b       // the wallpaper's dark dots
 #define SHADE  0x222222       // the taskbar
 #define BAR    24             // how high the taskbar, the windows' bars and the lines of the menu are, in pixels
-#define MARGIN 8              // the space around the text in a window
+#define MARGIN 8              // the space around the text in most windows
 #define TAB    (16 * CHAR_W)  // how wide the buttons on the taskbar are
 #define KEYS   (6 * CHAR_W)   // the menu is wider, because it also shows the keys for the apps
 #define ROWS   500            // how many rows the terminal remembers, with those that you see
 #define WHEEL  3              // how many rows a step of the mouse wheel is
-#define CLOSE  (4 * CHAR_W)   // this much of a window's bar, at its right end, closes it
+#define CLOSE  (4 * CHAR_W)   // this much of a window's bar, at its right end, closes it. As much before that changes its size
 
 static const char pointer[18][13] = {
     "X           ",
@@ -40,6 +40,8 @@ struct window {
     const char *name;
     struct text text;              // what the app writes on
     uint32_t x, y, width, height;  // on the screen
+    uint32_t margin;               // the space around the text
+    size_t columns, rows;          // how big its text is when it doesn't fill the screen, or 0 if it never does
     uint32_t *picture;             // what's in it, even where another window covers it
 };
 
@@ -89,11 +91,19 @@ static void add(struct window *window, uint32_t left, uint32_t top, uint32_t rig
                (right - left) * sizeof *picture);
 }
 
+static int covers(const struct window *window, uint32_t left, uint32_t top, uint32_t right, uint32_t bottom) {
+    return left >= window->x && top >= window->y && right <= window->x + window->width && bottom <= window->y + window->height;
+}
+
 // Puts a part of the picture together, from the back to the front.
 static void paint(uint32_t left, uint32_t top, uint32_t wide, uint32_t high) {
     uint32_t right = smaller(left + wide, width), bottom = smaller(top + high, height);
-    add(&wallpaper, left, top, right, bottom);
-    for (int i = 0; i < count; i++)
+    int first = count - 1;  // nobody sees what's behind this one
+    while (first >= 0 && !covers(&apps[open[first]], left, top, right, bottom))
+        first--;
+    if (first < 0)
+        add(&wallpaper, left, top, right, bottom);
+    for (int i = first < 0 ? 0 : first; i < count; i++)
         add(&apps[open[i]], left, top, right, bottom);
     add(&taskbar, left, top, right, bottom);
     if (menu_open)
@@ -137,12 +147,16 @@ static void write(struct window *window, uint32_t x, uint32_t top, const char *t
 static void draw_frame(struct window *window, int front) {
     uint32_t ink = front ? BLACK : GREY, paper = front ? GREY : DARK;
     fill(window, 0, 0, window->width, BAR, paper);
-    fill(window, 0, BAR, 1, window->height - BAR, paper);
-    fill(window, window->width - 1, BAR, 1, window->height - BAR, paper);
-    fill(window, 0, window->height - 1, window->width, 1, paper);
+    if (window->margin) {
+        fill(window, 0, BAR, 1, window->height - BAR, paper);
+        fill(window, window->width - 1, BAR, 1, window->height - BAR, paper);
+        fill(window, 0, window->height - 1, window->width, 1, paper);
+    }
     write(window, MARGIN, 0, window->name, ink, paper);
     if (window == &apps[EDITOR])
         write(window, MARGIN + 7 * CHAR_W, 0, editor_name(), ink, paper);
+    if (window->columns)
+        write(window, window->width - 2 * CLOSE, 0, window->margin ? "[ ]" : "[-]", ink, paper);
     write(window, window->width - CLOSE, 0, "[X]", ink, paper);
 }
 
@@ -319,8 +333,8 @@ static void select_all(void) {
 
 // Finds out which character the pointer is on, or closest to.
 static void find_character(const struct window *window, size_t *column, size_t *row) {
-    *column = within((int)(pointer_x - window->x) - MARGIN, window->text.columns * CHAR_W - 1) / CHAR_W;
-    *row = within((int)(pointer_y - window->y) - BAR - MARGIN, window->text.rows * CHAR_H - 1) / CHAR_H;
+    *column = within((int)(pointer_x - window->x - window->margin), window->text.columns * CHAR_W - 1) / CHAR_W;
+    *row = within((int)(pointer_y - window->y - window->margin) - BAR, window->text.rows * CHAR_H - 1) / CHAR_H;
 }
 
 // The same for the terminal, but counted from the oldest character.
@@ -334,11 +348,11 @@ static size_t find_place(void) {
     return row * text->columns + column;
 }
 
-// Tells a program which of its dots the pointer is on. The key says whether someone clicked there or moves on from a click.
+// Tells a program which of its dots the pointer is on. The key says what someone does there.
 static void point(int app, int key) {
     const struct window *window = &apps[app];
-    program_point(app - APPS, key, within((int)(pointer_x - window->x) - MARGIN, window->text.columns * CHAR_W - 1),
-                  within((int)(pointer_y - window->y) - BAR - MARGIN, window->text.rows * CHAR_H - 1));
+    program_point(app - APPS, key, within((int)(pointer_x - window->x - window->margin), window->text.columns * CHAR_W - 1),
+                  within((int)(pointer_y - window->y - window->margin) - BAR, window->text.rows * CHAR_H - 1));
 }
 
 // The pointer moved with the button down, after it was pressed on some text.
@@ -436,12 +450,52 @@ static void press_key(char key) {
     }
 }
 
+// Works out how big a window is and where in its picture the text goes, from the size of the text and the space around it.
+static void set_up(struct window *window) {
+    struct text *text = &window->text;
+    window->width = text->columns * CHAR_W + 2 * window->margin;
+    window->height = BAR + text->rows * CHAR_H + 2 * window->margin;
+    text->at = window->picture + (BAR + window->margin) * window->width + window->margin;
+    text->width = window->width;
+    text->ink = GREY;
+    text->scale = 1;
+}
+
+// Makes a program's window fill the screen, or small again if it does. There is enough memory for both.
+static void resize(int number) {
+    struct window *window = &apps[APPS + number];
+    const int fills = window->margin;
+    uint64_t flags = interrupts_off();  // the program could be about to draw something
+    window->margin = !fills;            // a small one still has a frame around it
+    window->text.columns = fills ? width / CHAR_W : window->columns;
+    window->text.rows = fills ? (taskbar.y - BAR) / CHAR_H : window->rows;
+    set_up(window);
+    window->x = fills ? 0 : within(100 + number * 40, width - window->width);
+    window->y = fills ? 0 : within(80 + number * 40, taskbar.y - window->height);
+    memset(window->picture, 0, window->width * window->height * sizeof *window->picture);
+    text_clear(&window->text);
+    interrupts_restore(flags);
+}
+
 // Finds the place in the list of open apps of the one that the pointer is on, or returns -1.
 static int under_pointer(void) {
     int i = count - 1;
     while (i >= 0 && !is_over(&apps[open[i]]))
         i--;
     return i;
+}
+
+// The pointer moved without the button. The program whose window it's in gets to know that, and also when it leaves again.
+static void hover(void) {
+    static int before = -1;
+    int i = menu_open || is_over(&taskbar) ? -1 : under_pointer(), app = i < 0 || open[i] < APPS ? -1 : open[i];
+    if (app >= 0 && pointer_y - apps[app].y < BAR)
+        app = -1;
+    if (before >= 0 && before != app)
+        program_point(before - APPS, KEY_MOVE, NOWHERE, NOWHERE);
+    if (app >= 0)
+        point(app, KEY_MOVE);
+    before = app;
 }
 
 // Someone pressed the button. If that's about an app, its window comes to the front.
@@ -478,11 +532,13 @@ static void press(void) {
                 select_from = select_to = find_place();
                 show_terminal();
             }
-        } else if (grab_x < window->width - CLOSE) {
-            dragging = 1;
-        } else {
+        } else if (grab_x >= window->width - CLOSE) {
             close_window(app);
             app = -1;
+        } else if (window->columns && grab_x >= window->width - 2 * CLOSE && program_is_browser(app - APPS)) {
+            resize(app - APPS);
+        } else {
+            dragging = 1;
         }
     }
     if (app >= 0)
@@ -535,8 +591,10 @@ static void work(void) {
                 editor_scroll(wheel * WHEEL);
             if (app == FILER)
                 filer_scroll(wheel * WHEEL);
-            if (app >= APPS)
-                program_wheel(app - APPS, wheel * WHEEL);
+            for (int step = 0; app >= APPS && step < (wheel < 0 ? -wheel : wheel); step++)
+                point(app, wheel < 0 ? KEY_WHEEL_UP : KEY_WHEEL_DOWN);
+            if (!button)
+                hover();
         }
         if (wants_editor) {
             wants_editor = 0;
@@ -577,28 +635,26 @@ static uint32_t dot(uint32_t x, uint32_t y) {
     return column < 45 && row < 16 && font[(uint8_t)"RYGAN"[column / 9]][row] & (0x80 >> column % 9) ? GREEN : PANEL;
 }
 
-// Gives a window's text its place in the window's picture.
-static void set_up(struct window *window) {
-    struct text *text = &window->text;
-    text->at = window->picture + (BAR + MARGIN) * window->width + MARGIN;
-    text->width = window->width;
-    text->ink = GREY;
-    text->scale = 1;
-}
-
-struct text *desktop_open(int number, const char *name, size_t columns, size_t rows) {
+struct text *desktop_open(int number, const char *name, size_t columns, size_t rows, int fills) {
     if (terminal != &apps[TERMINAL].text)
         return terminal;
     struct window *window = &apps[APPS + number];
     columns = smaller(columns, (width - 2 * MARGIN) / CHAR_W);
     rows = smaller(rows, (taskbar.y - BAR - 2 * MARGIN) / CHAR_H);
-    const uint32_t wide = columns * CHAR_W + 2 * MARGIN, high = BAR + rows * CHAR_H + 2 * MARGIN;
-    uint32_t *memory = memory_take(wide * high * sizeof *memory);
-    if (!memory)
+    struct window new = { .name = name, .margin = MARGIN, .text = { .columns = columns, .rows = rows, .cursor = 1 } };
+    set_up(&new);
+    new.x = within(100 + number * 40, width - new.width);
+    new.y = within(80 + number * 40, taskbar.y - new.height);
+    new.picture = memory_take((fills ? width * taskbar.y : new.width * new.height) * sizeof *new.picture);
+    if (!new.picture)
         return NULL;
-    *window = (struct window){ .name = name, .width = wide, .height = high, .picture = memory,
-        .text = { .columns = columns, .rows = rows, .cursor = 1 },
-        .x = within(100 + number * 40, width - wide), .y = within(80 + number * 40, taskbar.y - high) };
+    if (fills) {
+        new.columns = columns;
+        new.rows = rows;
+    }
+    *window = new;
+    if (fills)
+        resize(number);
     set_up(window);
     text_clear(&window->text);
     is_new[number] = 1;
@@ -617,8 +673,8 @@ const char *desktop_start(void) {
     struct window *windows[3 + APPS] = { &wallpaper, &taskbar, &menu };
     for (int app = 0; app < APPS; app++) {
         struct window *window = windows[3 + app] = &apps[app];
-        window->width = window->text.columns * CHAR_W + 2 * MARGIN;
-        window->height = BAR + window->text.rows * CHAR_H + 2 * MARGIN;
+        window->margin = MARGIN;
+        set_up(window);  // once more when there is memory for its picture
         if (window->width > width || window->height > taskbar.y)
             return "This screen is too small for the desktop.\n";
         window->x = within(app == TERMINAL ? 40 : app == FILER ? 120 : width - window->width - (app == EDITOR ? MARGIN : 40),

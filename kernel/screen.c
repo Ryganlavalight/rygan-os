@@ -139,10 +139,14 @@ void text_put(struct text *text, size_t column, size_t row, char c, uint32_t ink
     flip_cursor(text);
 }
 
-void text_picture(struct text *text, const uint32_t *picture) {
-    const size_t wide = text->columns * CHAR_W;
-    for (size_t y = 0; y < text->rows * CHAR_H; y++)
-        memcpy((void *)(text->at + y * text->width), picture + y * wide, wide * sizeof *picture);
+void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_t high) {
+    uint64_t flags = interrupts_off();
+    const struct text now = *text;  // its window may get another size at any time
+    interrupts_restore(flags);
+    if (wide != now.columns * CHAR_W || high != now.rows * CHAR_H)
+        return;
+    for (size_t y = 0; y < high; y++)
+        memcpy((void *)(now.at + y * now.width), picture + y * wide, wide * sizeof *picture);
     text->changed = 1;
 }
 
