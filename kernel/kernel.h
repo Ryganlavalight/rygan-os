@@ -9,7 +9,7 @@
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "2.4"
+#define VERSION "2.5"
 
 struct text;                     // see screen.c below
 struct connection;               // see tcp.c below
@@ -40,6 +40,8 @@ void clock_setting(char text[CLOCK_SETTING]);  // the time zone, the way that th
 // compiler.c
 #define COMPILER "compiler/"     // the folder with the compiler and all that it needs
 void compiler_run(const char *files);  // turns C code into a program
+void compiler_try(const char *file, const char *typed);  // and starts it, too. If there's a mistake, the editor shows it
+void compiler_says(char c);      // for everything that the compiler prints
 
 // desktop.c
 const char *desktop_start(void); // from now on print() writes in a window. Returns why there is no desktop, or NULL
@@ -70,6 +72,8 @@ void editor_save(void);          // right now, if there is something that isn't 
 void editor_open(const char *file);
 void editor_follow(const char *old, const char *new);  // for when a file or folder got a new name
 const char *editor_name(void);   // of the file that's open
+void editor_mistake(const char *file, size_t line, const char *what);  // goes there. The line is 0 if nobody knows it
+void editor_done(void);          // for when the terminal has done what someone wanted from it
 
 // filer.c
 extern struct text *filer_page;
@@ -107,6 +111,8 @@ extern volatile uint64_t file_changes;  // how many there have been
 uint64_t files_size(uint64_t *count);  // how many bytes all the files have together
 char small(char c);              // if it's a capital, this is the small letter
 int begins(const char *text, const char *start);  // whether it does. Capitals don't matter
+int ends_with(const char *text, const char *end);  // here they do, like in the next one
+int same(const char *a, const char *b);
 
 // interrupts.c
 extern volatile uint64_t ticks;  // timer ticks since the kernel started
@@ -199,6 +205,7 @@ const char *program_save(const char *file, const char *data, size_t size);  // l
 int program_run(const char *name, const char *typed);  // starts it, in a window of its own. 0 if there is none
 void programs_print(void);       // those that are running
 void program_stop(const char *name);
+int program_close_all(const char *name);  // with this name. Returns how many there were
 #define WORDS_ROOM (2 * LINE_SIZE)  // for a list of the words that a program gets, with a 0 after each and one more at the end
 size_t program_words(char *to, const char *typed);  // makes a list like that where there are only zeros. Returns its length
 int program_compiler(const char *file, const char words[WORDS_ROOM]);  // runs RYGAN's compiler, which is in this file, in the
@@ -226,6 +233,11 @@ uint64_t program_stack_bottom(void);
 #define WHITE  0xffffff
 #define GREEN  0x2e8b2e
 #define LIT    0x44cc44          // green text
+#define RED    0xff5555          // these are for code in the editor and for standard programs
+#define YELLOW 0xcccc44
+#define BLUE   0x5588ff
+#define PURPLE 0xcc66cc
+#define CYAN   0x44cccc
 struct text {                    // something to write on: the whole screen, or a part of a window
     volatile uint32_t *at;       // its top left corner
     size_t width;                // of the picture that it's in, in pixels
@@ -237,6 +249,8 @@ struct text {                    // something to write on: the whole screen, or 
     size_t above, below;         // how many more rows there is memory for above and below it. Those above hold older text
     size_t back;                 // how many rows someone has scrolled back
     volatile int changed;        // 1 if there is something new, for the desktop
+    char part[4];                // the first bytes of a character, until print_to() has the rest
+    size_t parts;
 };
 extern struct text *terminal;    // where print() writes. That's the whole screen until the desktop starts
 int screen_start(void);          // 0 if there is no usable screen
@@ -244,6 +258,8 @@ void screen_fill(uint32_t color);  // the whole screen, and from now on print() 
 void screen_size(uint32_t *width, uint32_t *height);  // in pixels
 void screen_show(const uint32_t *picture, size_t left, size_t top, size_t wide, size_t high);  // this part of a picture as big as the screen
 void draw_char(volatile uint32_t *at, size_t width, size_t scale, char c, uint32_t ink, uint32_t paper);  // in a picture of this width
+size_t font_char(const char *at, size_t left, char *looks);  // finds the font's character for the one at this place in a text,
+                                 // or something that looks like it. Returns how many of the bytes that are left it has
 void text_scroll(struct text *text, int rows);  // shows older text, or newer text if it's negative
 void text_clear(struct text *text);
 void text_char(struct text *text, char c);

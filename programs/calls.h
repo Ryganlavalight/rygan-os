@@ -8,7 +8,7 @@
 enum {  // keys that aren't characters. No typed character has these numbers
     KEY_UP = 1, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_MOVE, KEY_WHEEL_UP, KEY_WHEEL_DOWN,
     KEY_ALL = 14, KEY_COPY, KEY_CUT, KEY_PASTE, KEY_UNDO, KEY_HOME, KEY_END, KEY_DELETE, KEY_PAGE_UP, KEY_PAGE_DOWN,
-    KEY_CLICK, KEY_DRAG, KEY_LINE, KEY_ESCAPE = 27,  // KEY_LINE is Ctrl+L, for a new line to type in
+    KEY_CLICK, KEY_DRAG, KEY_LINE, KEY_ESCAPE = 27, KEY_F5,  // KEY_LINE is Ctrl+L, for a new line to type in
     KEY_SHIFT = 0x80  // this is added to the keys that move the cursor while Shift is down, and to 1 to 9 and x while Alt is
 };
 

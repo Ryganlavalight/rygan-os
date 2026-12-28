@@ -5,6 +5,7 @@
 #define LEFT_SHIFT  0x2a
 #define RIGHT_SHIFT 0x36
 #define CAPS_LOCK   0x3a
+#define F5          0x3f
 #define CONTROL     0x1d
 #define ALT         0x38
 
@@ -24,7 +25,7 @@ static const char two_byte_keys[] = {
 };
 
 // Filled by the interrupt, emptied by keyboard_read(). One queue is for the terminal, the other for the rest of the desktop.
-static volatile char keys[2][64];
+static volatile char keys[2][128];  // a command with the longest name for a file fits in there
 static volatile uint8_t added[2], taken[2];
 volatile int keyboard_for, keyboard_escape;
 
@@ -73,6 +74,8 @@ void keyboard_interrupt(void) {
     }
     if (code == CAPS_LOCK)
         caps = !caps;
+    if (code == F5 && keyboard_for == FOR_DESKTOP)
+        add(FOR_DESKTOP, KEY_F5);
     if (control) {
         static const char letters[][2] = {
             { 'a', KEY_ALL }, { 'c', KEY_COPY }, { 'x', KEY_CUT }, { 'v', KEY_PASTE }, { 'z', KEY_UNDO }, { 'l', KEY_LINE },

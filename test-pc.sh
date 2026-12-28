@@ -7,6 +7,7 @@ truncate -s 16M "$log.disk"
 web=$((20000 + $$ % 10000))
 head -c 3000000 /dev/urandom > "$mine/big"
 echo "from the PC" > "$mine/note"
+echo "café" > "$mine/special"
 echo "int main(void) { return 1; }" > "$mine/old.c"
 printf '#include <stdio.h>\r\n\r\nint main(void) {\r\n\tputs("Hello from my PC");\r\n}\r\n' > "$mine/hello.c"
 
@@ -36,9 +37,11 @@ open_page() {  # how many times it was typed, with this one
         ask $code save code/big "$mine/big" 200 Saved && ask $code load code/big /dev/null 200 "" && cmp "$mine/answer" "$mine/big" &&
         ask $code list code/ /dev/null 200 "^3000000 big$" &&
         line "compile code/hello.c" && saw 1 "^Compiled" && line "run hello" && saw 1 "^Hello from my PC$" &&
-        press esc && sleep 0.5 && line "edit note" && sleep 0.5 && letters "fresh" && sleep 0.5 &&
+        sleep 0.3 && press esc && sleep 0.5 && line "edit note" && sleep 0.5 && letters "fresh" && sleep 0.5 &&
         ask $code load note /dev/null 200 "^fresh$" && ask $code replace note "$mine/note" 200 Saved && sleep 0.5 &&
         letters "x" && sleep 0.5 && ask $code load note /dev/null 200 "^from .*PC" && grep -q x "$mine/answer" && app 1 &&
+        ask $code save special "$mine/special" 200 Saved && line "edit special" && saw 1 "^edit special$" && sleep 1 &&
+        press end backspace e && sleep 0.5 && ask $code load special /dev/null 200 "^cafe$" && app 1 &&
         for i in 2 3 4 5 6 7 8 9; do ask 111111 list / /dev/null 403 "isn't the code" || exit; done &&
         ask 111111 list / /dev/null 403 "too many wrong codes" && ask $code list / /dev/null 403 "page is closed" &&
         open_page 2 && ask $old list / /dev/null 403 "isn't the code" && ask $code list code/ /dev/null 200 "hello.c$" &&

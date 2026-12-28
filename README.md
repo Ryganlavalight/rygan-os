@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 2.4, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own, downloads files, installs programs from its store, runs several of them at once and has a website. It turns C code into programs, so you can write new ones right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
+**Where we are:** RYGAN 2.5, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write new ones right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -11,7 +11,7 @@ Our own operating system, built from scratch in C. The full plan is in [RYGAN OS
 3. In Ubuntu, install the tools, sign in to GitHub and download the code:
 
    ```bash
-   sudo apt update && sudo apt install -y git gh make gcc curl python3 python3-yaml xorriso qemu-system-x86 musl-tools
+   sudo apt update && sudo apt install -y git gh make gcc curl python3 python3-yaml xorriso qemu-system-x86 musl-tools patch
    gh auth login -h github.com -p https -w
    gh repo clone Ryganlavalight/rygan-os
    ```
@@ -83,7 +83,8 @@ In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all
 ## Use your files
 
 - **Files** shows what's on RYGAN's disk. Click on something to pick it, and click again to open it: a folder, a text in the editor, or a program. The buttons at the top make, rename, copy, move (**Cut**, then **Paste** in another folder) and delete.
-- **Editor** changes text files up to 64 KB, and saves by itself. It starts with your notes, in the file `notes`. Drag over text to select it. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+A selects everything and Ctrl+Z takes the last change back.
+- **Editor** changes text files up to 64 KB, and saves by itself. It starts with your notes, in the file `notes`. Drag over text to select it. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+A selects everything and Ctrl+Z takes the last change back. C code has colors, and [F5 runs it](#write-a-program-on-rygan).
+- RYGAN's font is the one from the first PCs. It has letters like é, and characters like ½ and →, but not all that there are. The others look like a `?`, and stay in the file as they are.
 - In the terminal and in the browser, drag over text and press Ctrl+C to copy it. In the terminal, Ctrl+V pastes one line.
 - A name can have about 100 characters, together with the folders it's in. There can be 4096 files and folders. What you delete is gone for good.
 - To make room for that many, RYGAN 2.2 changes the list of files on disks from before. Older versions then say that something else is on the disk and leave it alone.
@@ -124,13 +125,14 @@ RYGAN can turn C code into programs. C is the language that RYGAN itself is writ
    }
    ```
 
-2. Type `compile hello.c` in the terminal. If something is wrong with the code, RYGAN says in which line. The editor shows their numbers.
-3. `run hello` starts your program.
+2. Press **F5** in the editor, or click on **Run (F5)** at the bottom right. RYGAN saves and compiles the code, and your program opens in a window of its own.
+3. If something is wrong with the code, the editor goes to that line and says what it is. Correct it, and press F5 again. To see this, leave out a `;` at the end of a line.
 
 - A program can use the standard C library, except for folders, threads and starting other programs. It only gets at the files that you name behind it when you run it, like all programs.
 - With `#include "rygan.h"`, it can also draw and read keys, like the games in the store. The file `compiler/include/rygan.h` says how, and `programs/guess.c` here is a short example.
-- If your code is in several files, name them all, like `compile game.c map.c`. The program is named after the first one.
-- The compiler is Tiny C, a program by others, and `compiler/licenses.txt` says by whom. The first `compile` copies it from the CD into the folder `compiler`. If something in there breaks, delete the folder in the Files app, and the next `compile` gets it again. So don't keep your own files in it.
+- `run hello.c` in the terminal does the same as F5. `run hello` starts the program again as it was the last time.
+- F5 only takes the file that's in the editor. If your code is in several files, name them all in the terminal, like `compile game.c map.c`. The program is named after the first one, so `run game` starts it.
+- The compiler is Tiny C, a program by others, and `compiler/licenses.txt` says by whom. The first F5 after an update copies it from the CD into the folder `compiler`. If something in there breaks, delete the folder in the Files app, and the next F5 gets it again. So don't keep your own files in it.
 
 ## Browse the web
 

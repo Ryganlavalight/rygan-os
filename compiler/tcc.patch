@@ -1,0 +1,39 @@
+--- a/tccpp.c
++++ b/tccpp.c
+@@ -97,12 +97,17 @@
+     0
+ };
+ 
++/* RYGAN, December 2026: where the token before this one ended. If something is missing, it's missing there, and this one may be
++   many lines further down. The last number is for a token that unget_tok() put back. */
++static BufferedFile *last_file;
++static int last_line, unget_line;
++
+ ST_FUNC void skip(int c)
+ {
+     if (tok != c) {
+         char tmp[40];
+         pstrcpy(tmp, sizeof tmp, get_tok_str(c, &tokc));
+-        tcc_error("'%s' expected (got '%s')", tmp, get_tok_str(tok, &tokc));
++        tcc_error("%i:'%s' expected (got '%s')", file == last_file ? last_line : 0, tmp, get_tok_str(tok, &tokc));
+ 	}
+     next();
+ }
+@@ -3470,6 +3475,8 @@
+ ST_FUNC void next(void)
+ {
+     int t;
++    last_file = file;
++    last_line = macro_ptr && macro_stack == &unget_buf && *macro_ptr ? unget_line : file->line_num;
+     while (macro_ptr) {
+ redo:
+         t = *macro_ptr;
+@@ -3532,6 +3539,8 @@
+     int alloc = 0;
+     if (str->len) /* use static buffer except if already in use */
+         str = tok_str_alloc(), alloc = 1;
++    else
++        unget_line = last_line;
+     if (tok != TOK_EOF)
+         tok_str_add2(str, tok, &tokc);
+     tok_str_add(str, 0);

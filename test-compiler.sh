@@ -1,5 +1,5 @@
 #!/bin/sh
-# Boots RYGAN with a disk from before RYGAN 2.2, types a program in the editor, compiles it and runs it.
+# Boots RYGAN with a disk from before RYGAN 2.2, types a program in the editor, and compiles it and runs it from there.
 . ./test-tools.sh
 mine=$(mktemp -d)
 trap 'rm -rf "$mine" "$log" "$log".*' EXIT
@@ -55,23 +55,25 @@ for path, _, names in os.walk(folder):
         data += content + bytes(-len(content) % 512)
 open(disk, "wb").write(label.ljust(512, b"\0") + entries.ljust(32 * 512, b"\0") + data.ljust(16 << 20, b"\0"))' "$mine" "$log.disk"
 
-# The program is typed into a new file with the name hello.c, and at first without the ; in line 5. QEMU needs a few seconds
-# for all these keys.
+# The program is typed into a new file with the name hello.c, and at first without the ; in line 5. The editor has to go to
+# where that belongs, and later to a mistake in a file that isn't open. QEMU needs a few seconds for all these keys.
 {
     saw 1 "^Disk: 16 MB, 6 files.$" && saw 1 "^Type help" && sleep 1 && app 2 && click 240 432 && sleep 0.2 && line "hello.c" && sleep 0.5 &&
         line "#include <stdio.h>" && line "int main(void) {" && line "char name[50];" && line 'printf("your name? ");' &&
-        line 'scanf("%49s", name)' && line 'printf("hello %s!", name);' && line "}" && sleep 7 &&
-        app 1 && line "compile hello.c" && saw 1 "^Copying the folder compiler/" && saw 1 "^hello.c:6: error: ';' expected" &&
-        app 3 && press up up up end semicolon && sleep 1 && app 1 && line "compile hello.c" && saw 1 "^Compiled" &&
-        line "run hello" && saw 1 "^your name? " && line "rygan" && saw 1 "hello rygan!$" && press esc && sleep 0.5 &&
-        line "read hello" && saw 1 "^this is mine$" &&
-        line "compile code/check.c code/more.c" && saw 2 "^Compiled" && line "run check result" &&
-        saw 1 "^right, more and 1 9 1.41 4285714285$" && press esc && sleep 0.5 &&
-        line "compile guess.c" && saw 3 "^Compiled" && line "run guess" && saw 1 "^I'm thinking" && press esc && sleep 0.5 &&
-        line "delete compiler/include/stdio.h" && saw 1 "^Deleted.$" && line "compile hello.c" && saw 2 "^Copying the" && saw 4 "^Compiled" &&
-        echo "eject -f ide1-cd0" && line "compile hello.c" && saw 5 "^Compiled" &&
+        line 'scanf("%49s", name) // 49 letters' && line 'printf("hello %s!", name);' && line "}" && sleep 7 &&
+        press f5 && saw 1 "^Copying the folder compiler/" && saw 1 "^hello.c:5: error: ';' expected" && sleep 0.5 &&
+        echo "screendump $log.colors" && sleep 0.5 && press semicolon f5 && saw 1 "^your name? " && line "rygan" &&
+        saw 1 "hello rygan!$" && press esc && sleep 0.5 && app 1 && line "read hello" && saw 1 "^this is mine$" &&
+        line "write broken.c int main(void) { return 3" && line "write broken.c }" && line "run broken.c" &&
+        saw 1 "^broken.c:1: error" && sleep 0.5 && press semicolon f5 && saw 2 "^This program has ended" &&
+        sleep 0.3 && press esc && sleep 0.5 && app 1 && line "run code/check.c" && saw 1 "unresolved reference to 'more'" &&
+        line "compile code/check.c code/more.c" && saw 1 "^Compiled" && line "run check result" &&
+        saw 1 "^right, more and 1 9 1.41 4285714285$" && sleep 0.3 && press esc && sleep 0.5 &&
+        line "compile guess.c" && saw 2 "^Compiled" && line "run guess" && saw 1 "^I'm thinking" && press esc && sleep 0.5 &&
+        line "delete compiler/include/stdio.h" && saw 1 "^Deleted.$" && line "compile hello.c" && saw 2 "^Copying the" && saw 3 "^Compiled" &&
+        echo "eject -f ide1-cd0" && line "compile hello.c" && saw 4 "^Compiled" &&
         line "delete compiler/tcc" && saw 2 "^Deleted.$" && line "compile hello.c" && saw 1 "^RYGAN's CD isn't in the drive" &&
-        echo "change ide1-cd0 rygan.iso" && line "compile hello.c" && saw 3 "^Copying the" && saw 6 "^Compiled" &&
+        echo "change ide1-cd0 rygan.iso" && line "compile hello.c" && saw 3 "^Copying the" && saw 5 "^Compiled" &&
         line "reboot" && saw 1 "^Disk: 16 MB, [2-9][0-9]* files.$" && saw 2 "^Type help" && sleep 1 &&
         app 1 && line "read result" && saw 1 "^1 9 1.41 4285714285$" && line "shutdown" && sleep 3
     echo quit 2> /dev/null
@@ -96,4 +98,8 @@ for path, _, names in os.walk(folder):
     cat "$log"
     exit 1
 fi
+# Words of the language, functions, texts and numbers, the line with the mistake, and what's wrong there
+for color in '\x55\x88\xff' '\x44\xcc\xcc' '\x44\xcc\x44' '\xcc\xcc\x44' '\x55\x11\x11' '\xff\x55\x55'; do
+    LC_ALL=C grep -aqP "$color" "$log.colors" || { echo "FAILED: the color $color isn't in the editor"; exit 1; }
+done
 echo "RYGAN compiles programs that you write on it, and gives old disks room for more files without losing any."

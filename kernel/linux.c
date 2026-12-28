@@ -96,7 +96,7 @@ const char *linux_load(struct program *p, uint64_t *code, uint64_t *stack) {
 // Terminals understand codes that start with Esc and [, then have numbers, and end with a letter. These are the usual ones:
 // J clears the window, H moves the cursor and m sets the colour.
 static void end_code(struct program *p, char letter) {
-    static const uint32_t colors[] = { DARK, 0xff5555, 0x44cc44, 0xcccc44, 0x5588ff, 0xcc66cc, 0x44cccc, GREY };
+    static const uint32_t colors[] = { DARK, RED, LIT, YELLOW, BLUE, PURPLE, CYAN, GREY };
     struct text *text = p->text;
     int a = p->code[0], b = p->code[1];
     if (letter == 'J' && a == 2) {
@@ -136,14 +136,10 @@ static void print_out(struct program *p, char c) {
         }
     } else if (c == '\x1b') {
         p->code_state = AFTER_ESCAPE;
-    } else if (c == '\t') {
-        do
-            print_to(p->text, ' ');
-        while (p->text->column % 8);
     } else if (c == '\b') {
         if (p->text->column)
             text_move(p->text, -1);
-    } else if (c != '\r' && c != '\a') {
+    } else if (c != '\a') {
         print_to(p->text, c);
     }
 }
@@ -315,6 +311,8 @@ static int64_t write(struct program *p, uint64_t number, uint64_t from, size_t s
     if (number == 1 || number == 2) {
         for (size_t i = 0; i < size; i++) {
             print_out(p, ((const char *)from)[i]);
+            if (p->is_compiler)
+                compiler_says(((const char *)from)[i]);
             program_check(p);
         }
         return size;
