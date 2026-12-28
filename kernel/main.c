@@ -31,12 +31,14 @@ void kmain(void) {
         give_up("the memory self-test failed\n");
 
     const char *problem = desktop_start();
-    print("Hello from RYGAN 2.0\n\n");
+    print("Hello from RYGAN " VERSION "\n\n");
     if (problem)
         print(problem);
     memory_print();
     print(" Self-test passed.\n");
     files_start();
+    clock_start();
+    line_start();
     editor_start();
     network_start();
     print("\nType help to see what RYGAN can do.\n\n");

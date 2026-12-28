@@ -57,6 +57,10 @@ uint16_t letter_of(uint32_t character) {
     return font[low].character == character ? low : 0;
 }
 
+uint32_t character_of(uint16_t letter) {
+    return font[letter].character;
+}
+
 void draw_letters(int x, int y, const uint16_t *letters, size_t count, int scale, int slanted, uint32_t ink) {
     if (y + LETTER_H * scale <= top || y >= height)
         return;

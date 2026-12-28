@@ -4,7 +4,6 @@
 #include "kernel.h"
 
 #define ROOM (64 << 10)  // the biggest file that fits, in bytes
-#define DIM  0x777777
 
 struct text *editor_page;
 char clipboard[ROOM];

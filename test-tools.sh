@@ -67,8 +67,8 @@ app() {
     click 60 788 && click 60 $((642 + 24 * $1))
 }
 
-# Types a line, and then Enter.
-line() {
+# Types these letters.
+letters() {
     echo "$1" | sed 's/./&\n/g' | while IFS= read -r key; do
         case $key in
             "") ;;
@@ -77,10 +77,19 @@ line() {
             .) press dot ;;
             :) press shift-semicolon ;;
             -) press minus ;;
+            +) press shift-equal ;;
+            "*") press shift-8 ;;
+            "(") press shift-9 ;;
+            ")") press shift-0 ;;
             "<") press shift-comma ;;
             ">") press shift-dot ;;
+            [[:upper:]]) press "shift-$(echo "$key" | tr A-Z a-z)" ;;
             *) press "$key" ;;
         esac
     done
-    press ret
+}
+
+# Types a line, and then Enter.
+line() {
+    letters "$1" && press ret
 }

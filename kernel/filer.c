@@ -2,7 +2,6 @@
 #include "kernel.h"
 
 #define LIST 3           // the first row of the list. Above it are the folder's name and the buttons
-#define DIM  0x777777
 
 struct text *filer_page;
 

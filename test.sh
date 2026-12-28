@@ -7,13 +7,14 @@ picture() {
 }
 
 # The VM has 512 MB. The first mem has a typo in the middle, and the second one comes from the up arrow. The two files
-# on the empty disk are the programs, and one that's removed doesn't come back. QEMU takes a moment to type, so there is a sleep before the click that goes from
-# the editor back to the terminal. Without anyone at the keyboard, the snake runs into the wall after 5 seconds. At the end,
-# the terminal's window is dragged away and back, and then closed.
+# on the empty disk are the programs, and one that's removed doesn't come back. Later, there is also one with what was typed.
+# QEMU takes a moment to type, so there is a sleep before the click that goes from the editor back to the terminal. Without
+# anyone at the keyboard, the snake runs into the wall after 5 seconds. At the end, the terminal's window is dragged away and
+# back, and then closed.
 {
     saw 1 "^Memory: 5[01][0-9] MB, [45][0-9][0-9] MB free. Self-test passed.$" && saw 1 "^Disk: 8 MB, 2 files.$" &&
         saw 1 "^Type help" && sleep 1 && picture 1 && app 1 && picture 2 &&
-        enter h e l p && saw 1 "^shutdown  turns the VM off$" &&
+        enter h e l p spc a l l && saw 1 "^shutdown  turns the VM off$" &&
         enter m x m left backspace e && saw 2 "MB free" &&
         enter up && saw 3 "MB free" &&
         enter spc shift-w h a t && saw 1 "doesn't know \"What\"" &&
@@ -24,7 +25,7 @@ picture() {
         enter w r i t e spc l i s t spc m i l k && saw 1 "^Saved in list.$" &&
         enter w r i t e spc l i s t spc e g g s && saw 2 "^Saved in list.$" &&
         app 3 && enter j a m && press u p t i m e && sleep 1 && app 1 &&
-        enter r e b o o t && saw 1 "^Disk: 8 MB, 3 files.$" && saw 2 "^Type help" && sleep 1 && app 1 &&
+        enter r e b o o t && saw 1 "^Disk: 8 MB, 4 files.$" && saw 2 "^Type help" && sleep 1 && app 1 &&
         enter r e a d spc l i s t && saw 1 "^milk$" && saw 1 "^eggs$" &&
         enter r e a d spc n o t e s && saw 1 "^jam$" && saw 1 "^uptime$" &&
         enter d e l e t e spc l i s t && saw 1 "^Deleted.$" &&
@@ -33,10 +34,10 @@ picture() {
         click 680 50 && picture 8 && app 1 &&
         enter h e l p && enter h e l p && enter m e m && sleep 0.5 && picture a && press pgup && picture b && press pgdn &&
         picture c && mouse 300 200 false && wheel up 4 && picture d && press x backspace && picture e &&
-        for i in $(seq 32); do enter h e l p; done && saw 35 "^crash     " && sleep 0.5 && press $(yes pgup | head -n 30) && sleep 2 && picture f &&
+        enter h e l p spc a l l && for i in $(seq 11); do enter up; done && saw 13 "^crash     " && sleep 0.5 && press $(yes pgup | head -n 30) && sleep 2 && picture f &&
         press pgup && picture g && press pgdn && picture h &&
         enter c r a s h && saw 1 "It ran out of stack space" && saw 1 "stop and start" &&
-        echo system_reset && saw 2 "^Disk: 8 MB, 2 files.$" && saw 3 "^Type help" && sleep 1 && app 1 &&
+        echo system_reset && saw 1 "^Disk: 8 MB, 3 files.$" && saw 3 "^Type help" && sleep 1 && app 1 &&
         enter s h u t d o w n && sleep 3
     echo quit 2> /dev/null
 } | vm

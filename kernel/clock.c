@@ -1,5 +1,6 @@
-// The time of day, from the clock that every PC keeps running on a battery. In a VM, QEMU plays that clock.
-// shortcut: shows the time as the clock has it, add time zones when that's not enough, and 12-hour clocks if RYGAN ever runs outside QEMU
+// The time of day. Every PC has a clock that keeps running on a battery, and in a VM, QEMU plays that clock. It shows the
+// time in Greenwich without summer time, which is called UTC. This works out what time it is where you live.
+// shortcut: doesn't know clocks with 12 hours, or with local time like on many PCs with Windows. Add both for real computers
 #include "kernel.h"
 
 #define SECONDS 0   // the clock's registers
@@ -10,6 +11,42 @@
 #define YEAR    9
 #define FORMAT  11
 #define PLAIN   4   // if this bit of FORMAT isn't set, the numbers have 4 bits for each decimal digit
+
+#define ZONE_FILE   SETTINGS "timezone"  // your time zone is in this file
+#define A_DAY       1440        // minutes
+#define FEBRUARY_29 60          // that's day 60 of the year 0, and leap days are easier to count from there
+
+// When the clocks go forward and back: at this hour, on one of the Sundays in a month, where 5 is the last one. The hours
+// are in winter time. But in Europe all clocks change at the same moment, so there they are in UTC.
+static const struct summer {
+    int month, sunday, hour, end_month, end_sunday, end_hour, is_utc;
+} america = { 3, 2, 2, 11, 1, 1, 0 }, europe = { 3, 5, 1, 10, 5, 1, 1 },
+  australia = { 10, 1, 2, 4, 1, 2, 0 }, new_zealand = { 9, 5, 2, 4, 1, 2, 0 };
+
+struct zone {
+    char name[12];
+    int minutes;                  // how far it's ahead of UTC in winter
+    const struct summer *summer;  // NULL if the clocks never change there
+};
+static const struct zone zones[] = {
+    { "hawaii", -600, NULL }, { "alaska", -540, &america }, { "pacific", -480, &america }, { "arizona", -420, NULL },
+    { "mountain", -420, &america }, { "central", -360, &america }, { "eastern", -300, &america },
+    { "atlantic", -240, &america }, { "brazil", -180, NULL }, { "utc", 0, NULL }, { "london", 0, &europe },
+    { "paris", 60, &europe }, { "athens", 120, &europe }, { "moscow", 180, NULL }, { "dubai", 240, NULL },
+    { "india", 330, NULL }, { "bangkok", 420, NULL }, { "china", 480, NULL }, { "japan", 540, NULL },
+    { "sydney", 600, &australia }, { "auckland", 720, &new_zealand },
+};
+#define ZONES (sizeof zones / sizeof *zones)
+
+static const char months[][10] = { "January", "February", "March", "April", "May", "June", "July", "August", "September",
+                                   "October", "November", "December" };
+static const char weekdays[][10] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+
+struct moment {
+    int year, month, day, hour, minute;
+};
+
+static const struct zone *volatile here;  // your time zone, or NULL if you haven't picked one
 
 static int read(uint8_t what) {
     uint64_t flags = interrupts_off();  // or another job could ask for something else in between
@@ -23,6 +60,13 @@ static int number(int value) {
     return read(FORMAT) & PLAIN ? value : (value >> 4) * 10 + (value & 15);
 }
 
+// How many days it is since the year 0.
+static uint32_t day_number(int year, int month, int day) {
+    year -= month < 3;  // this way, a leap day comes at the end of a year
+    return year * 365 + year / 4 - year / 100 + year / 400 + (153 * (month + (month < 3 ? 9 : -3)) + 2) / 5 + day
+        + FEBRUARY_29 - 1;
+}
+
 uint32_t clock_date(uint32_t *seconds) {
     int day, month, year, hours, minutes, second;
     do {
@@ -34,27 +78,219 @@ uint32_t clock_date(uint32_t *seconds) {
         year = read(YEAR);
     } while (second != read(SECONDS));  // it may have been halfway to the next one
     *seconds = number(hours) * 3600 + number(minutes) * 60 + number(second);
-    day = number(day);
-    month = number(month);
-    year = 2000 + number(year);  // the clock only has the last two digits
-    year -= month < 3;           // this way, a leap day comes at the end of a year
-    return year * 365 + year / 4 - year / 100 + year / 400 + (153 * (month + (month < 3 ? 9 : -3)) + 2) / 5 + day + 59;
+    return day_number(2000 + number(year), number(month), number(day));  // the clock only has the year's last two digits
+}
+
+static int weekday(uint32_t day) {  // 0 is Sunday
+    return (day + 6) % 7;
+}
+
+// The other way round: turns the minutes since the year 0 into a date and a time.
+static struct moment moment_at(int64_t minutes) {
+    const int day = minutes / A_DAY - FEBRUARY_29;
+    struct moment m = { .hour = minutes % A_DAY / 60, .minute = minutes % 60 };
+    m.year = day / 146097 * 400;  // 400 years always have so many days
+    int left = day % 146097, years = (left - left / 1460 + left / 36524 - left / 146096) / 365;
+    left -= years * 365 + years / 4 - years / 100;
+    const int month = (5 * left + 2) / 153;  // from March on
+    m.day = left - (153 * month + 2) / 5 + 1;
+    m.month = month < 10 ? month + 3 : month - 9;
+    m.year += years + (m.month < 3);
+    return m;
+}
+
+static uint32_t find_sunday(int year, int month, int which) {
+    uint32_t day = day_number(year, month, 1);
+    day += (7 - weekday(day)) % 7 + 7 * (which - 1);
+    return day < day_number(year, month + 1, 1) ? day : day - 7;  // no clock changes in December, so there is a next month
+}
+
+// How many minutes this time zone is ahead of UTC at a moment, which is in UTC.
+static int minutes_ahead(const struct zone *zone, int64_t utc) {
+    const struct summer *s = zone->summer;
+    if (!s)
+        return zone->minutes;
+    const int year = moment_at(utc + zone->minutes).year;
+    const int64_t now = utc + (s->is_utc ? 0 : zone->minutes);
+    const int64_t start = (int64_t)find_sunday(year, s->month, s->sunday) * A_DAY + s->hour * 60;
+    const int64_t end = (int64_t)find_sunday(year, s->end_month, s->end_sunday) * A_DAY + s->end_hour * 60;
+    // In the south, summer goes on past the end of the year.
+    int is_summer = start < end ? now >= start && now < end : now >= start || now < end;
+    return zone->minutes + 60 * is_summer;
+}
+
+static int64_t utc_now(void) {
+    uint32_t seconds, day = clock_date(&seconds);
+    return (int64_t)day * A_DAY + seconds / 60;
+}
+
+static struct moment now_in(const struct zone *zone) {
+    int64_t utc = utc_now();
+    return moment_at(utc + (zone ? minutes_ahead(zone, utc) : 0));
+}
+
+static const char *write_time(char text[9], struct moment m) {
+    memcpy(text + 2, ":00 AM", 7);
+    text[3] += m.minute / 10;
+    text[4] += m.minute % 10;
+    text[6] = m.hour < 12 ? 'A' : 'P';
+    return digits(text + 2, (m.hour + 11) % 12 + 1, 10);
 }
 
 const char *clock_time(char text[9]) {
-    int hours, minutes;
-    do {
-        hours = read(HOURS);
-        minutes = read(MINUTES);
-    } while (hours != read(HOURS) || minutes != read(MINUTES));
-    hours = number(hours);
-    minutes = number(minutes);
-    text[8] = 0;
-    text[7] = 'M';
-    text[6] = hours < 12 ? 'A' : 'P';
-    text[5] = ' ';
-    text[4] = '0' + minutes % 10;
-    text[3] = '0' + minutes / 10;
-    text[2] = ':';
-    return digits(text + 2, (hours + 11) % 12 + 1, 10);
+    return write_time(text, now_in(here));
+}
+
+// Reads something like +5:45. Returns 0 if it isn't that.
+static int read_minutes(const char *text, int *minutes) {
+    const int sign = *text == '-' ? -1 : 1;
+    int parts[2] = { 0 }, digits = 0;
+    if (*text != '-' && *text != '+')
+        return 0;
+    for (int part = 0; *++text;) {
+        if (*text == ':' && !part && digits) {
+            part++;
+            digits = 0;
+        } else if (*text >= '0' && *text <= '9' && ++digits < 3) {
+            parts[part] = parts[part] * 10 + *text - '0';
+        } else {
+            return 0;
+        }
+    }
+    *minutes = sign * (parts[0] * 60 + parts[1]);
+    return digits && parts[0] <= 14 && parts[1] < 60;
+}
+
+// Goes by the time in this zone from now on. Returns 0 if there is none with that name.
+static int use_zone(const char *name) {
+    static struct zone other;
+    int minutes;
+    for (size_t i = 0; i < ZONES; i++)
+        if (begins(name, zones[i].name) && !name[strlen(zones[i].name)]) {
+            here = &zones[i];
+            return 1;
+        }
+    if (!read_minutes(name, &minutes))
+        return 0;
+    other = (struct zone){ .minutes = minutes };
+    memcpy(other.name, name, strlen(name));
+    here = &other;
+    return 1;
+}
+
+const char *clock_zone(size_t number) {
+    return number < ZONES ? zones[number].name : NULL;
+}
+
+void clock_start(void) {
+    char name[SECTOR + 1] = "";
+    size_t size, length = 0;
+    if (!file_load(ZONE_FILE, name, SECTOR, &size))
+        while (name[length] > ' ')
+            length++;
+    name[length] = 0;
+    if (!use_zone(name))
+        print("Clock: it shows UTC. To set your time zone, type: timezone\n");
+}
+
+void clock_print(void) {
+    const struct moment m = now_in(here);
+    char text[9];
+    print("It's ");
+    print(write_time(text, m));
+    print(" on ");
+    print(weekdays[weekday(day_number(m.year, m.month, m.day))]);
+    print(", ");
+    print(months[m.month - 1]);
+    print(" ");
+    print_number(m.day);
+    print(", ");
+    print_number(m.year);
+    print(here ? ".\n" : ", in UTC. To set your time zone, type: timezone\n");
+}
+
+// Shows what time it is in every zone, so you can pick yours without knowing its name.
+static void print_zones(void) {
+    const size_t rows = (ZONES + 2) / 3;
+    print("Find the line with your time, and type its name like this: timezone central\n");
+    for (size_t i = 0; i < rows * 3; i++) {
+        const size_t zone = i / 3 + i % 3 * rows;
+        char text[9];
+        if (zone < ZONES) {
+            print("  ");
+            print_wide(zones[zone].name, 11);
+            print_wide(write_time(text, now_in(&zones[zone])), 11);
+        }
+        if (i % 3 == 2)
+            print("\n");
+    }
+    print("If yours isn't there, type how far it's ahead of UTC, like: timezone +5:45\n");
+}
+
+void clock_set_zone(const char *name) {
+    char line[sizeof here->name + 1], text[9];
+    if (!*name) {
+        print_zones();
+        return;
+    }
+    if (!use_zone(name)) {
+        print("RYGAN doesn't know that time zone. Type timezone to see them all.\n");
+        return;
+    }
+    print("It's ");
+    print(clock_time(text));
+    print(" here now.\n");
+    memcpy(line, here->name, sizeof here->name);
+    line[strlen(line)] = '\n';
+    const char *problem = file_save(ZONE_FILE, line, strlen(here->name) + 1);
+    if (problem) {
+        print("RYGAN can't remember that. ");
+        print(problem);
+    }
+}
+
+void clock_setting(char text[CLOCK_SETTING]) {
+    int64_t utc = utc_now();
+    int ahead = here ? minutes_ahead(here, utc) : 0, minutes = ahead < 0 ? -ahead : ahead;
+    memcpy(text, "TZ=RYGAN+00:00", CLOCK_SETTING);
+    text[8] = ahead > 0 ? '-' : '+';  // they count how far UTC is ahead, not how far you are
+    text[9] += minutes / 600;
+    text[10] += minutes / 60 % 10;
+    text[12] += minutes % 60 / 10;
+    text[13] += minutes % 10;
+}
+
+void clock_print_calendar(const char *month_name, int year) {
+    const struct moment today = now_in(here);
+    int month = 0;
+    for (const char *c = month_name; *c >= '0' && *c <= '9' && month < 100; c++)
+        month = month * 10 + *c - '0';
+    for (int i = 0; i < 12 && month_name[0] && month_name[1] && month_name[2]; i++)
+        if ((month_name[0] | 32) == (months[i][0] | 32) && (month_name[1] | 32) == months[i][1]
+            && (month_name[2] | 32) == months[i][2])
+            month = i + 1;
+    if (!*month_name)
+        month = today.month;
+    if (!year)
+        year = today.year;
+    if (month < 1 || month > 12 || year < 1583 || year > 9999) {  // before that, the calendar was another one
+        print("Type a month and a year, like: calendar july 2027\n");
+        return;
+    }
+    const uint32_t first = day_number(year, month, 1);
+    const uint32_t next = month < 12 ? day_number(year, month + 1, 1) : day_number(year + 1, 1, 1);
+    for (size_t i = strlen(months[month - 1]); i < 15; i += 2)
+        print(" ");
+    print(months[month - 1]);
+    print(" ");
+    print_number(year);
+    print("\nSu Mo Tu We Th Fr Sa\n");
+    for (int i = 0; i < weekday(first); i++)
+        print("   ");
+    for (uint32_t day = first; day < next; day++) {
+        char text[3] = "  ";
+        digits(text + 2, day - first + 1, 10);
+        print_in(day == day_number(today.year, today.month, today.day) ? LIT : terminal->ink, text);
+        print(weekday(day) == 6 || day + 1 == next ? "\n" : " ");
+    }
 }

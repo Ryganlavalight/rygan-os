@@ -1,86 +1,7 @@
-// The command line: reads what you type and runs the command with that name.
+// The command line: runs the commands that you type.
 #include "kernel.h"
 
-#define REMEMBERED 10   // how many commands the up arrow can bring back
-
-static char next_key(void) {
-    char key;
-    while (!(key = keyboard_read(FOR_TERMINAL)))
-        job_sleep(1);
-    return key;
-}
-
-// Lets you type a line and change it, until you press Enter.
-static char *read_line(void) {
-    static char line[LINE_SIZE], history[REMEMBERED][LINE_SIZE];
-    static int entered;     // how many lines have gone into the history
-    int selected = entered; // the line that the arrows picked, where `entered` stands for a new one
-    int length = 0, cursor = 0;
-
-    for (char key; (key = next_key()) != '\n';) {
-        int old_length = length, old_cursor = cursor;
-        if (key == KEY_LEFT) {
-            if (cursor)
-                cursor--;
-        } else if (key == KEY_RIGHT) {
-            if (cursor < length)
-                cursor++;
-        } else if (key == KEY_UP || key == KEY_DOWN) {
-            int wanted = key == KEY_UP ? selected - 1 : selected + 1;
-            if (wanted < 0 || wanted < entered - REMEMBERED || wanted > entered)
-                continue;
-            selected = wanted;
-            const char *old = wanted < entered ? history[wanted % REMEMBERED] : "";
-            for (length = 0; old[length]; length++)
-                line[length] = old[length];
-            cursor = length;
-        } else if (key == '\b') {
-            if (!cursor)
-                continue;
-            cursor--;
-            length--;
-            for (int i = cursor; i < length; i++)
-                line[i] = line[i + 1];
-        } else if (key == KEY_HOME) {
-            cursor = 0;
-        } else if (key == KEY_END) {
-            cursor = length;
-        } else if (key == KEY_DELETE) {
-            if (cursor == length)
-                continue;
-            length--;
-            for (int i = cursor; i < length; i++)
-                line[i] = line[i + 1];
-        } else if (key == KEY_PASTE) {  // up to the end of the line, so that nothing runs before you press Enter
-            for (size_t i = 0; i < clipboard_length && clipboard[i] >= ' ' && length < LINE_SIZE - 1; i++) {
-                memmove(line + cursor + 1, line + cursor, length++ - cursor);
-                line[cursor++] = clipboard[i];
-            }
-        } else if (key >= ' ' && length < LINE_SIZE - 1) {
-            for (int i = length++; i > cursor; i--)
-                line[i] = line[i - 1];
-            line[cursor++] = key;
-        }
-
-        // Show the line again, with spaces over what is left of a longer one.
-        int end = length > old_length ? length : old_length;
-        text_move(terminal, -old_cursor);
-        for (int i = 0; i < end; i++)
-            text_char(terminal, i < length ? line[i] : ' ');
-        text_move(terminal, cursor - end);
-    }
-
-    line[length] = 0;
-    text_move(terminal, -cursor);
-    print(line);  // it's on the screen already, but this puts it in the log as well
-    print("\n");
-    if (length) {
-        for (int i = 0; i <= length; i++)
-            history[entered % REMEMBERED][i] = line[i];
-        entered++;
-    }
-    return line;
-}
+#define WIDE 10  // how much room a command's name gets in lists
 
 static char *words;  // what comes after the command's name
 
@@ -94,15 +15,59 @@ static char *take_word(void) {
     return word;
 }
 
-static void clear(void) {
-    text_clear(terminal);
+// Reads a whole number. Returns 0 if there is nothing, and -1 if it's something else or too big.
+static int read_number(const char *text) {
+    int number = 0;
+    for (; *text >= '0' && *text <= '9' && number < 1000000; text++)
+        number = number * 10 + *text - '0';
+    return *text ? -1 : number;
+}
+
+static void print_count(uint64_t number, const char *what) {
+    print_number(number);
+    print(" ");
+    print(what);
+    print(number == 1 ? "" : "s");
+}
+
+// Prints something like 12.3 MB.
+static void print_size(uint64_t bytes) {
+    static const char *const units[] = { " bytes", " KB", " MB", " GB" };
+    int unit = 0;
+    uint64_t tenths = bytes * 10;
+    for (; tenths >= 10240 && unit < 3; unit++)
+        tenths /= 1024;
+    print_number(tenths / 10);
+    if (unit && tenths % 10) {
+        print(".");
+        print_number(tenths % 10);
+    }
+    print(units[unit]);
+}
+
+// Puts a file into a block of memory, with a 0 after it. Returns NULL if that doesn't work, after it printed why.
+static char *load(const char *name, size_t *size) {
+    const char *problem = files_problem();
+    char *text = NULL;
+    if (!problem && !file_exists(name))
+        problem = "There is no file with that name. Type files to see them all.\n";
+    if (!problem) {
+        file_load(name, NULL, 0, size);
+        const size_t room = (*size / SECTOR + 1) * SECTOR;  // at least one byte more than the file has
+        text = memory_take(room);
+        problem = text ? file_load(name, text, room, size) : "There isn't enough memory for that file.\n";
+    }
+    if (!problem)
+        return text;
+    if (text)
+        memory_give_back(text);
+    print(problem);
+    return NULL;
 }
 
 static void write(void) {
     char *name = take_word();
-    size_t length = 0;
-    while (words[length])
-        length++;
+    size_t length = strlen(words);
     if (!length) {
         print("Type write, a name and your text, like: write shopping milk\n");
         return;
@@ -124,9 +89,86 @@ static void read(void) {
         print(problem);
 }
 
-static void delete(void) {
-    const char *problem = file_delete(take_word(), 0);
-    print(problem ? problem : "Deleted.\n");
+static void edit(void) {
+    const char *name = take_word(), *problem = editor_page ? NULL : "The editor needs the desktop.\n";
+    if (!problem && *name && !file_exists(name))
+        problem = file_new(name);
+    if (problem) {
+        print(problem);
+        return;
+    }
+    if (*name)
+        editor_open(name);
+    desktop_edit();
+}
+
+// Prints the lines of a file that have these words in them. Returns how many there are.
+static int find_in(const char *name) {
+    size_t size;
+    int count = 0;
+    char *text = load(name, &size);
+    if (!text)
+        return 0;
+    const char *line = strlen(text) == size ? text : NULL;  // programs and pictures have 0 bytes in them
+    for (const char *at = text; line && *at && !keyboard_escape; at++) {
+        if (*at == '\n')
+            line = at + 1;
+        if (!begins(at, words))
+            continue;
+        count++;
+        print(name);
+        print(": ");
+        const char *end = at + strlen(words);
+        for (const char *c = at - line > 15 ? at - 15 : line; *c && *c != '\n'; c++)
+            if (terminal->column < terminal->columns - 1)
+                print_in(c >= at && c < end ? LIT : terminal->ink, (char[]){ *c, 0 });
+        print("\n");
+        while (at[1] && at[1] != '\n')
+            at++;
+    }
+    memory_give_back(text);
+    return count;
+}
+
+static void find(void) {
+    char name[NAME_ROOM];
+    int count = 0;
+    if (!*words || files_problem()) {
+        print(*words ? files_problem() : "Type find and what you're looking for, like: find milk\n");
+        return;
+    }
+    for (size_t place = 0; files_next(&place, name) && !keyboard_escape;) {
+        const char *c = name;
+        while (*c && !begins(c, words))
+            c++;
+        if (*c) {
+            print_in(LIT, name);
+            print("\n");
+            count++;
+        }
+        if (!begins(name, SETTINGS))  // RYGAN remembers what you typed, so it would always find that
+            count += find_in(name);
+    }
+    if (!count)
+        print("That isn't in any of your files.\n");
+}
+
+static void count(void) {
+    size_t size, lines = 0, all = 0;
+    char *text = load(take_word(), &size);
+    if (!text)
+        return;
+    for (size_t i = 0; i < size; i++) {
+        lines += text[i] == '\n';
+        all += (uint8_t)text[i] > ' ' && (!i || (uint8_t)text[i - 1] <= ' ');
+    }
+    memory_give_back(text);
+    print_count(lines, "line");
+    print(", ");
+    print_count(all, "word");
+    print(", ");
+    print_count(size, "byte");
+    print("\n");
 }
 
 static void files(void) {
@@ -150,22 +192,19 @@ static void copy(void) {
     print(problem ? problem : "Copied.\n");
 }
 
+static void delete(void) {
+    const char *problem = file_delete(take_word(), 0);
+    print(problem ? problem : "Deleted.\n");
+}
+
 static void run_program(void) {
     const char *name = take_word();
-    program_run(name, words);
+    if (!program_run(name, words))
+        print("There is no program with that name. Type files to see them all.\n");
 }
 
-static void browse(void) {
-    program_browse(words);
-}
-
-static void ping(void) {
-    network_ping(take_word());
-}
-
-static void get(void) {
-    char *url = take_word();
-    web_get(url, take_word(), 0);
+static void stop(void) {
+    program_stop(take_word());
 }
 
 static void install(void) {
@@ -185,9 +224,84 @@ static void remove(void) {
     store_remove(take_word());
 }
 
+static void browse(void) {
+    program_browse(words);
+}
+
+static void get(void) {
+    char *url = take_word();
+    web_get(url, take_word(), 0);
+}
+
+static void ping(void) {
+    network_ping(take_word());
+}
+
+static void lookup(void) {
+    uint32_t address;
+    const char *name = take_word();
+    const char *problem = *name ? network_find(name, &address, &keyboard_escape)
+        : "Type lookup and a name, like: lookup example.com\n";
+    if (problem) {
+        print(problem);
+        return;
+    }
+    print(name);
+    print(" has the address ");
+    network_print_address(address);
+    print(".\n");
+}
+
+static void time_zone(void) {
+    clock_set_zone(take_word());
+}
+
+static void calendar(void) {
+    const char *month = take_word();
+    clock_print_calendar(month, read_number(take_word()));
+}
+
+static void calculate(void) {
+    calc_print(words);
+}
+
+static void say(void) {
+    print(words);
+    print("\n");
+}
+
+static void wait(void) {
+    const int seconds = read_number(take_word());
+    if (seconds <= 0)
+        print("Type how many seconds, like: wait 5\n");
+    for (uint64_t end = ticks + seconds * TICKS_PER_SECOND; seconds > 0 && ticks < end && !keyboard_escape;)
+        job_sleep(1);
+}
+
+static void clear(void) {
+    text_clear(terminal);
+}
+
 static void mem(void) {
     memory_print();
     print("\n");
+}
+
+static void disk(void) {
+    uint64_t count, size = files_size(&count), all = (uint64_t)disk_sectors * SECTOR;
+    if (files_problem()) {
+        print(files_problem());
+        return;
+    }
+    print("Disk: ");
+    print_size(all);
+    print(", ");
+    print_size(all - size);
+    print(" free. ");
+    print_count(count, "file");
+    print(" with ");
+    print_size(size);
+    print(".\n");
 }
 
 static void show_uptime(void) {
@@ -195,6 +309,56 @@ static void show_uptime(void) {
     print("RYGAN has been running for ");
     print(uptime(text));
     print(".\n");
+}
+
+// Asks the processor for its name.
+static void print_processor(void) {
+    uint32_t name[13] = { 0 };
+    for (int i = 0; i < 3; i++) {
+        uint32_t *part = name + 4 * i;
+        asm volatile("cpuid" : "=a"(part[0]), "=b"(part[1]), "=c"(part[2]), "=d"(part[3]) : "a"(0x80000002 + i));
+    }
+    const char *text = (const char *)name;
+    while (*text == ' ')
+        text++;
+    print("Processor: ");
+    print(text);
+    print("\n");
+}
+
+static void about(void) {
+    // The name like on the wallpaper. Two rows of dots fit in one row of text, with characters that have only an upper or
+    // a lower half.
+    static const char dots[10][46] = {
+        "######   ##    ##   ####      #     ##   ##  ",
+        " ##  ##  ##    ##  ##  ##    ###    ###  ##  ",
+        " ##  ##  ##    ## ##    #   ## ##   #### ##  ",
+        " ##  ##   ##  ##  ##       ##   ##  #######  ",
+        " #####     ####   ##       ##   ##  ## ####  ",
+        " ## ##      ##    ## ####  #######  ##  ###  ",
+        " ##  ##     ##    ##   ##  ##   ##  ##   ##  ",
+        " ##  ##     ##    ##   ##  ##   ##  ##   ##  ",
+        " ##  ##     ##     ##  ##  ##   ##  ##   ##  ",
+        "###  ##    ####     ### #  ##   ##  ##   ##  ",
+    };
+    uint32_t wide, high;
+    print("\n");
+    for (int row = 0; row < 10; row += 2) {
+        for (int i = 0; i < 45; i++)
+            print_in(LIT, (char[]){ " \xdc\xdf\xdb"[(dots[row][i] == '#') * 2 + (dots[row + 1][i] == '#')], 0 });
+        print("\n");
+    }
+    print("\nRYGAN " VERSION ", an operating system made from scratch\n\n");
+    print_processor();
+    mem();
+    disk();
+    screen_size(&wide, &high);
+    print("Screen: ");
+    print_number(wide);
+    print(" x ");
+    print_number(high);
+    print(" dots\n");
+    show_uptime();
 }
 
 // Never sleeps, so the other jobs only get a turn because the timer sees to it.
@@ -228,80 +392,260 @@ static void crash(void) {
                  "jmp 1b");
 }
 
+static void keys(void) {
+    print("While you type a command:\n"
+          "Tab                 takes the grey text, finishes a word or shows what fits\n"
+          "Up and Down         bring back what you typed before\n"
+          "Ctrl+C or Esc       empties the line, or stops the command that's running\n"
+          "Ctrl+L              empties the terminal\n"
+          "Page Up, Page Down  show what has scrolled away, like the mouse wheel\n"
+          "\nEverywhere:\n"
+          "Ctrl+A              selects everything\n"
+          "Ctrl+C, Ctrl+V      copies what you selected, and pastes it\n"
+          "Alt+1 to Alt+5      opens an app from the menu, or brings it to the front\n"
+          "Alt+6 to Alt+9      brings a program to the front\n"
+          "Alt+X               closes the window\n"
+          "\nIn the editor, there are also Ctrl+X to cut and Ctrl+Z to undo.\n"
+          "In the browser, Ctrl+L lets you type a new address.\n");
+}
+
+static void do_file(void);
 static void help(void);
 
-static const struct {
-    const char *name, *what_it_does;
-    void (*run)(void);
+static const struct command {
+    const char *name, *on_linux;  // what else it's called there, with spaces between the names
+    const char *takes;            // what comes after it, for Tab: c is a command, f a file, p a program and z a time zone
+    void (*run)(void);            // NULL if this is the heading for those after it
+    const char *what_it_does;
 } commands[] = {
-    { "help", "shows this list", help },
-    { "clear", "empties the terminal", clear },
-    { "files", "lists your files, or those in a folder, like: files web", files },
-    { "folder", "makes a folder, like: folder pictures", folder },
-    { "write", "adds a line to a file, like: write shopping milk", write },
-    { "read", "shows a file, like: read shopping", read },
-    { "rename", "renames or moves a file, like: rename page web/index.html", rename },
-    { "copy", "copies a file or a folder, like: copy shopping old", copy },
-    { "delete", "deletes a file or an empty folder, like: delete shopping", delete },
-    { "run", "starts a program in a window of its own, like: run snake", run_program },
-    { "browse", "opens the web browser, like: browse en.wikipedia.org", browse },
-    { "network", "shows RYGAN's address and its website", network_print },
-    { "ping", "checks whether a computer answers, like: ping example.com", ping },
-    { "get", "downloads a file, like: get http://example.com page", get },
-    { "store", "lists the programs that you can install", store_print },
-    { "install", "gets a program from the store, like: install guess", install },
-    { "update", "gets the newest version of your programs", store_update },
-    { "remove", "deletes a program, like: remove guess", remove },
-    { "mem", "shows how much memory there is and how much is free", mem },
-    { "uptime", "shows how long RYGAN has been running", show_uptime },
-    { "busy", "keeps the processor busy for 5 seconds", busy },
-    { "reboot", "restarts RYGAN", reboot },
-    { "shutdown", "turns the VM off", shutdown },
-    { "crash", "crashes RYGAN on purpose", crash },
+    { .name = "Files" },
+    { "files", "ls dir", "f", files, "lists your files, or those in a folder, like: files web" },
+    { "read", "cat less", "f", read, "shows a file, like: read shopping" },
+    { "write", "", "f", write, "adds a line to a file, like: write shopping milk" },
+    { "edit", "nano vi", "f", edit, "opens a file in the editor, like: edit shopping" },
+    { "find", "grep", "", find, "finds words in all your files, like: find milk" },
+    { "count", "wc", "f", count, "counts a file's lines, words and bytes, like: count shopping" },
+    { "copy", "cp", "ff", copy, "copies a file or a folder, like: copy shopping old" },
+    { "rename", "mv", "ff", rename, "renames or moves a file, like: rename page web/index.html" },
+    { "delete", "rm", "f", delete, "deletes a file or an empty folder, like: delete shopping" },
+    { "folder", "mkdir", "f", folder, "makes a folder, like: folder pictures" },
+    { .name = "Programs" },
+    { "run", "", "pf", run_program, "starts a program in a window of its own, like: run snake" },
+    { "running", "ps", "", programs_print, "shows which programs are running" },
+    { "stop", "kill", "p", stop, "ends a program, like: stop snake" },
+    { "store", "", "", store_print, "lists the programs that you can install" },
+    { "install", "", "", install, "gets a program from the store, like: install guess" },
+    { "update", "", "", store_update, "gets the newest version of your programs" },
+    { "remove", "", "p", remove, "deletes a program, like: remove guess" },
+    { "do", "sh", "f", do_file, "runs the commands that are in a file, like: do morning" },
+    { .name = "Internet" },
+    { "browse", "", "", browse, "opens the web browser, like: browse en.wikipedia.org" },
+    { "get", "wget curl", "", get, "downloads a file, like: get http://example.com page" },
+    { "network", "ip ifconfig", "", network_print, "shows RYGAN's address and its website" },
+    { "ping", "", "", ping, "checks whether a computer answers, like: ping example.com" },
+    { "lookup", "nslookup", "", lookup, "finds a computer's address, like: lookup example.com" },
+    { .name = "Tools" },
+    { "time", "date", "", clock_print, "shows the time and the date" },
+    { "timezone", "", "z", time_zone, "sets the clock to the time where you are, like: timezone central" },
+    { "calendar", "cal", "", calendar, "shows a month, like: calendar, or: calendar july 2027" },
+    { "calc", "bc", "", calculate, "calculates, like: calc 3 * (4 + 5.5)" },
+    { "say", "echo", "", say, "prints your words, like: say hello" },
+    { "wait", "sleep", "", wait, "waits so many seconds, like: wait 5" },
+    { "history", "", "", line_print_history, "shows what you typed before" },
+    { "clear", "cls", "", clear, "empties the terminal" },
+    { "keys", "", "", keys, "shows all key shortcuts" },
+    { "help", "man", "c", help, "explains the commands, like: help copy, or all: help all" },
+    { .name = "RYGAN" },
+    { "about", "uname neofetch", "", about, "shows RYGAN's version and what it runs on" },
+    { "mem", "free", "", mem, "shows how much memory there is and how much is free" },
+    { "disk", "df", "", disk, "shows how big the disk is and how much is free" },
+    { "uptime", "", "", show_uptime, "shows how long RYGAN has been running" },
+    { "busy", "", "", busy, "keeps the processor busy for 5 seconds" },
+    { "crash", "", "", crash, "crashes RYGAN on purpose" },
+    { "reboot", "", "", reboot, "restarts RYGAN" },
+    { "shutdown", "poweroff", "", shutdown, "turns the VM off" },
 };
 #define COMMANDS (sizeof commands / sizeof *commands)
 
+// Whether this is one of the names. Capitals don't matter.
+static int is_one_of(const char *names, const char *name) {
+    const size_t size = strlen(name);
+    while (*names) {
+        if (begins(names, name) && (!names[size] || names[size] == ' '))
+            return 1;
+        while (*names && *names++ != ' ')
+            ;
+    }
+    return 0;
+}
+
+static const struct command *find_command(const char *name) {
+    for (const struct command *command = commands; command < commands + COMMANDS; command++)
+        if (command->run && (is_one_of(command->name, name) || is_one_of(command->on_linux, name)))
+            return command;
+    return NULL;
+}
+
+static void explain(const struct command *command) {
+    print_wide(command->name, WIDE);
+    print(command->what_it_does);
+    print("\n");
+}
+
+static void explain_all(void) {
+    for (const struct command *command = commands; command < commands + COMMANDS; command++) {
+        if (command->run) {
+            explain(command);
+        } else {
+            print("\n");
+            print_in(LIT, command->name);
+            print("\n");
+        }
+    }
+}
+
+// Shows only the names, so that they fit in the window.
+static void list_commands(void) {
+    for (const struct command *command = commands; command < commands + COMMANDS; command++) {
+        const size_t length = strlen(command->name);
+        if (!command->run) {
+            print(terminal->column ? "\n" : "");
+            print_in(LIT, command->name);
+            print_wide("", WIDE - 2 - length);
+            continue;
+        }
+        if (terminal->column + 2 + length >= terminal->columns) {
+            print("\n");
+            print_wide("", WIDE - 2);
+        }
+        print("  ");
+        print(command->name);
+    }
+    print("\n\nTo see what one of them does, type something like: help copy\n"
+          "Tab finishes what you type. For all shortcuts, type: keys\n");
+}
+
 static void help(void) {
-    for (size_t i = 0; i < COMMANDS; i++) {
-        const char *name = commands[i].name;
-        for (int place = 0; place < 10; place++)
-            print_char(*name ? *name++ : ' ');
-        print(commands[i].what_it_does);
+    const char *name = take_word();
+    const struct command *command = find_command(name);
+    if (begins(name, "all")) {
+        explain_all();
+    } else if (!command) {
+        list_commands();
+    } else {
+        explain(command);
+        if (!*command->on_linux)
+            return;
+        print_wide("", WIDE);
+        print("Its name on Linux works, too: ");
+        print(command->on_linux);
         print("\n");
     }
 }
 
-// Returns what was typed after this name, or NULL if it was something else. Capitals don't matter.
-static char *after(char *typed, const char *name) {
-    for (; *name; typed++, name++)
-        if ((*typed | 32) != *name)  // 32 is what separates small letters from capitals
-            return NULL;
-    if (*typed && *typed != ' ')
-        return NULL;
+static void run(char *typed) {
     while (*typed == ' ')
         typed++;
-    return typed;
+    if (!*typed)
+        return;
+    editor_save();  // the command may be about that file, or turn RYGAN off
+    keyboard_escape = 0;
+    words = typed;
+    const char *name = take_word();
+    const struct command *command = find_command(name);
+    if (command) {
+        command->run();
+    } else if (!program_run(name, words)) {  // the name of a program is enough to start it
+        print("RYGAN doesn't know \"");
+        print(name);
+        print("\". Type help to see what it can do.\n");
+    }
 }
 
-static void run(char *typed) {
-    editor_save();  // the command may be about that file, or turn RYGAN off
-    for (size_t i = 0; i < COMMANDS; i++)
-        if ((words = after(typed, commands[i].name))) {
-            commands[i].run();
-            return;
+static void do_file(void) {
+    static char line[LINE_SIZE];
+    static int is_doing;
+    size_t size;
+    if (is_doing) {
+        print("A file can't do another file.\n");
+        return;
+    }
+    char *text = load(take_word(), &size);
+    if (!text)
+        return;
+    is_doing = 1;
+    for (const char *at = text; *at && !keyboard_escape;) {
+        size_t length = 0;
+        while (at[length] && at[length] != '\n' && at[length] != '\r')
+            length++;
+        if (length >= LINE_SIZE) {
+            print("The next line is too long.\n");
+            break;
         }
-    print("RYGAN doesn't know \"");
-    print(typed);
-    print("\". Type help to see what it can do.\n");
+        memcpy(line, at, length);
+        line[length] = 0;
+        at += length + (at[length] != 0);
+        run(line);
+    }
+    is_doing = 0;
+    memory_give_back(text);
+}
+
+static void suggest_files(const char *folder) {
+    static struct item items[FILES];
+    for (size_t i = 0, count = folder_list(folder, items); i < count; i++) {
+        const char *c = items[i].name;
+        while (*c && *c != ' ')
+            c++;
+        if (!*c)  // names with a space are those of programs, and nobody can type them
+            line_suggest(items[i].name);
+    }
+}
+
+static void suggest_programs(void) {
+    const size_t ending = sizeof PROGRAM_ENDING - 1;
+    char name[NAME_ROOM];
+    for (size_t place = 0; files_next(&place, name);) {
+        const size_t length = strlen(name);
+        if (length < ending || memcmp(name + length - ending, PROGRAM_ENDING, ending))
+            continue;
+        name[length - ending] = 0;
+        line_suggest(name);
+    }
+}
+
+static void suggest_commands(void) {
+    for (size_t i = 0; i < COMMANDS; i++)
+        if (commands[i].run)
+            line_suggest(commands[i].name);
+}
+
+void shell_suggest(const char *line, int start, int part) {
+    char first[LINE_SIZE] = "", folder[NAME_ROOM] = "";
+    int number = 0;  // which word it is, from 0 on
+    for (int i = 0, size = 0; i < start; i++) {
+        if (line[i] != ' ' && !number)
+            first[size++] = line[i];
+        number += line[i] != ' ' && line[i + 1] == ' ';
+    }
+    const struct command *command = find_command(first);
+    const char *takes = command ? command->takes : "f";  // programs may want files, too
+    const char what = !number ? 'c' : (size_t)number <= strlen(takes) ? takes[number - 1] : 0;
+    if (what == 'f' && part - start < NAME_ROOM) {
+        memcpy(folder, line + start, part - start);
+        suggest_files(folder);
+    }
+    if (part > start)
+        return;
+    if (what == 'c')
+        suggest_commands();
+    if (what == 'p' || !number)
+        suggest_programs();
+    for (size_t i = 0; what == 'z' && clock_zone(i); i++)
+        line_suggest(clock_zone(i));
 }
 
 _Noreturn void shell(void) {
-    for (;;) {
-        print("> ");
-        char *typed = read_line();
-        while (*typed == ' ')
-            typed++;
-        if (*typed)
-            run(typed);
-    }
+    for (;;)
+        run(line_read());
 }

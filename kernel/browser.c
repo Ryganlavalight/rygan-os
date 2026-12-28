@@ -104,6 +104,11 @@ uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, 
         memcpy(order->fetch.address, (const void *)b, c);
         order->state = WANTED;
         break;
+    case ASK_COPY:
+        if (!program_owns(p, a, b))
+            program_end(NOT_ITS_MEMORY);
+        clipboard_set((const char *)a, b);
+        break;
     case ASK_FETCHED:
         return tell(p, order, (struct fetched *)b, c);
     }

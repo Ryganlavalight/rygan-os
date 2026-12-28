@@ -15,6 +15,7 @@ static const char start_page[] =
     "<li><a href='https://en.wikipedia.org/wiki/Main_Page'>Wikipedia</a>"
     "<li><a href='https://en.wikipedia.org/wiki/Special:Random'>Surprise me</a></ul><h2>Good to know</h2><ul>"
     "<li>The wheel, the arrows and Page Up and Down move the page. Backspace or <b>[&lt;]</b> goes back."
+    "<li>Ctrl+L lets you type a new address. Ctrl+C copies the text that you selected with the mouse or with Ctrl+A."
     "<li>Esc stops a page that takes too long.<li><b>[+ Menu]</b> opens a menu of the page."
     "<li>This browser shows text, links and pictures. Pages that are more like an app don't work.</ul>";
 
@@ -28,6 +29,8 @@ static int is_loading, goes_back, has_failed;
 static size_t orders[FETCHES];  // the pictures that RYGAN is getting, counted from 1. The first order is for pages
 static char typed[ADDRESS_ROOM];
 static int is_typing;
+static int is_all;           // 1 if all of that is selected, so the next letter takes its place
+static int is_selecting, first_letter;  // whether the pointer selects text on the page, and from where on
 static size_t cursor;
 static int width, height, scroll;
 static struct fetched fetched;
@@ -58,19 +61,14 @@ static void stop(void) {
     is_typing = is_loading = goes_back = 0;
 }
 
-// The bar of RYGAN's windows only has simple letters, so this leaves out accents and makes all dashes and dots the same.
 static void set_name(void) {
-    static const char plain[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";  // from À on
     char name[48] = "";
     size_t length = 0;
-    for (const char *from = page_title; *from && length < sizeof name - 1; from++) {
-        char c = *from;
-        if ((c & 0xc0) == 0x80)
-            continue;  // that's still the character from before
-        if (c < 0)
-            c = c == '\xc3' ? plain[from[1] & 0x3f] : starts(from, "\xe2\x80\x99") ? '\''
-                : starts(from, "\xc2\xa0") ? ' ' : c == '\xc2' || c == '\xe2' ? '-' : '?';
-        if (!isspace((unsigned char)c))
+    for (const char *from = page_title; *from && length < sizeof name - 1;) {
+        uint32_t character;
+        from = read_character(from, &character, 0);
+        const char c = plain(character);
+        if (c > ' ')
             name[length++] = c;
         else if (length && name[length - 1] != ' ')
             name[length++] = ' ';
@@ -310,6 +308,7 @@ static int look_after_orders(void) {
 }
 
 static void start_typing(int keep) {
+    is_all = keep && !is_typing;
     if (!is_typing) {
         snprintf(typed, sizeof typed, "%s", keep ? visits[visit].address : "");
         cursor = strlen(typed);
@@ -317,20 +316,54 @@ static void start_typing(int keep) {
     is_typing = 1;
 }
 
+// The button went down at this place in the window, or the pointer moved here while it's down.
+static void point(int is_down, int x, int y) {
+    const int letter = page_letter(x - SPACE, y - BAR - SPACE + scroll);
+    if (!is_down) {
+        if (is_selecting)
+            page_select(first_letter, letter);
+        return;
+    }
+    const struct link *link = y >= BAR ? page_link(x - SPACE, y - BAR - SPACE + scroll) : NULL;
+    is_typing &= y < BAR;
+    is_selecting = y >= BAR && !link;
+    first_letter = letter;
+    page_select(0, 0);
+    if (y < BAR && x < BACK)
+        go_back();
+    else if (y < BAR)
+        start_typing(1);
+    else if (link)
+        follow(link);
+}
+
+static void copy(void) {
+    static char text[64 << 10];
+    const size_t length = is_typing ? strlen(typed) : page_copy(text, sizeof text);
+    if (length)
+        ask(ASK_COPY, (uint64_t)(is_typing ? typed : text), length, 0, 0);
+}
+
 static void press(uint32_t key) {
+    if ((key & 0xff) == KEY_CLICK || (key & 0xff) == KEY_DRAG) {
+        point((key & 0xff) == KEY_CLICK, key >> 8 & 0xfff, key >> 20);
+        return;
+    }
+    if (is_typing && is_all && (key == '\b' || key == KEY_DELETE || (key >= ' ' && key < 127)))
+        *typed = cursor = 0;
+    is_all &= key == KEY_COPY;
     size_t length = strlen(typed);
-    if ((key & 0xff) == KEY_CLICK) {
-        int x = key >> 8 & 0xfff, y = key >> 20;
-        const struct link *link = y >= BAR ? page_link(x - SPACE, y - BAR - SPACE + scroll) : NULL;
-        is_typing &= y < BAR;
-        if (y < BAR && x < BACK)
-            go_back();
-        else if (y < BAR)
-            start_typing(1);
-        else if (link)
-            follow(link);
-    } else if (key == KEY_ESCAPE) {
+    if (key == KEY_ESCAPE) {
         stop();
+        page_select(0, 0);
+    } else if (key == KEY_COPY) {
+        copy();
+    } else if (key == KEY_ALL) {
+        is_all = is_typing;
+        page_select(0, is_typing ? 0 : ALL);
+    } else if (key == KEY_LINE) {
+        is_typing = 0;
+        start_typing(1);
     } else if (key == KEY_UP || key == KEY_DOWN) {
         scroll_to(scroll + (key == KEY_UP ? -LINE_H : LINE_H));
     } else if (key == KEY_PAGE_UP || key == KEY_PAGE_DOWN || (key == ' ' && !is_typing)) {
@@ -392,7 +425,9 @@ static void draw(void) {
     const int room = (width - BACK) / LETTER_W - 2;
     if (is_typing) {
         int hidden = (int)cursor > room ? cursor - room : 0;  // what doesn't fit at the left
-        write_bar(BACK + LETTER_W, typed + hidden, BLACK);
+        if (is_all)
+            draw_box(BACK + LETTER_W, (BAR - LETTER_H) / 2, strlen(typed + hidden) * LETTER_W, LETTER_H, BLACK);
+        write_bar(BACK + LETTER_W, typed + hidden, is_all ? GREY : BLACK);
         draw_box(BACK + LETTER_W * (1 + cursor - hidden), BAR - 5, LETTER_W, 2, BLACK);
     } else {
         const char *address = is_loading ? coming : visits[visit].address;

@@ -185,3 +185,17 @@ void read_text(char *to, size_t room, const char *from, size_t length) {
     }
     to[size] = 0;
 }
+
+// This leaves out accents, and makes all dashes and dots the same.
+char plain(uint32_t c) {
+    static const char latin[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";  // from À on
+    if (c && c < 127)
+        return c;
+    if (c >= 0xc0 && c < 0x100)
+        return latin[c - 0xc0];
+    if (c == 0x2018 || c == 0x2019)
+        return '\'';
+    if (c == 0x201c || c == 0x201d)
+        return '"';
+    return c == 0xa0 ? ' ' : (c && c < 0xc0) || c >> 12 == 2 ? '-' : '?';
+}

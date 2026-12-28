@@ -84,6 +84,7 @@ static struct piece {        // something on the page: letters, a picture or a l
     size_t first, count;     // which letters, or which picture
     uint32_t ink;
     int scale, slanted;
+    enum { NOTHING, SPACE, BREAK } before;  // SPACE also if it's on the next line just because the last one was full
 } *pieces;
 static uint16_t *letters;
 static struct link *links;
@@ -91,6 +92,8 @@ struct picture *pictures;
 static size_t piece_count, piece_room, letter_count, letter_room, link_count, link_room, picture_room;
 size_t picture_count;
 static size_t word;          // where the current one starts in the letters
+static int breaks;           // 1 if there is a line break before the next piece
+static size_t selected, selected_end;  // these letters are selected, if there are any in between
 
 static char *page;
 static size_t page_length;
@@ -170,6 +173,7 @@ static void wrap(void) {
 // Finds a place for the next thing on this line, or on the next one if it doesn't fit any more.
 static struct piece *place(int wide, int high) {
     static struct piece nowhere;
+    const int before = breaks ? BREAK : flow.space ? SPACE : NOTHING;
     int space = flow.space && flow.x > flow.left ? LETTER_W * look.scale : 0;
     if (space || flow.x == flow.left) {
         flow.run = piece_count;
@@ -188,7 +192,9 @@ static struct piece *place(int wide, int high) {
     if (!measuring && make_room(&pieces, piece_count, &piece_room, sizeof *pieces))
         piece = &pieces[piece_count++];
     *piece = (struct piece){ .x = flow.x, .y = flow.y, .wide = wide, .high = high, .link = look.link, .source = now,
-        .scale = look.scale, .ink = look.link ? (look.faint ? FAINT : GREEN) : look.bold ? WHITE : GREY };
+        .scale = look.scale, .ink = look.link ? (look.faint ? FAINT : GREEN) : look.bold ? WHITE : GREY,
+        .before = before };
+    breaks &= measuring != 0;
     flow.x += wide;
     flow.high = larger(flow.high, high);
     flow.space = 0;
@@ -210,6 +216,7 @@ static void end_word(void) {
 
 static void break_line(void) {
     end_word();
+    breaks |= !measuring;
     if (flow.x > flow.left)
         end_line();
 }
@@ -241,6 +248,7 @@ static void add(uint32_t c) {
         flow.high = larger(flow.high, LINE_H);
         end_word();
         end_line();
+        breaks |= !measuring;
     } else if (look.typed && c == '\t') {
         do
             add_letter(' ');
@@ -907,6 +915,29 @@ void page_load(char *text, size_t length, int is_html) {
     page_length = length;
     page_base = NULL;
     page_is_html = is_html;
+    selected = selected_end = 0;
+}
+
+// Finds out which letters of a piece are selected. Returns how many.
+static size_t selected_in(const struct piece *piece, size_t *from) {
+    const size_t end = piece->first + piece->count;
+    *from = piece->first > selected ? piece->first : selected;
+    return piece->kind != LETTERS || *from >= end || *from >= selected_end ? 0
+        : (end < selected_end ? end : selected_end) - *from;
+}
+
+// Turns the colours around where letters are selected. Between two words that's up to the next one.
+static void draw_selected(const struct piece *piece, int left, int top) {
+    const struct piece *next = piece + 1;
+    const int wide = LETTER_W * piece->scale;
+    size_t from, count = selected_in(piece, &from), unused;
+    if (!count)
+        return;
+    const int start = (from - piece->first) * wide, is_next = next < pieces + piece_count && next->y == piece->y
+        && next->x > piece->x && selected_in(next, &unused);
+    draw_box(left + start, top, is_next ? next->x - piece->x - start : (int)count * wide, piece->high, GREY);
+    draw_letters(left + start, top + (LINE_H - LETTER_H) / 2 * piece->scale, letters + from, count, piece->scale,
+                 piece->slanted, BLACK);
 }
 
 void page_draw(int x, int y, int high) {
@@ -915,10 +946,11 @@ void page_draw(int x, int y, int high) {
         if (top >= high || top + piece->high < 0)
             continue;
         const struct picture *picture = piece->kind == PICTURE ? &pictures[piece->first] : NULL;
-        if (piece->kind == LETTERS)
+        if (piece->kind == LETTERS) {
             draw_letters(left, top + (LINE_H - LETTER_H) / 2 * piece->scale, letters + piece->first, piece->count,
                          piece->scale, piece->slanted, piece->ink);
-        else if (picture && picture->state == READY)
+            draw_selected(piece, left, top);
+        } else if (picture && picture->state == READY)
             draw_picture(left, top, piece->wide, piece->high, picture);
         else
             draw_box(left, top, piece->wide, piece->high, picture ? SHADE : piece->ink);
@@ -932,9 +964,53 @@ const struct link *page_link(int x, int y) {
     return NULL;
 }
 
+int page_letter(int x, int y) {
+    const struct piece *closest = NULL;
+    int64_t least = INT64_MAX;
+    for (const struct piece *piece = pieces; piece < pieces + piece_count; piece++) {
+        const int above = larger(piece->y - y, y - piece->y - piece->high + 1);
+        const int beside = larger(piece->x - x, x - piece->x - piece->wide + 1);
+        const int64_t distance = (int64_t)larger(above, 0) * ENDLESS + larger(beside, 0);
+        if (piece->kind == LETTERS && distance < least) {
+            least = distance;
+            closest = piece;
+        }
+    }
+    if (!closest)
+        return 0;
+    return closest->first + smaller(larger(x - closest->x, 0) / (LETTER_W * closest->scale), closest->count - 1);
+}
+
+void page_select(int from, int to) {
+    selected = smaller(from, to);
+    selected_end = from == to ? selected : (size_t)larger(from, to) + 1;
+}
+
+size_t page_copy(char *to, size_t room) {
+    const struct piece *last = NULL;
+    size_t length = 0, from;
+    int before = NOTHING;
+    for (const struct piece *piece = pieces; piece < pieces + piece_count; piece++) {
+        const size_t count = selected_in(piece, &from);
+        before = larger(before, piece->before);
+        if (!count)
+            continue;
+        // What's next to each other in a table stays on one line.
+        const int is_beside = last && piece->x >= last->x + last->wide && piece->y < last->y + last->high;
+        if (last && before != NOTHING && length < room)
+            to[length++] = before == BREAK && !is_beside ? '\n' : ' ';
+        for (size_t i = from; i < from + count && length < room; i++)
+            to[length++] = plain(character_of(letters[i]));
+        last = piece;
+        before = NOTHING;
+    }
+    return length;
+}
+
 void page_menu(size_t number) {
     if (number < MENUS)
         menu_open[number] ^= 1;
+    selected = selected_end = 0;  // the letters after it get other numbers
 }
 
 size_t page_picture(int from, int to) {

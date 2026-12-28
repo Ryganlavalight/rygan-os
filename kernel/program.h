@@ -3,7 +3,7 @@
 #include "kernel.h"
 
 #define PROGRAM_FILES 8
-#define PROGRAM_KEYS  64
+#define PROGRAM_KEYS  1024          // so many can wait for it, because pasted text comes as keys, too
 #define PROGRAM_TOP   0x7fff00000000  // the end of a standard program's memory, with the stack just before it
 #define MAP_START     0x100000000     // where it gets more memory
 
@@ -23,7 +23,7 @@ struct program {
     char title[NAME_ROOM];                   // of the page in the browser
     int drew;                                // whether it has drawn on the screen, instead of just printing
     volatile uint32_t keys[PROGRAM_KEYS];
-    volatile uint8_t added, taken;
+    volatile uint16_t added, taken;
 
     uint8_t *file;                           // what's in its file, until it's in its own memory
     size_t size;

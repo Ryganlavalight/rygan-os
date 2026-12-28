@@ -98,12 +98,14 @@ free() {
     grep -a "MB free.$" "$log" | tail -n 1
 }
 
-# The first click is between two words of a link. The browser's window covers the terminal, so that comes back from the taskbar.
+# The first click is between two words of a link. The second page gets copied, and its first line goes to the terminal.
 {
     saw 1 "^Network: on" && saw 1 "^Type help" && sleep 2 && app 1 && line "mem" && saw 1 "MB, .*MB free.$" && free > "$log.4" &&
         line "browse $site" && saw 1 "^First page$" && line "$site" && saw 2 "^First page$" && sleep 1 &&
         dot 174 236 110 && dot 274 236 001 && dot 374 236 100 && dot 374 400 110 &&
-        click 176 166 && saw 1 "^Second page$" && dot 222 154 000 && click 150 114 && dot 222 154 110 &&
+        click 176 166 && saw 1 "^Second page$" && dot 222 154 000 &&
+        press ctrl-a ctrl-c alt-1 && sleep 0.5 && letters "say " && press ctrl-v ret && saw 1 "^To the end$" && press alt-4 &&
+        sleep 0.5 && click 150 114 && dot 222 154 110 &&
         mouse 500 400 false && wheel down 3 && dot 222 154 000 && press backspace && sleep 0.5 && click 150 114 &&
         dot 222 154 110 && press backspace && press backspace && saw 3 "^First page$" && dot 174 236 110 &&
         press backspace && saw 2 "^Browser$" &&

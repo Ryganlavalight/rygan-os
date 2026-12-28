@@ -32,12 +32,11 @@ static uint64_t sectors(uint64_t bytes) {
     return (bytes + SECTOR - 1) / SECTOR;
 }
 
-static char small(char c) {
+char small(char c) {
     return c >= 'A' && c <= 'Z' ? c + 32 : c;
 }
 
-// Whether the text begins like this. Capitals don't matter.
-static int begins(const char *text, const char *start) {
+int begins(const char *text, const char *start) {
     for (; *start; text++, start++)
         if (small(*text) != small(*start))
             return 0;
@@ -233,6 +232,18 @@ void files_print(const char *name) {
     if (!count)
         print(!files ? why_not : *name ? "There is nothing in that folder.\n"
             : "There are no files yet. To start one, type something like: write shopping milk\n");
+}
+
+int files_next(size_t *place, char name[NAME_ROOM]) {
+    HOLD(lock);
+    while (files && *place < FILES) {
+        const struct file *file = &files[(*place)++];
+        if (!*file->name || is_folder(file->name))
+            continue;
+        memcpy(name, file->name, NAME_ROOM);
+        return 1;
+    }
+    return 0;
 }
 
 uint64_t files_size(uint64_t *count) {

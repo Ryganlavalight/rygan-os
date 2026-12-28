@@ -6,11 +6,12 @@
 #define RIGHT_SHIFT 0x36
 #define CAPS_LOCK   0x3a
 #define CONTROL     0x1d
+#define ALT         0x38
 
 // The character on each key of a US keyboard, in the order the keyboard numbers its keys.
 // 0 is a key that types nothing.
 static const char plain[] =
-    "\0\0" "1234567890-=\b\0" "qwertyuiop[]\n\0" "asdfghjkl;'`\0" "\\zxcvbnm,./\0*\0 "
+    "\0\0" "1234567890-=\b\t" "qwertyuiop[]\n\0" "asdfghjkl;'`\0" "\\zxcvbnm,./\0*\0 "
     "\0\0\0\0\0\0\0\0\0\0\0\0\0" "789-456+1230.";
 static const char shifted[] =
     "\0\0" "!@#$%^&*()_+\b\0" "QWERTYUIOP{}\n\0" "ASDFGHJKL:\"~\0" "|ZXCVBNM<>?\0*\0 "
@@ -35,7 +36,7 @@ static void add(int to, char key) {
 }
 
 void keyboard_interrupt(void) {
-    static int shift, control, caps, two_byte;
+    static int shift, control, alt, caps, two_byte;
     uint8_t code = inb(0x60);
     int second = two_byte, released = code & 0x80;
     two_byte = code == 0xe0;
@@ -46,6 +47,8 @@ void keyboard_interrupt(void) {
         char key = code < sizeof two_byte_keys ? two_byte_keys[code] : 0;
         if (code == CONTROL)
             control = !released;
+        if (code == ALT)
+            alt = !released;
         if (released || !key)
             return;
         if (keyboard_for == FOR_DESKTOP)
@@ -60,21 +63,28 @@ void keyboard_interrupt(void) {
         shift = !released;
     if (code == CONTROL)
         control = !released;
+    if (code == ALT)
+        alt = !released;
     if (released || code >= sizeof plain)
         return;
-    if (code == ESCAPE && keyboard_for == FOR_DESKTOP)
-        add(FOR_DESKTOP, KEY_ESCAPE);
-    if (code == ESCAPE && keyboard_for == FOR_TERMINAL)
-        keyboard_escape = 1;
+    if (code == ESCAPE) {
+        keyboard_escape |= keyboard_for == FOR_TERMINAL;
+        add(keyboard_for, KEY_ESCAPE);
+    }
     if (code == CAPS_LOCK)
         caps = !caps;
     if (control) {
         static const char letters[][2] = {
-            { 'a', KEY_ALL }, { 'c', KEY_COPY }, { 'x', KEY_CUT }, { 'v', KEY_PASTE }, { 'z', KEY_UNDO },
+            { 'a', KEY_ALL }, { 'c', KEY_COPY }, { 'x', KEY_CUT }, { 'v', KEY_PASTE }, { 'z', KEY_UNDO }, { 'l', KEY_LINE },
         };
         for (size_t i = 0; i < sizeof letters / sizeof *letters; i++)
             if (plain[code] == letters[i][0])  // the desktop knows what's selected in the terminal, too
-                add(letters[i][1] == KEY_COPY ? FOR_DESKTOP : keyboard_for, letters[i][1]);
+                add(i < 2 ? FOR_DESKTOP : keyboard_for, letters[i][1]);
+        return;
+    }
+    if (alt) {
+        if ((plain[code] >= '1' && plain[code] <= '9') || plain[code] == 'x')
+            add(FOR_DESKTOP, plain[code] | KEY_SHIFT);
         return;
     }
     char c = (shift ? shifted : plain)[code];

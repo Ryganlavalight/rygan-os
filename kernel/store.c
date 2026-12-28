@@ -59,10 +59,13 @@ static int is_right(const struct program *program, const void *data, size_t size
 static int state_of(const struct program *program) {
     char file[NAME_ROOM];
     size_t size;
-    void *data = memory_take(PROGRAM_MEMORY_SIZE);
     file_of(file, program->name);
-    const char *problem = data ? file_load(file, data, PROGRAM_MEMORY_SIZE, &size) : NULL;
-    int state = !data || !size ? MISSING : !problem && is_right(program, data, size) ? NEWEST : OLD;
+    file_load(file, NULL, 0, &size);
+    if (!size)
+        return MISSING;
+    const size_t room = (size + SECTOR - 1) / SECTOR * SECTOR;
+    void *data = memory_take(room);
+    int state = data && !file_load(file, data, room, &size) && is_right(program, data, size) ? NEWEST : OLD;
     if (data)
         memory_give_back(data);
     return state;

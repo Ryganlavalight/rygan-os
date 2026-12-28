@@ -191,6 +191,19 @@ void print(const char *string) {
         print_char(*string++);
 }
 
+void print_in(uint32_t ink, const char *string) {
+    const uint32_t before = terminal->ink;
+    terminal->ink = ink;
+    print(string);
+    terminal->ink = before;
+}
+
+void print_wide(const char *string, size_t wide) {
+    print(string);
+    for (size_t i = strlen(string); i < wide; i++)
+        print(" ");
+}
+
 char *digits(char *end, uint64_t number, int base) {
     do
         *--end = "0123456789abcdef"[number % base];

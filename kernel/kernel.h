@@ -8,11 +8,15 @@
 #define PAGE 4096                // the processor manages memory in pieces of this many bytes
 #define SECTOR 512               // and the disk works in these
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
+#define VERSION "2.1"
 
 struct text;                     // see screen.c below
 struct connection;               // see tcp.c below
 struct program;                  // see program.h
 struct secure;                   // see secure.c below
+
+// calc.c
+void calc_print(const char *question);  // the answer to something like 3 * (4 + 5.5)
 
 // card.c
 #define PACKET 1514              // the longest one there can be, in bytes
@@ -21,8 +25,15 @@ int card_send(const uint8_t *packet, size_t length);  // 0 if the card is too bu
 size_t card_receive(uint8_t packet[PACKET]);  // returns how long the next packet is, or 0 if there is none
 
 // clock.c
-uint32_t clock_date(uint32_t *seconds);  // how many days it is since the year 0, and how many seconds since midnight
+uint32_t clock_date(uint32_t *seconds);  // how many days it is since the year 0, and how many seconds since midnight, in UTC
+void clock_start(void);          // finds out which time zone you have picked
 const char *clock_time(char text[9]);  // writes something like "2:35 PM" and returns where it starts
+void clock_print(void);          // with the date
+void clock_print_calendar(const char *month, int year);  // the month is a name or a number, or empty for the current one
+void clock_set_zone(const char *name);  // prints them all if the name is empty
+const char *clock_zone(size_t number);  // the name of this time zone, or NULL after the last one
+#define CLOCK_SETTING 15
+void clock_setting(char text[CLOCK_SETTING]);  // the time zone, the way that the C library of standard programs wants it
 
 // desktop.c
 const char *desktop_start(void); // from now on print() writes in a window. Returns why there is no desktop, or NULL
@@ -30,6 +41,7 @@ const char *desktop_start(void); // from now on print() writes in a window. Retu
 // The next one opens a window for a program and returns what it can write on, or NULL if there isn't enough memory. Without a
 // desktop, that's the terminal.
 struct text *desktop_open(int number, const char *name, size_t columns, size_t rows);
+void desktop_edit(void);         // brings the editor to the front
 
 // disk.c
 extern uint32_t disk_sectors;    // how many there are
@@ -38,7 +50,7 @@ int disk_read(uint32_t sector, void *to, uint32_t count);  // 0 if the disk fail
 int disk_write(uint32_t sector, const void *from, uint32_t count);  // it's safely on the disk afterwards
 
 // editor.c
-extern struct text *editor_page;  // where the text is shown
+extern struct text *editor_page;  // where the text is shown, or NULL if there is no desktop
 extern char clipboard[];         // what was copied last
 extern size_t clipboard_length;
 void clipboard_set(const char *from, size_t size);
@@ -63,6 +75,7 @@ void filer_show(void);
 // files.c
 #define FILES     256            // the most there can be
 #define NAME_ROOM 48             // for the name of a file with all its folders, and a 0 at the end
+#define SETTINGS  "settings/"    // the folder with what RYGAN remembers for itself
 struct item {                    // in a folder
     char name[NAME_ROOM];        // with a / at the end if it's a folder itself
     uint64_t size;
@@ -70,6 +83,7 @@ struct item {                    // in a folder
 void files_start(void);          // also prints what it found
 void files_print(const char *folder);  // the outermost one if the name is empty
 size_t folder_list(const char *folder, struct item items[FILES]);  // returns how many there are. The folder ends with a /
+int files_next(size_t *place, char name[NAME_ROOM]);  // goes through all files, from place 0 on. 0 after the last one
 int file_exists(const char *name);
 const char *files_problem(void);  // why there are no files, or NULL
 const char *file_add(const char *name, const char *text, size_t length);  // these return what went wrong, or NULL
@@ -82,6 +96,8 @@ const char *folder_add(const char *name);
 const char *file_load(const char *name, void *to, size_t room, size_t *size);  // a file that isn't there counts as empty
 extern volatile uint64_t file_changes;  // how many there have been
 uint64_t files_size(uint64_t *count);  // how many bytes all the files have together
+char small(char c);              // if it's a capital, this is the small letter
+int begins(const char *text, const char *start);  // whether it does. Capitals don't matter
 
 // interrupts.c
 extern volatile uint64_t ticks;  // timer ticks since the kernel started
@@ -112,6 +128,12 @@ void keyboard_interrupt(void);   // takes in one press or release
 char keyboard_read(int whose);   // the next character or arrow key, or 0 if there is none
 void keyboard_type(const char *text);  // as if someone typed this in the terminal
 extern volatile int keyboard_escape;  // 1 after someone pressed Esc in the terminal
+
+// line.c
+void line_start(void);           // finds out what you typed the last time
+char *line_read(void);           // lets you type a line and change it, until you press Enter
+void line_print_history(void);
+void line_suggest(const char *word);  // for shell_suggest(): this may be the whole word
 
 // memory.c
 extern uint8_t *memory_window;   // the kernel sees all of the VM's memory from this address on
@@ -159,11 +181,14 @@ void network_ping(const char *name);
 void programs_start(void);       // copies the programs from the ISO to a new disk
 const char *program_save(const char *file, const char *data, size_t size);  // like file_save()
 #define PROGRAMS 4               // how many can run at the same time
-void program_run(const char *name, const char *words);  // starts it, in a window of its own
+int program_run(const char *name, const char *words);  // starts it, in a window of its own. 0 if there is none
+void programs_print(void);       // those that are running
+void program_stop(const char *name);
 int program_browse(const char *address);  // opens the web browser. 0 if that didn't work, and it printed why
 void program_key(int number, char key);
-void program_click(int number, uint32_t x, uint32_t y);  // these two only matter to the browser
-void program_wheel(int number, int rows);
+void program_point(int number, int key, uint32_t x, uint32_t y);  // these two only matter to the browser. The key is
+void program_wheel(int number, int rows);                         // KEY_CLICK or KEY_DRAG
+int program_is_browser(int number);
 void program_close(int number);  // makes it stop
 int program_is_over(int number); // 1 if it has ended and nobody wants to see what it wrote any more
 void program_forget(int number);
@@ -177,9 +202,11 @@ uint64_t program_stack_bottom(void);
 #define CHAR_H 16
 #define BLACK  0x000000
 #define DARK   0x444444
+#define DIM    0x777777          // text that matters less
 #define GREY   0xaaaaaa
 #define WHITE  0xffffff
 #define GREEN  0x2e8b2e
+#define LIT    0x44cc44          // green text
 struct text {                    // something to write on: the whole screen, or a part of a window
     volatile uint32_t *at;       // its top left corner
     size_t width;                // of the picture that it's in, in pixels
@@ -209,6 +236,8 @@ void print(const char *string);  // these also write to the log
 void print_to(struct text *text, char c);  // also to the log, like the others
 void print_log(const char *line);  // only to the log
 void print_char(char c);
+void print_in(uint32_t ink, const char *string);  // in this colour
+void print_wide(const char *string, size_t wide);  // with spaces behind it until it's this wide
 void print_number(uint64_t number);
 void print_hex(uint64_t number);
 char *digits(char *end, uint64_t number, int base);  // writes a number just before `end` and returns where it starts
@@ -225,6 +254,9 @@ void secure_noise(void);         // for interrupts: nobody can guess exactly whe
 
 // shell.c
 _Noreturn void shell(void);
+// Calls line_suggest() with everything that could be in this line from `part` on. The word starts at `start`, and what's
+// between the two are folders.
+void shell_suggest(const char *line, int start, int part);
 
 // tcp.c
 #define WEB_PORT 80

@@ -256,7 +256,7 @@ static const char *start(const char *name, const char *words, uint8_t *file, siz
     return NULL;
 }
 
-void program_run(const char *name, const char *words) {
+int program_run(const char *name, const char *words) {
     // Names that you type can't have a space in them, so nothing you do with files can touch a program.
     char file[NAME_ROOM] = "";
     size_t size = 0;
@@ -265,10 +265,8 @@ void program_run(const char *name, const char *words) {
         memcpy(file + strlen(name), PROGRAM_ENDING, sizeof PROGRAM_ENDING);
         file_load(file, NULL, 0, &size);
     }
-    if (!size) {
-        print("There is no program with that name. Type files to see them all.\n");
-        return;
-    }
+    if (!size)
+        return 0;
     const size_t room = (size + SECTOR - 1) / SECTOR * SECTOR;
     uint8_t *data = memory_take(room);
     const char *problem = data ? file_load(file, data, room, &size) : "There isn't enough memory for a program.\n";
@@ -279,6 +277,36 @@ void program_run(const char *name, const char *words) {
         if (data)
             memory_give_back(data);
     }
+    return 1;
+}
+
+void programs_print(void) {
+    int count = 0;
+    for (int i = 0; i < PROGRAMS; i++) {
+        const struct program *p = &programs[i];
+        if (!p->text)
+            continue;
+        count++;
+        print_wide(p->name, 12);
+        print("Alt+");
+        print_number(6 + i);
+        print("  ");
+        if (!p->ended)
+            print_number(p->pages * PAGE / 1024);
+        print(p->ended ? "has ended\n" : " KB of memory\n");
+    }
+    if (!count)
+        print("No programs are running. To start one, type something like: run snake\n");
+}
+
+void program_stop(const char *name) {
+    int count = 0;
+    for (int i = 0; i < PROGRAMS; i++)
+        if (programs[i].text && *name && begins(programs[i].name, name) && !programs[i].name[strlen(name)]) {
+            program_close(i);
+            count++;
+        }
+    print(count ? "Stopped.\n" : "There is no program with that name. To see what's running, type: running\n");
 }
 
 int program_browse(const char *address) {
@@ -303,7 +331,7 @@ int program_browse(const char *address) {
 }
 
 static void add_key(struct program *p, uint32_t key) {
-    if ((uint8_t)(p->added - p->taken) < PROGRAM_KEYS)  // if it hasn't read its keys for a while, new ones get lost
+    if ((uint16_t)(p->added - p->taken) < PROGRAM_KEYS)  // if it hasn't read its keys for a while, new ones get lost
         p->keys[p->added++ % PROGRAM_KEYS] = key;
 }
 
@@ -321,9 +349,13 @@ void program_key(int number, char key) {
         add_key(p, key);
 }
 
-void program_click(int number, uint32_t x, uint32_t y) {
+void program_point(int number, int key, uint32_t x, uint32_t y) {
     if (programs[number].is_browser)
-        add_key(&programs[number], KEY_CLICK | x << 8 | y << 20);
+        add_key(&programs[number], key | x << 8 | y << 20);
+}
+
+int program_is_browser(int number) {
+    return programs[number].is_browser;
 }
 
 void program_wheel(int number, int rows) {
@@ -386,7 +418,7 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         answer = ticks;
         break;
     default:
-        if (p->is_browser && what <= ASK_FETCHED)
+        if (p->is_browser && what <= ASK_COPY)
             answer = browser_asks(p, p - programs, what, a, b, c);
         else
             program_end("It asked RYGAN for something that doesn't exist.");
