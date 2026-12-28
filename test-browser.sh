@@ -34,11 +34,13 @@ pages = {
     "/hostile": """<title>Hostile page</title><img src=huge.png><img src=half.jpg><img src=loop><img src=file:///x><img src="
         "red.gif width=99999999 height=99999999><img src=yellow.png width=1000%>""" + "<table><tr><td colspan=999 rowspan=999>" * 300
         + "<ul><li>" * 300 + "</b></table></p>" * 300 + "&#999999999;&#0;&nothing;<a href=" + "x" * 9000 + ">x</a><div style=float:right>" * 300,
+    "/again": "<title>Second try</title>",
     "/busy": "<title>Busy page</title>" + "<div style=float:right>x" * 200000,
 }
 
 class Site(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    has_time = False
     def answer(self, status, kind, data, *more):
         self.send_response(status)
         for name, value in ("Content-Type", kind), ("Content-Length", str(len(data))), *more:
@@ -49,6 +51,9 @@ class Site(http.server.BaseHTTPRequestHandler):
         if self.path == "/slow":
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<title>WRONG</title>")
             time.sleep(60)
+        elif self.path == "/again" and not Site.has_time:
+            Site.has_time = True
+            self.answer(429, "text/html", b"<title>WRONG</title>", ("Retry-After", "1"))
         elif self.path in ("/second?x=1&y=2", "/loop"):
             self.answer(302, "text/html", b"", ("Location", "second" if self.path != "/loop" else "loop"))
         elif self.path in pages:
@@ -106,6 +111,7 @@ free() {
         click 220 114 && dot 174 140 000 &&
         line "$site/hostile" && saw 1 "^Hostile page$" && sleep 1 &&
         line "$site/slow" && sleep 1 && press esc && line "$site/nothing" && saw 1 "^Not here$" &&
+        line "$site/again" && saw 1 "^Second try$" &&
         line "$site/text" && saw 1 "^http://$site/text$" && line "$site/file" && saw 1 "^A file$" &&
         line "$site/blue.jpg" && saw 1 "^http://$site/blue.jpg$" && dot 130 110 001 &&
         line "10.0.2.2:1" && saw 1 "^That didn't work$" &&

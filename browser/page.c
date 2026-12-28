@@ -611,6 +611,10 @@ static void add_description(const struct tag *tag, int wide) {
     static const char formula[] = "{\\displaystyle ";
     size_t length;
     const char *text = tag_find(tag, "alt", &length);
+    if (!text && wide > 50) {  // it isn't just decoration, so say that there is something
+        text = "picture";
+        length = strlen(text);
+    }
     if (!text || !length)
         return;
     if (length > sizeof formula && starts(text, formula)) {

@@ -185,11 +185,25 @@ static const char *status_of(const struct fetch *f) {
     return status;
 }
 
+// A website with too many guests says in how many seconds it has time again. Returns 0 if it has time now, or if it takes long.
+static int seconds_to_wait(const struct fetch *f) {
+    const char *number = starts(status_of(f), " 429") ? line_in((const char *)f->data, "retry-after:") : NULL;
+    return number && number[0] >= '1' && number[0] <= '5' && number[1] < '0' ? number[0] - '0' : 0;
+}
+
 int web_fetch(struct fetch *f) {
     for (int moves = 0; moves < 6; moves++) {
         f->problem = request(f);
         if (f->problem)
             return 0;
+        int wait = moves < 5 ? seconds_to_wait(f) : 0;
+        if (wait) {
+            for (int i = 0; i < wait * 100 && !*f->stop; i++)
+                job_sleep(1);
+            memory_give_back(f->data);
+            f->data = NULL;
+            continue;
+        }
         char *moved = starts(status_of(f), " 3") ? (char *)line_in((const char *)f->data, "location:") : NULL, *end = moved;
         if (!moved)
             return 1;
