@@ -138,10 +138,12 @@ $(TCC):
 
 # The compiler with all that it needs, as it will be on RYGAN's disk: Tiny C, its own library, musl and what programs can ask
 # RYGAN for. Tiny C builds its own library, and runs in build/ for that, because it looks for everything in the folder compiler.
-build/compiler/tcc: Makefile $(TCC) compiler/start.c programs/rygan.h programs/ask.h programs/calls.h
+# The patch makes it name the line where something is missing, and not the next one that has code in it.
+build/compiler/tcc: Makefile $(TCC) compiler/start.c compiler/tcc.patch programs/rygan.h programs/ask.h programs/calls.h
 	rm -rf build/tcc build/compiler
 	mkdir -p build/tcc build/compiler/lib
 	tar -xzf $(TCC) --strip-components=1 -C build/tcc
+	patch -d build/tcc -p1 < compiler/tcc.patch
 	cd build/tcc && ./configure --cc=musl-gcc --extra-cflags=-O2 --extra-ldflags="-static -no-pie -s" --config-musl --enable-static \
 		--tccdir=compiler --sysincludepaths=compiler/include --libpaths=compiler/lib --crtprefix=compiler/lib --elfinterp=none
 	$(MAKE) -C build/tcc tcc

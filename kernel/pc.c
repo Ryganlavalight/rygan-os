@@ -133,7 +133,7 @@ static const char page[] =
     "  }\n"
     "  await list(folder);\n"
     "  news.textContent = `RYGAN has saved ${name}.`;\n"
-    "  if (name.endsWith('.c')) news.append(` To turn it into a program, type this in its terminal: compile ${name}`);\n"
+    "  if (name.endsWith('.c')) news.append(` To compile and run it, type this in its terminal: run ${name}`);\n"
     "}\n"
     "\n"
     "async function send(files) {\n"

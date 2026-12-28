@@ -127,8 +127,10 @@ static void fill(struct window *window, uint32_t left, uint32_t top, uint32_t wi
 
 // Writes in the middle of a bar that starts at this height. What doesn't fit gets left out.
 static void write(struct window *window, uint32_t x, uint32_t top, const char *text, uint32_t ink, uint32_t paper) {
-    for (; *text && x + CHAR_W <= window->width; x += CHAR_W)
-        draw_char(window->picture + (top + (BAR - CHAR_H) / 2) * window->width + x, window->width, 1, *text++, ink, paper);
+    for (char looks; *text && x + CHAR_W <= window->width; x += CHAR_W) {
+        text += font_char(text, NAME_ROOM, &looks);
+        draw_char(window->picture + (top + (BAR - CHAR_H) / 2) * window->width + x, window->width, 1, looks, ink, paper);
+    }
 }
 
 // The window at the front has a brighter frame than the others.

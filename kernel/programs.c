@@ -331,14 +331,19 @@ void programs_print(void) {
         print("No programs are running. To start one, type something like: run snake\n");
 }
 
-void program_stop(const char *name) {
+int program_close_all(const char *name) {
     int count = 0;
     for (int i = 0; i < PROGRAMS; i++)
         if (programs[i].text && *name && begins(programs[i].name, name) && !programs[i].name[strlen(name)]) {
             program_close(i);
             count++;
         }
-    print(count ? "Stopped.\n" : "There is no program with that name. To see what's running, type: running\n");
+    return count;
+}
+
+void program_stop(const char *name) {
+    print(program_close_all(name) ? "Stopped.\n"
+                                  : "There is no program with that name. To see what's running, type: running\n");
 }
 
 int program_browse(const char *address) {

@@ -199,7 +199,9 @@ static void delete(void) {
 
 static void run_program(void) {
     const char *name = take_word();
-    if (!program_run(name, words))
+    if (ends_with(name, ".c"))
+        compiler_try(name, words);
+    else if (!program_run(name, words))
         print("There is no program with that name. Type files to see them all.\n");
 }
 
@@ -356,7 +358,7 @@ static void about(void) {
     print("\n");
     for (int row = 0; row < 10; row += 2) {
         for (int i = 0; i < 45; i++)
-            print_in(LIT, (char[]){ " \xdc\xdf\xdb"[(dots[row][i] == '#') * 2 + (dots[row + 1][i] == '#')], 0 });
+            print_in(LIT, (const char *[]){ " ", "▄", "▀", "█" }[(dots[row][i] == '#') * 2 + (dots[row + 1][i] == '#')]);
         print("\n");
     }
     print("\nRYGAN " VERSION ", an operating system made from scratch\n\n");
@@ -416,8 +418,10 @@ static void keys(void) {
           "Alt+1 to Alt+5      opens an app from the menu, or brings it to the front\n"
           "Alt+6 to Alt+9      brings a program to the front\n"
           "Alt+X               closes the window\n"
-          "\nIn the editor, there are also Ctrl+X to cut and Ctrl+Z to undo.\n"
-          "In the browser, Ctrl+L lets you type a new address.\n");
+          "\nIn the editor:\n"
+          "Ctrl+X, Ctrl+Z      cuts what you selected, and takes the last change back\n"
+          "F5                  compiles and runs C code, or shows where a mistake is\n"
+          "\nIn the browser, Ctrl+L lets you type a new address.\n");
 }
 
 static void do_file(void);
@@ -441,7 +445,7 @@ static const struct command {
     { "delete", "rm", "f", delete, "deletes a file or an empty folder, like: delete shopping" },
     { "folder", "mkdir", "f", folder, "makes a folder, like: folder pictures" },
     { .name = "Programs" },
-    { "run", "", "pf", run_program, "starts a program in a window of its own, like: run snake" },
+    { "run", "", "pf", run_program, "starts a program or C code in its own window, like: run snake" },
     { "running", "ps", "", programs_print, "shows which programs are running" },
     { "stop", "kill", "p", stop, "ends a program, like: stop snake" },
     { "compile", "cc gcc", "fffff", compile, "turns C code into a program, like: compile hello.c" },
@@ -609,10 +613,10 @@ static void suggest_files(const char *folder, int also_own) {
     static struct item items[FILES];
     for (size_t i = 0, count = folder_list(folder, items); i < count; i++) {
         const char *name = items[i].name, *c = name;
-        while (*c && *c != ' ')
+        while (*c > ' ')
             c++;
         if (!*c && (also_own || (!begins(name, SETTINGS) && !begins(name, COMPILER))))
-            line_suggest(name);  // names with a space are those of programs, and nobody can type them
+            line_suggest(name);  // nobody can type those with a space, which are programs, or with something like é
     }
 }
 
@@ -660,6 +664,8 @@ void shell_suggest(const char *line, int start, int part) {
 }
 
 _Noreturn void shell(void) {
-    for (;;)
+    for (;;) {
         run(line_read());
+        editor_done();
+    }
 }

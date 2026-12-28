@@ -21,6 +21,28 @@ void draw_char(volatile uint32_t *at, size_t width, size_t scale, char c, uint32
             at[x] = glyph[y / scale] & (0x80 >> x / scale) ? ink : paper;
 }
 
+// Text is in UTF-8: everything that isn't on an American keyboard has 2 to 4 bytes. The first one says how many.
+static size_t bytes_of(char first) {
+    const uint8_t byte = first;
+    return byte < 0xc0 ? 1 : byte < 0xe0 ? 2 : byte < 0xf0 ? 3 : 4;
+}
+
+size_t font_char(const char *at, size_t left, char *looks) {
+    static const char known[] =  // the font has these from 128 on, and characters that look like the ones in the last line
+        "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐"
+        "└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■"
+        "‘’“”–—…•→←↑↓", others[] = "''\"\"--.\x07\x1a\x1b\x18\x19";
+    const size_t size = bytes_of(*at);
+    *looks = *at & 0x80 ? '?' : *at;
+    for (size_t i = 1; i < size; i++)
+        if (i == left || (at[i] & 0xc0) != 0x80)
+            return 1;  // a part of it is missing, or this isn't UTF-8
+    for (size_t place = 0, number = 128; size > 1 && known[place]; place += bytes_of(known[place]), number++)
+        if (!memcmp(known + place, at, size))
+            *looks = number < 255 ? (char)number : others[number - 255];
+    return size;
+}
+
 static volatile uint32_t *place(struct text *text, size_t column, size_t row) {
     return text->at + (row * CHAR_H * text->width + column * CHAR_W) * text->scale;
 }
@@ -172,7 +194,26 @@ static void serial_char(char c) {
 }
 
 void print_to(struct text *text, char c) {
+    if (c == '\r')  // files from Windows have one at the end of each line
+        return;
+    if (c == '\t') {
+        do
+            print_to(text, ' ');
+        while (text->column % 8);
+        return;
+    }
     serial_char(c);
+    if (text->parts && (c & 0xc0) != 0x80) {  // the rest of the last one didn't come
+        text->parts = 0;
+        text_char(text, '?');
+    }
+    if (c & 0x80) {
+        text->part[text->parts++] = c;
+        if (text->parts < bytes_of(*text->part))
+            return;
+        font_char(text->part, text->parts, &c);
+        text->parts = 0;
+    }
     text_char(text, c);
 }
 

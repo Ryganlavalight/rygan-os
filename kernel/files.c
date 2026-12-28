@@ -60,6 +60,15 @@ int begins(const char *text, const char *start) {
     return 1;
 }
 
+int ends_with(const char *text, const char *end) {
+    size_t length = strlen(text), size = strlen(end);
+    return length >= size && !memcmp(text + length - size, end, size + 1);
+}
+
+int same(const char *a, const char *b) {
+    return strlen(a) == strlen(b) && ends_with(a, b);
+}
+
 static int is_folder(const char *name) {
     return *name && name[strlen(name) - 1] == '/';
 }

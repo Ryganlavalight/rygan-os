@@ -27,15 +27,6 @@ static const char *message = "";     // what went wrong
 static uint64_t seen = -1;           // which change of the files the list is from
 static int changed;
 
-static int ends_with(const char *text, const char *end) {
-    size_t length = strlen(text), size = strlen(end);
-    return length >= size && !memcmp(text + length - size, end, size + 1);
-}
-
-static int same(const char *a, const char *b) {
-    return strlen(a) == strlen(b) && ends_with(a, b);
-}
-
 static void set(char to[NAME_ROOM], const char *from) {
     memcpy(to, from, strlen(from) + 1);
 }
@@ -264,8 +255,8 @@ void filer_scroll(int rows) {
 
 // Writes at this place and returns the column after it. The text ends at a line break, too.
 static size_t put(size_t column, size_t row, const char *text, uint32_t ink) {
-    while (*text && *text != '\n')
-        text_put(filer_page, column++, row, *text++, ink);
+    for (char looks; *text && *text != '\n'; text_put(filer_page, column++, row, looks, ink))
+        text += font_char(text, NAME_ROOM, &looks);
     return column;
 }
 
