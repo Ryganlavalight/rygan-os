@@ -22,10 +22,9 @@ void secure_noise(void) {
 
 // Nobody may be able to guess the random numbers. They come from the exact times of all interrupts so far, and also from the
 // processor's own random numbers if it has them. Many VMs don't.
-static void add_random(br_ssl_engine_context *engine) {
+static void collect(uint64_t seed[48]) {
     while (noises < 5 * TICKS_PER_SECOND)
         job_sleep(1);
-    uint64_t seed[48] = { 0 };
     for (int i = 0; i < 32; i++)
         seed[i] = noise[i];
     uint32_t a = 1, b, c = 0, d;
@@ -38,7 +37,16 @@ static void add_random(br_ssl_engine_context *engine) {
             seed[i] ^= more;
         }
     }
-    br_ssl_engine_inject_entropy(engine, seed, sizeof seed);
+}
+
+uint64_t secure_random(void) {
+    uint64_t seed[48], hash[4];
+    br_sha256_context sha;
+    collect(seed);
+    br_sha256_init(&sha);
+    br_sha256_update(&sha, seed, sizeof seed);
+    br_sha256_out(&sha, hash);
+    return hash[0];
 }
 
 // Only the strongest ways to encrypt that BearSSL has.
@@ -74,7 +82,9 @@ static void set_up(struct secure *s) {
     br_x509_minimal_set_time(&s->judge, days + seconds / 86400, seconds % 86400);
     br_ssl_engine_set_x509(engine, &s->judge.vtable);
     br_ssl_engine_set_buffer(engine, s->buffer, sizeof s->buffer, 1);
-    add_random(engine);
+    uint64_t seed[48];
+    collect(seed);
+    br_ssl_engine_inject_entropy(engine, seed, sizeof seed);
 }
 
 // Passes on what's encrypted, in both directions, until BearSSL is ready for one of the states in `until`.

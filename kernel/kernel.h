@@ -9,7 +9,7 @@
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "2.3"
+#define VERSION "2.4"
 
 struct text;                     // see screen.c below
 struct connection;               // see tcp.c below
@@ -180,10 +180,16 @@ int network_send(uint32_t to, int kind, size_t length);  // 0 if it isn't on its
 void network_start(void);        // also prints whether there is a network card
 void network_print(void);
 void network_print_address(uint32_t number);
+void network_print_website(void);  // its address
 const char *network_problem(void);  // why there is no network, or NULL
 const char *network_find(const char *name, uint32_t *found, const volatile int *stop);  // looks up an address. Returns what
                                  // went wrong, or NULL. If *stop turns 1, it gives up
 void network_ping(const char *name);
+
+// pc.c
+void pc_open(void);              // shows the code for the page where your PC gets at your files
+void pc_close(void);
+void pc_answer(struct connection *c, const char *request);
 
 // programs.c
 #define PROGRAM_ENDING " (program)"  // of the names of their files
@@ -264,6 +270,7 @@ const char *secure_start(struct secure **secure, struct connection *c, const cha
 int secure_read(struct secure *secure, uint8_t *to, size_t room, size_t *size);  // like tcp_read()
 void secure_hash(const void *data, size_t size, char hex[64]);  // the SHA-256, without a 0 at the end
 void secure_noise(void);         // for interrupts: nobody can guess exactly when they come
+uint64_t secure_random(void);    // nobody can guess this number either
 
 // shell.c
 _Noreturn void shell(void);
@@ -281,7 +288,8 @@ int tcp_write(struct connection *c, const uint8_t *data, size_t length);  // wai
 enum { TCP_GOES_ON, TCP_ENDED, TCP_FAILED };
 int tcp_read(struct connection *c, uint8_t *to, size_t room, size_t *size);  // what's there already. Returns one of these
 void tcp_close(struct connection *c);
-struct connection *tcp_request(char *line, size_t room);  // the first line of the next request to our website, or NULL
+struct connection *tcp_request(char *header, size_t room);  // the next request to our website, or NULL. What comes after its
+                                 // header is for tcp_read()
 void tcp_answer(struct connection *c, void *block, const uint8_t *data, size_t length);  // gives the block back later
 
 // store.c
@@ -305,6 +313,12 @@ int web_fetch(struct fetch *f);  // 0 if there was a problem
 const struct fetch *web_download(const char *address);  // for commands: prints what went wrong and returns NULL then
 void web_get(const char *url, const char *name, int is_program);  // downloads a file. The name may be empty
 void website_start(void);
+const char *line_in(const char *header, const char *name);  // the value of this line, or NULL
+// These answer a request to our website. The first one takes a block with room for a header before the data.
+#define WEB_HEADER 256
+void web_answer(struct connection *c, const char *request, const char *status, const char *type, uint8_t *block, size_t size);
+void web_answer_text(struct connection *c, const char *request, const char *status, const char *type, const char *text);
+void web_answer_file(struct connection *c, const char *request, const char *type, const char *name);
 
 // No other job gets a turn between these two.
 static inline uint64_t interrupts_off(void) {

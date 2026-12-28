@@ -338,7 +338,7 @@ void tcp_close(struct connection *c) {
     release(c);
 }
 
-struct connection *tcp_request(char *line, size_t room) {
+struct connection *tcp_request(char *header, size_t room) {
     HOLD(network_lock);
     for (struct connection *c = connections; c < connections + CONNECTIONS; c++) {
         if (c->state != OPEN || c->port != WEB_PORT || c->asked || c->finish)
@@ -349,11 +349,11 @@ struct connection *tcp_request(char *line, size_t room) {
             && (text[end] != '\r' || text[end + 1] != '\n' || text[end + 2] != '\r' || text[end + 3] != '\n'))
             end++;
         if (end + 3 < c->count) {
-            size_t length = 0;
-            while (length < room - 1 && text[length] != '\r')
-                length++;
-            memcpy(line, text, length);
-            line[length] = 0;
+            const size_t length = end + 2 < room - 1 ? end + 2 : room - 1;
+            memcpy(header, text, length);
+            header[length] = 0;
+            c->first = (end + 4) % ROOM;
+            c->count -= end + 4;
             c->asked = c->reserved = 1;
             return c;
         }

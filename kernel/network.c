@@ -324,6 +324,11 @@ const char *network_problem(void) {
         : !address ? "RYGAN has no address yet. Your router should give it one within a few seconds.\n" : NULL;
 }
 
+void network_print_website(void) {
+    print("http://");
+    network_print_address(address);
+}
+
 void network_print(void) {
     const char *problem = network_problem();
     if (problem) {
@@ -336,8 +341,8 @@ void network_print(void) {
     network_print_address(router);
     print("\nName server: ");
     network_print_address(name_server);
-    print("\nWebsite:     http://");
-    network_print_address(address);
+    print("\nWebsite:     ");
+    network_print_website();
     print(" (type that in a browser on your PC)\n");
 }
 

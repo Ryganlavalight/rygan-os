@@ -1,7 +1,6 @@
 // The web: downloads files, and shows RYGAN's own website to others.
 #include "kernel.h"
 
-#define ANSWER_HEADER 256  // room for what comes before a page
 #define FOLDER        "web"  // only files with names that start with web/ are on the website, never your notes
 #define FIRST_ROOM    65536  // for an answer. It gets more if that's not enough
 
@@ -18,8 +17,7 @@ static size_t size_of_file(const char *name) {
     return size;
 }
 
-// Finds the value of this line in the header of an answer, or returns NULL.
-static const char *line_in(const char *header, const char *name) {
+const char *line_in(const char *header, const char *name) {
     for (; *header && *header != '\r'; header++) {
         if (starts(header, name)) {
             header += strlen(name);
@@ -315,15 +313,56 @@ static const char *type_of(const char *name) {
 static const char welcome[] =
     "<!DOCTYPE html><title>RYGAN</title><body style='background:#000;color:#aaa;font:18px monospace;padding:2em'>"
     "<h1 style='color:#2e8b2e'>Hello from RYGAN</h1><p>This page comes from an operating system built from scratch.</p>"
-    "<p>To put your own page here, type this in RYGAN's terminal:</p><p>write web/index.html &lt;h1&gt;My page&lt;/h1&gt;</p>";
-static const char missing[] = "There is no page with that name.\n";
+    "<p>To put your own page here, type this in RYGAN's terminal:</p><p>write web/index.html &lt;h1&gt;My page&lt;/h1&gt;</p>"
+    "<p>To send files to RYGAN or get them, <a style='color:#4c4' href=/pc>go to this page</a>.</p>";
 
-static void answer(struct connection *c, const char *line) {
+void web_answer(struct connection *c, const char *request, const char *status, const char *type, uint8_t *block, size_t size) {
+    char header[WEB_HEADER], number[21] = { 0 }, *end = add(header, "HTTP/1.1 ");
+    end = add(end, status);
+    end = add(end, "\r\nContent-Type: ");
+    end = add(end, type);
+    end = add(end, "\r\nContent-Length: ");
+    end = add(end, digits(number + 20, size, 10));
+    end = add(end, "\r\nConnection: close\r\n\r\n");
+    uint8_t *start = block + WEB_HEADER - (end - header);  // so that the page comes right after it
+    memcpy(start, header, end - header);
+    tcp_answer(c, block, start, end - header + (starts(request, "head ") ? 0 : size));
+}
+
+void web_answer_text(struct connection *c, const char *request, const char *status, const char *type, const char *text) {
+    const size_t size = strlen(text);
+    uint8_t *block = memory_take(WEB_HEADER + size);
+    if (!block) {
+        tcp_answer(c, NULL, NULL, 0);
+        return;
+    }
+    memcpy(block + WEB_HEADER, text, size);
+    web_answer(c, request, status, type, block, size);
+}
+
+void web_answer_file(struct connection *c, const char *request, const char *type, const char *name) {
+    size_t size = size_of_file(name);
+    const size_t room = (size + SECTOR - 1) / SECTOR * SECTOR;
+    uint8_t *block = memory_take(WEB_HEADER + room);
+    if (block && file_load(name, block + WEB_HEADER, room, &size)) {
+        memory_give_back(block);  // someone changed the file just now, or the disk failed
+        block = NULL;
+    }
+    if (block)
+        web_answer(c, request, "200 OK", type, block, size);
+    else
+        tcp_answer(c, NULL, NULL, 0);
+}
+
+static void answer(struct connection *c, const char *request) {
     char name[NAME_ROOM] = FOLDER;
-    size_t length = sizeof FOLDER - 1, size = 0;
-    int only_header = starts(line, "head "), known = only_header || starts(line, "get ");
-    const char *path = line + (only_header ? 5 : 4), *fixed = missing, *status = "404 Not Found";
-    if (known && *path == '/') {
+    size_t length = sizeof FOLDER - 1;
+    const char *path = request + (starts(request, "head ") || starts(request, "post ") ? 5 : 4);
+    if (starts(path, "/pc ")) {
+        pc_answer(c, request);
+        return;
+    }
+    if (*path == '/' && (starts(request, "head ") || starts(request, "get "))) {
         while (*path > ' ' && *path != '?' && length < sizeof name - 1)
             name[length++] = *path++;
         if (*path > ' ' && *path != '?')
@@ -331,44 +370,20 @@ static void answer(struct connection *c, const char *line) {
         name[length] = 0;
         if (length && name[length - 1] == '/' && length + sizeof "index.html" <= sizeof name)
             add(name + length, "index.html");
-        size = length ? size_of_file(name) : 0;
-        if (!size && starts(name, FOLDER "/index.html") && !name[sizeof FOLDER "/index.html" - 1])
-            fixed = welcome;
-        if (size || fixed == welcome)
-            status = "200 OK";
     }
-    size_t room = (size + SECTOR - 1) / SECTOR * SECTOR;
-    uint8_t *block = memory_take(ANSWER_HEADER + (size ? room : sizeof welcome));
-    if (block && size && (file_load(name, block + ANSWER_HEADER, room, &size) || !size)) {
-        memory_give_back(block);  // someone changed the file just now, or the disk failed
-        block = NULL;
-    }
-    if (!block) {
-        tcp_answer(c, NULL, NULL, 0);
-        return;
-    }
-    const char *type = size || fixed == welcome ? type_of(name) : "text/plain";
-    if (!size) {
-        size = strlen(fixed);
-        memcpy(block + ANSWER_HEADER, fixed, size);
-    }
-    char header[ANSWER_HEADER], number[21] = { 0 }, *end = add(header, "HTTP/1.1 ");
-    end = add(end, status);
-    end = add(end, "\r\nContent-Type: ");
-    end = add(end, type);
-    end = add(end, "\r\nContent-Length: ");
-    end = add(end, digits(number + 20, size, 10));
-    end = add(end, "\r\nConnection: close\r\n\r\n");
-    uint8_t *start = block + ANSWER_HEADER - (end - header);  // so that the page comes right after it
-    memcpy(start, header, end - header);
-    tcp_answer(c, block, start, end - header + (only_header ? 0 : size));
+    if (length > sizeof FOLDER - 1 && size_of_file(name))
+        web_answer_file(c, request, type_of(name), name);
+    else if (length && starts(name, FOLDER "/index.html") && !name[sizeof FOLDER "/index.html" - 1])
+        web_answer_text(c, request, "200 OK", type_of(name), welcome);
+    else
+        web_answer_text(c, request, "404 Not Found", "text/plain", "There is no page with that name.\n");
 }
 
 static void work(void) {
-    static char line[128];
+    static char request[4096];
     for (;; job_sleep(1))
-        for (struct connection *c; (c = tcp_request(line, sizeof line));)
-            answer(c, line);
+        for (struct connection *c; (c = tcp_request(request, sizeof request));)
+            answer(c, request);
 }
 
 void website_start(void) {

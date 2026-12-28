@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 2.3, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own, downloads files, installs programs from its store, runs several of them at once and has a website. And it turns C code into programs, so you can write new ones right on RYGAN. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
+**Where we are:** RYGAN 2.4, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own, downloads files, installs programs from its store, runs several of them at once and has a website. It turns C code into programs, so you can write new ones right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -95,11 +95,22 @@ In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all
 - **Write your own:** `install python`, then make a file like `hello.py` in the Files app and type `print("Hello, I'm", 6 * 7)` in the editor. `run python hello.py` runs it. `run python` alone lets you try things line by line. `js` for JavaScript and `lua` work the same way. The Python is a small one, [MicroPython](https://docs.micropython.org/en/latest/), so it doesn't have all the modules of the big one.
 - A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others.
 
+## Send code and files from your PC
+
+1. Type `pc` in RYGAN's terminal. It shows an address, like `http://192.168.1.50/pc`, and a code.
+2. Open that address in a browser on your PC or phone, and type the code.
+3. Paste your code, give it a name like `hello.c` and click **Save on RYGAN**. Or drop files anywhere on the page.
+
+- The page lists RYGAN's files, too. **Download** gets one onto your PC, and **Open** puts a text into the box, so you can change it and save it again.
+- The page stays open until RYGAN restarts, or until you type `pc off`. After 10 wrong codes it closes by itself, and `pc` shows a new code then.
+- What you send isn't encrypted. So someone who listens in on your network could read it, and the code as well. Use the page at home, not in a public network.
+- With `make run`, the address is http://localhost:8080/pc.
+
 ## Write a program on RYGAN
 
 RYGAN can turn C code into programs. C is the language that RYGAN itself is written in.
 
-1. Make a file like `hello.c` in the Files app, and type this in the editor:
+1. Make a file like `hello.c` in the Files app, and type this in the editor. Or copy it, and paste it on the page for your PC:
 
    ```c
    #include <stdio.h>
@@ -141,7 +152,7 @@ RYGAN gets its address from your router. Type `network` to see it.
 - **Use the store:** `store` lists its programs, `install guess` gets one, and `run guess` starts it. `update` gets the newest version of those you have, and `remove guess` deletes one. The store is the public repository [rygan-apps](https://github.com/Ryganlavalight/rygan-apps). To put in what's new, run `make store`, copy everything from `build/store` there and push it to `main`. GitHub can take 5 minutes to pass it on.
 - **Make a store of your own:** put the files from `build/store` on any website, and type `write store-address http://192.168.1.10:8000/` with its address. `delete store-address` goes back to the usual one.
 - **Install a program from anywhere else:** `install http://192.168.1.10:8000/snake` downloads it. If the store has another program with that name, `update` replaces it. Only install programs from people you trust. RYGAN keeps them away from the files that you don't name, but only https protects them on their way to you.
-- **Show a website:** open RYGAN's address in a browser. To put your own page there, make a folder `web` with a file `index.html` in it, and open that in the editor. Everyone on your network can see the files in `web`, and no others.
+- **Show a website:** open RYGAN's address in a browser. To put your own page there, make a folder `web` with a file `index.html` in it, and open that in the editor. Or save it from your PC with the name `web/index.html`. Everyone on your network can see the files in `web`, and no others.
 
 The encryption is the one part of the kernel that isn't ours: it's [BearSSL](https://bearssl.org), because home-made encryption is rarely safe. `kernel/roots.h` lists the authorities that vouch for websites. The top of `roots.py` says how to renew it, about once a year.
 

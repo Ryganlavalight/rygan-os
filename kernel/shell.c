@@ -241,6 +241,13 @@ static void ping(void) {
     network_ping(take_word());
 }
 
+static void pc(void) {
+    if (begins(take_word(), "off"))
+        pc_close();
+    else
+        pc_open();
+}
+
 static void lookup(void) {
     uint32_t address;
     const char *name = take_word();
@@ -446,6 +453,7 @@ static const struct command {
     { .name = "Internet" },
     { "browse", "", "", browse, "opens the web browser, like: browse en.wikipedia.org" },
     { "get", "wget curl", "", get, "downloads a file, like: get http://example.com page" },
+    { "pc", "", "", pc, "lets your PC send files to RYGAN and get them back, like: pc" },
     { "network", "ip ifconfig", "", network_print, "shows RYGAN's address and its website" },
     { "ping", "", "", ping, "checks whether a computer answers, like: ping example.com" },
     { "lookup", "nslookup", "", lookup, "finds a computer's address, like: lookup example.com" },
