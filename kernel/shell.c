@@ -542,7 +542,7 @@ static void help(void) {
         if (!*command->on_linux)
             return;
         print_wide("", WIDE);
-        print("Its name on Linux works, too: ");
+        print("If you know Linux, this works, too: ");
         print(command->on_linux);
         print("\n");
     }
@@ -596,14 +596,15 @@ static void do_file(void) {
     memory_give_back(text);
 }
 
-static void suggest_files(const char *folder) {
+// RYGAN's own folders only come up once you type a part of their name.
+static void suggest_files(const char *folder, int also_own) {
     static struct item items[FILES];
     for (size_t i = 0, count = folder_list(folder, items); i < count; i++) {
-        const char *c = items[i].name;
+        const char *name = items[i].name, *c = name;
         while (*c && *c != ' ')
             c++;
-        if (!*c)  // names with a space are those of programs, and nobody can type them
-            line_suggest(items[i].name);
+        if (!*c && (also_own || (!begins(name, SETTINGS) && !begins(name, COMPILER))))
+            line_suggest(name);  // names with a space are those of programs, and nobody can type them
     }
 }
 
@@ -638,7 +639,7 @@ void shell_suggest(const char *line, int start, int part) {
     const char what = !number ? 'c' : (size_t)number <= strlen(takes) ? takes[number - 1] : 0;
     if (what == 'f' && part - start < NAME_ROOM) {
         memcpy(folder, line + start, part - start);
-        suggest_files(folder);
+        suggest_files(folder, line[part] && line[part] != ' ');
     }
     if (part > start)
         return;

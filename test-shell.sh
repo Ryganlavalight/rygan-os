@@ -13,7 +13,7 @@ stop() {
         line "timezone central" && saw 1 "^It's 1:3[0-9] AM here now" &&
         letters "wr" && press tab && line "shopping milk" && saw 1 "^Saved in shopping" &&
         letters "wri" && press tab backspace backspace backspace backspace && line "eggs" && saw 2 "^Saved in shopping" &&
-        letters "cat sh" && press tab ret && saw 1 "^milk$" && saw 1 "^eggs$" &&
+        letters "cat " && press tab ret && saw 1 "^milk$" && saw 1 "^eggs$" &&
         letters "re" && press tab && saw 1 "^read  rename  remove  reboot" && stop &&
         line "calc 3 * (4 + 5.5)" && saw 1 "^28.5$" &&
         line "write job say hello there" && line "write job calc 6*7" && line "do job" && saw 1 "^hello there$" && saw 1 "^42$" &&

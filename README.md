@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 2.2, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own, downloads files, installs programs from its store, runs several of them at once and has a website. And it turns C code into programs, so you can write new ones right on RYGAN. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
+**Where we are:** RYGAN 2.3, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own, downloads files, installs programs from its store, runs several of them at once and has a website. And it turns C code into programs, so you can write new ones right on RYGAN. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -11,7 +11,7 @@ Our own operating system, built from scratch in C. The full plan is in [RYGAN OS
 3. In Ubuntu, install the tools, sign in to GitHub and download the code:
 
    ```bash
-   sudo apt update && sudo apt install -y git gh make gcc curl python3 xorriso qemu-system-x86 musl-tools
+   sudo apt update && sudo apt install -y git gh make gcc curl python3 python3-yaml xorriso qemu-system-x86 musl-tools
    gh auth login -h github.com -p https -w
    gh repo clone Ryganlavalight/rygan-os
    ```
@@ -34,7 +34,7 @@ explorer.exe .
 
 Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a short example, and `programs/rygan.h` has everything a program can ask RYGAN for. Its first line says what it does, for the store. Two of the programs, snake and oops, are also on the ISO, and RYGAN copies them to a new disk.
 
-RYGAN also runs programs that weren't made for it, as long as they only need a C library and the command line. Build them for Linux with `musl-gcc -static -no-pie`. RYGAN's own browser, in `browser/`, is a program like that. The rule for `lua` in the `Makefile` is another example, and `kernel/linux.c` says what's still missing: folders, threads and programs that start others.
+RYGAN also runs programs that weren't made for it, as long as they only need a C library and the command line. Build them for Linux with `musl-gcc -static -no-pie`. RYGAN's own browser, in `browser/`, is a program like that. The rules for `lua`, `python` and `adventure` in the `Makefile` are more examples, and `kernel/linux.c` says what's still missing: folders, threads and programs that start others.
 
 ## Set up the test VM on Proxmox (once)
 
@@ -50,8 +50,8 @@ RYGAN also runs programs that weren't made for it, as long as they only need a C
    | Memory | 512 |
    | Network | Model: **Intel E1000** |
 
-3. Open the VM's **Options**, double-click **Use local time for RTC** and pick **Yes**. Otherwise RYGAN's clock is off by your time zone.
-4. Start the VM and open its **Console**.
+3. Start the VM and open its **Console**.
+4. Open the terminal, type `timezone`, find the line with your time and type that name, like `timezone central`. RYGAN remembers it, and it knows when summer time starts and ends. This needs the VM's option **Use local time for RTC** on **Default** or **No**.
 
 If your VM doesn't have a disk yet, type `shutdown` in RYGAN's terminal. Then open the VM's **Hardware**, choose **Add** and **Hard Disk** and use the settings from the Disks row. RYGAN sets up a new, empty disk on its own the next time it starts, and never touches a disk with something else on it.
 
@@ -59,18 +59,40 @@ If your VM doesn't have a network card yet, type `shutdown` in RYGAN's terminal.
 
 After each new build, upload `rygan.iso` again (it replaces the old one), type `shutdown` in RYGAN's terminal and start the VM again. `reboot` isn't enough, because the VM only opens the new file properly when it starts. If RYGAN doesn't answer, use **Stop** in Proxmox, not **Shutdown**: RYGAN can't hear that button yet.
 
+## Use the terminal
+
+Type `help` to see all commands, and `help copy` to see what one of them does. If you know Linux, many of its names work, too, like `ls`, `cat`, `cp` or `grep`.
+
+- **Tab** finishes what you type: a command, a file, a program or a time zone. If several things fit, it shows them all. What you see in grey is RYGAN's guess, and Tab takes that, too.
+- **Up** and **Down** bring back what you typed before, even after a restart. The file `settings/history` has the last 50 lines. Delete it, and RYGAN forgets them.
+- The mouse wheel, **Page Up** and **Page Down** show what has scrolled away.
+- `do morning` runs the commands that are in the file `morning`, one in each line.
+
+These keys work everywhere:
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl+A | Select everything |
+| Ctrl+C, Ctrl+V | Copy what's selected, and paste it |
+| Alt+1 to Alt+5 | Open an app from the menu, or bring it to the front |
+| Alt+6 to Alt+9 | Bring a program to the front |
+| Alt+X | Close the window |
+
+In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all shortcuts. Alt+Tab, Alt+F4 and Ctrl+W are missing because your own PC keeps those for itself.
+
 ## Use your files
 
 - **Files** shows what's on RYGAN's disk. Click on something to pick it, and click again to open it: a folder, a text in the editor, or a program. The buttons at the top make, rename, copy, move (**Cut**, then **Paste** in another folder) and delete.
 - **Editor** changes text files up to 64 KB, and saves by itself. It starts with your notes, in the file `notes`. Drag over text to select it. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+A selects everything and Ctrl+Z takes the last change back.
-- In the terminal, drag over text and press Ctrl+C to copy it. Ctrl+V pastes one line.
+- In the terminal and in the browser, drag over text and press Ctrl+C to copy it. In the terminal, Ctrl+V pastes one line.
 - A name can have about 100 characters, together with the folders it's in. There can be 4096 files and folders. What you delete is gone for good.
 - To make room for that many, RYGAN 2.2 changes the list of files on disks from before. Older versions then say that something else is on the disk and leave it alone.
 
 ## Run programs
 
-- `run snake` opens a program in a window of its own, and up to 4 can run at once. **[X]** ends a program. Esc does too, or Ctrl+C for programs like Lua that may need Esc themselves.
-- **Write your own:** `install lua`, then make a file like `hello.lua` in the Files app and type `print("Hello, I'm " .. 6 * 7)` in the editor. `run lua hello.lua` runs it. `run lua` alone lets you try things line by line. [Programming in Lua](https://www.lua.org/pil/contents.html) explains the language.
+- `run snake` opens a program in a window of its own, and `snake` alone does, too. Up to 4 can run at once. **[X]** ends a program. Esc does too, or Ctrl+C for programs like Lua that may need Esc themselves.
+- **Play:** the store has `snake`, `blocks`, `2048`, `guess` and `adventure`. The adventure keeps your game if you give it a name, like `run adventure -a mygame`. The same line goes on with it later.
+- **Write your own:** `install python`, then make a file like `hello.py` in the Files app and type `print("Hello, I'm", 6 * 7)` in the editor. `run python hello.py` runs it. `run python` alone lets you try things line by line. `js` for JavaScript and `lua` work the same way. The Python is a small one, [MicroPython](https://docs.micropython.org/en/latest/), so it doesn't have all the modules of the big one.
 - A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others.
 
 ## Write a program on RYGAN
@@ -103,7 +125,7 @@ RYGAN can turn C code into programs. C is the language that RYGAN itself is writ
 
 **Apps**, then **Browser** opens RYGAN's own web browser. Type an address, like `example.com`, and press Enter. If you type anything else, like `black cat`, you get to read about it on Wikipedia.
 
-- Click on something green to go there. **[<]** or Backspace goes back. The wheel, the arrows, Page Up and Page Down move the page, and Esc stops one that takes too long.
+- Click on something green to go there. **[<]** or Backspace goes back. The wheel, the arrows, Page Up and Page Down move the page, and Esc stops one that takes too long. Ctrl+L lets you type a new address.
 - Menus and some other long parts of a page are closed at first. Click on one, like **[+ Contents]** or **[+ More]**, to open it.
 - `browse example.com` in the terminal opens the browser with that page.
 - The browser goes for https, but for addresses that are only numbers, like `192.168.1.10`, it takes http. Type `https://` or `http://` before an address if you want the other one.
