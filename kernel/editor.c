@@ -140,16 +140,17 @@ static int is_digit(char c) {
 
 // Whether this word belongs to the language C itself.
 static int is_keyword(const char *word, size_t size) {
-    static const char words[] = " auto bool break case char const continue default do double else enum extern false float for goto if "
-        "inline int long register restrict return short signed sizeof static struct switch true typedef union unsigned void volatile while ";
+    static const char words[] = " auto bool break case char const continue default do double else enum extern false float for "
+        "goto if inline int long register restrict return short signed sizeof static struct switch true typedef union unsigned "
+        "void volatile while ";
     for (size_t i = 0; i + size + 1 < sizeof words; i++)
         if (words[i] == ' ' && words[i + 1 + size] == ' ' && !memcmp(words + i + 1, word, size))
             return 1;
     return 0;
 }
 
-// Finds the end of the piece of C code that starts here, and the color for it. That's a comment, a text, a word, a number or just
-// one character.
+// Finds the end of the piece of C code that starts here, and the color for it. That's a comment, a text, a word, a number or
+// just one character.
 static size_t next_piece(size_t at, uint32_t *ink) {
     const size_t start = at;
     const char first = text[at++];
@@ -293,7 +294,8 @@ void editor_click(size_t column, size_t row, int selects) {
     if (!selects)
         is_below = row >= editor_page->rows - 2;
     if (is_below) {
-        if (!selects && row == editor_page->rows - 1 && column >= editor_page->columns - strlen(BUTTON) && ends_with(name, ".c"))
+        const int is_button = row == editor_page->rows - 1 && column >= editor_page->columns - strlen(BUTTON);
+        if (is_button && !selects && ends_with(name, ".c"))
             run();
         return;
     }
@@ -332,8 +334,8 @@ void editor_show(void) {
     text_clear(editor_page);
     start = find_place(first_row, 0);
     const int is_code = ends_with(name, ".c") || ends_with(name, ".h");
-    size_t line = 1, piece = 0;  // the piece of code that starts there hasn't been read yet, and the one before it has this color
-    uint32_t ink = GREY;
+    size_t line = 1, piece = 0;  // the piece of code that starts there hasn't been read yet
+    uint32_t ink = GREY;         // of the one before it
     for (size_t i = 0; i < start; i++)
         line += text[i] == '\n';
     for (size_t i = 0; i < rows && start <= length; i++) {
