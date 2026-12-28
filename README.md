@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 1.7. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own, downloads files, installs programs from its store, runs several of them at once and has a website. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
+**Where we are:** RYGAN 2.0, with all 18 milestones of the plan done. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own, downloads files, installs programs from its store, runs several of them at once and has a website. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
 
 ## Set up the PC (once)
 
