@@ -86,11 +86,12 @@ $(PYTHON):
 	curl -fL -o $@ https://codeload.github.com/micropython/micropython/tar.gz/refs/tags/v$(PYTHON_VERSION)
 	echo "$(PYTHON_SHA256)  $@" | sha256sum -c -
 
-# Without the parts for the network, for threads and for keys that move the cursor. The date makes every build the same.
+# Without the parts for the network, for threads and for keys that move the cursor. It would take its version from our own
+# repository. With that and the date, every build is the same.
 build/programs/python: Makefile $(PYTHON)
 	mkdir -p build/programs build/python
 	tar -xzf $(PYTHON) --strip-components=1 -C build/python
-	SOURCE_DATE_EPOCH=1785542400 $(MAKE) -s -C build/python/ports/unix CC=musl-gcc LDFLAGS_EXTRA="-static -no-pie" \
+	MICROPY_GIT_TAG=v$(PYTHON_VERSION) SOURCE_DATE_EPOCH=1785542400 $(MAKE) -s -C build/python/ports/unix CC=musl-gcc LDFLAGS_EXTRA="-static -no-pie" \
 		FROZEN_MANIFEST= MICROPY_USE_READLINE=0 $(foreach part,PY_BTREE PY_FFI PY_SOCKET PY_SSL PY_TERMIOS PY_THREAD VFS_FAT \
 		VFS_LFS1 VFS_LFS2,MICROPY_$(part)=0)
 	cp build/python/ports/unix/build-standard/micropython $@
