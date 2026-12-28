@@ -1,26 +1,85 @@
 // Keeps track of what a page needs from the web, and puts its style sheets into the right order.
-#include "page.h"
+#include "layout.h"
 
 struct page_state now;
 
-struct file *page_file(const char *link, size_t length, int kind) {
+// Makes the address of something on the page whole. What's in a style sheet goes by the address of that.
+const char *css_address(const char *link, size_t *length) {
     char address[ADDRESS_ROOM], copy[ADDRESS_ROOM];
-    if (length >= sizeof copy)
-        return NULL;
-    memcpy(copy, link, length);
-    copy[length] = 0;
+    if (*length >= sizeof copy || !*length || *link == '#' || (*length > 5 && same(link, 5, "data:")))
+        return link;
+    memcpy(copy, link, *length);
+    copy[*length] = 0;
     memcpy(address, now.base, sizeof address);
     if (!follow_link(address, copy))
+        return link;
+    *length = strlen(address);
+    return pool_copy(&page_pool, address, *length);
+}
+
+static int digit_of(char c) {
+    return is_digit(c) ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1;
+}
+
+// "data:image/png;base64,..." has the whole file in the address.
+static void read_data(struct file *f, const char *link, size_t length) {
+    static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const char *end = link + length, *at = memchr(link, ',', length);
+    uint8_t *data = malloc(length + 1);
+    size_t size = 0;
+    f->state = MISSING;
+    if (!at || !data) {
+        free(data);
+        return;
+    }
+    const int is_base64 = at - link >= 7 && same(at - 7, 7, ";base64");
+    uint32_t bits = 0;
+    int count = 0;
+    for (at++; at < end; at++) {
+        int c = (uint8_t)*at;
+        if (c == '%' && end - at > 2 && digit_of(at[1]) >= 0 && digit_of(at[2]) >= 0) {
+            c = digit_of(at[1]) << 4 | digit_of(at[2]);
+            at += 2;
+        }
+        if (!is_base64) {
+            data[size++] = c;
+            continue;
+        }
+        const char *place = c ? strchr(letters, c) : NULL;
+        if (!place)
+            continue;
+        bits = bits << 6 | (place - letters);
+        count += 6;
+        if (count >= 8)
+            data[size++] = bits >> (count -= 8);
+    }
+    page_take(f, data, size);
+}
+
+struct file *page_file(const char *link, size_t length, int kind) {
+    uint32_t place = kind;
+    while (length && is_blank(*link))
+        link++, length--;
+    link = css_address(link, &length);
+    if (!length)
         return NULL;
-    for (struct file *f = now.files; f; f = f->next)
-        if (f->kind == (typeof(f->kind))kind && !strcmp(f->address, address))
+    for (size_t i = 0; i < length; i++)
+        place = place * 31 + (uint8_t)link[i];
+    for (struct file *f = now.by_address[place % 256]; f; f = f->same_place)
+        if (f->kind == (typeof(f->kind))kind && !strncmp(f->address, link, length) && !f->address[length])
             return f;
-    struct file *file = pool_take(&page_pool, sizeof *file), **last = &now.files;
-    file->address = pool_copy(&page_pool, address, strlen(address));
+    const int is_data = length > 5 && same(link, 5, "data:");
+    if (!is_data && !scheme_of(link))
+        return NULL;
+    struct file *file = pool_take(&page_pool, sizeof *file);
+    file->address = pool_copy(&page_pool, link, length);
     file->kind = kind;
-    while (*last)
-        last = &(*last)->next;
-    *last = file;
+    file->same_place = now.by_address[place % 256];
+    now.by_address[place % 256] = file;
+    *now.last = file;
+    now.last = &file->next;
+    if (is_data)
+        read_data(file, link, length);
     return file;
 }
 
@@ -46,10 +105,12 @@ void page_take(struct file *file, uint8_t *data, size_t size) {
 }
 
 static void close_page(void) {
+    pictures_close();
     for (struct file *f = now.files; f; f = f->next)
         free(f->data);
     now = (struct page_state){ 0 };
-    pool_empty(&layout_pool);
+    now.last = &now.files;
+    layout_forget();
     pool_empty(&style_pool);
     pool_empty(&page_pool);
 }

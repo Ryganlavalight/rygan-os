@@ -101,7 +101,9 @@ struct style {
     word display, position, floats, clear, box_sizing, overflow_x, overflow_y, text_overflow, unicode_bidi;
     word flex_direction, flex_wrap, justify_content, align_items, align_self, align_content, justify_items, justify_self, auto_flow;
     word table_layout, object_fit, appearance, break_inside, isolation, column_rule_style, content_visibility, box_orient;
-    int dense, is_flex_item, own_look;  // own_look: the page says how a button or a field looks
+    int dense, is_flex_item;
+    int was_inline;              // before it got a place of its own
+    int own_look;                // the page says how a button or a field looks
     struct length width, height, min_width, min_height, max_width, max_height, basis;
     struct length margin[4], padding[4], inset[4];
     float border[4];             // how wide
@@ -159,6 +161,8 @@ void style_page(struct page *page);                      // works out the style 
 struct style *style_part(struct node *node, const struct style *around);  // of this one and all in it
 struct style *style_anonymous(const struct style *around, word display);  // for boxes that aren't a part of the page
 float line_height_of(const struct style *style);          // in dots
+float letters_up(const struct style *style);
+float letters_down(const struct style *style);
 int style_differs(const struct style *a, const struct style *b);  // 0 if not, 1 if it only has other colors, 2 if its place changes
 extern int page_quirks;
 extern float root_font_size;

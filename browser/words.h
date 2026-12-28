@@ -134,4 +134,5 @@
     X(paused) X(reverse) X(step_end) X(step_start) X(textfield) X(searchfield) X(menulist) X(menulist_button) \
     X(margin_start) X(margin_end) X(padding_start) X(inline_start) X(inline_end) X(padding_box) X(flow_start) X(flow_end) \
     X(_internal_center) X(_webkit_link) X(captiontext) X(infobackground) X(infotext) X(marktext) X(menutext) \
-    X(threeddarkshadow) X(threedface) X(threedhighlight) X(threedlightshadow) X(threedshadow) X(window) X(windowtext) X(_webkit_flex) X(_webkit_inline_flex)
+    X(threeddarkshadow) X(threedface) X(threedhighlight) X(threedlightshadow) X(threedshadow) X(window) X(windowtext) X(_webkit_flex) X(_webkit_inline_flex) \
+    X(close_quote) X(open_quote)

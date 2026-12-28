@@ -147,13 +147,15 @@ struct tokens css_tokens(const char *at, size_t length) {
                 if (t->name == W_url && inside < end && *inside != '"' && *inside != '\'') {
                     at = read_address(at, end, &text);
                     t->kind = ADDRESS;
-                    t->text = text.at;
+                    t->text = css_address(text.at, &text.length);
                     t->length = text.length;
                 }
             }
         } else if (c == '"' || c == '\'') {
             at = read_string(at, end, &text);
             t->kind = STRING;
+            if (list.count > 1 && t[-1].kind == FUNCTION && t[-1].name == W_url)
+                text.at = css_address(text.at, &text.length);
             t->text = text.at;
             t->length = text.length;
         } else if (c == '#' && (in_name(next) || next == '\\')) {

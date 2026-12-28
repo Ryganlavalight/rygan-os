@@ -23,7 +23,7 @@ struct node {
     struct style *style, *before_style, *after_style, *marker_style, *placeholder_style, *letter_style;
     const struct body *hints, *own_style;  // styles from attributes like width, and from the attribute style
     struct box *box;             // the first one that shows it
-    struct picture *picture;
+    struct file *file;           // the picture that it shows
     float scroll_x, scroll_y;    // how far its content was moved
 };
 enum { HOVERED = 1, CHECKED = 2, OPEN = 4, HOVER_MATTERS = 8, FOCUSED = 16, VISITED = 32 };

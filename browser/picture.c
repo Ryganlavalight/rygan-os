@@ -1,0 +1,319 @@
+// Finds out which pictures a page needs, and reads them. stb_image does the hard part.
+#include "picture.h"
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_NO_STDIO
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#define STBI_NO_THREAD_LOCALS
+#define STBI_NO_PSD
+#define STBI_NO_PIC
+#define STBI_NO_PNM
+#define STBI_NO_TGA
+#define STBI_ASSERT(x) ((void)0)
+#define STBI_MAX_DIMENSIONS 16384
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "stb_image.h"
+#pragma GCC diagnostic pop
+
+#define MOST_DOTS (48u << 20)    // bytes for pictures that are ready to draw. More are made again when they're needed
+
+struct picture {
+    int w, h;
+    struct node *svg;
+    int is_broken;
+    uint32_t *dots;              // in the size that it was asked for last
+    int dots_w, dots_h;
+    unsigned used;               // when that was
+};
+
+// "a.png 1x, b.png 2x" or "small.jpg 300w, big.jpg 900w": the smallest one that's sharp in `shown` dots.
+static const char *best_source(const char *list, float shown, size_t *length) {
+    const char *best = NULL;
+    float best_sharp = 0;
+    while (*list) {
+        while (is_blank(*list) || *list == ',')
+            list++;
+        const char *start = list;
+        while (*list && !is_blank(*list))
+            list++;
+        size_t size = list - start;
+        while (size && start[size - 1] == ',')
+            size--;
+        float sharp = 1;
+        if (list[-1] != ',' || list == start) {
+            while (is_blank(*list))
+                list++;
+            if (is_digit(*list) || *list == '.') {
+                sharp = read_float(&list, list + strlen(list));
+                sharp = *list == 'w' ? sharp / max2(shown, 1) : sharp;
+            }
+            while (*list && *list != ',')
+                list++;
+        }
+        if (size && (!best || (best_sharp < 1 ? sharp > best_sharp : sharp >= 1 && sharp < best_sharp))) {
+            best = start;
+            best_sharp = sharp;
+            *length = size;
+        }
+    }
+    return best;
+}
+
+// "(max-width: 600px) 480px, 50vw": how wide the picture will be.
+static float shown_width(const struct node *n) {
+    const char *sizes = node_value(n, W_sizes);
+    struct tokens t = css_tokens(sizes ? sizes : "", sizes ? strlen(sizes) : 0);
+    while (t.at < t.end) {
+        struct tokens one = css_split(&t, ','), size = one;
+        const struct context c = { 0 };
+        struct length length;
+        while (size.at < size.end && size.at->kind != SIZED && size.at->kind != FUNCTION)
+            size.at += size.at->kind == OPEN_ ? size.at->length + 2 : 1;
+        const struct tokens query = { one.at, size.at };
+        if (size.at < size.end && (query.at >= query.end || css_media(query)) && read_length(&size, &c, 0, &length))
+            return length_of(length, screen.wide);
+    }
+    return screen.wide;
+}
+
+static int is_known_type(const char *type) {
+    static const char *const known[] = { "image/png", "image/jpeg", "image/jpg", "image/gif", "image/svg+xml", "image/bmp", "image/apng" };
+    for (size_t i = 0; type && i < sizeof known / sizeof *known; i++)
+        if (!strncmp(type, known[i], strlen(known[i])))
+            return 1;
+    return !type;
+}
+
+static const char *source_of(struct node *n, size_t *length) {
+    static const word names[] = { W_src, W_data_src, 0 };
+    if (node_is(n->parent, W_picture))
+        for (struct node *s = n->parent->first; s && s != n; s = s->after) {
+            const char *list = node_is(s, W_source) ? node_value(s, W_srcset) : NULL, *media = node_value(s, W_media);
+            const char *best = list && is_known_type(node_value(s, W_type)) && (!media || css_media(css_tokens(media, strlen(media))))
+                               ? best_source(list, shown_width(s), length) : NULL;
+            if (best)
+                return best;
+        }
+    const char *list = node_value(n, W_srcset), *best = list ? best_source(list, shown_width(n), length) : NULL;
+    if (best)
+        return best;
+    if (n->name == W_video) {
+        const char *poster = node_value(n, W_poster);
+        *length = poster ? strlen(poster) : 0;
+        return poster;
+    }
+    for (const word *name = names; *name; name++) {
+        const char *link = node_value(n, n->name == W_object ? W_data : *name);
+        if (link && *link) {
+            *length = strlen(link);
+            return link;
+        }
+    }
+    return NULL;
+}
+
+struct file *picture_file(struct node *n) {
+    size_t length = 0;
+    if (n->name != W_img && n->name != W_video && n->name != W_input && n->name != W_object && n->name != W_embed)
+        return NULL;
+    if (!n->file) {
+        const char *link = source_of(n, &length);
+        n->file = link ? page_file(link, length, PICTURES) : NULL;
+    }
+    return n->file;
+}
+
+int is_picture(struct node *n) {
+    if (n->space == SVG)
+        return n->name == W_svg;
+    if (n->space != HTML)
+        return 0;
+    float w, h, ratio;
+    const char *alt = node_value(n, W_alt);
+    switch (n->name) {
+    case W_video: case W_iframe: case W_canvas: case W_audio: case W_embed:
+        return 1;
+    case W_img: {
+        const struct file *f = picture_file(n);
+        return !(alt && *alt) || (f && (f->state != HERE || picture_size(n->file, &w, &h, &ratio)) && f->state != MISSING);
+    }
+    case W_object:
+        return !n->first || picture_size(picture_file(n), &w, &h, &ratio);
+    default:
+        return 0;
+    }
+}
+
+void svg_size(const struct node *svg, float *w, float *h, float *ratio) {
+    const word names[] = { W_width, W_height };
+    float *sizes[] = { w, h };
+    *w = *h = NOTHING;
+    *ratio = 0;
+    for (int i = 0; i < 2; i++) {
+        const char *value = node_value(svg, names[i]);
+        struct tokens t = css_tokens(value ? value : "", value ? strlen(value) : 0);
+        struct length length;
+        const struct context c = { NULL, NULL, 1 };
+        if (read_length(&t, &c, NOT_NEGATIVE, &length) && !length_has_part(length))
+            *sizes[i] = length_of(length, 0);
+    }
+    const char *view = node_value(svg, W_viewbox);
+    if (view) {
+        float numbers[4] = { 0 };
+        const char *end = view + strlen(view);
+        for (int i = 0; i < 4 && view < end; i++) {
+            while (view < end && (is_blank(*view) || *view == ','))
+                view++;
+            numbers[i] = read_float(&view, end);
+        }
+        if (numbers[2] > 0 && numbers[3] > 0)
+            *ratio = numbers[2] / numbers[3];
+    }
+    if (!*ratio && *w != NOTHING && *h != NOTHING && *h > 0)
+        *ratio = *w / *h;
+}
+
+static struct picture *open_picture(struct file *f) {
+    if (!f || f->state != HERE)
+        return NULL;
+    if (f->picture)
+        return f->picture->is_broken ? NULL : f->picture;
+    struct picture *p = f->picture = pool_take(&page_pool, sizeof *p);
+    int parts;
+    if (stbi_info_from_memory(f->data, f->size, &p->w, &p->h, &parts))
+        return p;
+    size_t length;
+    const char *start = memmem(f->data, f->size, "<svg", 4);
+    if (start) {  // it's a drawing, and it's written like a part of a page
+        char *text = html_clean(f->data, f->size, &length);
+        const struct page drawing = html_read(text, length, 0);
+        for (struct node *n = drawing.root; n && !p->svg; n = node_next(n, NULL))
+            p->svg = n->kind == ELEMENT && n->space == SVG && n->name == W_svg ? n : NULL;
+    }
+    p->is_broken = !p->svg;
+    return p->is_broken ? NULL : p;
+}
+
+struct node *picture_drawing(struct file *f) {
+    const struct picture *p = open_picture(f);
+    return p ? p->svg : NULL;
+}
+
+int picture_size(struct file *f, float *w, float *h, float *ratio) {
+    const struct picture *p = open_picture(f);
+    if (!p)
+        return 0;
+    if (p->svg) {
+        svg_size(p->svg, w, h, ratio);
+        if (*w == NOTHING && *h == NOTHING && !*ratio)
+            *w = 300, *h = 150;
+        *w = *w == NOTHING ? *h != NOTHING && *ratio ? *h * *ratio : 0 : *w;
+        *h = *h == NOTHING ? *w && *ratio ? *w / *ratio : 0 : *h;
+        return 1;
+    }
+    *w = p->w;
+    *h = p->h;
+    *ratio = (float)p->w / p->h;
+    return 1;
+}
+
+// Makes a picture smaller or bigger. Every new dot is made of all the old ones that it covers.
+static void scale(const uint32_t *from, int w, int h, uint32_t *to, int new_w, int new_h) {
+    const float step_x = (float)w / new_w, step_y = (float)h / new_h;
+    float (*row)[4] = pool_take(&layout_pool, new_w * sizeof *row);
+    for (int y = 0; y < new_h; y++) {
+        float top = y * step_y, bottom = top + step_y;
+        if (step_y < 1) {  // it gets bigger: mix the two closest rows
+            const float middle = max2(0, min2((y + 0.5f) * step_y - 0.5f, h - 1));
+            top = middle, bottom = middle + 1;
+        }
+        memset(row, 0, new_w * sizeof *row);
+        float sum_y = 0;
+        for (int sy = top; sy < bottom && sy < h; sy++) {
+            const float part_y = min2(bottom, sy + 1) - max2(top, sy);
+            const uint32_t *line = from + (size_t)sy * w;
+            sum_y += part_y;
+            for (int x = 0; x < new_w; x++) {
+                float left = x * step_x, right = left + step_x, sum[4] = { 0 }, all = 0;
+                if (step_x < 1) {
+                    const float middle = max2(0, min2((x + 0.5f) * step_x - 0.5f, w - 1));
+                    left = middle, right = middle + 1;
+                }
+                for (int sx = left; sx < right && sx < w; sx++) {
+                    const float part = min2(right, sx + 1) - max2(left, sx);
+                    const uint32_t c = line[sx];
+                    for (int i = 0; i < 4; i++)
+                        sum[i] += (c >> 8 * i & 255) * part;
+                    all += part;
+                }
+                for (int i = 0; i < 4 && all > 0; i++)
+                    row[x][i] += sum[i] / all * part_y;
+            }
+        }
+        for (int x = 0; x < new_w; x++) {
+            uint32_t c = 0;
+            for (int i = 0; i < 4 && sum_y > 0; i++)
+                c |= (uint32_t)(row[x][i] / sum_y + 0.5f) << 8 * i;
+            to[(size_t)y * new_w + x] = c;
+        }
+    }
+}
+
+static unsigned uses;
+static size_t dots_size;
+
+static void forget_dots(struct picture *p) {
+    if (p->dots)
+        dots_size -= (size_t)p->dots_w * p->dots_h * 4;
+    free(p->dots);
+    p->dots = NULL;
+}
+
+void pictures_close(void) {
+    for (struct file *f = now.files; f; f = f->next)
+        if (f->picture)
+            forget_dots(f->picture);
+}
+
+const uint32_t *picture_dots(struct file *f, int w, int h) {
+    struct picture *p = open_picture(f);
+    if (!p || p->svg || w <= 0 || h <= 0 || (size_t)w * h * 4 > MOST_DOTS)
+        return NULL;
+    p->used = ++uses;
+    if (p->dots && p->dots_w == w && p->dots_h == h)
+        return p->dots;
+    forget_dots(p);
+    while (dots_size + (size_t)w * h * 4 > MOST_DOTS) {
+        struct picture *oldest = NULL;
+        for (struct file *o = now.files; o; o = o->next)
+            if (o->picture && o->picture->dots && (!oldest || o->picture->used < oldest->used))
+                oldest = o->picture;
+        if (!oldest)
+            break;
+        forget_dots(oldest);
+    }
+    int real_w, real_h, parts;
+    uint32_t *all = (uint32_t *)stbi_load_from_memory(f->data, f->size, &real_w, &real_h, &parts, 4), *dots = NULL;
+    if (all) {
+        for (size_t i = 0; i < (size_t)real_w * real_h; i++) {  // red and blue change places, and the colors are multiplied by alpha
+            const uint32_t c = all[i];
+            all[i] = multiplied((c & 0xff00ff00) | (c & 255) << 16 | (c >> 16 & 255));
+        }
+        dots = real_w == w && real_h == h ? all : malloc((size_t)w * h * 4);
+        if (dots && dots != all)
+            scale(all, real_w, real_h, dots, w, h);
+        if (dots != all)
+            free(all);
+    }
+    if (!dots) {
+        p->is_broken = !all;
+        return NULL;
+    }
+    p->dots = dots;
+    p->dots_w = w;
+    p->dots_h = h;
+    dots_size += (size_t)w * h * 4;
+    return dots;
+}

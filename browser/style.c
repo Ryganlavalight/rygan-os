@@ -351,13 +351,23 @@ static int read_field(struct making *m, const struct field *f, struct tokens *t)
     }
 }
 
+// How far letters reach above and below the line that they stand on, in whole dots. Letters like g aren't cut off below.
+float letters_up(const struct style *s) {
+    const float scale = s->font_size / s->font->units, up = roundf(s->font->ascent * scale), down = s->font->descent * scale;
+    return up - (up >= 1 && roundf(down) < down);
+}
+
+float letters_down(const struct style *s) {
+    const float scale = s->font_size / s->font->units, up = roundf(s->font->ascent * scale), down = s->font->descent * scale;
+    return roundf(down) + (up >= 1 && roundf(down) < down);
+}
+
 float line_height_of(const struct style *s) {
-    const float scale = s->font_size / s->font->units;
     if (s->line_height != NOTHING)
         return s->line_height;
     if (s->line_factor != NOTHING)
         return s->line_factor * s->font_size;
-    return roundf(s->font->ascent * scale) + roundf(s->font->descent * scale) + roundf(s->font->gap * scale);
+    return letters_up(s) + letters_down(s) + roundf(s->font->gap * s->font_size / s->font->units);
 }
 
 // Fonts that this browser has under another name, or has one that's as wide.
@@ -2130,6 +2140,8 @@ static void hint_align(letters *text, const struct node *n) {
             hint(text, "vertical-align", node_value(n, W_align), "");
         return;
     }
+    if (n->name == W_caption && says(n, W_align, "bottom"))
+        hint(text, "caption-side", "bottom", "");
     if (n->name == W_hr) {
         if (says(n, W_align, "left"))
             hint(text, "margin-left:0;margin-right", "auto", "");
@@ -2311,6 +2323,7 @@ static void finish(struct making *m, int is_root) {
     const word around = m->parent->display;
     s->is_flex_item = around == W_flex || around == W_grid || around == W_inline_flex || around == W_inline_grid
                       || (around == W_contents && m->parent->is_flex_item);
+    s->was_inline = !strncmp(word_text(s->display), "inline", 6);
     if (leaves || s->floats != W_none || is_root || s->is_flex_item)
         switch (s->display) {
         case W_inline: case W_inline_block: case W_table_row: case W_table_cell: case W_table_row_group: case W_table_header_group:
@@ -2371,6 +2384,8 @@ static struct style *new_style(const struct style *around) {
 struct style *style_anonymous(const struct style *around, word display) {
     struct style *s = new_style(around);
     s->display = display;
+    memset(s->border, 0, sizeof s->border);
+    s->outline_width = s->column_rule_width = 0;
     return s;
 }
 
