@@ -2,7 +2,7 @@
 #pragma once
 #include "kernel.h"
 
-#define PROGRAM_FILES 8
+#define PROGRAM_FILES 32
 #define PROGRAM_KEYS  64
 #define PROGRAM_TOP   0x7fff00000000  // the end of a standard program's memory, with the stack just before it
 #define MAP_START     0x100000000     // where it gets more memory
@@ -15,11 +15,13 @@ struct open_file {
 };
 
 struct program {
-    char name[NAME_ROOM], words[LINE_SIZE];  // what was typed after its name
+    char name[NAME_ROOM], words[WORDS_ROOM];  // the words are what was typed after its name, see program_words()
     struct text *volatile text;              // where it writes, or NULL if nothing runs here
     volatile int stop, ended;                // stop is 1 once someone wants it to end
     int is_standard;                         // 1 if it wasn't made for RYGAN and talks to it like to Linux
     int is_browser;                          // 1 if it's RYGAN's own web browser. Only that one can use the internet
+    int is_compiler;                         // 1 if it's RYGAN's compiler. Only that one may read all of your files
+    int result;                              // what a standard program says at its end. 0 means that it did its work
     char title[NAME_ROOM];                   // of the page in the browser
     int drew;                                // whether it has drawn on the screen, instead of just printing
     volatile uint32_t keys[PROGRAM_KEYS];

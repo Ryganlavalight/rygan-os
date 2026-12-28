@@ -79,6 +79,20 @@ line() {
             -) press minus ;;
             "<") press shift-comma ;;
             ">") press shift-dot ;;
+            "(") press shift-9 ;;
+            ")") press shift-0 ;;
+            "{") press shift-bracket_left ;;
+            "}") press shift-bracket_right ;;
+            "[") press bracket_left ;;
+            "]") press bracket_right ;;
+            "#") press shift-3 ;;
+            "%") press shift-5 ;;
+            "!") press shift-1 ;;
+            "?") press shift-slash ;;
+            "=") press equal ;;
+            ",") press comma ;;
+            ";") press semicolon ;;
+            '"') press shift-apostrophe ;;
             *) press "$key" ;;
         esac
     done

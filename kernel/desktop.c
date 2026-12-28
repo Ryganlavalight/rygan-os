@@ -46,7 +46,7 @@ enum { TERMINAL, FILER, EDITOR, BROWSER, MONITOR, APPS, WINDOWS = APPS + PROGRAM
 static struct window apps[WINDOWS] = {
     { .name = "Terminal", .text = { .columns = 80, .rows = 25, .cursor = 1 } },
     { .name = "Files", .text = { .columns = 64, .rows = 20 } },
-    { .name = "Editor", .text = { .columns = 64, .rows = 26, .cursor = 1 } },
+    { .name = "Editor", .text = { .columns = 70, .rows = 26, .cursor = 1 } },
     { .name = "Browser" },         // this only stands for it in the menu, because it's a program
     { .name = "System monitor", .text = { .columns = 39, .rows = 7 } },
 };
@@ -123,9 +123,9 @@ static void fill(struct window *window, uint32_t left, uint32_t top, uint32_t wi
             window->picture[y * window->width + x] = color;
 }
 
-// Writes in the middle of a bar that starts at this height.
+// Writes in the middle of a bar that starts at this height. What doesn't fit gets left out.
 static void write(struct window *window, uint32_t x, uint32_t top, const char *text, uint32_t ink, uint32_t paper) {
-    for (; *text; x += CHAR_W)
+    for (; *text && x + CHAR_W <= window->width; x += CHAR_W)
         draw_char(window->picture + (top + (BAR - CHAR_H) / 2) * window->width + x, window->width, 1, *text++, ink, paper);
 }
 
@@ -522,7 +522,8 @@ const char *desktop_start(void) {
         window->height = BAR + window->text.rows * CHAR_H + 2 * MARGIN;
         if (window->width > width || window->height > taskbar.y)
             return "This screen is too small for the desktop.\n";
-        window->x = within(app == TERMINAL ? 40 : app == FILER ? 120 : width - window->width - 40, width - window->width);
+        window->x = within(app == TERMINAL ? 40 : app == FILER ? 120 : width - window->width - (app == EDITOR ? MARGIN : 40),
+                           width - window->width);
         window->y = within(app == MONITOR || app == FILER ? taskbar.y - window->height - 40 : 40, taskbar.y - window->height);
     }
 

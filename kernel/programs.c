@@ -16,6 +16,7 @@ static volatile struct limine_module_request programs_request = {
 };
 
 static struct program programs[PROGRAMS];
+static int last_result;  // of a program that ran in the terminal
 static uint64_t kernel_tables;
 
 static int is_browser(const struct limine_file *file) {
@@ -213,9 +214,21 @@ static void work(void) {
     job_end();
 }
 
-// Starts a program in a window of its own. The file has to be in a block of memory, which is given back later. Returns why
-// that doesn't work, or NULL.
-static const char *start(const char *name, const char *words, uint8_t *file, size_t size, int is_browser) {
+size_t program_words(char *to, const char *typed) {
+    size_t length = 0;
+    for (; *typed; typed++)
+        if (*typed != ' ')
+            to[length++] = *typed;
+        else if (length && to[length - 1])
+            length++;
+    return length && to[length - 1] ? length + 1 : length;
+}
+
+enum { ORDINARY, THE_BROWSER, THE_COMPILER };
+
+// Starts a program in a window of its own, or in the terminal if it's the compiler. The file has to be in a block of memory,
+// which is given back later. Returns why that doesn't work, or NULL.
+static const char *start(const char *name, const char words[WORDS_ROOM], uint8_t *file, size_t size, int kind) {
     int number = 0;
     while (number < PROGRAMS && programs[number].text)
         number++;
@@ -225,16 +238,19 @@ static const char *start(const char *name, const char *words, uint8_t *file, siz
         asm volatile("mov %%cr3, %0" : "=r"(kernel_tables));
 
     struct program *p = &programs[number];
-    *p = (struct program){ .file = file, .size = size, .is_browser = is_browser, .title = "Browser" };
+    const int is_browser = kind == THE_BROWSER;
+    *p = (struct program){ .file = file, .size = size, .is_browser = is_browser, .is_compiler = kind == THE_COMPILER,
+                           .title = "Browser", .result = -1 };
     memcpy(p->name, name, strlen(name));
-    memcpy(p->words, words, strlen(words));
+    memcpy(p->words, words, sizeof p->words);
     p->is_standard = size > 4 && !memcmp(file, "\x7f" "ELF", 4);
     p->numbers[0] = 0x7f;     // the usual way to calculate: rounding to the nearest number, without interrupting anyone
     p->numbers[1] = 0x03;
     p->numbers[24] = 0x80;
     p->numbers[25] = 0x1f;
     keyboard_escape = 0;
-    struct text *text = is_browser ? desktop_open(number, p->title, 104, 44) : desktop_open(number, p->name, 80, 25);
+    struct text *text = p->is_compiler ? terminal
+        : is_browser ? desktop_open(number, p->title, 104, 44) : desktop_open(number, p->name, 80, 25);
     if (!text)
         return "There isn't enough memory for its window.\n";
     if (is_browser && text == terminal)
@@ -246,17 +262,40 @@ static const char *start(const char *name, const char *words, uint8_t *file, siz
             p->text = NULL;
         return "There isn't enough memory for a program.\n";
     }
-    if (p->text == terminal) {  // there is no desktop, so the command line has to wait
+    if (p->text == terminal) {  // it's the compiler, or there is no desktop. So the command line has to wait
         while (!p->ended)
             job_sleep(1);
-        while (keyboard_read(FOR_TERMINAL))  // these keys were meant for the program
+        while (!p->is_compiler && keyboard_read(FOR_TERMINAL))  // these keys were meant for the program
             ;
+        last_result = p->result;
         p->text = NULL;
     }
     return NULL;
 }
 
-void program_run(const char *name, const char *words) {
+// Starts the program in this file, and prints why if that doesn't work.
+static void run_file(const char *file, size_t size, const char *name, const char words[WORDS_ROOM], int kind) {
+    const size_t room = (size + SECTOR - 1) / SECTOR * SECTOR;
+    uint8_t *data = memory_take(room);
+    const char *problem = data ? file_load(file, data, room, &size) : "There isn't enough memory for a program.\n";
+    if (!problem)
+        problem = start(name, words, data, size, kind);
+    if (problem) {
+        print(problem);
+        if (data)
+            memory_give_back(data);
+    }
+}
+
+int program_compiler(const char *file, const char words[WORDS_ROOM]) {
+    size_t size;
+    file_load(file, NULL, 0, &size);
+    last_result = -1;
+    run_file(file, size, "compiler", words, THE_COMPILER);
+    return last_result;
+}
+
+void program_run(const char *name, const char *typed) {
     // Names that you type can't have a space in them, so nothing you do with files can touch a program.
     char file[NAME_ROOM] = "";
     size_t size = 0;
@@ -269,16 +308,9 @@ void program_run(const char *name, const char *words) {
         print("There is no program with that name. Type files to see them all.\n");
         return;
     }
-    const size_t room = (size + SECTOR - 1) / SECTOR * SECTOR;
-    uint8_t *data = memory_take(room);
-    const char *problem = data ? file_load(file, data, room, &size) : "There isn't enough memory for a program.\n";
-    if (!problem)
-        problem = start(name, words, data, size, 0);
-    if (problem) {
-        print(problem);
-        if (data)
-            memory_give_back(data);
-    }
+    char words[WORDS_ROOM] = "";
+    program_words(words, typed);
+    run_file(file, size, name, words, ORDINARY);
 }
 
 int program_browse(const char *address) {
@@ -290,9 +322,11 @@ int program_browse(const char *address) {
     uint8_t *data = file ? memory_take(file->size) : NULL;
     const char *problem = file ? "There isn't enough memory for the browser.\n" : "This ISO has no browser.\n";
     if (data) {
+        char words[WORDS_ROOM] = "";
+        program_words(words, address);
         memcpy(data, file->address, file->size);
         browser_start();
-        problem = start(BROWSER, address, data, file->size, 1);
+        problem = start(BROWSER, words, data, file->size, THE_BROWSER);
     }
     if (problem) {
         print(problem);
@@ -377,6 +411,7 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         break;
     case ASK_KEY:
         answer = program_read_key(p);
+        p->stop |= answer == KEY_ESCAPE && !p->is_browser;  // it ends programs that are made for RYGAN
         break;
     case ASK_SLEEP:
         for (uint64_t end = ticks + a; ticks < end && !stops(p);)

@@ -12,7 +12,7 @@ filer() {
 {
     saw 1 "^Type help" && sleep 1 && app 2 && filer 1 1 && press w e b && sleep 0.5 && filer 1 19 && filer 1 3 && filer 1 3 &&
         filer 14 1 && enter i n d e x dot h t m l && sleep 0.5 &&
-        press a b c && sleep 0.3 && drag 720 80 750 80 && press ctrl-c end ctrl-v ctrl-v ctrl-z ctrl-z ret x y z &&
+        press a b c && sleep 0.3 && drag 752 80 782 80 && press ctrl-c end ctrl-v ctrl-v ctrl-z ctrl-z ret x y z &&
         press shift-left shift-left ctrl-x ctrl-v home q delete && sleep 2 &&
         app 1 && enter r e a d spc w e b slash i n d e x dot h t m l && saw 1 "^abcabcabc$" && saw 1 "^qyz$" &&
         enter w r i t e spc o n e spc f i r s t && saw 1 "^Saved in one" &&

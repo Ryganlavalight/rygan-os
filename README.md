@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 2.0, with all 18 milestones of the plan done. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own, downloads files, installs programs from its store, runs several of them at once and has a website. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
+**Where we are:** RYGAN 2.2, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own, downloads files, installs programs from its store, runs several of them at once and has a website. And it turns C code into programs, so you can write new ones right on RYGAN. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**. Type `help` in the terminal to see its commands. The mouse wheel, Page Up and Page Down show what has scrolled away.
 
 ## Set up the PC (once)
 
@@ -30,7 +30,7 @@ explorer.exe .
 
 `git pull` gets the newest version, `make` builds `rygan.iso` and `make run` boots it in a window, with `disk.img` as its disk. RYGAN's website is at http://localhost:8080 then. `explorer.exe .` opens the folder in Windows, so you can get at the ISO.
 
-## Write a program
+## Write a program on the PC
 
 Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a short example, and `programs/rygan.h` has everything a program can ask RYGAN for. Its first line says what it does, for the store. Two of the programs, snake and oops, are also on the ISO, and RYGAN copies them to a new disk.
 
@@ -64,13 +64,40 @@ After each new build, upload `rygan.iso` again (it replaces the old one), type `
 - **Files** shows what's on RYGAN's disk. Click on something to pick it, and click again to open it: a folder, a text in the editor, or a program. The buttons at the top make, rename, copy, move (**Cut**, then **Paste** in another folder) and delete.
 - **Editor** changes text files up to 64 KB, and saves by itself. It starts with your notes, in the file `notes`. Drag over text to select it. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+A selects everything and Ctrl+Z takes the last change back.
 - In the terminal, drag over text and press Ctrl+C to copy it. Ctrl+V pastes one line.
-- A name can have 47 characters, together with the folders it's in. There can be 256 files and folders. What you delete is gone for good.
+- A name can have about 100 characters, together with the folders it's in. There can be 4096 files and folders. What you delete is gone for good.
+- To make room for that many, RYGAN 2.2 changes the list of files on disks from before. Older versions then say that something else is on the disk and leave it alone.
 
 ## Run programs
 
 - `run snake` opens a program in a window of its own, and up to 4 can run at once. **[X]** ends a program. Esc does too, or Ctrl+C for programs like Lua that may need Esc themselves.
 - **Write your own:** `install lua`, then make a file like `hello.lua` in the Files app and type `print("Hello, I'm " .. 6 * 7)` in the editor. `run lua hello.lua` runs it. `run lua` alone lets you try things line by line. [Programming in Lua](https://www.lua.org/pil/contents.html) explains the language.
 - A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others.
+
+## Write a program on RYGAN
+
+RYGAN can turn C code into programs. C is the language that RYGAN itself is written in.
+
+1. Make a file like `hello.c` in the Files app, and type this in the editor:
+
+   ```c
+   #include <stdio.h>
+
+   int main(void) {
+       char name[50];
+       printf("Your name? ");
+       scanf("%49s", name);
+       for (int i = 1; i <= 5; i++)
+           printf("%d. Hello, %s!\n", i, name);
+   }
+   ```
+
+2. Type `compile hello.c` in the terminal. If something is wrong with the code, RYGAN says in which line. The editor shows their numbers.
+3. `run hello` starts your program.
+
+- A program can use the standard C library, except for folders, threads and starting other programs. It only gets at the files that you name behind it when you run it, like all programs.
+- With `#include "rygan.h"`, it can also draw and read keys, like the games in the store. The file `compiler/include/rygan.h` says how, and `programs/guess.c` here is a short example.
+- If your code is in several files, name them all, like `compile game.c map.c`. The program is named after the first one.
+- The compiler is Tiny C, a program by others, and `compiler/licenses.txt` says by whom. The first `compile` copies it from the CD into the folder `compiler`. If something in there breaks, delete the folder in the Files app, and the next `compile` gets it again. So don't keep your own files in it.
 
 ## Browse the web
 

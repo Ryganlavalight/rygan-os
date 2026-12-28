@@ -41,6 +41,12 @@ uint32_t clock_date(uint32_t *seconds) {
     return year * 365 + year / 4 - year / 100 + year / 400 + (153 * (month + (month < 3 ? 9 : -3)) + 2) / 5 + day + 59;
 }
 
+uint64_t clock_now(void) {
+    const uint32_t days_to_1970 = 719528;  // from the year 0
+    uint32_t seconds, days = clock_date(&seconds);
+    return (days - days_to_1970) * 86400ull + seconds;
+}
+
 const char *clock_time(char text[9]) {
     int hours, minutes;
     do {

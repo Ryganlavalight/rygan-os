@@ -155,6 +155,10 @@ static void run_program(void) {
     program_run(name, words);
 }
 
+static void compile(void) {
+    compiler_run(words);
+}
+
 static void browse(void) {
     program_browse(words);
 }
@@ -244,6 +248,7 @@ static const struct {
     { "copy", "copies a file or a folder, like: copy shopping old", copy },
     { "delete", "deletes a file or an empty folder, like: delete shopping", delete },
     { "run", "starts a program in a window of its own, like: run snake", run_program },
+    { "compile", "turns C code into a program, like: compile hello.c", compile },
     { "browse", "opens the web browser, like: browse en.wikipedia.org", browse },
     { "network", "shows RYGAN's address and its website", network_print },
     { "ping", "checks whether a computer answers, like: ping example.com", ping },
