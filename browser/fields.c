@@ -81,6 +81,7 @@ struct box *field_box(struct node *n) {
     const float line = line_height_of(s), usual_line = usual_line_height(s), letter = letter_width(s);
     struct box *b = pool_take(&layout_pool, sizeof *b);
     b->node = n;
+    n->box = b;
     b->style = s;
     b->kind = REPLACED_BOX;
     b->base = b->last_base = b->least = b->most = NOTHING;

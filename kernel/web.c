@@ -158,7 +158,8 @@ static const char *request(struct fetch *f) {
         end = add(add(end, ":"), digits(number + 7, port, 10));
     }
     // Websites want to know which browser this is. RYGAN doesn't say its name, because it would give away who you are.
-    end = add(end, "\r\nUser-Agent: Mozilla/5.0 (compatible)\r\nConnection: close\r\n\r\n");
+    end = add(end, "\r\nUser-Agent: Mozilla/5.0 (compatible)\r\nConnection: close\r\n");
+    end = add(end, f->may_pack ? "Accept-Encoding: gzip\r\n\r\n" : "\r\n");
     struct connection *c = tcp_call(address, port, f->stop);
     struct secure *secure = NULL;
     if (!c)

@@ -29,6 +29,27 @@ struct picture {
     unsigned used;               // when that was
 };
 
+// Pages can come as gzip files. What's in those is compressed like a PNG, so stb_image can read it.
+uint8_t *unpack(const uint8_t *data, size_t size, size_t *length) {
+    enum { HAS_CHECK = 2, HAS_MORE = 4, HAS_NAME = 8, HAS_COMMENT = 16 };  // these come before it
+    size_t at = 10;
+    if (size < 18 || data[0] != 0x1f || data[1] != 0x8b || data[2] != 8)
+        return NULL;
+    if (data[3] & HAS_MORE)
+        at += 2 + data[10] + data[11] * 256;
+    for (int part = HAS_NAME; part <= HAS_COMMENT; part *= 2)
+        if (data[3] & part) {
+            while (at < size && data[at])
+                at++;
+            at++;
+        }
+    at += data[3] & HAS_CHECK ? 2 : 0;
+    int count = 0;
+    char *plain = at < size ? stbi_zlib_decode_noheader_malloc((const char *)data + at, size - at, &count) : NULL;
+    *length = count;
+    return (uint8_t *)plain;
+}
+
 // "a.png 1x, b.png 2x" or "small.jpg 300w, big.jpg 900w": the smallest one that's sharp in `shown` dots.
 // `usual` is the one to take if there are only sharper ones, or NULL.
 static const char *best_source(const char *list, float shown, const char *usual, size_t *length) {

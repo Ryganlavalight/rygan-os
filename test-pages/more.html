@@ -1,0 +1,37 @@
+<!DOCTYPE html><style>body{font:16px Arial;width:600px} .sr{position:absolute;width:1px;height:1px;overflow:hidden;margin:-1px} .g{display:grid;gap:5px;background:#eee}</style>
+<div><input type=search style="line-height:24.75px;font-size:18px"></div>
+<div><input type=text style="line-height:24.75px;font-size:18px"></div>
+<div><input type=text style="line-height:40px;font-size:18px"><input type=text style="line-height:10px;font-size:18px"></div>
+<div><input type=search style="line-height:1.5;padding:12px 16px;border:0"><input type=search placeholder=find style="line-height:1.5;padding:12px 16px;border:0"></div>
+<div style="width:300px;background:#ddd"><input style="width:100%;box-sizing:border-box"> <label><span class=sr>x</span></label></div>
+<div style="text-align:center">Some text <i></i> <span class=sr>x</span></div>
+<div style="text-align:right">Some text <i>a</i> <b></b> </div>
+<pre style="padding:5px"><code>one
+two
+three
+</code></pre>
+<pre><code>one
+two
+
+</code></pre>
+<pre><span>one
+</span><span>two
+</span></pre>
+<p>Text <img src=nothing.png alt="missing one"> and <img src=nothing.png alt=""> and <img src=nothing.png> and <img src=nothing.png alt="with a size" width=100 height=50> it.</p>
+<p>Text <img src=nothing.png alt="missing one" style="display:block"> and <img src=nothing.png alt="a long text that goes on for several lines" style="display:inline-block;width:100px;height:60px"> it.</p>
+<p>Text <img src=nothing.png alt="missing" style="padding:3px;border:1px solid;margin:2px;vertical-align:middle"> it.</p>
+<div style="display:flex;align-items:center;height:60px;background:#eee"><nav><div><span style="display:inline-flex;align-items:center;font-size:14px;height:32px"><span style="display:block;width:20px;height:20px;background:red"></span></span></div></nav>
+<div style="display:flex;align-items:center"><a style="display:flex;height:100%;margin:6px 0;background:#ccc"><b style="display:block;height:30px;width:20px"></b></a><b style="height:50px;display:block">x</b></div></div>
+<div><span style="display:inline-flex;align-items:center;height:40px;background:#eee"><i>in</i><b style="font-size:20px">flex</b></span> on a line</div>
+<div style="display:flex"><div><span style="display:inline-grid;align-items:center;height:40px;background:#eee"><i>in</i><b style="font-size:20px">grid</b></span> on a line</div></div>
+<h2 style="text-wrap:balance;width:300px">A headline that is a bit too long for one line</h2>
+<h2 style="text-wrap:balance;width:300px;text-align:center">A headline that is a bit too long for one line, and even for two or three of them</h2>
+<p style="text-wrap:balance">Copyright <a href=x>OpenJS Foundation</a> and Node.js contributors. All rights reserved. The <a href=x>OpenJS Foundation</a> has registered trademarks and uses trademarks. For a list of trademarks of the <a href=x>OpenJS Foundation</a>, please see our <a>Trademark Policy</a>.</p>
+<p style="text-wrap:pretty;width:200px">Pretty text avoids a single short word on the last line of it a</p>
+<div class=g style="grid-template-columns:max-content 80px 1fr max-content"><div class=g style="grid-template-columns:subgrid;grid-column:1/-1"><b>first</b><b>second</b><b>third</b><b>fourth one</b></div><div class=g style="grid-template-columns:subgrid;grid-column:1/-1;padding:0 8px;margin:0 -8px"><i>the first one</i><i>2</i><i>3</i><i>4</i></div></div>
+<div class=g style="grid-template-columns:repeat(3,auto);width:500px"><div class=g style="grid-template-columns:subgrid;grid-column:2/4;grid-row:1"><i>a longer text</i><i>b</i></div><u>c</u><u>d</u><u>eeeeeeeeeeeeeeeeeeeee</u></div>
+<div class=g style="grid-template-rows:auto 30px auto;grid-auto-flow:column"><div class=g style="grid-template-rows:subgrid;grid-row:span 3"><i>a</i><i>b</i><i>c<br>c</i></div><div class=g style="grid-template-rows:subgrid;grid-row:span 3"><u>c<br>d</u><u>d</u><u>e</u></div></div>
+<div class=g style="grid-template-areas:'a b.' 'a c d'"><i style="grid-area:a">a</i><i style="grid-area:b">b</i><i style="grid-area:c">c</i><i style="grid-area:d">d</i></div>
+<div style="width:300px"><svg width="100%" height="40" viewBox="0 0 17 11"></svg><svg width="100%" viewBox="0 0 20 10"></svg><svg viewBox="0 0 20 10"></svg><svg height="2em" viewBox="0 0 20 10"></svg></div>
+<div style="display:flex;flex-direction:column;align-items:center;width:400px"><svg width="100%" height="100%" viewBox="-2 -2 17 11" style="height:43px"></svg><svg viewBox="0 0 20 10" style="height:43px"></svg></div>
+<details open style="box-sizing:border-box;width:200px;border:3px solid"><summary style="box-sizing:inherit;width:100px;padding:5px">A</summary><div style="box-sizing:inherit;width:100px;padding:5px">B</div></details>

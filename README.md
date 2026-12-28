@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 2.5, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write new ones right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
+**Where we are:** RYGAN 2.6, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own that shows websites the way they're meant to look, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write new ones right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -136,15 +136,17 @@ RYGAN can turn C code into programs. C is the language that RYGAN itself is writ
 
 ## Browse the web
 
-**Apps**, then **Browser** opens RYGAN's own web browser. Type an address, like `example.com`, and press Enter. If you type anything else, like `black cat`, you get to read about it on Wikipedia.
+**Apps**, then **Browser** opens RYGAN's own web browser. Click on the row at the top, type an address like `example.com`, and press Enter. If you type anything else, like `black cat`, you get to read about it on Wikipedia.
 
-- Click on something green to go there. **[<]** or Backspace goes back. The wheel, the arrows, Page Up and Page Down move the page, and Esc stops one that takes too long. Ctrl+L lets you type a new address.
-- Menus and some other long parts of a page are closed at first. Click on one, like **[+ Contents]** or **[+ More]**, to open it.
+- The window fills the screen. **[-]** in its bar makes it smaller, and **[ ]** lets it fill the screen again.
+- The arrows at the top go back and forward, and Backspace goes back, too. F5 loads the page again. The wheel, the arrow keys, Page Up, Page Down, Home and End move the page, and Esc stops one that takes too long. Ctrl+L lets you type a new address.
 - `browse example.com` in the terminal opens the browser with that page.
 - The browser goes for https, but for addresses that are only numbers, like `192.168.1.10`, it takes http. Type `https://` or `http://` before an address if you want the other one.
-- It shows text, links, lists, tables and pictures (JPEG, PNG and GIF). It can't run scripts, so logins, forms, videos and web apps don't work, and some websites stay empty.
+- It shows pages with their own colors, fonts, columns, menus and icons, and with their pictures (JPEG, PNG, GIF, WebP and SVG). It can't fill in forms or run scripts yet, so search fields, logins, videos and web apps don't work. If a page is empty without its scripts, the browser says so.
 
-The browser is a program of its own. RYGAN keeps it away from your files and from everything else, because nobody knows what's in a web page. The part that reads pictures and the font come from others, `browser/licenses.txt` says from whom.
+The browser is a program of its own. RYGAN keeps it away from your files and from everything else, because nobody knows what's in a web page. It's on the CD, so that has to be in the drive when you open the first window. What reads the pictures and the fonts themselves come from others, `browser/licenses.txt` says from whom.
+
+`test-pages.sh` compares where the browser puts things with what Chromium does, for the pages in `test-pages/`. To add a page there, run `test-pages.js` with it.
 
 ## Use the network
 

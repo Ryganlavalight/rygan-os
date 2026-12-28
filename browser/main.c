@@ -110,6 +110,7 @@ static void show_page(const uint8_t *data, size_t size, const char *address) {
 }
 
 // A page of the browser's own. The arguments may have anything in them.
+#define LOOK "<style>body{max-width:40em;margin:4em auto;font-family:sans-serif;line-height:1.5}</style>"
 static void show_text(const char *format, const char *a, const char *b) {
     static char text[3 * ADDRESS_ROOM * 6], clean[2][ADDRESS_ROOM * 6];
     for (int i = 0; i < 2; i++) {
@@ -262,11 +263,25 @@ static int status_of(const char *header) {
     return atoi(header + strcspn(header, " "));
 }
 
-// Gets what came for this order. Returns NULL if nothing did, and the size is 0 then. The answer has a 0 at the end.
+// Gets what came for this order, with a 0 at the end. Returns NULL if there isn't enough memory for it.
 static uint8_t *take(int order) {
     uint8_t *data = calloc(1, fetched.size + 1);
     ask(ASK_FETCHED, order, (uint64_t)&fetched, (uint64_t)data, 0);
-    return data;
+    if (!data || *fetched.problem || !starts(header_line((char *)data, "content-encoding:"), "gzip"))
+        return data;
+    size_t length = 0;
+    uint8_t *plain = unpack(data + fetched.body, fetched.size - fetched.body, &length), *all = calloc(1, fetched.body + length + 1);
+    if (all) {
+        memcpy(all, data, fetched.body);
+        if (plain)
+            memcpy(all + fetched.body, plain, length);
+    }
+    if (!plain)
+        strcpy(fetched.problem, "The website's answer makes no sense.");
+    fetched.size = fetched.body + length;
+    free(plain);
+    free(data);
+    return all;
 }
 
 static void take_page(void) {
@@ -275,8 +290,7 @@ static void take_page(void) {
     if (!data || *fetched.problem) {
         *part = 0;
         ask(ASK_FETCH, 0, 0, 0, 0);
-        show_text("<title>That didn't work</title><style>body{max-width:40em;margin:4em auto;font-family:sans-serif;line-height:1.5}</style>"
-                  "<h1>That didn't work</h1><p>%s<p>%s", data ? fetched.problem : "This page is too big for the browser.",
+        show_text("<title>That didn't work</title>" LOOK "<h1>That didn't work</h1><p>%s<p>%s", data ? fetched.problem : "This page is too big for the browser.",
                   scheme_of(fetched.address) == 8 && strstr(fetched.problem, "answer")
                       ? "If this website is an old one, or one at home, type http:// before its address." : "");
         free(data);
@@ -287,7 +301,7 @@ static void take_page(void) {
     char status[8];
     sprintf(status, "%d", status_of((char *)data) % 1000);
     if (!size) {
-        show_text("<title>%s</title><h1>There's nothing on this page</h1><p>The website only says: %s", status, status);
+        show_text("<title>%s</title>" LOOK "<h1>There's nothing on this page</h1><p>The website only says: %s", status, status);
     } else if (starts(type, "text/html") || starts(type, "application/xhtml") || !*type) {
         show_page(data + fetched.body, size, fetched.address);
     } else if (starts(type, "image/")) {
@@ -302,7 +316,7 @@ static void take_page(void) {
         node_put(now.page.body, NULL, pre);
         page_restyle();
     } else {
-        show_text("<title>A file</title><h1>This is a file, not a page</h1><p>To download it, type this in the terminal:<pre>get %s</pre>",
+        show_text("<title>A file</title>" LOOK "<h1>This is a file, not a page</h1><p>To download it, type this in the terminal:<pre>get %s</pre>",
                   fetched.address, "");
     }
     free(data);
@@ -413,9 +427,20 @@ static void paint(void) {
     ask(ASK_DRAW, (uint64_t)window.dots, window.at.wide, window.at.high, 0);
 }
 
+// Some pages are empty until their scripts have made what you see.
+static int needs_scripts(void) {
+    int has_script = 0;
+    for (const struct node *n = now.page.root; n; n = node_next(n, NULL))
+        has_script |= node_is(n, W_script);
+    for (const struct file *f = now.files; f; f = f->next)
+        has_script &= f->kind == STYLES;
+    return has_script && !page_texts.count;
+}
+
 // Gives everything on the page its place. What's in the middle of the window stays there, even if pictures above it get bigger.
 static void find_places(void) {
     const struct dots v = view();
+    const int is_first = !is_shown;
     struct node *middle = is_shown && scroll_y > 0 ? paint_find(v, scroll_x, scroll_y, v.wide / 2, v.y + v.high / 2) : NULL;
     while (middle && !middle->box)
         middle = middle->parent;
@@ -434,6 +459,9 @@ static void find_places(void) {
         scroll_to(scroll_x, scroll_y + (middle && middle->box ? middle->box->page_y - before : 0));
     next_places = now_is() + PAUSE;
     news = (news & ~PLACES) | PAINT;
+    if (is_first && needs_scripts())
+        show_text("<title>It needs JavaScript</title>" LOOK "<h1>This page needs JavaScript</h1><p>Its scripts make everything that you'd see here, and RYGAN's browser "
+                  "can't run scripts yet.", "", "");
 }
 
 // What the mouse is on changes when it moves, and also when the page does. If that changes the look of something, everything
@@ -663,7 +691,7 @@ int main(int count, char **words) {
         if (++failures > 3)
             return 1;
         page_rescue();
-        show_text("<title>That didn't work</title><h1>This page is too much for RYGAN's browser</h1><p>%s", problem, "");
+        show_text("<title>That didn't work</title>" LOOK "<h1>This page is too much for RYGAN's browser</h1><p>%s", problem, "");
     } else {
         show_page(start_page, start_page_end - start_page, "");
         for (int i = 1; i < count && strlen(typed) + strlen(words[i]) + 2 < sizeof typed; i++) {

@@ -2,7 +2,7 @@
 # Boots RYGAN with a small website on this computer, and looks at it with RYGAN's browser.
 . ./test-tools.sh
 python3 -c '
-import base64, http.server, struct, time, zlib
+import base64, gzip, http.server, struct, time, zlib
 
 def part(name, data):
     return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
@@ -66,7 +66,8 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif self.path in ("/second?x=1&y=2", "/loop"):
             self.answer(302, "text/html", b"", ("Location", "second" if self.path != "/loop" else "loop"))
         elif self.path.endswith(".css"):
-            self.answer(200, "text/css", pages[self.path].encode())
+            assert "gzip" in self.headers["Accept-Encoding"]
+            self.answer(200, "text/css", gzip.compress(pages[self.path].encode()), ("Content-Encoding", "gzip"))
         elif self.path in pages:
             self.answer(200, "text/html; charset=utf-8", pages[self.path].encode())
         elif self.path == "/text":

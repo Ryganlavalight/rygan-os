@@ -2,6 +2,8 @@
 #pragma once
 #include "layout.h"
 
+uint8_t *unpack(const uint8_t *data, size_t size, size_t *length);  // a gzip file. NULL if it's broken. Free it later
+
 struct file *picture_file(struct node *n);  // the best one for an <img>, <video> and so on. NULL if it has none
 int is_picture(struct node *n);             // whether the part is shown as one box without anything in it
 int picture_size(struct file *file, float *w, float *h, float *ratio);  // returns 0 if it isn't here, or can't be read. 0 is unknown

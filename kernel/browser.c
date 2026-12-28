@@ -102,6 +102,7 @@ uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, 
         memset(order, 0, sizeof *order);
         order->fetch.stop = &order->stop;
         order->fetch.most = MOST;
+        order->fetch.may_pack = 1;
         memcpy(order->fetch.address, (const void *)b, c);
         order->state = WANTED;
         break;

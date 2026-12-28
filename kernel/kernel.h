@@ -9,7 +9,7 @@
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "2.5"
+#define VERSION "2.6"
 
 struct text;                     // see screen.c below
 struct connection;               // see tcp.c below
@@ -322,6 +322,7 @@ struct fetch {                   // something that RYGAN gets from the web
     char address[ADDRESS_ROOM];  // pages move, so afterwards that's where it really was
     const volatile int *stop;    // points to something that turns 1 once nobody wants it any more
     size_t most;                 // how many bytes it can have
+    int may_pack;                // 1 if the answer may come compressed, as a gzip file
     uint8_t *data;               // the answer with a 0 after it. It has to be given back, even after a problem
     size_t body, size;           // where the page or the file starts in there, and where it ends
     const char *problem;         // what went wrong, or NULL

@@ -1,0 +1,33 @@
+// Writes down where Chromium puts the parts of a page, for test-pages.sh: node test-pages.js test-pages/*.html
+// It needs Playwright, and the fonts that make puts into build/fonts. Take out the lines with parts where RYGAN's browser is meant
+// to be different.
+const { chromium } = require('playwright'), fs = require('fs'), path = require('path');
+
+const usual = { 'sans-serif': 'Sans', Arial: 'Sans', serif: 'Serif', 'Times New Roman': 'Serif', monospace: 'Mono', 'Courier New': 'Mono' };
+const config = path.resolve('build/fonts/fonts.conf');
+fs.writeFileSync(config, `<fontconfig><dir>${path.dirname(config)}</dir>` + Object.entries(usual).map(([name, font]) =>
+  `<alias binding="same"><family>${name}</family><prefer><family>Liberation ${font}</family></prefer></alias>`).join('') + '</fontconfig>');
+
+(async () => {
+  const browser = await chromium.launch({ args: ['--font-render-hinting=none'], env: { ...process.env, FONTCONFIG_FILE: config } });
+  for (const name of process.argv.slice(2)) {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 728 }, javaScriptEnabled: false });
+    await page.route('**/*', route => route.request().url() === 'http://test/'
+      ? route.fulfill({ contentType: 'text/html; charset=utf-8', path: name }) : route.abort());
+    await page.goto('http://test/');
+    const places = await page.evaluate(() => {
+      const exact = new CSSStyleSheet();
+      exact.replaceSync('* { text-rendering: geometricPrecision !important }');
+      document.adoptedStyleSheets = [exact];
+      return [...document.querySelectorAll('*')].flatMap((part, i) => {
+        const place = part.getBoundingClientRect();
+        // Browsers have different ideas of where a part of a line starts and ends, but only one of where its letters are.
+        const counts = document.body.contains(part) && !/inline$|column/.test(getComputedStyle(part).display) && (place.width || place.height);
+        return counts ? [[i, place.x, place.y, place.width, place.height].map(n => +n.toFixed(1)).join(' ')] : [];
+      });
+    });
+    fs.writeFileSync(name.replace('.html', '.txt'), places.join('\n') + '\n');
+    await page.close();
+  }
+  await browser.close();
+})();

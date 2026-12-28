@@ -33,7 +33,7 @@ enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, A
 // place in the picture is in the bits from 8 and 20 on. When the mouse leaves the window, it's on the place NOWHERE, NOWHERE.
 #define NOWHERE 4095
 struct fetched {
-    uint64_t body, size;         // where the page starts in the answer, and where it ends
+    uint64_t body, size;         // where the page starts in the answer, and where it ends. It may be a gzip file
     char address[ADDRESS_ROOM];  // where it really came from
     char problem[128];           // why there is no answer, or nothing
 };
