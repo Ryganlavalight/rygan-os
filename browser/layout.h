@@ -97,7 +97,12 @@ struct box {
     struct { float w, h, around_w, around_h, inside; int is_set, h_counts; } known;  // what it was laid out for, because that can come again
     struct { float w, around_w, around_h, h, inside, base, last_base; int is_set; } natural;  // and how high it is when nobody decides that
     float reach_right, reach_bottom;  // of everything in it, for scrolling
-    float ink_left, ink_top, ink_right, ink_bottom;  // of everything that's painted, for leaving out what can't be seen
+    // The rest is for paint.c.
+    struct edges { float left, top, right, bottom; } ink;  // around everything in it, for leaving out what can't be seen
+    struct box *frame;           // the closest one around it that cuts off, scrolls or moves what's in it
+    struct box *over, *last_over, *next_over;  // what's painted after the rest of it, because it's above that (or before it, if it's below)
+    uint8_t is_over;             // it's in such a list itself
+    uint8_t is_pinned;           // it stays where it is when the page scrolls
 };
 
 // box.c
@@ -147,6 +152,14 @@ int has_no_lines(struct box *b);                      // there's nothing in it t
 void lines_forget(void);
 struct letter { const struct font *font; int glyph; float size, advance; };
 struct letter letter_of(const struct style *s, uint32_t character);
+struct letters {                                      // for going through a text
+    const char *at, *end;
+    const struct style *style;
+    float x, wide, stretch;                           // where the letter is, how far the next one is away, and how much wider blanks are
+    struct letter now;
+    uint32_t character;
+};
+int next_letter(struct letters *l);                   // returns 0 at the end
 float text_width(const struct style *s, const char *text, size_t length);
 
 // The other ways to put boxes next to each other. They return how high what's in the box is.

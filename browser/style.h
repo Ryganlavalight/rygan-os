@@ -160,6 +160,7 @@ struct style {
 void style_start(void);                                  // the colors' names and the browser's own rules
 void style_page(struct page *page);                      // works out the style of everything
 struct style *style_part(struct node *node, const struct style *around);  // of this one and all in it
+void style_drawing(struct node *svg);                    // of a file. It only goes by its own rules
 struct style *style_anonymous(const struct style *around, word display);  // for boxes that aren't a part of the page
 float line_height_of(const struct style *style);          // in dots
 float usual_line_height(const struct style *style);       // if the page doesn't say how high

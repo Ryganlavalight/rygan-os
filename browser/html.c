@@ -37,6 +37,35 @@ struct node *node_next(const struct node *node, const struct node *top) {
     return node && node != top ? node->after : NULL;
 }
 
+struct node *node_copy(const struct node *node) {
+    struct node *copy = node_new(node->kind);
+    const struct node empty = *copy;
+    *copy = *node;
+    copy->parent = copy->first = copy->last = copy->before = copy->after = NULL;
+    copy->box = empty.box, copy->file = empty.file;
+    for (const struct node *n = node->first; n; n = n->after)
+        node_put(copy, NULL, node_copy(n));
+    return copy;
+}
+
+// The ones that were found last are remembered, because drawings ask for the same ones again and again.
+static struct { const struct node *top; word id; struct node *node; } found[1024];
+
+struct node *node_by_id(const struct node *near, const char *id, size_t length) {
+    const word name = word_of(id, length);
+    const struct node *top = near;
+    while (top->parent)
+        top = top->parent;
+    typeof(*found) *f = &found[(name * 31 + ((uintptr_t)top >> 4)) % (sizeof found / sizeof *found)];
+    if (f->top == top && f->id == name)
+        return f->node;
+    const struct node *n = top;
+    while (n && !(n->kind == ELEMENT && n->id == name))
+        n = node_next(n, NULL);
+    f->top = top, f->id = name, f->node = (struct node *)n;
+    return f->node;
+}
+
 static struct attribute *attribute(const struct node *node, word name) {
     for (int i = 0; i < node->attribute_count; i++)
         if (node->attributes[i].name == name)
@@ -1809,6 +1838,7 @@ struct page html_read(char *text, size_t length, int scripts) {
         if (node_is(n, W_base) && node_value(n, W_href) && !r->page.base)
             r->page.base = node_value(n, W_href);
     check_fields(r->page.root);
+    memset(found, 0, sizeof found);
     return r->page;
 }
 

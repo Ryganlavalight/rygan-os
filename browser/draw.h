@@ -52,6 +52,7 @@ struct layer {
     uint32_t *dots;
     struct dots clip;            // only draws in here
     struct mask *mask;           // and only so much, or NULL
+    float fade;                  // for everything that's drawn: 1 is all of it, and 0 is nothing
     struct layer *below;
 };
 extern struct layer *layer;      // where everything goes now
@@ -62,6 +63,7 @@ struct paint {
     float alpha;                 // for all of it
     struct matrix from_window;   // where a dot of the window is in the picture. In gradients, they go from 0 to 1
     const uint32_t *colors;      // SHADES of them, for gradients
+    float first, last;           // the shades only go from here to there
     int repeats, reflects;       // the gradient starts again after its end
     const uint32_t *dots;        // for pictures
     int wide, high;
@@ -71,9 +73,9 @@ struct paint {
 #define SHADES 1024
 struct paint plain(uint32_t color);
 
-void layer_start(struct layer *new, struct dots at);          // full of nothing
+void layer_start(struct layer *new, struct dots at);          // full of nothing. `at` should only be as big as what can be seen
 void layer_end(float alpha, const struct matrix *matrix);     // puts it into the one below. The matrix is NULL if it stays there
-void layer_end_masked(const struct mask *mask);
+void layer_end_masked(float alpha, const struct mask *mask);
 struct clip { struct dots clip; struct mask *mask; };
 struct clip clip_to(struct area area, const float radii[8]);  // returns what it was before. Radii can be NULL
 struct clip clip_to_mask(struct mask mask);                   // takes the mask over
@@ -86,6 +88,7 @@ void draw_shape(const struct shape *shape, struct matrix matrix, int even_odd, c
 void draw_shadow(struct area area, const float radii[8], float blur, uint32_t color, struct area without, const float without_radii[8]);
 void draw_inner_shadow(struct area area, const float radii[8], struct area hole, const float hole_radii[8], float blur, uint32_t color);
 uint32_t multiplied(uint32_t color);
+int is_round(const float radii[8]);                           // whether any corner is
 
 // font.c
 struct font {

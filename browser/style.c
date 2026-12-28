@@ -1,5 +1,5 @@
 // Works out how each part of the page looks: which rules count for it, and what their values mean there.
-#include "style.h"
+#include "page.h"
 #include <stddef.h>
 #include <stdio.h>
 
@@ -369,7 +369,7 @@ float usual_line_height(const struct style *s) {
 float line_height_of(const struct style *s) {
     if (s->line_height == NOTHING && s->line_factor != NOTHING)
         return floorf(s->line_factor * roundf(s->font_size * 64)) / 64;
-    return s->line_height != NOTHING ? s->line_height : usual_line_height(s);
+    return s->line_height != NOTHING ? floorf(s->line_height * 64 + 0.5f) / 64 : usual_line_height(s);
 }
 
 // Fonts that this browser has under another name, or has one that's as wide.
@@ -638,7 +638,8 @@ static int read_turns(struct tokens *t, struct making *m, const struct turn **re
                 return 0;
             if (f->name == W_translatez)
                 turn.x = (struct length){ 0 };
-            if ((f->name == W_translate || f->name == W_translate3d) && read_mark(&in, ',') && !read_length(&in, c, 0, &turn.y))
+            if ((f->name == W_translate || f->name == W_translate3d) && (read_mark(&in, ',') || (c->plain_numbers && in.at < in.end))
+                && !read_length(&in, c, 0, &turn.y))
                 return 0;
             break;
         case W_scale: case W_scalex: case W_scaley: case W_scale3d: case W_scalez:
@@ -2352,7 +2353,9 @@ static void finish(struct making *m, int is_root) {
         s->overflow_y = s->overflow_y == W_visible ? W_auto : s->overflow_y == W_clip ? W_hidden : s->overflow_y;
     }
     for (int side = 0; side < 4; side++) {
-        s->border_color[side] = real_color(s->border_color[side], s);
+        const word look = s->border_style[side];
+        const int is_carved = look == W_inset || look == W_outset || look == W_groove || look == W_ridge;
+        s->border_color[side] = s->border_color[side] == CURRENT && is_carved ? 0xffeeeeee : real_color(s->border_color[side], s);
         if (s->border_style[side] == W_none || s->border_style[side] == W_hidden)
             s->border[side] = 0;
     }
@@ -2480,6 +2483,8 @@ struct style *style_part(struct node *top, const struct style *around) {
     if (node_has(top, W_placeholder))
         top->placeholder_style = make_style(top, s, W_placeholder);
     top->letter_style = make_style(top, s, W_first_letter);
+    if (top->space == SVG && top->name == W_use)
+        svg_copy(top);
     css_enter(top);
     const struct style *inner = s;
     if (node_is(top, W_details)) {         // there's another box around what's in it
@@ -2508,6 +2513,34 @@ void style_page(struct page *page) {
     usual_style.dark = screen.dark;
     usual_style.color = 0xff000000;
     style_part(page->html, &usual_style);
+}
+
+void style_drawing(struct node *svg) {
+    const struct pool page_styles = style_pool;
+    const float size = root_font_size;
+    const int quirks = page_quirks;
+    style_pool = drawing_pool;
+    css_aside(1);
+    for (struct node *n = svg; n; n = node_next(n, svg)) {
+        size_t length = 0;
+        for (const struct node *t = n->kind == ELEMENT && n->name == W_style ? n->first : NULL; t; t = t->after)
+            length += t->length;
+        if (!length)
+            continue;
+        char *text = pool_take(&page_pool, length + 1);
+        node_text(n, text, length + 1);
+        css_add(text, length, FROM_PAGE);
+    }
+    memset(shared, 0, sizeof shared);
+    root_font_size = 16;
+    page_quirks = 0;
+    style_part(svg, &usual_style);
+    memset(shared, 0, sizeof shared);
+    root_font_size = size;
+    page_quirks = quirks;
+    css_aside(0);
+    drawing_pool = style_pool;
+    style_pool = page_styles;
 }
 
 extern const char browser_css[], browser_css_end[];

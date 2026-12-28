@@ -75,15 +75,23 @@ static float closer(const struct letter *a, const struct letter *b) {
     return a->font == b->font && a->size == b->size ? font_kern(a->font, a->glyph, b->glyph) * b->size : 0;
 }
 
+int next_letter(struct letters *l) {
+    if (l->at >= l->end)
+        return 0;
+    const struct style *s = l->style;
+    l->character = read_utf8(&l->at, l->end);
+    const struct letter now = letter_of(s, l->character);
+    l->x += l->wide + (l->now.font ? closer(&l->now, &now) : 0);
+    l->wide = now.advance + s->letter_spacing + (l->character == ' ' || l->character == 0xa0 ? s->word_spacing + l->stretch : 0);
+    l->now = now;
+    return 1;
+}
+
 float text_width(const struct style *s, const char *text, size_t length) {
-    struct letter before = { 0 };
-    float w = 0;
-    for (const char *at = text, *end = text + length; at < end;) {
-        const struct letter l = letter_of(s, read_utf8(&at, end));
-        w += l.advance + s->letter_spacing + closer(&before, &l);
-        before = l;
-    }
-    return w;
+    struct letters l = { .at = text, .end = text + length, .style = s };
+    while (next_letter(&l))
+        ;
+    return l.x + l.wide;
 }
 
 // Where a line can end inside a word. This is what other browsers do, measured letter by letter.

@@ -112,6 +112,7 @@ static void close_page(void) {
     now.last = &now.files;
     layout_forget();
     pool_empty(&style_pool);
+    pool_empty(&drawing_pool);
     pool_empty(&page_pool);
 }
 

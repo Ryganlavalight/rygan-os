@@ -49,7 +49,7 @@ rt { display: none }
 wbr { white-space: normal }
 
 hr { color: gray; border: 1px inset; margin: 0.5em auto; overflow: hidden }
-fieldset { margin: 0 2px; border: 2px groove #c0c0c0; padding: 0.35em 0.75em 0.625em; min-width: min-content }
+fieldset { margin: 0 2px; border: 2px groove threedface; padding: 0.35em 0.75em 0.625em; min-width: min-content }
 legend { padding: 0 2px }
 iframe { border: 2px inset; width: 300px; height: 150px }
 iframe[frameborder="0"], iframe[frameborder=no] { border: none }
@@ -108,13 +108,11 @@ input:is([type=date i], [type=datetime-local i], [type=month i], [type=time i], 
 :is(button, select, option):disabled, input:is([type=button i], [type=submit i], [type=reset i]):disabled { color: rgba(16, 16, 16, 0.3);
     border-color: rgba(118, 118, 118, 0.3); background-color: rgba(239, 239, 239, 0.3) }
 ::placeholder { color: #757575 }
-progress, meter { display: inline-block; vertical-align: -0.2em; width: 10em; height: 1em; box-sizing: border-box; background: #efefef;
-    border: 1px solid #767676; border-radius: 0.5em; overflow: hidden }
+progress, meter { display: inline-block; vertical-align: -0.2em; width: 10em; height: 1em; box-sizing: border-box }
 meter { width: 5em }
 output { display: inline; unicode-bidi: isolate }
 label { cursor: default }
 
 svg:not(:root) { overflow: hidden }
-symbol, defs, lineargradient, radialgradient, clippath, mask, pattern, marker, filter, metadata, desc { display: none }
 svg|text, svg|foreignobject { display: block }
 svg|text { white-space: nowrap }

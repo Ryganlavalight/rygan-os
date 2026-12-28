@@ -72,6 +72,8 @@ static void gradient_row(const struct paint *p, float x, float y, int count, uin
             at = sqrtf(px * px + py * py);
         else
             at = wrap(atan2f(px, -py) / (2 * (float)M_PI), 1);
+        if (p->last > p->first)
+            at = (at - p->first) / (p->last - p->first);
         if (p->reflects)
             at = 1 - fabsf(wrap(at, 2) - 1);
         else if (p->repeats)
@@ -85,9 +87,10 @@ void draw_area(struct dots at, const struct mask *mask, const struct paint *pain
     at = dots_both(at, layer->clip);
     if (mask)
         at = dots_both(at, mask->at);
-    if (!at.wide || !at.high || (mask && !mask->cover) || paint->alpha <= 0)
+    const float fade = paint->alpha * layer->fade;
+    if (!at.wide || !at.high || (mask && !mask->cover) || fade <= 0)
         return;
-    const uint32_t alpha = paint->alpha >= 1 ? 255 : paint->alpha * 255 + 0.5f;
+    const uint32_t alpha = fade >= 1 ? 255 : fade * 255 + 0.5f;
     const uint32_t color = times(multiplied(paint->color), alpha);
     uint32_t *row = NULL;
     if (paint->kind != PLAIN && !(row = malloc(at.wide * sizeof *row)))
@@ -134,7 +137,7 @@ void draw_shape(const struct shape *shape, struct matrix matrix, int even_odd, c
     free(mask.cover);
 }
 
-static int is_round(const float radii[8]) {
+int is_round(const float radii[8]) {
     for (int i = 0; radii && i < 8; i++)
         if (radii[i] > 0)
             return 1;
@@ -164,8 +167,7 @@ void draw_round(struct area area, const float radii[8], const struct paint *pain
 }
 
 void layer_start(struct layer *new, struct dots at) {
-    at = dots_both(at, layer->clip);
-    *new = (struct layer){ .at = at, .clip = at, .below = layer };
+    *new = (struct layer){ .at = at, .clip = at, .fade = 1, .below = layer };
     new->dots = calloc((size_t)at.wide * at.high + 1, sizeof *new->dots);
     if (!new->dots)
         page_failed("There isn't enough memory for that.");
@@ -192,9 +194,9 @@ void layer_end(float alpha, const struct matrix *matrix) {
     free(done->dots);
 }
 
-void layer_end_masked(const struct mask *mask) {
+void layer_end_masked(float alpha, const struct mask *mask) {
     struct layer *done = layer;
-    const struct paint paint = { .kind = PICTURE, .alpha = 1, .dots = done->dots, .wide = done->at.wide, .high = done->at.high,
+    const struct paint paint = { .kind = PICTURE, .alpha = alpha, .dots = done->dots, .wide = done->at.wide, .high = done->at.high,
                                  .from_window = { 1, 0, 0, 1, -done->at.x, -done->at.y } };
     layer = done->below;
     draw_area(done->at, mask, &paint);

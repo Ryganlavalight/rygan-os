@@ -59,6 +59,7 @@ struct screen { float wide, high; int dark; };  // the window that the page gets
 extern struct screen screen;
 
 void css_start(void);            // forgets all rules
+void css_aside(int is_drawing);  // drawings have rules of their own. 1 keeps those of the page, and 0 brings them back
 void css_add(const char *text, size_t length, int origin);  // the text has to stay
 void css_look_for_imports(const char *text, size_t length);
 extern LIST(struct tokens) css_imports;                      // what it found: the addresses of those that are for this screen

@@ -231,7 +231,9 @@ int picture_size(struct file *f, float *w, float *h, float *ratio) {
 // Makes a picture smaller or bigger. Every new dot is made of all the old ones that it covers.
 static void scale(const uint32_t *from, int w, int h, uint32_t *to, int new_w, int new_h) {
     const float step_x = (float)w / new_w, step_y = (float)h / new_h;
-    float (*row)[4] = pool_take(&layout_pool, new_w * sizeof *row);
+    float (*row)[4] = malloc(new_w * sizeof *row);
+    if (!row)
+        page_failed("There isn't enough memory for that.");
     for (int y = 0; y < new_h; y++) {
         float top = y * step_y, bottom = top + step_y;
         if (step_y < 1) {  // it gets bigger: mix the two closest rows
@@ -268,6 +270,7 @@ static void scale(const uint32_t *from, int w, int h, uint32_t *to, int new_w, i
             to[(size_t)y * new_w + x] = c;
         }
     }
+    free(row);
 }
 
 static unsigned uses;
@@ -298,7 +301,7 @@ static uint32_t *read_dots(const struct file *f, int *w, int *h) {
 
 const uint32_t *picture_dots(struct file *f, int w, int h) {
     struct picture *p = open_picture(f);
-    if (!p || p->svg || w <= 0 || h <= 0 || (size_t)w * h * 4 > MOST_DOTS)
+    if (!p || w <= 0 || h <= 0 || (size_t)w * h * 4 > MOST_DOTS)
         return NULL;
     p->used = ++uses;
     if (p->dots && p->dots_w == w && p->dots_h == h)
@@ -313,8 +316,8 @@ const uint32_t *picture_dots(struct file *f, int w, int h) {
             break;
         forget_dots(oldest);
     }
-    int real_w, real_h;
-    uint32_t *all = read_dots(f, &real_w, &real_h), *dots = NULL;
+    int real_w = w, real_h = h;
+    uint32_t *all = p->svg ? svg_dots(p->svg, w, h) : read_dots(f, &real_w, &real_h), *dots = NULL;
     if (all) {
         dots = real_w == w && real_h == h ? all : malloc((size_t)w * h * 4);
         if (dots && dots != all)

@@ -27,4 +27,5 @@ struct file *page_wants(void);   // the next one to download, or NULL
 void page_take(struct file *file, uint8_t *data, size_t size);  // takes the data over. NULL if there's none
 int page_waits(void);            // whether style sheets are still missing
 void page_restyle(void);
+void svg_copy(struct node *use);  // svg.c: gives a <use> what it shows
 void pictures_close(void);

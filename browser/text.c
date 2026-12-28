@@ -1,0 +1,254 @@
+// Text: its letters, the lines below or through them, and the signs in front of the items of a list.
+#include "paint.h"
+
+#define DOTS "\xe2\x80\xa6"      // where a text was cut off
+uint32_t paint_text_as;
+
+static void draw_letter(const struct style *s, const struct letter *l, float x, float base, uint32_t color) {
+    draw_glyph(l->font, l->glyph, l->size, x, base, s->italic && !l->font->italic, color);
+}
+
+float paint_letters(const struct style *s, const char *text, size_t length, float x, float base, uint32_t color) {
+    struct letters l = { .at = text, .end = text + length, .style = s };
+    while (next_letter(&l))
+        if (l.character != ' ' && l.character != 0xa0)
+            draw_letter(s, &l.now, x + l.x, base, color);
+    return l.x + l.wide;
+}
+
+// A piece of text on a line: all of its letters up to the limit. Returns where the last one ends.
+static float piece_letters(const struct box *b, const struct piece *p, float x, float base, float limit, uint32_t color) {
+    const struct style *s = p->box->style;
+    const struct dots c = layer->clip;
+    struct letters l = { .at = b->lines->text + p->start, .style = s, .stretch = p->stretch };
+    float end = x;
+    l.end = l.at + p->length;
+    while (next_letter(&l)) {
+        const float at = x + l.x;
+        if (at + l.now.advance > limit + 0.02f)
+            return end;
+        if (l.character == ' ' || l.character == 0xa0)
+            continue;
+        end = at + l.wide;
+        if (color && at < c.x + c.wide + s->font_size && at > c.x - 2 * s->font_size)
+            draw_letter(s, &l.now, at, base, color);
+    }
+    if (p->hyphen) {
+        const struct letter hyphen = letter_of(s, '-');
+        end = x + p->w;
+        if (color)
+            draw_letter(s, &hyphen, end - hyphen.advance, base, color);
+    }
+    return end;
+}
+
+// The line below a text leaves out the letters that go through it, like g and y.
+struct gap { float from, to; };
+
+static int find_gaps(const struct box *b, const struct piece *p, float x, float base, float top, float bottom, struct gap *gaps, int most) {
+    const struct style *s = p->box->style;
+    struct letters l = { .at = b->lines->text + p->start, .style = s, .stretch = p->stretch };
+    static struct shape shape;
+    int count = 0;
+    l.end = l.at + p->length;
+    while (next_letter(&l) && count < most) {
+        if (l.character == ' ' || (l.character >= 'A' && l.character <= 'Z' && l.character != 'Q' && l.character != 'J'))
+            continue;
+        shape_clear(&shape);
+        font_outline(l.now.font, l.now.glyph, l.now.size, x + l.x, base, 1, &shape);
+        float left = INFINITY, right = -INFINITY;
+        for (size_t i = 0; i < shape.parts.count; i++) {
+            const size_t start = shape.parts.items[i].start, end = i + 1 < shape.parts.count ? shape.parts.items[i + 1].start : shape.points.count;
+            for (size_t k = start; k < end; k++) {
+                const struct point a = shape.points.items[k], z = shape.points.items[k + 1 < end ? k + 1 : start];
+                if ((a.y <= top && z.y <= top) || (a.y >= bottom && z.y >= bottom))
+                    continue;
+                // Only the part of this edge that's really in the line counts.
+                const float high = z.y - a.y, one = high ? max2(0, min2(1, (top - a.y) / high)) : 0, two = high ? max2(0, min2(1, (bottom - a.y) / high)) : 1;
+                left = min2(left, a.x + (z.x - a.x) * min2(one, two)), left = min2(left, a.x + (z.x - a.x) * max2(one, two));
+                right = max2(right, a.x + (z.x - a.x) * min2(one, two)), right = max2(right, a.x + (z.x - a.x) * max2(one, two));
+            }
+        }
+        if (right > left)
+            gaps[count++] = (struct gap){ left - 1, right + 1 };
+    }
+    return count;
+}
+
+static void line_piece(float from, float to, float y, float high, word style, uint32_t color) {
+    if (to <= from)
+        return;
+    if (style == W_wavy) {
+        struct shape shape = { 0 }, thick = { 0 };
+        const float step = max2(2, high * 2), middle = y + high / 2 + step / 2;
+        shape_move(&shape, from, middle);
+        for (float x = from; x < to; x += 2 * step)
+            shape_cubic(&shape, x + step, middle - step, x + step, middle + step, x + 2 * step, middle);
+        shape_stroke(&thick, &shape, &(struct stroke){ .width = high, .miter = 4, .cap = W_butt, .join = W_round });
+        const struct clip before = clip_to((struct area){ from, y - 2 * step, to - from, high + 5 * step }, NULL);
+        const struct paint paint = plain(color);
+        draw_shape(&thick, same_place, 0, &paint);
+        clip_back(before);
+        shape_free(&shape);
+        shape_free(&thick);
+    } else if (style == W_double) {
+        draw_box((struct area){ from, y, to - from, high }, color);
+        draw_box((struct area){ from, y + 2 * high, to - from, high }, color);
+    } else {
+        paint_edge((struct area){ from, y, to - from, high }, TOP, style, color);
+    }
+}
+
+static void text_lines(const struct box *b, const struct piece *p, float x, float base, float end, int through) {
+    for (const struct underline *u = p->box->style->underlines; u; u = u->next) {
+        const struct style *s = u->from && u->from->style ? u->from->style : p->box->style;
+        const uint32_t color = paint_text_as ? paint_text_as : u->color;
+        float high = length_of(u->size, s->font_size);
+        high = max2(1, floorf(high == NOTHING ? s->font_size / 10 : high));
+        const float offset = length_of(u->offset, s->font_size), up = letters_up(s);
+        if (!through && u->line & 1) {
+            const float thick = max2(1, s->font_size / 10), y = floorf(base + (offset == NOTHING ? max2(1, ceilf(thick / 2)) : offset) + 0.5f);
+            struct gap gaps[200];
+            const int count = u->style == W_wavy ? 0 : find_gaps(b, p, x, floorf(base + 0.5f), y, y + high, gaps, 200);
+            float from = x;
+            for (int i = 0; i < count; i++) {
+                if (gaps[i].from < end)
+                    line_piece(from, gaps[i].from, y, high, u->style, color);
+                from = max2(from, gaps[i].to);
+            }
+            line_piece(from, end, y, high, u->style, color);
+        }
+        if (!through && u->line & 2)
+            line_piece(x, end, floorf(base - up + 0.5f), high, u->style, color);
+        if (through && u->line & 4)
+            line_piece(x, end, floorf(base - up / 3 - high / 2 + 0.5f), high, u->style, color);
+    }
+}
+
+static void text_shadows(const struct box *b, const struct piece *p, float x, float base, float limit) {
+    const struct shadow *list[16];
+    int count = 0;
+    for (const struct shadow *i = p->box->style->text_shadow; i && count < 16; i = i->next)
+        list[count++] = i;
+    while (count--) {
+        const struct shadow *i = list[count];
+        if (i->blur <= 0) {
+            piece_letters(b, p, x + i->x, base + i->y, limit + i->x, i->color);
+            continue;
+        }
+        const float more = p->box->style->font_size / 2 + i->blur * 2;
+        const struct dots all = dots_of((struct area){ x - more, base - letters_up(p->box->style) - more, p->w + 2 * more, p->h + 2 * more });
+        const int reach = ceilf(i->blur * 2 + max2(fabsf(i->x), fabsf(i->y)));
+        const struct dots c = layer->clip, at = dots_both(all, (struct dots){ c.x - reach, c.y - reach, c.wide + 2 * reach, c.high + 2 * reach });
+        if (!at.wide || !at.high)
+            continue;
+        struct layer letters;
+        layer_start(&letters, at);
+        piece_letters(b, p, x, base, limit, 0xff000000);
+        layer = letters.below;
+        struct mask mask = { at, malloc((size_t)at.wide * at.high) };
+        if (!mask.cover)
+            page_failed("There isn't enough memory for that.");
+        for (size_t k = 0; k < (size_t)at.wide * at.high; k++)
+            mask.cover[k] = letters.dots[k] >> 24;
+        free(letters.dots);
+        mask_blur(&mask, i->blur / 2);
+        mask.at.x += roundf(i->x), mask.at.y += roundf(i->y);
+        const struct paint paint = plain(i->color);
+        draw_area(mask.at, &mask, &paint);
+        free(mask.cover);
+    }
+}
+
+void paint_text(const struct box *b, const struct piece *p, struct move move, float limit) {
+    const struct style *s = p->box->style;
+    const float x = b->page_x + move.x + p->x, base = b->page_y + move.y + p->y + letters_up(s);
+    const struct dots c = layer->clip;
+    if (!p->length || x > c.x + c.wide + s->font_size || x + p->w < c.x - s->font_size)
+        return;
+    limit += b->page_x + move.x;
+    if (s->text_shadow && !paint_text_as)
+        text_shadows(b, p, x, base, limit);
+    float end = x + p->w;
+    if (s->underlines) {
+        end = min2(end, piece_letters(b, p, x, base, limit, 0) + (limit < INFINITY ? 0 : INFINITY));
+        text_lines(b, p, x, base, end, 0);
+    }
+    const uint32_t color = paint_text_as ? paint_text_as : s->color;
+    if (color >> 24)
+        piece_letters(b, p, x, base, limit, color);
+    if (s->underlines)
+        text_lines(b, p, x, base, end, 1);
+}
+
+float ellipsis_width(const struct box *b) {
+    return text_width(b->style, DOTS, 3);
+}
+
+// The three dots come right after the last letter that fits.
+void paint_ellipsis(const struct box *b, const struct line *line, struct move move, float limit) {
+    const float left = b->page_x + move.x;
+    float end = b->border[LEFT] + b->padding[LEFT], base = NOTHING;
+    for (uint32_t k = line->first; k < line->first + line->count; k++) {
+        const struct piece *p = &b->lines->pieces[k];
+        if (p->box->kind == TEXT_BOX && p->length) {
+            end = max2(end, piece_letters(b, p, left + p->x, 0, left + limit, 0) - left);
+            base = max2(base, p->y + letters_up(p->box->style));
+        } else if (p->box->kind != INLINE_BOX && p->x + p->w <= limit) {
+            end = max2(end, p->x + p->w);
+        }
+    }
+    if (base != NOTHING)
+        paint_letters(b->style, DOTS, 3, left + end, b->page_y + move.y + base, paint_text_as ? paint_text_as : b->style->color);
+}
+
+void paint_mark(const struct marker *m, const struct style *s, float x, float y, float size) {
+    struct shape shape = { 0 };
+    const struct paint paint = plain(m->style->color);
+    x = roundf(x), y = roundf(y);
+    switch (m->kind) {
+    case DISC:
+        shape_oval(&shape, x + size / 2, y + size / 2, size / 2, size / 2);
+        break;
+    case CIRCLE:
+        shape_oval(&shape, x + size / 2, y + size / 2, size / 2, size / 2);
+        shape_oval(&shape, x + size / 2, y + size / 2, size / 2 - 1, size / 2 - 1);
+        break;
+    case SQUARE:
+        draw_box((struct area){ x, y, size, size }, m->style->color);
+        return;
+    case CLOSED:                     // these are cut out of a square of the same size
+        shape_move(&shape, x + size * 0.1f, y), shape_line(&shape, x + size * 0.966f, y + size / 2), shape_line(&shape, x + size * 0.1f, y + size);
+        shape_close(&shape);
+        break;
+    case OPENED:
+        shape_move(&shape, x, y + size * 0.134f), shape_line(&shape, x + size, y + size * 0.134f), shape_line(&shape, x + size / 2, y + size);
+        shape_close(&shape);
+        break;
+    default:
+        break;
+    }
+    (void)s;
+    draw_shape(&shape, same_place, 1, &paint);
+    shape_free(&shape);
+}
+
+// In front of an item of a list, outside of its box.
+void paint_marker(const struct box *b, struct move move) {
+    const struct marker *m = b->marker;
+    const struct style *s = m->style;
+    const float left = b->page_x + move.x + b->border[LEFT] + b->padding[LEFT], up = letters_up(s);
+    const float base = b->page_y + move.y + (b->base == NOTHING ? b->border[TOP] + b->padding[TOP] + up : b->base);
+    if (m->kind == MARK_TEXT) {
+        paint_letters(s, m->text, m->length, left - text_width(s, m->text, m->length), base, s->color);
+    } else if (m->kind == MARK_IMAGE) {
+        const struct dots at = dots_of((struct area){ left - m->w - 7, base - m->h, m->w, m->h });
+        const struct paint paint = { .kind = PICTURE, .alpha = 1, .dots = picture_dots(m->image, at.wide, at.high), .wide = at.wide, .high = at.high,
+                                     .from_window = { 1, 0, 0, 1, -at.x, -at.y } };
+        if (paint.dots)
+            draw_area(at, NULL, &paint);
+    } else {
+        const int part = up * 2 / 3, size = m->kind == OPENED || m->kind == CLOSED ? s->font_size * 0.66f : (part + 1) / 2;
+        paint_mark(m, s, left - part - 8 + 1, base - up + 3 * (up - part) / 2, size);
+    }
+}

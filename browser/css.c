@@ -5,9 +5,15 @@
 struct screen screen = { 1280, 720, 0 };
 struct face *css_faces;
 typeof(css_imports) css_imports;
-static struct frames *frames;
-static struct custom *customs;
-static uint32_t rule_count;
+#define PLACES 4096
+static struct rules {
+    struct rule *by_name[PLACES], *others;  // the ones with the same id, class or tag at the end of their selector are in one list
+    struct frames *frames;
+    struct custom *customs;
+    struct { word name; int order; } layers[1000];
+    uint32_t rule_count;
+    int layer_count;
+} rules;
 
 // Letters, digits, - and _ can be in names, and everything that isn't English.
 static int in_name(char c) {
@@ -765,12 +771,6 @@ int css_media(struct tokens t) {
     return 0;
 }
 
-// Rules. The ones with the same id, class or tag at the end of their selector are in one list.
-#define PLACES 4096
-static struct rule *by_name[PLACES], *others;
-static struct { word name; int order; } layers[1000];
-static int layer_count;
-
 // Layers count in the order in which they came up first, and those without one count more. Inside of another layer, their
 // names have a dot.
 static int layer_of(word outer, const struct token *name, const struct token *end, word *full) {
@@ -793,13 +793,13 @@ static int layer_of(word outer, const struct token *name, const struct token *en
         }
     }
     *full = word_of(text, length);
-    for (int i = 0; i < layer_count; i++)
-        if (layers[i].name == *full)
+    for (int i = 0; i < rules.layer_count; i++)
+        if (rules.layers[i].name == *full)
             return i;
-    if (layer_count == sizeof layers / sizeof *layers)
-        return layer_count - 1;
-    layers[layer_count].name = *full;
-    return layer_count++;
+    if (rules.layer_count == sizeof rules.layers / sizeof *rules.layers)
+        return rules.layer_count - 1;
+    rules.layers[rules.layer_count].name = *full;
+    return rules.layer_count++;
 }
 
 struct place {                   // what's around a rule
@@ -812,11 +812,11 @@ struct place {                   // what's around a rule
 
 static uint64_t order_of(const struct place *place, uint32_t weight) {
     const uint64_t layer = place->layer < 0 ? 1023 : place->layer;
-    return (uint64_t)place->origin << 62 | layer << 52 | (uint64_t)(weight & 0x3fffffff) << 22 | (rule_count++ & 0x3fffff);
+    return (uint64_t)place->origin << 62 | layer << 52 | (uint64_t)(weight & 0x3fffffff) << 22 | (rules.rule_count++ & 0x3fffff);
 }
 
 static void add_rule(struct selector *selector, const struct body *body, const struct place *place) {
-    struct rule *rule = pool_take(&page_pool, sizeof *rule), **list = &others;
+    struct rule *rule = pool_take(&page_pool, sizeof *rule), **list = &rules.others;
     const struct compound *last = &selector->compounds[0];
     const struct test *best = NULL;
     for (int i = 0; i < last->count; i++) {
@@ -827,7 +827,7 @@ static void add_rule(struct selector *selector, const struct body *body, const s
             best = t;
     }
     if (best)
-        list = &by_name[name_hash(best->kind, best->name) >> 8 & (PLACES - 1)];
+        list = &rules.by_name[name_hash(best->kind, best->name) >> 8 & (PLACES - 1)];
     *rule = (struct rule){ selector, body, order_of(place, selector->weight), *list };
     *list = rule;
 }
@@ -927,19 +927,19 @@ static void read_frames(struct tokens prelude, struct tokens t) {
         free(list.items);
         t.at = after(open, t.end);
     }
-    f->next = frames;
-    frames = f;
+    f->next = rules.frames;
+    rules.frames = f;
 }
 
 const struct frames *css_frames(word name) {
-    const struct frames *f = frames;
+    const struct frames *f = rules.frames;
     while (f && f->name != name)
         f = f->next;
     return f;
 }
 
 const struct custom *css_custom(word name) {
-    const struct custom *c = customs;
+    const struct custom *c = rules.customs;
     while (c && c->name != name)
         c = c->next;
     return c;
@@ -951,8 +951,8 @@ static void read_property(struct tokens prelude, struct tokens t) {
         if (!d || d->property != W_initial_value)
             continue;
         struct custom *c = pool_take(&page_pool, sizeof *c);
-        *c = (struct custom){ prelude.at->name, d->value, customs };
-        customs = c;
+        *c = (struct custom){ prelude.at->name, d->value, rules.customs };
+        rules.customs = c;
     }
 }
 
@@ -1060,14 +1060,20 @@ static void read_rules(struct tokens t, const struct place *place, void *list) {
 }
 
 void css_start(void) {
-    memset(by_name, 0, sizeof by_name);
-    others = NULL;
-    frames = NULL;
-    customs = NULL;
+    memset(&rules, 0, sizeof rules);
     css_faces = NULL;
-    layer_count = 0;
-    rule_count = 0;
     css_imports.count = 0;
+}
+
+void css_aside(int is_drawing) {
+    static struct rules kept;
+    static struct face *faces;
+    if (is_drawing) {
+        kept = rules, faces = css_faces;
+        css_start();
+    } else {
+        rules = kept, css_faces = faces;
+    }
 }
 
 // They can only be at the start. Most style sheets don't have any.
@@ -1377,7 +1383,7 @@ size_t css_find(struct node *n, word pseudo, struct match **matches) {
     uint32_t seen[64];
     int count = 0;
     found.count = 0;
-    look_in(others, n, pseudo);
+    look_in(rules.others, n, pseudo);
     for (int i = -2; i < n->class_count; i++) {
         const word name = i == -2 ? n->name : i == -1 ? n->id : n->classes[i];
         const uint32_t place = name_hash(i == -2 ? TAG : i == -1 ? ID : CLASS, name) >> 8 & (PLACES - 1);
@@ -1388,7 +1394,7 @@ size_t css_find(struct node *n, word pseudo, struct match **matches) {
             continue;
         if (count < 64)
             seen[count++] = place;
-        look_in(by_name[place], n, pseudo);
+        look_in(rules.by_name[place], n, pseudo);
     }
     if (found.count > 1)
         qsort(found.items, found.count, sizeof *found.items, weaker);

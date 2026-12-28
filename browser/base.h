@@ -20,6 +20,7 @@ void page_steps(size_t count);                    // counts how much work the pa
 
 extern struct pool page_pool;    // for what lives as long as the page
 extern struct pool style_pool;   // until its styles are worked out again
+extern struct pool drawing_pool; // the styles of drawings, as long as the page
 extern struct pool layout_pool;  // until everything on the page gets a new place
 
 // A list that grows: struct { type *items; size_t count, room; }
