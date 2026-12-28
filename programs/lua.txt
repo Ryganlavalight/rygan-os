@@ -1,1 +1,1 @@
-// Write and run your own little programs. By Lua.org.
+// Lua: write and run your own programs.
