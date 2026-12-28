@@ -1,111 +1,315 @@
-// Draws the window: letters, boxes and pictures.
-#include "browser.h"
-#include "font.h"
+// Draws into the window, or into a layer that's put into the window later.
+#include "draw.h"
 
-// Reading pictures is Sean Barrett's work. A strange picture could break it, but only this program would notice.
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_GIF
-#define STBI_ONLY_JPEG
-#define STBI_ONLY_PNG
-#define STBI_NO_STDIO
-#define STBI_NO_HDR
-#define STBI_NO_LINEAR
-#define STBI_NO_FAILURE_STRINGS
-#include <stb_image.h>
+struct layer *layer;
 
-#define MOST_DOTS (12 << 20)  // of a picture. More than that doesn't fit in the browser's memory
-
-static uint32_t *window;
-static int width, height, top;
-
-void draw_start(int wide, int high) {
-    width = wide;
-    height = high;
-    window = calloc((size_t)wide * high, sizeof *window);
-    if (!window)
-        exit(1);
+// Multiplies all four parts of a color with a number from 0 to 255, two parts at a time.
+static inline uint32_t times(uint32_t color, uint32_t by) {
+    by += by >> 7;
+    return ((color & 0xff00ff) * by >> 8 & 0xff00ff) | ((color >> 8 & 0xff00ff) * by & 0xff00ff00);
 }
 
-void draw_from(int row) {
-    top = row;
+static inline uint32_t over(uint32_t below, uint32_t color) {
+    return color + times(below, 255 - (color >> 24));
 }
 
-void draw_show(void) {
-    ask(ASK_DRAW, (uint64_t)window, 0, 0, 0);
+uint32_t multiplied(uint32_t color) {
+    const uint32_t alpha = color >> 24;
+    return alpha == 255 ? color : alpha << 24 | (times(color, alpha) & 0xffffff);
 }
 
-void draw_box(int x, int y, int wide, int high, uint32_t color) {
-    for (int row = y < top ? top : y; row < y + high && row < height; row++)
-        for (int column = x < 0 ? 0 : x; column < x + wide && column < width; column++)
-            window[row * width + column] = color;
+struct paint plain(uint32_t color) {
+    return (struct paint){ .kind = PLAIN, .color = color, .alpha = 1 };
 }
 
-void draw_picture(int x, int y, int wide, int high, const struct picture *picture) {
-    for (int row = y < top ? top : y; row < y + high && row < height; row++) {
-        const uint32_t *dots = picture->dots + (int64_t)(row - y) * picture->high / high * picture->wide;
-        for (int column = x < 0 ? 0 : x; column < x + wide && column < width; column++)
-            window[row * width + column] = dots[(int64_t)(column - x) * picture->wide / wide];
+// A dot of a picture, or nothing outside of it.
+static inline uint32_t dot_at(const struct paint *p, int x, int y) {
+    return x >= 0 && y >= 0 && x < p->wide && y < p->high ? p->dots[(size_t)y * p->wide + x] : 0;
+}
+
+static uint32_t mix(uint32_t a, uint32_t b, uint32_t by) {  // `by` goes from 0 to 256
+    return (((a & 0xff00ff) * (256 - by) + (b & 0xff00ff) * by) >> 8 & 0xff00ff)
+           | (((a >> 8 & 0xff00ff) * (256 - by) + (b >> 8 & 0xff00ff) * by) & 0xff00ff00);
+}
+
+static float wrap(float at, float step) {
+    at = fmodf(at, step);
+    return at < 0 ? at + step : at;
+}
+
+static void picture_row(const struct paint *p, float x, float y, int count, uint32_t *to) {
+    const struct matrix *m = &p->from_window;
+    const int exact = m->a == 1 && !m->b && !m->c && m->d == 1 && m->e == floorf(m->e) && m->f == floorf(m->f);
+    for (int i = 0; i < count; i++, x++) {
+        float px = x * m->a + y * m->c + m->e, py = x * m->b + y * m->d + m->f;
+        if (p->repeats_x)
+            px = wrap(px, p->step_x);
+        if (p->repeats_y)
+            py = wrap(py, p->step_y);
+        if (exact) {
+            to[i] = dot_at(p, floorf(px), floorf(py));
+            continue;
+        }
+        px -= 0.5f, py -= 0.5f;
+        int left = floorf(px), top = floorf(py);
+        uint32_t bx = (px - left) * 256, by = (py - top) * 256;
+        int right = left + 1, bottom = top + 1;
+        if (m->b == 0 && m->c == 0) {  // a picture that's only bigger or smaller keeps its sharp edges
+            left = left < 0 ? 0 : left, top = top < 0 ? 0 : top;
+            right = right >= p->wide ? p->wide - 1 : right, bottom = bottom >= p->high ? p->high - 1 : bottom;
+        }
+        to[i] = mix(mix(dot_at(p, left, top), dot_at(p, right, top), bx), mix(dot_at(p, left, bottom), dot_at(p, right, bottom), bx), by);
     }
 }
 
-uint16_t letter_of(uint32_t character) {
-    size_t low = 0, high = sizeof font / sizeof *font;
-    while (high - low > 1) {
-        size_t middle = (low + high) / 2;
-        *(font[middle].character <= character ? &low : &high) = middle;
+static void gradient_row(const struct paint *p, float x, float y, int count, uint32_t *to) {
+    const struct matrix *m = &p->from_window;
+    for (int i = 0; i < count; i++, x++) {
+        float px = x * m->a + y * m->c + m->e, py = x * m->b + y * m->d + m->f, at;
+        if (p->kind == LINEAR)
+            at = px;
+        else if (p->kind == RADIAL)
+            at = sqrtf(px * px + py * py);
+        else
+            at = wrap(atan2f(px, -py) / (2 * (float)M_PI), 1);
+        if (p->reflects)
+            at = 1 - fabsf(wrap(at, 2) - 1);
+        else if (p->repeats)
+            at = wrap(at, 1);
+        at = at > 0 ? at < 1 ? at : 1 : 0;
+        to[i] = p->colors[(int)(at * (SHADES - 1) + 0.5f)];
     }
-    return font[low].character == character ? low : 0;
 }
 
-uint32_t character_of(uint16_t letter) {
-    return font[letter].character;
-}
-
-void draw_letters(int x, int y, const uint16_t *letters, size_t count, int scale, int slanted, uint32_t ink) {
-    if (y + LETTER_H * scale <= top || y >= height)
+void draw_area(struct dots at, const struct mask *mask, const struct paint *paint) {
+    at = dots_both(at, layer->clip);
+    if (mask)
+        at = dots_both(at, mask->at);
+    if (!at.wide || !at.high || (mask && !mask->cover) || paint->alpha <= 0)
         return;
-    for (; count--; letters++, x += LETTER_W * scale)
-        for (int dot = 0; dot < LETTER_W * LETTER_H; dot++) {
-            int row = dot / LETTER_W, lean = slanted ? (LETTER_H - 1 - row) / 4 - 1 : 0;
-            if (font[*letters].rows[dot / 64] >> (63 - dot % 64) & 1)
-                draw_box(x + (dot % LETTER_W + lean) * scale, y + row * scale, scale, scale, ink);
+    const uint32_t alpha = paint->alpha >= 1 ? 255 : paint->alpha * 255 + 0.5f;
+    const uint32_t color = times(multiplied(paint->color), alpha);
+    uint32_t *row = NULL;
+    if (paint->kind != PLAIN && !(row = malloc(at.wide * sizeof *row)))
+        page_failed("There isn't enough memory for that.");
+    if (paint->kind == PLAIN && !(color >> 24))
+        return;
+    for (int y = at.y; y < at.y + at.high; y++) {
+        uint32_t *to = layer->dots + (size_t)(y - layer->at.y) * layer->at.wide + at.x - layer->at.x;
+        const uint8_t *cover = mask ? mask->cover + (size_t)(y - mask->at.y) * mask->at.wide + at.x - mask->at.x : NULL;
+        const struct mask *m = layer->mask;
+        const uint8_t *limit = m ? m->cover + (size_t)(y - m->at.y) * m->at.wide + at.x - m->at.x : NULL;
+        if (paint->kind == PICTURE)
+            picture_row(paint, at.x + 0.5f, y + 0.5f, at.wide, row);
+        else if (row)
+            gradient_row(paint, at.x + 0.5f, y + 0.5f, at.wide, row);
+        if (!cover && !limit && !row && color >> 24 == 255) {
+            for (int x = 0; x < at.wide; x++)
+                to[x] = color;
+            continue;
         }
+        for (int x = 0; x < at.wide; x++) {
+            uint32_t c = cover ? cover[x] : 255;
+            if (limit)
+                c = c * limit[x] / 255;
+            if (!c)
+                continue;
+            uint32_t from = row ? alpha == 255 ? row[x] : times(row[x], alpha) : color;
+            if (c < 255)
+                from = times(from, c);
+            to[x] = from >> 24 == 255 ? from : over(to[x], from);
+        }
+    }
+    free(row);
 }
 
-// Each dot of the result is the average of those that it stands for. What you can see through turns white, like paper.
-uint32_t *picture_read(const uint8_t *data, size_t size, int most, int *wide, int *high) {
-    int w, h, unused;
-    if (size > INT32_MAX || !stbi_info_from_memory(data, size, &w, &h, &unused))
-        return NULL;
-    if (w < 1 || h < 1 || (int64_t)w * h > MOST_DOTS)
-        return NULL;
-    if (!*wide && !*high)
-        *wide = w < most ? w : most;
-    if (!*wide)
-        *wide = (int64_t)w * *high / h;
-    if (!*high)
-        *high = (int64_t)h * *wide / w;
-    if (*wide > most) {
-        *high = (int64_t)*high * most / *wide;
-        *wide = most;
+void draw_box(struct area area, uint32_t color) {
+    const struct paint paint = plain(color);
+    draw_area(dots_of(area), NULL, &paint);
+}
+
+void draw_shape(const struct shape *shape, struct matrix matrix, int even_odd, const struct paint *paint) {
+    struct mask mask = mask_of(shape, matrix, even_odd, layer->clip);
+    draw_area(mask.at, &mask, paint);
+    free(mask.cover);
+}
+
+static int is_round(const float radii[8]) {
+    for (int i = 0; radii && i < 8; i++)
+        if (radii[i] > 0)
+            return 1;
+    return 0;
+}
+
+// Only the rows with the corners need a mask.
+void draw_round(struct area area, const float radii[8], const struct paint *paint) {
+    const struct dots at = dots_of(area);
+    if (!is_round(radii)) {
+        draw_area(at, NULL, paint);
+        return;
     }
-    *wide += !*wide;
-    *high += !*high;
-    uint8_t *from = stbi_load_from_memory(data, size, &w, &h, &unused, 4);
-    uint32_t *dots = from ? malloc((size_t)*wide * *high * sizeof *dots) : NULL;
-    for (int row = 0; dots && row < *high; row++)
-        for (int column = 0; column < *wide; column++) {
-            int left = (int64_t)column * w / *wide, right = (int64_t)(column + 1) * w / *wide;
-            int above = (int64_t)row * h / *high, below = (int64_t)(row + 1) * h / *high;
-            uint64_t sum[3] = { 0 }, count = 0;
-            for (int y = above; y < below || y == above; y++)
-                for (int x = left; x < right || x == left; x++, count++) {
-                    const uint8_t *dot = from + ((size_t)y * w + x) * 4;
-                    for (int i = 0; i < 3; i++)
-                        sum[i] += (dot[i] * dot[3] + 255 * (255 - dot[3])) / 255;
-                }
-            dots[(size_t)row * *wide + column] = sum[0] / count << 16 | sum[1] / count << 8 | sum[2] / count;
+    struct shape shape = { 0 };
+    shape_round(&shape, (struct area){ at.x, at.y, at.wide, at.high }, radii);
+    int above = ceilf(max2(radii[1], radii[3])), below = ceilf(max2(radii[5], radii[7]));
+    if (above + below > at.high)
+        above = at.high, below = 0;
+    for (int end = 0; end < 2; end++) {
+        const struct dots rows = { at.x, end ? at.y + at.high - below : at.y, at.wide, end ? below : above };
+        struct mask mask = mask_of(&shape, same_place, 0, dots_both(rows, layer->clip));
+        draw_area(mask.at, &mask, paint);
+        free(mask.cover);
+    }
+    draw_area((struct dots){ at.x, at.y + above, at.wide, at.high - above - below }, NULL, paint);
+    shape_free(&shape);
+}
+
+void layer_start(struct layer *new, struct dots at) {
+    at = dots_both(at, layer->clip);
+    *new = (struct layer){ .at = at, .clip = at, .below = layer };
+    new->dots = calloc((size_t)at.wide * at.high + 1, sizeof *new->dots);
+    if (!new->dots)
+        page_failed("There isn't enough memory for that.");
+    layer = new;
+}
+
+void layer_end(float alpha, const struct matrix *matrix) {
+    struct layer *done = layer;
+    struct paint paint = { .kind = PICTURE, .alpha = alpha, .dots = done->dots, .wide = done->at.wide, .high = done->at.high };
+    const struct matrix from = matrix ? matrix_back(*matrix) : same_place;
+    layer = done->below;
+    paint.from_window = matrix_then(from, (struct matrix){ 1, 0, 0, 1, -done->at.x, -done->at.y });
+    struct dots at = done->at;
+    if (matrix) {  // everything that a corner of it could reach
+        float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f;
+        for (int i = 0; i < 4; i++) {
+            float x = done->at.x + (i & 1 ? done->at.wide : 0), y = done->at.y + (i & 2 ? done->at.high : 0);
+            float px = x * matrix->a + y * matrix->c + matrix->e, py = x * matrix->b + y * matrix->d + matrix->f;
+            left = min2(left, px), right = max2(right, px), top = min2(top, py), bottom = max2(bottom, py);
         }
-    free(from);
-    return dots;
+        at = dots_of((struct area){ left - 1, top - 1, right - left + 2, bottom - top + 2 });
+    }
+    draw_area(at, NULL, &paint);
+    free(done->dots);
+}
+
+void layer_end_masked(const struct mask *mask) {
+    struct layer *done = layer;
+    const struct paint paint = { .kind = PICTURE, .alpha = 1, .dots = done->dots, .wide = done->at.wide, .high = done->at.high,
+                                 .from_window = { 1, 0, 0, 1, -done->at.x, -done->at.y } };
+    layer = done->below;
+    draw_area(done->at, mask, &paint);
+    free(done->dots);
+}
+
+struct clip clip_to_mask(struct mask mask) {
+    const struct clip before = { layer->clip, layer->mask };
+    struct mask *new = malloc(sizeof *new);
+    if (!new)
+        page_failed("There isn't enough memory for that.");
+    *new = mask;
+    layer->clip = dots_both(layer->clip, mask.at);
+    for (int y = layer->clip.y; before.mask && y < layer->clip.y + layer->clip.high; y++)
+        for (int x = layer->clip.x; x < layer->clip.x + layer->clip.wide; x++) {
+            uint8_t *cover = &new->cover[(size_t)(y - mask.at.y) * mask.at.wide + x - mask.at.x];
+            const struct mask *b = before.mask;
+            *cover = *cover * b->cover[(size_t)(y - b->at.y) * b->at.wide + x - b->at.x] / 255;
+        }
+    layer->mask = new;
+    return before;
+}
+
+struct clip clip_to(struct area area, const float radii[8]) {
+    const struct clip before = { layer->clip, layer->mask };
+    const struct dots at = dots_of(area);
+    if (!is_round(radii)) {
+        layer->clip = dots_both(layer->clip, at);
+        return before;
+    }
+    struct shape shape = { 0 };
+    shape_round(&shape, (struct area){ at.x, at.y, at.wide, at.high }, radii);
+    struct mask mask = mask_of(&shape, same_place, 0, layer->clip);
+    shape_free(&shape);
+    return clip_to_mask(mask);
+}
+
+void clip_back(struct clip before) {
+    if (layer->mask != before.mask) {
+        free(layer->mask->cover);
+        free(layer->mask);
+    }
+    layer->clip = before.clip;
+    layer->mask = before.mask;
+}
+
+// The shadow of a big box looks the same all along its edges. So this only blurs a small box, and stretches its middle.
+void draw_shadow(struct area area, const float radii[8], float blur, uint32_t color, struct area without, const float without_radii[8]) {
+    const struct paint paint = plain(color);
+    if (area.wide <= 0 || area.high <= 0 || !(color >> 24))
+        return;
+    struct dots at = dots_of(area);
+    float most = 0;
+    for (int i = 0; radii && i < 8; i++)
+        most = max2(most, radii[i]);
+    const int edge = ceilf(blur * 1.5f + most) + 3, reach = ceilf(blur * 1.5f) + 6;
+    const struct dots all = dots_both((struct dots){ at.x - reach, at.y - reach, at.wide + 2 * reach, at.high + 2 * reach }, layer->clip);
+    if (!all.wide || !all.high)
+        return;
+    const struct dots small = { 0, 0, at.wide < 2 * edge + 1 ? at.wide : 2 * edge + 1, at.high < 2 * edge + 1 ? at.high : 2 * edge + 1 };
+    struct shape shape = { 0 };
+    shape_round(&shape, (struct area){ 0, 0, small.wide, small.high }, radii);
+    struct mask mask = mask_of(&shape, same_place, 0, small);
+    shape_free(&shape);
+    mask_blur(&mask, blur / 2);
+    struct mask big = { all, calloc(all.wide, all.high) };
+    if (!big.cover || !mask.cover)
+        page_failed("There isn't enough memory for that.");
+    for (int y = all.y; y < all.y + all.high; y++) {
+        int from_y = y - at.y;
+        from_y = from_y < edge ? from_y : from_y >= at.high - edge ? from_y - at.high + small.high : small.high < 2 * edge + 1 ? from_y : edge;
+        from_y -= mask.at.y;
+        if (from_y < 0 || from_y >= mask.at.high)
+            continue;
+        for (int x = all.x; x < all.x + all.wide; x++) {
+            int from_x = x - at.x;
+            from_x = from_x < edge ? from_x : from_x >= at.wide - edge ? from_x - at.wide + small.wide : small.wide < 2 * edge + 1 ? from_x : edge;
+            from_x -= mask.at.x;
+            if (from_x >= 0 && from_x < mask.at.wide)
+                big.cover[(size_t)(y - all.y) * all.wide + x - all.x] = mask.cover[(size_t)from_y * mask.at.wide + from_x];
+        }
+    }
+    // The shadow isn't under the box itself, which could be see-through.
+    struct shape hole = { 0 };
+    const struct dots inside = dots_of(without);
+    shape_round(&hole, (struct area){ inside.x, inside.y, inside.wide, inside.high }, without_radii);
+    struct mask cut = mask_of(&hole, same_place, 0, all);
+    shape_free(&hole);
+    for (int y = 0; cut.cover && y < cut.at.high; y++)
+        for (int x = 0; x < cut.at.wide; x++) {
+            uint8_t *cover = &big.cover[(size_t)(y + cut.at.y - all.y) * all.wide + x + cut.at.x - all.x];
+            *cover = *cover * (255 - cut.cover[(size_t)y * cut.at.wide + x]) / 255;
+        }
+    draw_area(all, &big, &paint);
+    free(cut.cover);
+    free(mask.cover);
+    free(big.cover);
+}
+
+// A shadow inside of a box: everything around the hole is dark.
+void draw_inner_shadow(struct area area, const float radii[8], struct area hole, const float hole_radii[8], float blur, uint32_t color) {
+    const struct paint paint = plain(color);
+    const int more = ceilf(blur * 1.5f) + 6;
+    const struct dots at = dots_of(area), seen = dots_both(at, layer->clip);
+    if (!seen.wide || !seen.high || !(color >> 24))
+        return;
+    struct shape shape = { 0 };
+    const struct dots around = { seen.x - more, seen.y - more, seen.wide + 2 * more, seen.high + 2 * more };
+    shape_round(&shape, (struct area){ around.x, around.y, around.wide, around.high }, NULL);
+    shape_round(&shape, hole, hole_radii);
+    struct mask mask = mask_of(&shape, same_place, 1, around);
+    shape_free(&shape);
+    mask_blur(&mask, blur / 2);
+    const struct clip before = clip_to(area, radii);
+    draw_area(mask.at, &mask, &paint);
+    clip_back(before);
+    free(mask.cover);
 }

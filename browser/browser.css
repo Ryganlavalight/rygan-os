@@ -1,0 +1,120 @@
+/* How things look when a page doesn't say anything about it. All browsers have about the same list. */
+html, body, address, article, aside, blockquote, center, dialog, dd, details, dir, div, dl, dt, fieldset, figcaption, figure, footer,
+form, frameset, h1, h2, h3, h4, h5, h6, header, hgroup, hr, legend, listing, main, menu, nav, ol, optgroup, option, p, plaintext, pre,
+search, section, summary, ul, xmp { display: block }
+[hidden], area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp, script, style, template, title, source, track,
+svg|style { display: none }
+embed[hidden] { display: inline; height: 0; width: 0 }
+input[type=hidden i] { display: none !important }
+
+body { margin: 8px }
+p, dl, blockquote, figure, listing, plaintext, pre, xmp, ul, ol, menu, dir { margin-block: 1em }
+blockquote, figure { margin-inline: 40px }
+address, cite, dfn, em, i, var { font-style: italic }
+center { text-align: -webkit-center }
+ul, ol, menu, dir { padding-left: 40px }
+ul, menu, dir { list-style-type: disc }
+ol { list-style-type: decimal }
+li { display: list-item; text-align: match-parent }
+:is(ul, ol, menu, dir) :is(ul, ol, menu, dir) { margin-block: 0 }
+:is(ul, ol, menu, dir) :is(ul, menu, dir) { list-style-type: circle }
+:is(ul, ol, menu, dir) :is(ul, ol, menu, dir) :is(ul, menu, dir) { list-style-type: square }
+dl dl, dl :is(ul, ol), :is(ul, ol) dl { margin-block: 0 }
+dd { margin-left: 40px }
+
+h1 { margin-block: 0.67em; font-size: 2em; font-weight: bold }
+h2 { margin-block: 0.83em; font-size: 1.5em; font-weight: bold }
+h3 { margin-block: 1em; font-size: 1.17em; font-weight: bold }
+h4 { margin-block: 1.33em; font-weight: bold }
+h5 { margin-block: 1.67em; font-size: 0.83em; font-weight: bold }
+h6 { margin-block: 2.33em; font-size: 0.67em; font-weight: bold }
+
+b, strong { font-weight: bolder }
+big { font-size: larger }
+small, sub, sup { font-size: smaller }
+sub { vertical-align: sub }
+sup { vertical-align: super }
+code, kbd, listing, plaintext, pre, samp, tt, xmp { font-family: monospace }
+listing, plaintext, pre, xmp { white-space: pre }
+u, ins { text-decoration: underline }
+s, strike, del { text-decoration: line-through }
+abbr[title], acronym[title] { text-decoration: dotted underline }
+mark { background: yellow; color: black }
+nobr { white-space: nowrap }
+q::before { content: open-quote }
+q::after { content: close-quote }
+a:any-link { color: #0000ee; text-decoration: underline; cursor: pointer }
+bdo[dir=ltr], bdi { unicode-bidi: isolate }
+rt { display: none }
+wbr { white-space: normal }
+
+hr { color: gray; border: 1px inset; margin: 0.5em auto; overflow: hidden }
+fieldset { margin: 0 2px; border: 2px groove #c0c0c0; padding: 0.35em 0.75em 0.625em; min-width: min-content }
+legend { padding: 0 2px }
+iframe { border: 2px inset; width: 300px; height: 150px }
+iframe[frameborder="0"], iframe[frameborder=no] { border: none }
+video, canvas { object-fit: contain; width: 300px; height: 150px }
+video:not([poster]):not([width]):not([style]) { background: black }
+audio { display: none }
+audio[controls] { display: inline-block; width: 300px; height: 54px; background: #f1f3f4; border-radius: 27px }
+object, embed { width: 300px; height: 150px }
+img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size }
+dialog:not([open]) { display: none }
+dialog { position: absolute; inset-inline: 0; width: fit-content; margin: auto; border: solid; padding: 1em; background: white; color: black }
+details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside; counter-increment: list-item 0 }
+details[open] > summary:first-of-type { list-style-type: disclosure-open }
+details:not([open]) > :not(summary:first-of-type) { display: none }
+[popover]:not(:popover-open):not(dialog[open]) { display: none }
+slot { display: contents }
+marquee { display: inline-block; overflow: hidden; text-align: start; width: 100% }
+frameset, frame { display: block }
+
+table { display: table; box-sizing: border-box; border-spacing: 2px; text-indent: initial }
+caption { display: table-caption; text-align: -webkit-center }
+colgroup { display: table-column-group }
+col { display: table-column }
+thead, tbody, tfoot, tr { border-color: inherit }
+thead { display: table-header-group; vertical-align: middle }
+tbody { display: table-row-group; vertical-align: middle }
+tfoot { display: table-footer-group; vertical-align: middle }
+tr { display: table-row; vertical-align: inherit }
+td, th { display: table-cell; vertical-align: inherit; padding: 1px }
+th { font-weight: bold; text-align: -internal-center }
+
+input, select, button, textarea { display: inline-block; margin: 0; font: 13.3333px Arial; color: fieldtext; letter-spacing: normal;
+    word-spacing: normal; line-height: normal; text-transform: none; text-indent: 0; text-shadow: none; text-align: start; cursor: default }
+input { padding: 1px 2px; border: 2px inset #767676; background-color: field; cursor: text; overflow: clip }
+textarea { padding: 2px; border: 1px solid #767676; background-color: field; font-family: monospace; white-space: pre-wrap; overflow-wrap: break-word;
+    cursor: text; overflow: auto }
+select { border: 1px solid #767676; border-radius: 0; background-color: buttonface; box-sizing: border-box; white-space: pre; overflow: clip }
+select option, select optgroup { display: none }
+select:is([multiple], [size]:not([size="1"])) { background-color: field; overflow: auto; vertical-align: text-bottom; white-space: nowrap }
+select:is([multiple], [size]:not([size="1"])) :is(option, optgroup) { display: block; padding: 0 2px 1px; min-height: 1.2em }
+optgroup { font-weight: bolder }
+button, input:is([type=button i], [type=submit i], [type=reset i]) { padding: 1px 6px; border: 2px outset buttonborder;
+    background-color: buttonface; color: buttontext; text-align: center; cursor: default; box-sizing: border-box }
+input:is([type=button i], [type=submit i], [type=reset i]) { white-space: pre }
+input:is([type=checkbox i], [type=radio i]) { margin: 3px 3px 3px 4px; padding: 0; border: none; width: 13px; height: 13px; box-sizing: border-box;
+    background: none; cursor: default; overflow: visible }
+input[type=radio i] { margin: 3px 3px 0 5px }
+input[type=range i] { margin: 2px; padding: 0; border: none; width: 129px; height: 16px; background: none; color: #9d968e; cursor: default }
+input[type=color i] { width: 50px; height: 27px; padding: 1px 2px; background: buttonface; border: 1px solid buttonborder; box-sizing: border-box;
+    cursor: default }
+input:is([type=image i], [type=file i]) { padding: 0; border: none; background: none; cursor: default }
+input[type=image i] { cursor: pointer }
+input[type=search i] { box-sizing: border-box }
+input:is([type=date i], [type=datetime-local i], [type=month i], [type=time i], [type=week i]) { padding: 0 0 0 1px; font-family: monospace }
+:is(input, textarea):disabled { cursor: default; color: #545454; background-color: rgba(239, 239, 239, 0.3); border-color: rgba(118, 118, 118, 0.3) }
+:is(button, select, option):disabled, input:is([type=button i], [type=submit i], [type=reset i]):disabled { color: rgba(16, 16, 16, 0.3);
+    border-color: rgba(118, 118, 118, 0.3); background-color: rgba(239, 239, 239, 0.3) }
+::placeholder { color: #757575 }
+progress, meter { display: inline-block; vertical-align: -0.2em; width: 10em; height: 1em; box-sizing: border-box; background: #efefef;
+    border: 1px solid #767676; border-radius: 0.5em; overflow: hidden }
+meter { width: 5em }
+output { display: inline; unicode-bidi: isolate }
+label { cursor: default }
+
+svg:not(:root) { overflow: hidden }
+symbol, defs, lineargradient, radialgradient, clippath, mask, pattern, marker, filter, metadata, desc { display: none }
+svg|text, svg|foreignobject { display: block }
+svg|text { white-space: nowrap }

@@ -1,0 +1,178 @@
+// How each part of the page looks, after all rules are applied.
+#pragma once
+#include "css.h"
+#include "draw.h"
+
+struct length {                  // like 10px, 50% or calc(100% - 10px)
+    enum { FIXED, AUTO, NONE, MIN_CONTENT, MAX_CONTENT, FIT_CONTENT, STRETCH, SUM } kind;
+    float px, part;              // a fixed size, and how much of the space around it: 0.5 is half of that
+    const struct sum *sum;
+};
+float length_of(struct length length, float whole);  // NOTHING if it's not a size, or if it needs the whole and that's NOTHING
+int length_has_part(struct length length);
+
+enum { TOP, RIGHT, BOTTOM, LEFT };
+
+struct gradient_stop { uint32_t color; struct length at; int has_place; };
+struct gradient {
+    int kind;                    // LINEAR, RADIAL or CONIC
+    int repeats;
+    float angle;                 // where it goes, or starts from. Up is 0
+    int to_x, to_y;              // towards a side or a corner instead: -1, 0 or 1
+    int circle;
+    word reach;                  // how big a round one is, like W_farthest_corner, or 0 if it has a size
+    struct length wide, high, x, y;
+    struct gradient_stop *stops;
+    int count;
+};
+struct image {
+    enum { NO_IMAGE, FROM_ADDRESS, FROM_GRADIENT, ONE_COLOR } kind;
+    const char *address;
+    size_t length;
+    const struct gradient *gradient;
+    uint32_t color;
+};
+struct position { struct length x, y; };
+struct picture_size { word fit; struct length wide, high; };  // W_cover, W_contain or 0
+struct repeats { word x, y; };   // W_repeat, W_no_repeat, W_space or W_round
+
+struct shadow { float x, y, blur, spread; uint32_t color; int inside; struct shadow *next; };
+struct turn {                    // one step of a transform
+    word kind;                   // W_translate, W_scale, W_rotate, W_skew or W_matrix
+    struct length x, y;
+    float a, b, c, d;
+};
+struct filter { word kind; float amount; struct shadow *shadow; };
+struct underline { word line, style; uint32_t color; struct length size, offset; const struct node *from; struct underline *next; };
+
+struct track {                   // a column or a row of a grid
+    struct length least, most;
+    float share;                 // like 1fr, or 0
+};
+struct tracks {
+    struct track *items;
+    int count, again_from, again_count;  // some are repeated as often as they fit
+    int again_fit;                       // and the empty ones disappear
+    struct line_name { word name; int line; } *names;
+    int name_count, subgrid;
+};
+struct areas { word *names; int columns, rows; };
+struct grid_line { int number, span; word name; };  // all of them are 0 for auto
+
+struct ink { enum { NO_INK, INK, INK_CURRENT, INK_FROM } kind; uint32_t color; const char *address; size_t length; };  // for SVG
+struct counts { word name; int number; };
+
+// Some colors are the color of the text. That's only known in the end.
+#define CURRENT 0x00000001
+
+struct style {
+    // What parts inside of it get, too.
+    uint32_t color;
+    const struct font *font;
+    const word *families;
+    float font_size;
+    int size_word, size_is_fixed;  // it was given as a word, like "small", or in dots. Letters that are all as wide are smaller if not
+    float line_height;           // in dots, or NOTHING for the usual one of the font
+    float line_factor;           // or as a part of the font size, or NOTHING
+    float letter_spacing, word_spacing, tab_size;
+    float spacing[2];            // between the cells of a table
+    struct length indent;
+    int weight, italic;
+    word text_align, text_align_last, text_transform, white_space, text_wrap, word_break, overflow_wrap, visibility, cursor;
+    word direction, list_type, list_position, border_collapse, caption_side, empty_cells, pointer_events, small_caps;
+    const char *list_mark;       // a text instead of a type
+    size_t list_mark_length;
+    struct image list_image;
+    const struct token *quotes;
+    int quote_count;
+    struct shadow *text_shadow;
+    struct underline *underlines;  // from all parts around it
+    const struct variables *variables;
+    int dark;                    // its form fields and so on are dark
+    struct ink fill, stroke;
+    struct length stroke_width;
+    float fill_opacity, stroke_opacity, miter;
+    word fill_rule, clip_rule, line_cap, line_join, text_anchor, stroke_first;
+    const float *dashes;
+    int dash_count;
+    float dash_start;
+    char own[1];                 // from here on, it's only for the part itself
+
+    word display, position, floats, clear, box_sizing, overflow_x, overflow_y, text_overflow, unicode_bidi;
+    word flex_direction, flex_wrap, justify_content, align_items, align_self, align_content, justify_items, justify_self, auto_flow;
+    word table_layout, object_fit, appearance, break_inside, isolation, column_rule_style, content_visibility, box_orient;
+    int dense, is_flex_item, own_look;  // own_look: the page says how a button or a field looks
+    struct length width, height, min_width, min_height, max_width, max_height, basis;
+    struct length margin[4], padding[4], inset[4];
+    float border[4];             // how wide
+    word border_style[4];
+    uint32_t border_color[4];
+    struct length radius[8];     // for each corner how wide and how high, from the top left on clockwise
+    float grow, shrink, opacity;
+    int order, z, has_z, line_clamp, columns;
+    float ratio;                 // width by height, or 0
+    int ratio_auto;              // only if a picture doesn't have its own
+    struct length row_gap, column_gap, column_width;
+    float column_rule_width;
+    uint32_t column_rule_color;
+    uint32_t background_color;
+    const struct image *images, *mask;
+    const struct position *positions, *mask_position;
+    const struct picture_size *sizes, *mask_size;
+    const struct repeats *image_repeats, *mask_repeat;
+    const word *clips, *origins, *attachments;
+    int image_count, position_count, size_count, repeat_count, clip_count, origin_count, attachment_count;
+    struct shadow *shadow;
+    const struct turn *turns;
+    int turn_count;
+    const struct turn *own_translate, *own_rotate, *own_scale;
+    struct position turn_origin, object_position;
+    const struct filter *filters;
+    int filter_count;
+    struct tokens clip_path;
+    struct length clip[4];
+    int has_clip;
+    float outline_width, outline_offset;
+    word outline_style;
+    uint32_t outline_color;
+    struct length vertical;      // up or down from the line
+    word vertical_align;         // or one of these
+    word line, line_style;       // text-decoration. W_underline, W_overline, W_line_through or two of them
+    int line_more;               // the other ones, as bits
+    uint32_t line_color;
+    struct length line_size, line_offset;
+    struct tokens content;       // for ::before and ::after
+    int has_content;             // 1, or -1 for "none"
+    const struct counts *counter_reset, *counter_increment, *counter_set;
+    int reset_count, increment_count, set_count;
+    const struct tracks *grid_columns, *grid_rows, *auto_columns, *auto_rows;
+    const struct areas *areas;
+    struct grid_line column[2], row[2];
+    uint32_t stop_color;
+    float stop_opacity;
+    word animation;
+    int animation_stays;
+};
+
+void style_start(void);                                  // the colors' names and the browser's own rules
+void style_page(struct page *page);                      // works out the style of everything
+struct style *style_part(struct node *node, const struct style *around);  // of this one and all in it
+struct style *style_anonymous(const struct style *around, word display);  // for boxes that aren't a part of the page
+float line_height_of(const struct style *style);          // in dots
+int style_differs(const struct style *a, const struct style *b);  // 0 if not, 1 if it only has other colors, 2 if its place changes
+extern int page_quirks;
+extern float root_font_size;
+
+// value.c. All of these move `t` behind what they read, and return 0 if that's not there.
+struct context { const struct style *style, *parent; int plain_numbers; };  // sizes can go by the font, and in SVG they have no unit
+enum { CAN_AUTO = 1, CAN_NONE = 2, CAN_CONTENT = 4, CAN_NORMAL = 8, NOT_NEGATIVE = 16, ONLY_FIXED = 32 };
+int read_length(struct tokens *t, const struct context *c, int can, struct length *length);
+int read_px(struct tokens *t, const struct context *c, float *px);
+int read_number(struct tokens *t, const struct context *c, float *number);
+int read_angle(struct tokens *t, const struct context *c, float *angle);  // in radians
+int read_color(struct tokens *t, const struct context *c, uint32_t *color);
+int read_image(struct tokens *t, const struct context *c, struct image *image);
+int read_position(struct tokens *t, const struct context *c, struct position *position);
+int read_word(struct tokens *t, const word *choices, word *found);
+int read_mark(struct tokens *t, char mark);
+void colors_start(void);

@@ -1,0 +1,434 @@
+// Shapes: curves, thick lines, and which dots they cover.
+#include "draw.h"
+
+struct matrix matrix_then(struct matrix m, struct matrix n) {
+    return (struct matrix){ m.a * n.a + m.b * n.c, m.a * n.b + m.b * n.d, m.c * n.a + m.d * n.c, m.c * n.b + m.d * n.d,
+                            m.e * n.a + m.f * n.c + n.e, m.e * n.b + m.f * n.d + n.f };
+}
+
+struct matrix matrix_back(struct matrix m) {
+    float size = m.a * m.d - m.b * m.c;
+    if (fabsf(size) < 1e-12f)
+        return (struct matrix){ 0, 0, 0, 0, 0, 0 };
+    return (struct matrix){ m.d / size, -m.b / size, -m.c / size, m.a / size,
+                            (m.c * m.f - m.d * m.e) / size, (m.b * m.e - m.a * m.f) / size };
+}
+
+static int whole(float number) {
+    return number < -1e8f ? -100000000 : number > 1e8f ? 100000000 : (int)floorf(number + 0.5f);
+}
+
+struct dots dots_of(struct area area) {
+    int x = whole(area.x), y = whole(area.y);
+    return (struct dots){ x, y, whole(area.x + area.wide) - x, whole(area.y + area.high) - y };
+}
+
+struct dots dots_both(struct dots a, struct dots b) {
+    int x = a.x > b.x ? a.x : b.x, y = a.y > b.y ? a.y : b.y;
+    int right = a.x + a.wide < b.x + b.wide ? a.x + a.wide : b.x + b.wide;
+    int bottom = a.y + a.high < b.y + b.high ? a.y + a.high : b.y + b.high;
+    return (struct dots){ x, y, right > x ? right - x : 0, bottom > y ? bottom - y : 0 };
+}
+
+void shape_clear(struct shape *shape) {
+    shape->points.count = shape->parts.count = 0;
+}
+
+void shape_free(struct shape *shape) {
+    free(shape->points.items);
+    free(shape->parts.items);
+    *shape = (struct shape){ 0 };
+}
+
+void shape_move(struct shape *shape, float x, float y) {
+    ADD(&shape->parts) = (struct part){ shape->points.count, 0 };
+    ADD(&shape->points) = (struct point){ x, y };
+}
+
+void shape_line(struct shape *shape, float x, float y) {
+    if (!shape->parts.count)
+        shape_move(shape, 0, 0);
+    ADD(&shape->points) = (struct point){ x, y };
+}
+
+static struct point last_of(struct shape *shape) {
+    return shape->points.count ? shape->points.items[shape->points.count - 1] : (struct point){ 0, 0 };
+}
+
+// A curve that bends more needs more lines, so that nobody sees them. `bend` is how far it is from being straight.
+static int lines_for(const struct shape *shape, float bend) {
+    float count = ceilf(sqrtf(bend * (shape->detail ? shape->detail : 1) * 1.5f));
+    return count >= 1 ? count < 100 ? count : 100 : 1;
+}
+
+void shape_curve(struct shape *shape, float cx, float cy, float x, float y) {
+    const struct point from = last_of(shape);
+    const int lines = lines_for(shape, hypotf(from.x - 2 * cx + x, from.y - 2 * cy + y));
+    for (int i = 1; i <= lines; i++) {
+        float t = (float)i / lines, s = 1 - t;
+        shape_line(shape, s * s * from.x + 2 * s * t * cx + t * t * x, s * s * from.y + 2 * s * t * cy + t * t * y);
+    }
+}
+
+void shape_cubic(struct shape *shape, float ax, float ay, float bx, float by, float x, float y) {
+    const struct point from = last_of(shape);
+    const float bend = hypotf(from.x - 2 * ax + bx, from.y - 2 * ay + by) + hypotf(ax - 2 * bx + x, ay - 2 * by + y);
+    const int lines = lines_for(shape, bend * 1.5f);
+    for (int i = 1; i <= lines; i++) {
+        float t = (float)i / lines, s = 1 - t, p = s * s * s, q = 3 * s * s * t, r = 3 * s * t * t, u = t * t * t;
+        shape_line(shape, p * from.x + q * ax + r * bx + u * x, p * from.y + q * ay + r * by + u * y);
+    }
+}
+
+void shape_close(struct shape *shape) {
+    if (!shape->parts.count)
+        return;
+    struct part *part = &shape->parts.items[shape->parts.count - 1];
+    if (part->closed)
+        return;
+    part->closed = 1;
+    const struct point start = shape->points.items[part->start];
+    shape_move(shape, start.x, start.y);  // whatever comes next starts from there
+}
+
+// From the angle a on for the angle by, on an oval.
+static void turn_around(struct shape *shape, float cx, float cy, float rx, float ry, float turn, float a, float by) {
+    const float size = fmaxf(fabsf(rx), fabsf(ry)) * (shape->detail ? shape->detail : 1);
+    int lines = ceilf(fabsf(by) * sqrtf(size) * 1.2f);
+    lines = lines < 1 ? 1 : lines > 400 ? 400 : lines;
+    for (int i = 1; i <= lines; i++) {
+        float angle = a + by * i / lines, x = rx * cosf(angle), y = ry * sinf(angle);
+        shape_line(shape, cx + x * cosf(turn) - y * sinf(turn), cy + x * sinf(turn) + y * cosf(turn));
+    }
+}
+
+// SVG says where an arc starts and ends, and this finds the middle of its oval. The formulas are from the SVG standard.
+void shape_arc(struct shape *shape, float rx, float ry, float turn, int large, int sweep, float x, float y) {
+    const struct point from = last_of(shape);
+    rx = fabsf(rx);
+    ry = fabsf(ry);
+    if (rx < 1e-6f || ry < 1e-6f || (from.x == x && from.y == y)) {
+        shape_line(shape, x, y);
+        return;
+    }
+    const float c = cosf(turn), s = sinf(turn), hx = (from.x - x) / 2, hy = (from.y - y) / 2;
+    const float px = c * hx + s * hy, py = c * hy - s * hx;
+    const float too_small = px * px / (rx * rx) + py * py / (ry * ry);
+    if (too_small > 1) {
+        rx *= sqrtf(too_small);
+        ry *= sqrtf(too_small);
+    }
+    const float below = rx * rx * py * py + ry * ry * px * px;
+    float factor = sqrtf(fmaxf(0, (rx * rx * ry * ry - below) / below)) * (large == sweep ? -1 : 1);
+    const float qx = factor * rx * py / ry, qy = -factor * ry * px / rx;
+    const float a = atan2f((py - qy) / ry, (px - qx) / rx), b = atan2f((-py - qy) / ry, (-px - qx) / rx);
+    float by = b - a;
+    if (sweep && by < 0)
+        by += 2 * (float)M_PI;
+    if (!sweep && by > 0)
+        by -= 2 * (float)M_PI;
+    turn_around(shape, c * qx - s * qy + (from.x + x) / 2, s * qx + c * qy + (from.y + y) / 2, rx, ry, turn, a, by);
+}
+
+void shape_oval(struct shape *shape, float cx, float cy, float rx, float ry) {
+    shape_move(shape, cx + rx, cy);
+    turn_around(shape, cx, cy, rx, ry, 0, 0, 2 * (float)M_PI);
+    shape_close(shape);
+}
+
+void shape_round(struct shape *shape, struct area area, const float r[8]) {
+    static const float none[8];
+    const float quarter = (float)M_PI / 2, right = area.x + area.wide, bottom = area.y + area.high;
+    r = r ? r : none;
+    shape_move(shape, area.x, area.y + r[1]);
+    turn_around(shape, area.x + r[0], area.y + r[1], r[0], r[1], 0, 2 * quarter, quarter);
+    shape_line(shape, right - r[2], area.y);
+    turn_around(shape, right - r[2], area.y + r[3], r[2], r[3], 0, 3 * quarter, quarter);
+    shape_line(shape, right, bottom - r[5]);
+    turn_around(shape, right - r[4], bottom - r[5], r[4], r[5], 0, 0, quarter);
+    shape_line(shape, area.x + r[6], bottom);
+    turn_around(shape, area.x + r[6], bottom - r[7], r[6], r[7], 0, quarter, quarter);
+    shape_close(shape);
+}
+
+// Thick lines are many small shapes that may overlap: a box for each line, and something at each corner and end.
+// All of them go around in the same direction, so that they add up instead of making holes.
+static void add_piece(struct shape *to, const struct point *points, int count) {
+    float size = 0;
+    for (int i = 0; i < count; i++) {
+        const struct point *a = &points[i], *b = &points[(i + 1) % count];
+        size += a->x * b->y - b->x * a->y;
+    }
+    for (int i = 0; i < count; i++) {
+        const struct point *p = &points[size > 0 ? i : count - 1 - i];
+        (i ? shape_line : shape_move)(to, p->x, p->y);
+    }
+    to->parts.items[to->parts.count - 1].closed = 1;
+}
+
+static void add_corner(struct shape *to, struct point before, struct point at, struct point after, const struct stroke *s) {
+    const float half = s->width / 2;
+    float ax = at.x - before.x, ay = at.y - before.y, bx = after.x - at.x, by = after.y - at.y;
+    const float a = hypotf(ax, ay), b = hypotf(bx, by);
+    if (a < 1e-6f || b < 1e-6f)
+        return;
+    ax /= a, ay /= a, bx /= b, by /= b;
+    const float cross = ax * by - ay * bx, along = ax * bx + ay * by, side = cross > 0 ? -1 : 1;
+    if (s->join == W_round) {
+        shape_oval(to, at.x, at.y, half, half);
+        to->parts.count--;  // without the start of a new part that closing leaves behind
+        to->points.count--;
+        return;
+    }
+    struct point corner[4] = { at, { at.x - ay * half * side, at.y + ax * half * side }, { 0, 0 },
+                               { at.x - by * half * side, at.y + bx * half * side } };
+    const float miter = sqrtf(2 / fmaxf(1 + along, 1e-6f));  // how long the tip is, compared to half of the width
+    if (s->join == W_miter && miter <= s->miter) {
+        float mx = -(ay + by) * side, my = (ax + bx) * side, m = hypotf(mx, my);
+        corner[2] = (struct point){ at.x + mx / m * half * miter, at.y + my / m * half * miter };
+        add_piece(to, corner, 4);
+    } else {
+        corner[2] = corner[3];
+        add_piece(to, corner, 3);
+    }
+}
+
+static void add_line(struct shape *to, const struct point *points, size_t count, int closed, const struct stroke *s) {
+    const float half = s->width / 2;
+    if (count == 1 || (count == 2 && points[0].x == points[1].x && points[0].y == points[1].y)) {
+        if (s->cap == W_round) {
+            shape_oval(to, points->x, points->y, half, half);
+            to->parts.count--;
+            to->points.count--;
+        } else if (s->cap == W_square) {
+            const struct point p = *points;
+            add_piece(to, (struct point[]){ { p.x - half, p.y - half }, { p.x + half, p.y - half }, { p.x + half, p.y + half },
+                                            { p.x - half, p.y + half } }, 4);
+        }
+        return;
+    }
+    for (size_t i = 0; i + 1 < count + closed; i++) {
+        struct point a = points[i], b = points[(i + 1) % count];
+        float dx = b.x - a.x, dy = b.y - a.y, length = hypotf(dx, dy);
+        if (length < 1e-6f)
+            continue;
+        dx *= half / length, dy *= half / length;
+        if (!closed && s->cap == W_square && !i)
+            a.x -= dx, a.y -= dy;
+        if (!closed && s->cap == W_square && i + 2 == count)
+            b.x += dx, b.y += dy;
+        add_piece(to, (struct point[]){ { a.x - dy, a.y + dx }, { b.x - dy, b.y + dx }, { b.x + dy, b.y - dx },
+                                        { a.x + dy, a.y - dx } }, 4);
+        if (closed || i + 2 < count)
+            add_corner(to, points[i], points[(i + 1) % count], points[(i + 2) % count], s);
+        if (!closed && s->cap == W_round && (!i || i + 2 == count))
+            for (int end = 0; end < 2; end++)
+                if (end ? i + 2 == count : !i) {
+                    const struct point p = end ? points[i + 1] : points[i];
+                    shape_oval(to, p.x, p.y, half, half);
+                    to->parts.count--;
+                    to->points.count--;
+                }
+    }
+}
+
+static void add_dashes(struct shape *to, const struct point *points, size_t count, int closed, const struct stroke *s) {
+    float all = 0, left;
+    int dash = 0;
+    LIST(struct point) piece = { 0 };
+    for (int i = 0; i < s->dash_count; i++)
+        all += fmaxf(0, s->dashes[i]);
+    if (all < 1e-3f) {
+        add_line(to, points, count, closed, s);
+        return;
+    }
+    left = fmodf(s->dash_start, all * 2);
+    left += left < 0 ? all * 2 : 0;
+    while (left >= s->dashes[dash % s->dash_count])
+        left -= s->dashes[dash++ % s->dash_count];
+    left = s->dashes[dash % s->dash_count] - left;
+    ADD(&piece) = *points;
+    for (size_t i = 0; i + 1 < count + closed; i++) {
+        struct point a = points[i], b = points[(i + 1) % count];
+        float length = hypotf(b.x - a.x, b.y - a.y), at = 0;
+        while (at + left < length) {
+            page_steps(1);
+            at += left;
+            struct point p = { a.x + (b.x - a.x) * at / length, a.y + (b.y - a.y) * at / length };
+            ADD(&piece) = p;
+            if (dash % 2 == 0)
+                add_line(to, piece.items, piece.count, 0, s);
+            piece.count = 0;
+            ADD(&piece) = p;
+            left = fmaxf(s->dashes[++dash % s->dash_count], 1e-3f);
+        }
+        left -= length - at;
+        ADD(&piece) = b;
+    }
+    if (dash % 2 == 0 && piece.count > 1)
+        add_line(to, piece.items, piece.count, 0, s);
+    free(piece.items);
+}
+
+void shape_stroke(struct shape *to, const struct shape *from, const struct stroke *stroke) {
+    to->detail = from->detail;
+    for (size_t i = 0; i < from->parts.count; i++) {
+        const struct part *part = &from->parts.items[i];
+        size_t end = i + 1 < from->parts.count ? part[1].start : from->points.count, count = 0;
+        struct point *points = malloc((end - part->start + 1) * sizeof *points);
+        if (!points)
+            page_failed("There isn't enough memory for that.");
+        for (size_t at = part->start; at < end; at++) {  // without points that are in the same place as the one before
+            struct point p = from->points.items[at];
+            if (!count || fabsf(p.x - points[count - 1].x) + fabsf(p.y - points[count - 1].y) > 1e-5f)
+                points[count++] = p;
+        }
+        if (part->closed && count > 1 && points[0].x == points[count - 1].x && points[0].y == points[count - 1].y)
+            count--;
+        // closing a part starts a new one, and that's no dot when nothing comes after it
+        if (count > 1 || part->closed || (count && end - part->start > 1))
+            (stroke->dash_count ? add_dashes : add_line)(to, points, count, part->closed && count > 1, stroke);
+        free(points);
+    }
+}
+
+// Which dots a shape covers. Each edge says how much more or less is covered to the right of it, and adding all of that up
+// from left to right gives the cover of each dot. Font renderers do it like this, too.
+struct edge { float x, y, low, slope, way; };
+
+static int higher(const void *a, const void *b) {
+    float d = ((const struct edge *)a)->y - ((const struct edge *)b)->y;
+    return d < 0 ? -1 : d > 0;
+}
+
+static void add_edge(float *row, int wide, float xa, float xb, float d) {
+    xa = xa < 0 ? 0 : xa > wide ? wide : xa;
+    xb = xb < 0 ? 0 : xb > wide ? wide : xb;
+    const float left = xa < xb ? xa : xb, right = xa < xb ? xb : xa;
+    const int first = left, last = ceilf(right);
+    if (last <= first + 1) {
+        const float middle = (left + right) / 2 - first;
+        row[first] += d - d * middle;
+        row[first + 1] += d * middle;
+        return;
+    }
+    const float per_dot = 1 / (right - left), from = left - first, to = right - last + 1;
+    const float a = 0.5f * per_dot * (1 - from) * (1 - from), z = 0.5f * per_dot * to * to;
+    row[first] += d * a;
+    if (last == first + 2) {
+        row[first + 1] += d * (1 - a - z);
+    } else {
+        const float b = per_dot * (1.5f - from);
+        row[first + 1] += d * (b - a);
+        for (int x = first + 2; x < last - 1; x++)
+            row[x] += d * per_dot;
+        row[last - 1] += d * (1 - (b + (last - first - 3) * per_dot) - z);
+    }
+    row[last] += d * z;
+}
+
+struct mask mask_of(const struct shape *shape, struct matrix m, int even_odd, struct dots limit) {
+    struct mask mask = { 0 };
+    LIST(struct edge) edges = { 0 };
+    float left = 1e9f, right = -1e9f, top = 1e9f, bottom = -1e9f;
+    for (size_t i = 0; i < shape->parts.count; i++) {
+        const size_t start = shape->parts.items[i].start, end = i + 1 < shape->parts.count ? shape->parts.items[i + 1].start
+                                                                                          : shape->points.count;
+        for (size_t at = start; at < end && end - start > 2; at++) {
+            const struct point *p = &shape->points.items[at], *q = &shape->points.items[at + 1 < end ? at + 1 : start];
+            float ax = p->x * m.a + p->y * m.c + m.e, ay = p->x * m.b + p->y * m.d + m.f;
+            float bx = q->x * m.a + q->y * m.c + m.e, by = q->x * m.b + q->y * m.d + m.f;
+            if (!isfinite(ax + ay + bx + by) || fabsf(ax) + fabsf(ay) + fabsf(bx) + fabsf(by) > 1e8f)
+                continue;
+            left = min2(left, min2(ax, bx)), right = max2(right, max2(ax, bx));
+            top = min2(top, min2(ay, by)), bottom = max2(bottom, max2(ay, by));
+            if (ay != by)
+                ADD(&edges) = ay < by ? (struct edge){ ax, ay, by, (bx - ax) / (by - ay), 1 }
+                                      : (struct edge){ bx, by, ay, (ax - bx) / (ay - by), -1 };
+        }
+    }
+    if (edges.count && right > left) {
+        const int x = floorf(left), y = floorf(top);
+        mask.at = dots_both(limit, (struct dots){ x, y, (int)ceilf(right) - x, (int)ceilf(bottom) - y });
+    }
+    if (!mask.at.wide || !mask.at.high) {
+        free(edges.items);
+        return mask;
+    }
+    qsort(edges.items, edges.count, sizeof *edges.items, higher);
+    const int wide = mask.at.wide;
+    float *row = calloc(wide + 2, sizeof *row);
+    size_t *active = malloc(edges.count * sizeof *active), active_count = 0, next = 0;
+    mask.cover = calloc(wide, mask.at.high);
+    if (!row || !active || !mask.cover)
+        page_failed("There isn't enough memory for that.");
+    for (int y = 0; y < mask.at.high; y++) {
+        const float above = mask.at.y + y, below = above + 1;
+        for (; next < edges.count && edges.items[next].y < below; next++)
+            active[active_count++] = next;
+        size_t kept = 0;
+        for (size_t i = 0; i < active_count; i++) {
+            const struct edge *e = &edges.items[active[i]];
+            if (e->low <= above)
+                continue;
+            const float from = max2(e->y, above), to = min2(e->low, below);
+            add_edge(row, wide, e->x + (from - e->y) * e->slope - mask.at.x, e->x + (to - e->y) * e->slope - mask.at.x,
+                     (to - from) * e->way);
+            if (e->low > below)
+                active[kept++] = active[i];
+        }
+        active_count = kept;
+        float sum = 0;
+        uint8_t *cover = mask.cover + (size_t)y * wide;
+        for (int x = 0; x < wide; x++) {
+            sum += row[x];
+            float full = fabsf(sum);
+            if (even_odd) {
+                full = fmodf(full, 2);
+                full = full > 1 ? 2 - full : full;
+            }
+            cover[x] = full >= 1 ? 255 : full * 255 + 0.5f;
+        }
+        memset(row, 0, (wide + 2) * sizeof *row);
+    }
+    free(row);
+    free(active);
+    free(edges.items);
+    return mask;
+}
+
+// One step of a blur: each dot becomes the average of those around it.
+static void blur_row(const uint8_t *from, uint8_t *to, int count, int step, int size) {
+    const int before = size / 2, after = size - before;
+    uint32_t sum = 0, scale = (1u << 24) / size;
+    for (int i = -before; i < count; i++) {
+        if (i + before < count)
+            sum += from[(i + before) * step];
+        if (i - after >= 0)
+            sum -= from[(i - after) * step];
+        if (i >= 0)
+            to[i * step] = (sum * (uint64_t)scale + (1 << 23)) >> 24;
+    }
+}
+
+// Three of them in both directions look almost like the real thing. The radius is that of the bell curve.
+void mask_blur(struct mask *mask, float radius) {
+    const int size = (int)(radius * 3 * sqrtf(2 * (float)M_PI) / 4 + 0.5f) | 1;  // an even one would move it by half a dot
+    if (size < 2 || !mask->cover)
+        return;
+    const int more = size / 2 * 3 + 1, wide = mask->at.wide + 2 * more, high = mask->at.high + 2 * more;
+    uint8_t *a = calloc(wide, high), *b = calloc(wide, high);
+    if (!a || !b)
+        page_failed("There isn't enough memory for that.");
+    for (int y = 0; y < mask->at.high; y++)
+        memcpy(a + (size_t)(y + more) * wide + more, mask->cover + (size_t)y * mask->at.wide, mask->at.wide);
+    for (int round = 0; round < 3; round++) {
+        for (int y = 0; y < high; y++)
+            blur_row(a + (size_t)y * wide, b + (size_t)y * wide, wide, 1, size);
+        for (int x = 0; x < wide; x++)
+            blur_row(b + x, a + x, high, wide, size);
+    }
+    free(b);
+    free(mask->cover);
+    *mask = (struct mask){ { mask->at.x - more, mask->at.y - more, wide, high }, a };
+}

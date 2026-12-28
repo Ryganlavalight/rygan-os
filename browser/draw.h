@@ -1,0 +1,112 @@
+// Drawing: shapes with smooth edges, letters, pictures and colors that run into each other.
+#pragma once
+#include "base.h"
+
+struct matrix { float a, b, c, d, e, f; };  // x' = ax + cy + e and y' = bx + dy + f
+static const struct matrix same_place = { 1, 0, 0, 1, 0, 0 };
+struct matrix matrix_then(struct matrix first, struct matrix second);
+struct matrix matrix_back(struct matrix m);     // the way back
+struct area { float x, y, wide, high; };
+struct dots { int x, y, wide, high; };          // the same in whole dots
+struct dots dots_of(struct area area);          // the dots that are closest
+struct dots dots_both(struct dots a, struct dots b);  // what's in both
+
+// shape.c. A shape is made of lines, and curves get turned into many short ones.
+struct point { float x, y; };
+struct part { size_t start; int closed; };
+struct shape {
+    LIST(struct point) points;
+    LIST(struct part) parts;
+    float detail;                // how big one unit will be drawn, in dots. 0 means 1
+};
+void shape_clear(struct shape *shape);
+void shape_free(struct shape *shape);
+void shape_move(struct shape *shape, float x, float y);
+void shape_line(struct shape *shape, float x, float y);
+void shape_curve(struct shape *shape, float cx, float cy, float x, float y);
+void shape_cubic(struct shape *shape, float ax, float ay, float bx, float by, float x, float y);
+void shape_arc(struct shape *shape, float rx, float ry, float turn, int large, int sweep, float x, float y);  // like in SVG
+void shape_close(struct shape *shape);
+void shape_oval(struct shape *shape, float cx, float cy, float rx, float ry);
+void shape_round(struct shape *shape, struct area area, const float radii[8]);  // a box with round corners: for each one,
+                                 // from the top left on clockwise, how wide and how high it is
+struct stroke {
+    float width, miter;
+    int cap, join;               // W_butt, W_round or W_square, and W_miter, W_round or W_bevel
+    const float *dashes;
+    int dash_count;
+    float dash_start;
+};
+void shape_stroke(struct shape *to, const struct shape *from, const struct stroke *stroke);  // the outline of a thick line
+
+// How much of each dot something covers: 0 is nothing, and 255 is all of it.
+struct mask { struct dots at; uint8_t *cover; };
+struct mask mask_of(const struct shape *shape, struct matrix matrix, int even_odd, struct dots limit);  // the cover is NULL
+                                 // if it's empty. Free it later
+void mask_blur(struct mask *mask, float radius);  // makes it bigger, too
+
+// draw.c. Everything is drawn into a layer: the window, or one that's put into it later.
+// Colors are 0xAARRGGBB. In the dots of layers and pictures, the colors are already multiplied by alpha.
+struct layer {
+    struct dots at;              // the part of the window that it stands for
+    uint32_t *dots;
+    struct dots clip;            // only draws in here
+    struct mask *mask;           // and only so much, or NULL
+    struct layer *below;
+};
+extern struct layer *layer;      // where everything goes now
+
+struct paint {
+    enum { PLAIN, LINEAR, RADIAL, CONIC, PICTURE } kind;
+    uint32_t color;
+    float alpha;                 // for all of it
+    struct matrix from_window;   // where a dot of the window is in the picture. In gradients, they go from 0 to 1
+    const uint32_t *colors;      // SHADES of them, for gradients
+    int repeats, reflects;       // the gradient starts again after its end
+    const uint32_t *dots;        // for pictures
+    int wide, high;
+    int repeats_x, repeats_y;
+    float step_x, step_y;        // the distance from one to the next, if it repeats
+};
+#define SHADES 1024
+struct paint plain(uint32_t color);
+
+void layer_start(struct layer *new, struct dots at);          // full of nothing
+void layer_end(float alpha, const struct matrix *matrix);     // puts it into the one below. The matrix is NULL if it stays there
+void layer_end_masked(const struct mask *mask);
+struct clip { struct dots clip; struct mask *mask; };
+struct clip clip_to(struct area area, const float radii[8]);  // returns what it was before. Radii can be NULL
+struct clip clip_to_mask(struct mask mask);                   // takes the mask over
+void clip_back(struct clip before);
+
+void draw_area(struct dots at, const struct mask *mask, const struct paint *paint);  // only where the mask is, if there's one
+void draw_box(struct area area, uint32_t color);
+void draw_round(struct area area, const float radii[8], const struct paint *paint);
+void draw_shape(const struct shape *shape, struct matrix matrix, int even_odd, const struct paint *paint);
+void draw_shadow(struct area area, const float radii[8], float blur, uint32_t color, struct area without, const float without_radii[8]);
+void draw_inner_shadow(struct area area, const float radii[8], struct area hole, const float hole_radii[8], float blur, uint32_t color);
+uint32_t multiplied(uint32_t color);
+
+// font.c
+struct font {
+    const uint8_t *data;
+    size_t size;
+    word family;
+    int weight, italic;
+    int units, ascent, descent, gap, x_height, cap_height, underline, underline_size;
+    uint32_t glyf, loca, hmtx, kern, map;  // where its tables are. 0 if it doesn't have one
+    int glyph_count, advance_count, long_places, pair_count, map_kind;
+    uint16_t quick[256];         // the glyphs for the first characters
+    int16_t (*quick_kern)[96];
+    struct font *next;
+};
+struct font *font_add(const uint8_t *data, size_t size, word family, int weight, int italic);  // or NULL if it's broken
+const struct font *font_find(word family, int weight, int italic);  // the closest one of this family, or NULL
+const struct font *font_symbols(void);   // has many characters that the others don't
+void fonts_start(void);
+int font_glyph(const struct font *font, uint32_t character);  // 0 if it doesn't have this one
+float font_advance(const struct font *font, int glyph);       // how far the next letter is away, for a size of 1
+float font_kern(const struct font *font, int left, int right);
+void font_outline(const struct font *font, int glyph, float size, float x, float y, int crisp, struct shape *shape);
+void draw_glyph(const struct font *font, int glyph, float size, float x, float baseline, int slanted, uint32_t color);
+void glyphs_forget(void);
