@@ -2,6 +2,20 @@
 #include "paint.h"
 #include <strings.h>
 
+int field_is(const struct node *n) {
+    return n->kind == ELEMENT && n->space == HTML && (n->name == W_input || n->name == W_button || n->name == W_select || n->name == W_textarea
+                                                      || n->name == W_option || n->name == W_optgroup || n->name == W_fieldset);
+}
+
+int field_is_off(const struct node *n) {
+    if (!field_is(n))
+        return 0;
+    for (const struct node *p = n; p; p = p->parent)  // a group turns off everything in it
+        if (node_has(p, W_disabled) && (p == n || node_is(p, n->name == W_option ? W_optgroup : W_fieldset)))
+            return 1;
+    return 0;
+}
+
 int field_kind(const struct node *n) {
     static const struct { const char *type; int kind; } types[] = { { "hidden", NO_FIELD }, { "checkbox", CHECK_FIELD }, { "radio", RADIO_FIELD },
         { "submit", BUTTON_FIELD }, { "reset", BUTTON_FIELD }, { "button", BUTTON_FIELD }, { "image", IMAGE_FIELD }, { "file", FILE_FIELD },
@@ -175,11 +189,11 @@ int paint_frame(const struct box *b, struct area a) {
     a = whole(a);
     switch (kind) {
     case BUTTON_FIELD: case COLOR_FIELD:
-        rounded(a, 2, s->background_color, s->border_color[TOP] & 0xff000000 && node_has(b->node, W_disabled) ? s->border_color[TOP] : LINE);
+        rounded(a, 2, s->background_color, s->border_color[TOP] & 0xff000000 && field_is_off(b->node) ? s->border_color[TOP] : LINE);
         return 1;
     case TEXT_FIELD: case AREA_FIELD: case CHOICE_FIELD: case LIST_FIELD: case DATE_FIELD: {  // only the dots in the corners are missing
-        const uint32_t line = node_has(b->node, W_disabled) ? 0x4d767676 : LINE;
-        draw_box((struct area){ a.x + 1, a.y + 1, a.wide - 2, a.high - 2 }, kind == CHOICE_FIELD && !node_has(b->node, W_disabled) ? 0xffffffff : s->background_color);
+        const uint32_t line = field_is_off(b->node) ? 0x4d767676 : LINE;
+        draw_box((struct area){ a.x + 1, a.y + 1, a.wide - 2, a.high - 2 }, kind == CHOICE_FIELD && !field_is_off(b->node) ? 0xffffffff : s->background_color);
         draw_box((struct area){ a.x + 1, a.y, a.wide - 2, 1 }, line);
         draw_box((struct area){ a.x + 1, a.y + a.high - 1, a.wide - 2, 1 }, line);
         draw_box((struct area){ a.x, a.y + 1, 1, a.high - 2 }, line);
@@ -254,26 +268,6 @@ static void paint_range(const struct node *n, struct area a, int is_off) {
     rounded((struct area){ x - 7.5f, y - 7.5f, 15, 15 }, 7.5f, color, 0);
 }
 
-// Cuts the text of a <textarea> into lines. Returns how long the first one is, and where the next one starts.
-static size_t line_of(const struct style *s, const char *text, size_t length, float wide, size_t *next) {
-    struct letters l = { .at = text, .end = text + length, .style = s };
-    size_t fits = 0;                 // up to the last blank
-    for (const char *before = text; next_letter(&l); before = l.at) {
-        if (l.character == '\n') {
-            *next = l.at - text;
-            return before - text;
-        }
-        if (l.character == ' ') {
-            fits = l.at - text;
-        } else if (l.x + l.now.advance > wide && before > text) {
-            *next = fits ? fits : (size_t)(before - text);
-            return *next;
-        }
-    }
-    *next = length;
-    return length;
-}
-
 static void paint_words(const struct style *s, const char *text, size_t length, struct area a, float base) {  // on one line, as far left or right as the page says
     const float wide = text_width(s, text, length), room = max2(0, a.wide - wide);
     const word way = s->text_align;
@@ -281,55 +275,15 @@ static void paint_words(const struct style *s, const char *text, size_t length, 
     paint_letters(s, text, length, a.x + (is_right ? room : is_middle ? room / 2 : 0), base, real_color(s->text_fill, s));
 }
 
-static void paint_texts(const struct box *b, struct area a, int kind) {
-    const struct node *n = b->node;
-    const struct style *s = b->style;
-    const float base = a.y - b->border[TOP] - b->padding[TOP] + b->base;
-    char letters[4000];
-    const char *text = letters;
-    size_t length = 0;
-    if (kind == AREA_FIELD) {
-        length = min2(node_text(n, letters, sizeof letters), sizeof letters - 1);
-    } else {
-        text = node_value(n, W_value) ? node_value(n, W_value) : "";
-        length = strlen(text);
-    }
-    if (!length && node_value(n, W_placeholder) && n->placeholder_style) {
-        s = n->placeholder_style;
-        text = node_value(n, W_placeholder);
-        length = strlen(text);
-    } else if (node_value(n, W_type) && !strcasecmp(node_value(n, W_type), "password")) {  // a dot for each letter
-        size_t count = 0;
-        for (size_t i = 0; i < length; i++)
-            count += (text[i] & 0xc0) != 0x80;
-        for (length = 0; count-- && length < sizeof letters - 3; length += 3)
-            memcpy(letters + length, "\xe2\x80\xa2", 3);
-        text = letters;
-    }
-    if (kind != AREA_FIELD) {
-        paint_words(s, text, length, a, base);
-        return;
-    }
-    const float high = line_height_of(s);
-    float y = a.y + floorf((high - letters_up(s) - letters_down(s)) / 2) + letters_up(s);
-    for (size_t next; length && y < a.y + a.high + high; text += next, length -= next, y += high) {
-        const size_t count = line_of(s, text, length, a.wide, &next);
-        paint_words(s, text, count, a, y);
-    }
-}
-
 static void paint_date(const struct box *b, struct area a) {  // shortcut: always the American way, until RYGAN knows other languages
     const char *type = node_value(b->node, W_type), *value = node_value(b->node, W_value);
     const int is_time = !strcasecmp(type, "time");
-    char text[40];
-    strcpy(text, is_time ? "--:-- --" : !strcasecmp(type, "month") ? "---------" : "mm/dd/yyyy");
-    if (value && !is_time && strlen(value) >= 10 && value[4] == '-' && value[7] == '-')
-        for (int i = 0; i < 10; i++)
-            text[i] = "56/89/0123"[i] == '/' ? '/' : value["56/89/0123"[i] - '0'];
-    else if (value && *value)
-        strncpy(text, value, sizeof text - 1), text[sizeof text - 1] = 0;
+    const char *text = value && *value ? value : is_time ? "--:-- --" : !strcasecmp(type, "month") ? "---------" : "mm/dd/yyyy";
     const float base = a.y - b->border[TOP] - b->padding[TOP] + b->base, x = roundf(a.x + a.wide - 16), y = roundf(a.y + a.high / 2 - 6);
-    paint_letters(b->style, text, strlen(text), a.x + 2, base, b->style->color);
+    if (!strcasecmp(type, "date"))
+        paint_typed(b, a);
+    else
+        paint_letters(b->style, text, strlen(text), a.x + 2, base, b->style->color);
     rounded((struct area){ x, y, 12, 12 }, is_time ? 6 : 1, 0, b->style->color);
     if (is_time)
         draw_box((struct area){ x + 5, y + 3, 1, 4 }, b->style->color), draw_box((struct area){ x + 5, y + 6, 3, 1 }, b->style->color);
@@ -337,17 +291,33 @@ static void paint_date(const struct box *b, struct area a) {  // shortcut: alway
         draw_box((struct area){ x, y, 12, 4 }, b->style->color);
 }
 
-const struct node *chosen_option(const struct node *select) {  // the last one that's selected, or the first one that can be
-    const struct node *first = NULL, *chosen = NULL;
-    for (const struct node *o = select->first; o; o = node_next(o, select))
-        if (node_is(o, W_option)) {
-            first = first || node_has(o, W_disabled) ? first : o;
-            chosen = node_has(o, W_selected) ? o : chosen;
-        }
-    return chosen ? chosen : first;
+const char *option_value(const struct node *option, char *to, size_t room) {
+    if (node_has(option, W_value))
+        return node_value(option, W_value);
+    option_text(option, to, room);
+    return to;
 }
 
-static size_t label_of(const struct node *option, char *to, size_t room) {
+int field_is_empty(struct node *n) {
+    const int kind = field_kind(n);
+    const struct node *chosen = node_is(n, W_select) ? chosen_option(n) : NULL;
+    char text[100];
+    size_t length = 1;
+    if (kind == TEXT_FIELD || kind == AREA_FIELD || kind == DATE_FIELD)
+        field_text(n, &length);
+    if (kind == CHECK_FIELD || kind == RADIO_FIELD)
+        return !(n->state & CHECKED);
+    return node_is(n, W_select) ? !chosen || !*option_value(chosen, text, sizeof text) : !length;
+}
+
+struct node *chosen_option(const struct node *select) {
+    for (struct node *o = select->first; o; o = node_next(o, select))
+        if (node_is(o, W_option) && o->state & CHECKED)
+            return o;
+    return NULL;
+}
+
+size_t option_label(const struct node *option, char *to, size_t room) {
     const char *label = node_value(option, W_label);
     if (!label || !*label)
         return node_is(option, W_option) ? option_text(option, to, room) : 0;
@@ -360,7 +330,7 @@ static void paint_choice(const struct box *b, struct area a) {
     const struct style *s = b->style;
     const struct node *chosen = chosen_option(b->node);
     char text[1000];
-    const size_t length = chosen ? label_of(chosen, text, sizeof text) : 0;
+    const size_t length = chosen ? option_label(chosen, text, sizeof text) : 0;
     const float base = a.y - b->border[TOP] - b->padding[TOP] + b->base, inside = s->appearance == W_none ? 0 : 4;
     const struct clip before = clip_to((struct area){ a.x, a.y - 4, a.wide - 4 * inside, a.high + 8 }, NULL);
     paint_words(s, text, length, (struct area){ a.x + inside, a.y, a.wide - 5 * inside, a.high }, base);
@@ -379,20 +349,27 @@ static void paint_choice(const struct box *b, struct area a) {
     shape_free(&thick);
 }
 
+float list_row(const struct style *s) { return ceilf(s->font_size * 1.2f) + 1; }  // how high a line in a list is
+
+struct node *next_choice(const struct node *select, const struct node *before) {
+    struct node *n = before ? node_next(before, select) : select->first;
+    while (n && !((node_is(n, W_option) || node_is(n, W_optgroup)) && !node_has(n, W_hidden)))
+        n = node_next(n, select);
+    return n;
+}
+
 static void paint_list(const struct box *b, struct area a) {
     const struct style *s = b->style;
-    const float high = ceilf(s->font_size * 1.2f) + 1;
-    float y = a.y;
+    const float high = list_row(s);
+    float y = a.y - b->node->scroll_y;
     char text[1000];
-    for (const struct node *o = b->node->first; o && y < a.y + a.high; o = node_next(o, b->node)) {
-        if (!node_is(o, W_option) && !node_is(o, W_optgroup))
-            continue;
-        const size_t length = label_of(o, text, sizeof text);
+    for (const struct node *o = NULL; (o = next_choice(b->node, o)) && y < a.y + a.high; y += high) {
         const struct style *own = o->style && o->style->display != W_none ? o->style : s;
-        if (node_has(o, W_selected))
+        if (y + high < a.y)
+            continue;
+        if (o->state & CHECKED)
             draw_box((struct area){ a.x, y, a.wide, high }, 0xffcecece);
-        paint_letters(own, text, length, a.x + (node_is(o->parent, W_optgroup) ? 20 : 2), y + letters_up(s), own->color);
-        y += high;
+        paint_letters(own, text, option_label(o, text, sizeof text), a.x + (node_is(o->parent, W_optgroup) ? 20 : 2), y + letters_up(s), own->color);
     }
 }
 
@@ -407,10 +384,12 @@ static void paint_file(const struct box *b, struct area a) {
 
 void paint_field(const struct box *b, struct area a) {
     const struct node *n = b->node;
-    const int kind = field_kind(n), is_off = node_has(n, W_disabled);
-    const struct clip before = clip_to((struct area){ a.x, a.y - b->padding[TOP], a.wide, a.high + b->padding[TOP] + b->padding[BOTTOM] }, NULL);
+    const int kind = field_kind(n), is_off = field_is_off(n);
+    const float left = kind == AREA_FIELD ? b->padding[LEFT] : 0, right = kind == AREA_FIELD ? b->padding[RIGHT] : 0;
+    const struct clip before = clip_to((struct area){ a.x - left, a.y - b->padding[TOP], a.wide + left + right,
+                                                      a.high + b->padding[TOP] + b->padding[BOTTOM] }, NULL);
     if (kind == TEXT_FIELD || kind == AREA_FIELD)
-        paint_texts(b, a, kind);
+        paint_typed(b, a);
     else if (kind == DATE_FIELD)
         paint_date(b, a);
     else if (kind == LIST_FIELD)
@@ -435,4 +414,30 @@ void paint_field(const struct box *b, struct area a) {
         draw_box(a, 0xff777777);
         draw_box((struct area){ a.x + 1, a.y + 1, a.wide - 2, a.high - 2 }, color);
     }
+}
+
+// What's in it, checked or chosen is what the page says again.
+void field_reset(struct node *n) {
+    struct node *first = NULL, *chosen = NULL;
+    if (node_is(n, W_option))    // its <select> does that
+        return;
+    n->edit = NULL;
+    n->scroll_x = n->scroll_y = 0;
+    n->state &= ~CHECKED;
+    if (node_is(n, W_input) && node_has(n, W_checked))
+        n->state |= CHECKED;
+    for (struct node *o = node_is(n, W_select) ? n->first : NULL; o; o = node_next(o, n)) {
+        if (!node_is(o, W_option))
+            continue;
+        o->state &= ~CHECKED;
+        first = first || field_is_off(o) ? first : o;
+        if (!node_has(o, W_selected))
+            continue;
+        if (chosen && !node_has(n, W_multiple))
+            chosen->state &= ~CHECKED;
+        chosen = o;
+        o->state |= CHECKED;
+    }
+    if (!chosen && first && field_kind(n) == CHOICE_FIELD)
+        first->state |= CHECKED;
 }

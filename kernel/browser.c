@@ -5,7 +5,6 @@
 
 #define JOBS 8            // how many things RYGAN gets at the same time, for all browser windows together
 #define MOST (8 << 20)    // how many bytes one of them can have
-#define MOST_SENT (1 << 20)  // and how many it can send, in a form
 #define MOST_WIDE 65536   // no picture for the window can be wider than this, or higher
 
 enum { NOTHING, WANTED, COMING, HERE };
@@ -70,7 +69,7 @@ static int take(struct program *p, struct order *order, const struct wanted *fro
     w->body = 0;
     w->address[ADDRESS_ROOM - 1] = w->from[ADDRESS_ROOM - 1] = w->type[sizeof w->type - 1] = 0;
     if (w->is_form) {
-        if (w->size > MOST_SENT || !program_owns(p, body, w->size))
+        if (w->size > FORM_ROOM || !program_owns(p, body, w->size))
             program_end(NOT_ITS_MEMORY);
         uint8_t *copy = memory_take(w->size + 1);
         if (!copy)

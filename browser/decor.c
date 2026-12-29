@@ -567,20 +567,35 @@ void paint_look(const struct look *look, const struct box *b) {
     paint_border(look);
 }
 
-void paint_outline(const struct look *look) {
-    const struct style *s = look->style;
-    if (s->outline_width <= 0 || !(s->outline_color >> 24) || s->visibility != W_visible)
-        return;
-    const float by = -(s->outline_width + s->outline_offset), all[4] = { by, by, by, by };
-    struct style as_border = *s;
+static void paint_ring(const struct look *look, float out, float width, word style, uint32_t color) {  // out: how far it reaches from the box
+    const float all[4] = { -out, -out, -out, -out };
+    struct style as_border = *look->style;
     struct look around = { .style = &as_border, .outer = smaller(look->outer, all) };
     for (int side = 0; side < 4; side++) {
-        around.border[side] = s->outline_width;
-        as_border.border_style[side] = s->outline_style == W_auto ? W_solid : s->outline_style;
-        as_border.border_color[side] = s->outline_color;
+        around.border[side] = width;
+        as_border.border_style[side] = style;
+        as_border.border_color[side] = color;
     }
     around.inner = smaller(around.outer, around.border);
     smaller_radii(look->radii, all, around.radii);
     smaller_radii(around.radii, around.border, around.inner_radii);
     paint_border(&around);
+}
+
+void paint_outline(const struct look *look) {
+    const struct style *s = look->style;
+    if (s->outline_width <= 0 || !(s->outline_color >> 24) || s->visibility != W_visible)
+        return;
+    if (s->outline_style != W_auto) {
+        paint_ring(look, s->outline_offset + s->outline_width, s->outline_width, s->outline_style, s->outline_color);
+        return;
+    }
+    // A dark line and a bright one, so that you see it on every page. It shows what gets the keys. Its place goes by
+    // whether there's a border all around.
+    struct look round = *look;
+    const float *b = look->border, out = s->outline_offset + (min2(min2(b[TOP], b[BOTTOM]), min2(b[LEFT], b[RIGHT])) < 1);
+    for (int i = 0; i < 8; i++)
+        round.radii[i] = max2(2, look->radii[i]);
+    paint_ring(&round, out + 1, 1, W_solid, 0xffffffff);
+    paint_ring(&round, out, 2, W_solid, s->outline_color);
 }

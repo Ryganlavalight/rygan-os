@@ -1,5 +1,5 @@
 // Keeps track of what a page needs from the web, and puts its style sheets into the right order.
-#include "picture.h"
+#include "paint.h"
 
 struct page_state now;
 
@@ -214,68 +214,6 @@ const char *page_link(const struct node *on) {
     return on ? node_value(on, W_href) : NULL;
 }
 
-// Only parts with rules for the mouse matter here, with what's next to them and in them.
-int page_hover(struct node *on) {
-    struct node *highest[2] = { 0 }, *both = on, *top;
-    if (on == now.hovered)
-        return 0;
-    for (; both && !(both->state & HOVERED); both = both->parent) {
-        both->state |= HOVERED;
-        highest[0] = both->state & HOVER_MATTERS ? both : highest[0];
-    }
-    for (struct node *n = now.hovered; n != both; n = n->parent) {
-        n->state &= ~HOVERED;
-        highest[1] = n->state & HOVER_MATTERS ? n : highest[1];
-    }
-    now.hovered = on;
-    top = highest[0] && highest[1] ? both : highest[0] ? highest[0]->parent : highest[1] ? highest[1]->parent : NULL;
-    if (!top || !now.page.html->style)
-        return 0;
-    if (++now.hover_count % 200 && top->kind == ELEMENT && top->parent->style)
-        style_again(top);
-    else
-        style_page(&now.page);  // the old styles only go away when all of them do
-    return 1;
-}
-
-// The field that a label is for.
-static struct node *labeled(struct node *label) {
-    const char *name = node_value(label, W_for);
-    if (name)
-        return node_by_id(label, name, strlen(name));
-    for (struct node *n = label->first; n; n = node_next(n, label))
-        if (field_kind(n))
-            return n;
-    return NULL;
-}
-
-int page_click(struct node *on) {
-    for (struct node *n = on; n; n = n->parent) {
-        if (node_is(n, W_summary) && node_is(n->parent, W_details)) {
-            node_set(n->parent, W_open, node_has(n->parent, W_open) ? NULL : "", 0);
-            style_page(&now.page);
-            return 1;
-        }
-        struct node *field = node_is(n, W_label) ? labeled(n) : n;
-        const int kind = field ? field_kind(field) : NO_FIELD;
-        if (kind != CHECK_FIELD && kind != RADIO_FIELD) {
-            if (kind || node_is(n, W_button) || node_is(n, W_a))
-                return 0;
-            continue;
-        }
-        if (node_has(field, W_disabled) || (kind == RADIO_FIELD && field->state & CHECKED))
-            return 0;
-        const char *name = node_value(field, W_name);
-        for (struct node *other = kind == RADIO_FIELD && name ? now.page.root : NULL; other; other = node_next(other, NULL))  // only one of them
-            if (field_kind(other) == RADIO_FIELD && node_value(other, W_name) && !strcmp(node_value(other, W_name), name))
-                other->state &= ~CHECKED;
-        field->state ^= CHECKED;
-        style_page(&now.page);
-        return 1;
-    }
-    return 0;
-}
-
 static int moves(float *place, float by, float most) {
     const float before = *place;
     *place = max2(0, min2(max2(most, 0), before + by));
@@ -288,6 +226,7 @@ int page_scroll(struct node *on, float right, float down) {
         float most_right, most_down;
         if (!s || n == now.page.html || n == now.page.body)
             continue;
+        field_measure(n);
         scroll_room(n->box, &most_right, &most_down);
         if ((right && (s->overflow_x == W_auto || s->overflow_x == W_scroll) && moves(&n->scroll_x, right, most_right))
             || (down && (s->overflow_y == W_auto || s->overflow_y == W_scroll) && moves(&n->scroll_y, down, most_down)))

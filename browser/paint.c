@@ -277,6 +277,9 @@ static struct look look_at(const struct box *b, struct move m) {
     return look_of(b->style, (struct area){ b->page_x + m.x, b->page_y + m.y, b->w, b->h }, b->border, b->padding);
 }
 
+struct area inside_window(const struct box *b) { return look_at(b, move_of(b)).content; }
+struct area outside_window(const struct box *b) { return look_at(b, move_of(b)).outer; }
+
 static struct clip clip_inside(const struct box *b, struct move m) {
     struct look look = look_at(b, m);
     if (b->style->overflow_y == W_visible)
@@ -652,6 +655,9 @@ static void paint_content(const struct box *b) {
     }
     if (b->node && !b->part && field_kind(b->node) != NO_FIELD && field_kind(b->node) != IMAGE_FIELD) {
         paint_field(b, area);
+        field_measure(b->node);
+        if (field_kind(b->node) == AREA_FIELD || field_kind(b->node) == LIST_FIELD)
+            paint_bars(b);
         return;
     }
     float w = 0, h = 0, ratio = 0;
@@ -793,7 +799,7 @@ static void paint_part(const struct box *b, struct box *c, int phase) {
 }
 
 // Thin bars above what's in a box that can be scrolled.
-static void paint_bars(const struct box *b) {
+void paint_bars(const struct box *b) {
     const struct look look = look_at(b, moved);
     const float w = look.inner.wide, h = look.inner.high;
     const uint32_t color = 0x80808080;
@@ -934,9 +940,13 @@ void paint_text_of(const struct box *b) {
     paint_inside((struct box *)b, LINES);
 }
 
-void paint_page(struct dots view, float x, float y) {
+void paint_scrolled(struct dots view, float x, float y) {
     paint_view = view;
     page_move = moved = (struct move){ view.x - x, view.y - y };
+}
+
+void paint_page(struct dots view, float x, float y) {
+    paint_scrolled(view, x, y);
     if (!page_box)
         return;
     paint_canvas();
@@ -945,8 +955,7 @@ void paint_page(struct dots view, float x, float y) {
 
 struct node *paint_find(struct dots view, float x, float y, int at_x, int at_y) {
     struct layer one = { .at = { at_x, at_y, 1, 1 }, .clip = { at_x, at_y, 1, 1 }, .fade = 1 }, *before = layer;
-    paint_view = view;
-    page_move = moved = (struct move){ view.x - x, view.y - y };
+    paint_scrolled(view, x, y);
     found = NULL;
     if (!page_box || !dots_both(view, one.clip).wide || !dots_both(view, one.clip).high)
         return NULL;

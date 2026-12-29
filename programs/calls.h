@@ -27,6 +27,7 @@ enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, A
 // web, and ASK_FETCHED finds out whether it's there. The browser can have this many orders at a time. ASK_COPY puts text on
 // the clipboard. ASK_PASTE gets what's on there, but only once after each KEY_PASTE.
 #define FETCHES 8
+#define FORM_ROOM (1 << 20)      // how many bytes one can send
 struct wanted {                  // what ASK_FETCH orders
     char address[ADDRESS_ROOM];
     char from[ADDRESS_ROOM];     // the page with the link, the form or the picture, or nothing if you typed the address

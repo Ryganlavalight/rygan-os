@@ -492,6 +492,7 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
 static void add_inside(struct builder *b, struct node *n) {
     struct counter *before = counters;
     static int FLEETING depth;
+    const int is_closed = node_is(n, W_details) && !node_has(n, W_open);
     if (depth > 500)
         return;
     depth++;
@@ -500,10 +501,11 @@ static void add_inside(struct builder *b, struct node *n) {
     if (n->before_style)
         add_box(b, n, n->before_style, 1);
     for (struct node *c = n->first; c; c = c->after)
-        add_node(b, c);
+        if (!is_closed || c->kind == ELEMENT)  // the style sheet only knows how to hide these
+            add_node(b, c);
     if (n->after_style)
         add_box(b, n, n->after_style, 2);
-    if (node_is(n, W_details) && !node_has(n, W_open)) {  // there's an empty box instead of what's hidden, so the last margin stays inside
+    if (is_closed) {             // there's an empty box instead of what's hidden, so the last margin stays inside
         struct box *rest = new_box(FLOW_BOX, NULL, style_anonymous(n->style, W_block));
         rest->own_flow = rest->is_anonymous = 1;
         put_block(place_for(b, FLOW_BOX), rest);

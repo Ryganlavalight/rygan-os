@@ -2,7 +2,6 @@
 #include "paint.h"
 
 #define DOTS "\xe2\x80\xa6"      // where a text was cut off
-#define SELECTED 0x803399ff  // the color behind it
 
 uint32_t FLEETING paint_text_as;
 

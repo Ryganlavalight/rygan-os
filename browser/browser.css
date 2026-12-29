@@ -112,6 +112,10 @@ progress, meter { display: inline-block; vertical-align: -0.2em; width: 10em; he
 meter { width: 5em }
 output { display: inline; unicode-bidi: isolate }
 label { cursor: default }
+textarea[wrap=off i] { white-space: pre }
+:focus-visible { outline: 1px auto #101010 }
+:any-link:focus-visible { outline-offset: 1px }
+input:is([type=checkbox i], [type=radio i]):focus-visible { outline-offset: 2px }
 
 svg:not(:root) { overflow: hidden }
 svg|text, svg|foreignobject { display: block }

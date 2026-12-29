@@ -9,6 +9,7 @@ void paint_prepare(void);                       // what's above what. Once for e
 extern LIST(struct box *) page_texts;           // all boxes with lines of text, in the order of the page
 struct move move_inside(const struct box *b);     // from the places of what's in a box to those in the window
 void paint_page(struct dots view, float x, float y);  // into this part of the window. The page was scrolled by x and y
+void paint_scrolled(struct dots view, float x, float y);  // the same without painting it, for whoever wants to know where something is
 struct node *paint_find(struct dots view, float x, float y, int at_x, int at_y);  // the part that's there in the window, or NULL
 struct matrix turns_of(const struct style *s, struct area area);  // what "transform" does with something in this area
 struct edges turned_edges(struct edges edges, struct matrix matrix);
@@ -16,6 +17,10 @@ int box_turns(const struct box *b, struct matrix *matrix);  // what "transform" 
 int box_clips(const struct box *b);             // whether what's outside of it is cut off
 void paint_text_of(const struct box *b);        // only what's written in it
 extern struct dots paint_view;                  // the part of the window for the page
+struct area inside_window(const struct box *b);  // where what's in a box goes
+struct area outside_window(const struct box *b);  // where the box itself is
+void paint_bars(const struct box *b);           // that show where something was scrolled to
+#define SELECTED 0x803399ff                     // the color behind text that's selected
 
 // decor.c: what a box looks like. All places are in the window.
 struct look {
@@ -60,3 +65,19 @@ void paint_svg(const struct node *svg, struct area area, float w, float h);  // 
 // fields.c
 int paint_frame(const struct box *b, struct area area);  // the box of a field that looks like in other browsers. Returns 0 if it doesn't
 void paint_field(const struct box *b, struct area content);
+
+// typing.c. All places are in the window.
+void paint_typed(const struct box *b, struct area content);
+const char *field_text(struct node *n, size_t *length);  // what's in it now
+struct edit *field_edit(struct node *n);        // the same, for changing it
+size_t field_letter(struct node *n, float x, float y);  // the one in its text that's closest to this place
+void field_to_row(struct node *n, uint32_t key);  // moves the cursor to another line, or to the start or the end of this one
+void field_follow(struct node *n);              // scrolls what's in it, so that the cursor can be seen
+void field_measure(struct node *n);             // before it's scrolled
+
+// lists.c: what opens when someone clicks on a <select>
+void list_open(struct node *select);
+void paint_open_list(void);                     // after the rest of the page
+int list_key(uint32_t key);                     // these return what has to be done, see page.h
+int list_mouse(uint32_t kind, float x, float y);  // or 0 if the mouse isn't on it
+int list_look_for(struct node *select, uint32_t key);  // chooses something without opening it, by its first letters or with the arrow keys

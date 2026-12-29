@@ -91,7 +91,8 @@ static struct tokens keep_tokens(token_list *list) {
 enum { WORDS_ONLY, LENGTH_, COLOR_, NUMBER_, WIDTH_, PIXELS_ };
 #define OFFSET(member) offsetof(struct style, member)
 #define CHOICES(...) (const word[]){ __VA_ARGS__, 0 }
-static const word line_styles[] = { W_none, W_hidden, W_solid, W_dashed, W_dotted, W_double, W_groove, W_ridge, W_inset, W_outset, 0 };
+static const word outline_styles[] = { W_auto, W_none, W_hidden, W_solid, W_dashed, W_dotted, W_double, W_groove, W_ridge, W_inset, W_outset, 0 };
+#define line_styles (outline_styles + 1)  // only an outline can be "auto"
 static const word overflows[] = { W_visible, W_hidden, W_scroll, W_auto, W_clip, W_overlay, 0 };
 static const word contents[] = { W_normal, W_flex_start, W_flex_end, W_flow_start, W_flow_end, W_start, W_end, W_center, W_space_between, W_space_around, W_space_evenly,
                                  W_stretch, W_left, W_right, W_baseline, 0 };
@@ -161,7 +162,7 @@ static const struct field {
     WIDTH(W_border_left_width, border[LEFT]), WIDTH(W_outline_width, outline_width), WIDTH(W_column_rule_width, column_rule_width),
     LIST_OF(W_border_top_style, border_style[TOP], line_styles), LIST_OF(W_border_right_style, border_style[RIGHT], line_styles),
     LIST_OF(W_border_bottom_style, border_style[BOTTOM], line_styles), LIST_OF(W_border_left_style, border_style[LEFT], line_styles),
-    LIST_OF(W_outline_style, outline_style, line_styles), LIST_OF(W_column_rule_style, column_rule_style, line_styles),
+    LIST_OF(W_outline_style, outline_style, outline_styles), LIST_OF(W_column_rule_style, column_rule_style, line_styles),
     COLOR(W_border_top_color, border_color[TOP]), COLOR(W_border_right_color, border_color[RIGHT]), COLOR(W_border_bottom_color, border_color[BOTTOM]),
     COLOR(W_border_left_color, border_color[LEFT]), COLOR(W_background_color, background_color), COLOR(W_outline_color, outline_color),
     COLOR(W__webkit_text_fill_color, text_fill), COLOR(W_column_rule_color, column_rule_color), COLOR(W_text_decoration_color, line_color), COLOR(W_stop_color, stop_color),
@@ -1458,7 +1459,7 @@ static int read_animation(struct tokens *t, struct making *m, int whole) {
     return 1;
 }
 
-static int read_border(struct tokens *t, struct making *m, float *width, word *style, uint32_t *color) {
+static int read_border(struct tokens *t, struct making *m, const word *styles, float *width, word *style, uint32_t *color) {
     static const word widths[] = { W_thin, W_medium, W_thick, 0 };
     float w = 3, px;
     word s = W_none, name;
@@ -1471,7 +1472,7 @@ static int read_border(struct tokens *t, struct making *m, float *width, word *s
         } else if (!has_width && read_px(t, &m->context, &px) && px >= 0) {
             w = px > 0 && px < 1 ? 1 : floorf(px);
             has_width = 1;
-        } else if (!has_style && read_word(t, line_styles, &s)) {
+        } else if (!has_style && read_word(t, styles, &s)) {
             has_style = 1;
         } else if (!has_color && read_color(t, &m->context, &c)) {
             has_color = 1;
@@ -1647,12 +1648,12 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         return read_group(t, m, groups[group_of[property] - 1].parts);
     case W_border_top: case W_border_right: case W_border_bottom: case W_border_left: {
         const int side = property == W_border_top ? TOP : property == W_border_right ? RIGHT : property == W_border_bottom ? BOTTOM : LEFT;
-        return read_border(t, m, &s->border[side], &s->border_style[side], &s->border_color[side]);
+        return read_border(t, m, line_styles, &s->border[side], &s->border_style[side], &s->border_color[side]);
     }
     case W_border: case W_border_block: case W_border_inline: {
         float width;
         uint32_t color;
-        if (!read_border(t, m, &width, &w, &color))
+        if (!read_border(t, m, line_styles, &width, &w, &color))
             return 0;
         for (int side = 0; side < 4; side++)
             if (property == W_border || (side % 2 == 0) == (property == W_border_block))
@@ -1662,9 +1663,9 @@ static int read_property(struct making *m, word property, struct tokens *t) {
     case W_outline:
         if (t->at < t->end && t->at->kind == NAME && t->at->name == W_auto)
             t->at++;
-        return t->at >= t->end || read_border(t, m, &s->outline_width, &s->outline_style, &s->outline_color);
+        return t->at >= t->end || read_border(t, m, outline_styles, &s->outline_width, &s->outline_style, &s->outline_color);
     case W_column_rule:
-        return read_border(t, m, &s->column_rule_width, &s->column_rule_style, &s->column_rule_color);
+        return read_border(t, m, line_styles, &s->column_rule_width, &s->column_rule_style, &s->column_rule_color);
     case W_border_radius:
         return read_radius(t, m, -1);
     case W_border_top_left_radius: case W_border_top_right_radius: case W_border_bottom_right_radius: case W_border_bottom_left_radius:
@@ -2474,7 +2475,7 @@ static const struct style *inner_style(const struct node *n) {
 
 struct style *style_part(struct node *top, const struct style *around) {
     static int FLEETING depth;
-    top->state &= ~HOVER_MATTERS;
+    top->state &= ~ALL_MATTER;
     forget_styles(top);
     struct style *s = top->style = make_style(top, around, 0);
     if (top->parent && top->parent->kind == DOCUMENT)
@@ -2502,7 +2503,7 @@ struct style *style_part(struct node *top, const struct style *around) {
     return s;
 }
 
-// Gives this part and all in it new styles, for when the mouse is on it. What's around it keeps its own.
+// Gives this part and all in it new styles, for when it has another state. What's around it keeps its own.
 void style_again(struct node *top) {
     if (!top->parent || !top->parent->style)
         return;

@@ -1,0 +1,320 @@
+// Which part of the page the mouse is on, which one gets the keys, and what a click or a key does there.
+#include "paint.h"
+#include "../programs/calls.h"
+#include <limits.h>
+#include <strings.h>
+
+uint64_t page_time;
+
+// Gives a part with all in it new styles, because it has another state now.
+static int restyle(struct node *top) {
+    if (!top || !now.page.html->style)
+        return 0;
+    if (++now.restyle_count % 200 && top->kind == ELEMENT && top->parent->style)
+        style_again(top);
+    else
+        style_page(&now.page);  // the old styles only go away when all of them do
+    return PLACES;
+}
+
+// Takes a state away from one part and everything around it, and gives it to another. Only those that have rules for it matter,
+// with what's next to them and in them.
+static int move_state(struct node *from, struct node *to, int state, int matters) {
+    struct node *highest[2] = { 0 }, *both = to;
+    for (; both && !(both->state & state); both = both->parent) {
+        both->state |= state;
+        highest[0] = both->state & matters ? both : highest[0];
+    }
+    for (struct node *n = from; n != both; n = n->parent) {
+        n->state &= ~state;
+        highest[1] = n->state & matters ? n : highest[1];
+    }
+    return restyle(highest[0] && highest[1] ? both : highest[0] ? highest[0]->parent : highest[1] ? highest[1]->parent : NULL);
+}
+
+int page_hover(struct node *on) {
+    struct node *before = now.hovered;
+    now.hovered = on;
+    return on == before ? 0 : move_state(before, on, HOVERED, HOVER_MATTERS);
+}
+
+static int is_typed(const struct node *n) {
+    const int kind = field_kind(n);
+    return kind == TEXT_FIELD || kind == AREA_FIELD || (kind == DATE_FIELD && !strcasecmp(node_value(n, W_type), "date"));
+}
+
+static int is_link(const struct node *n) { return node_is(n, W_a) && node_has(n, W_href); }
+static int is_summary(const struct node *n) { return node_is(n, W_summary) && node_is(n->parent, W_details); }
+
+static int can_have_keys(const struct node *n) {
+    if (n->kind != ELEMENT || field_is_off(n))
+        return 0;
+    const int kind = field_kind(n);
+    return (kind != NO_FIELD && kind != BAR_FIELD) || node_is(n, W_button) || is_link(n) || is_summary(n) || node_has(n, W_tabindex);
+}
+
+int page_focus(struct node *n, int is_seen) {
+    struct node *before = now.focused;
+    const int new = n ? FOCUSED | (is_seen ? FOCUS_SEEN : 0) : 0;
+    if (n == before && (!n || (n->state & (FOCUSED | FOCUS_SEEN)) == new))
+        return 0;
+    now.focused = n;
+    now.list.select = NULL;
+    if (before) {
+        before->state &= ~(FOCUSED | FOCUS_SEEN);
+        before->scroll_x = is_typed(before) ? 0 : before->scroll_x;
+    }
+    if (n)
+        n->state |= new;
+    int result = PAINT;
+    if (before && before->state & FOCUS_MATTERS)
+        result |= restyle(before->parent);
+    if (n && n->state & FOCUS_MATTERS && !(result & PLACES && before->parent == n->parent))
+        result |= restyle(n->parent);
+    return result | move_state(before, n, FOCUS_IN, FOCUS_IN_MATTERS);
+}
+
+int page_start_focus(void) {
+    for (struct node *n = now.page.root; n; n = node_next(n, NULL))
+        if (n->kind == ELEMENT && node_has(n, W_autofocus) && can_have_keys(n))
+            return page_focus(n, 1);
+    return 0;
+}
+
+// Radio buttons with the same name belong together, and only one of them can be on.
+static int is_same_group(const struct node *a, const struct node *b) {
+    const char *name = field_kind(a) == RADIO_FIELD ? node_value(a, W_name) : NULL, *other = node_value(b, W_name);
+    return a == b || (name && *name && other && field_kind(b) == RADIO_FIELD && !strcmp(name, other) && form_of(a) == form_of(b));
+}
+
+static int check(struct node *n) {
+    const int is_radio = field_kind(n) == RADIO_FIELD;
+    if (is_radio && n->state & CHECKED)
+        return USED;
+    for (struct node *other = is_radio ? now.page.root : NULL; other; other = node_next(other, NULL))
+        if (other != n && is_same_group(other, n))
+            other->state &= ~CHECKED;
+    n->state ^= CHECKED;
+    style_page(&now.page);
+    return USED | PLACES;
+}
+
+static int check_next(struct node *n, int back) {
+    struct node *next = NULL, *edge = NULL;  // after the last one comes the first one
+    int is_behind = 0;
+    for (struct node *o = now.page.root; o; o = node_next(o, NULL)) {
+        is_behind |= o == n;
+        if (o == n || !is_same_group(o, n) || !can_have_keys(o) || !o->box)
+            continue;
+        if (is_behind != back)
+            next = next && !back ? next : o;
+        else
+            edge = edge && !back ? edge : o;
+    }
+    next = next ? next : edge;
+    return next ? page_focus(next, 1) | check(next) : USED;
+}
+
+// When it's the turn of this part, or -1 if Tab leaves it out. Most have no number, and come last.
+static int turn_of(const struct node *n) {
+    const char *index = node_value(n, W_tabindex);
+    const int number = index ? atoi(index) : 0;
+    return number > 0 ? number : number < 0 ? -1 : INT_MAX;
+}
+
+static int has_turn(const struct node *n) {
+    if (!can_have_keys(n) || !n->box || n->box->style->visibility != W_visible || turn_of(n) < 0)
+        return 0;
+    if (field_kind(n) == RADIO_FIELD && !(n->state & CHECKED))  // the arrow keys get you from one to the next
+        for (const struct node *o = now.page.root; o; o = node_next(o, NULL))
+            if (o->state & CHECKED && is_same_group(o, n))
+                return 0;
+    return 1;
+}
+
+int page_tab(int back) {
+    const struct node *from = now.focused;
+    const int turn = from && turn_of(from) > 0 ? turn_of(from) : from || back ? INT_MAX : 0;
+    struct node *best = NULL;
+    int best_turn = 0, is_behind = 0;
+    for (struct node *n = now.page.root; n; n = node_next(n, NULL)) {
+        is_behind |= n == from;
+        if (n == from || !has_turn(n))
+            continue;
+        const int t = turn_of(n), is_wanted = t == turn ? is_behind != back : (t > turn) != back;
+        if (is_wanted && (!best || (back ? t >= best_turn : t < best_turn)))
+            best = n, best_turn = t;
+    }
+    const int result = page_focus(best, 1) | (best ? USED : 0);
+    if (best && is_typed(best) && field_kind(best) != AREA_FIELD)
+        edit_key(field_edit(best), KEY_ALL);
+    return result;
+}
+
+float page_bring(struct node *n) {
+    const struct box *b = n->box;
+    if (!b)
+        return 0;
+    int is_pinned = b->is_pinned;
+    for (const struct box *f = b->frame; f && !is_pinned; f = f->frame) {
+        const struct area a = outside_window(b), inside = inside_window(f);
+        float right, down;
+        is_pinned = f->is_pinned;
+        if (!box_clips(f) || !f->node || f->part)
+            continue;
+        scroll_room(f, &right, &down);
+        const float by = min2(0, a.y - inside.y) + max2(0, a.y + a.high - inside.y - inside.high);
+        f->node->scroll_y = max2(0, min2(down, f->node->scroll_y + by));
+    }
+    const struct area a = outside_window(b);
+    const struct dots v = paint_view;
+    const float high = min2(a.high, v.high);
+    return is_pinned || (a.y >= v.y && a.y + high <= v.y + v.high) ? 0 : a.y + high / 2 - v.y - v.high / 2;
+}
+
+struct edit *page_typing(void) {
+    struct node *n = now.focused;
+    return n && n->box && is_typed(n) ? field_edit(n) : NULL;
+}
+
+// Some pages change as soon as a field isn't empty any more.
+int page_text_changed(struct node *field) {
+    const int was_empty = (field->state & IS_EMPTY) != 0, is_empty = field_is_empty(field) != 0;
+    return field->state & TEXT_MATTERS && was_empty != is_empty ? restyle(field->parent) : 0;
+}
+
+static int type(struct node *n, uint32_t key) {
+    struct edit *e = field_edit(n);
+    const uint32_t kind = key & ~KEY_SHIFT;
+    const char *type = node_value(n, W_type);
+    const int is_letter = key >= ' ' && key < 127, is_edge = kind == KEY_HOME || kind == KEY_END;
+    const int is_up_or_down = kind == KEY_UP || kind == KEY_DOWN, is_page = kind == KEY_PAGE_UP || kind == KEY_PAGE_DOWN;
+    if (key == '\n' && !e->has_lines)
+        return USED | form_enter(n);
+    if ((is_letter || key == '\n' || key == '\b' || key == KEY_DELETE) && node_has(n, W_readonly))
+        return USED;
+    if (is_letter && type && !strcasecmp(type, "number") && !strchr("0123456789.,-+eE", key))
+        return USED;
+    if (key == '\n')
+        edit_put(e, "\n", 1);
+    else if (e->has_lines && (is_up_or_down || is_edge || is_page))
+        field_to_row(n, key);
+    else if (is_up_or_down)
+        edit_move(e, kind == KEY_UP ? 0 : e->length, key & KEY_SHIFT);
+    else if (!edit_key(e, key))
+        return 0;
+    field_follow(n);
+    return USED | FIELD | page_text_changed(n);
+}
+
+int page_paste(const char *text, size_t length) {
+    struct edit *e = page_typing();
+    if (!e || node_has(now.focused, W_readonly))
+        return 0;
+    edit_put(e, text, length);
+    field_follow(now.focused);
+    return USED | FIELD | page_text_changed(now.focused);
+}
+
+// A click on a line in a list that's always open.
+static int pick(struct node *select, float y) {
+    float below = inside_window(select->box).y - select->scroll_y;
+    struct node *option = NULL;
+    while ((option = next_choice(select, option)) && y >= (below += list_row(select->box->style)))
+        ;
+    if (!option || !node_is(option, W_option) || field_is_off(option))
+        return USED;
+    for (struct node *o = node_has(select, W_multiple) ? NULL : select->first; o; o = node_next(o, select))
+        o->state &= o != option && node_is(o, W_option) ? ~CHECKED : ~0;
+    option->state = node_has(select, W_multiple) ? option->state ^ CHECKED : option->state | CHECKED;
+    return USED | PAINT | page_text_changed(select);
+}
+
+// Does what a part is there for, after a click on it or the Enter key.
+static int use(struct node *n, float x, float y) {
+    if (is_link(n)) {
+        now.link = node_value(n, W_href);
+        now.form = NULL;
+        return USED | LEAVES;
+    }
+    if (is_summary(n)) {
+        node_set(n->parent, W_open, node_has(n->parent, W_open) ? NULL : "", 0);
+        style_page(&now.page);
+        return USED | PLACES;
+    }
+    if (is_submit(n))
+        return USED | form_send(form_of(n), n, x, y);
+    switch (field_kind(n)) {
+    case CHECK_FIELD: case RADIO_FIELD:
+        return check(n);
+    case CHOICE_FIELD:
+        list_open(n);
+        return USED | PAINT;
+    case LIST_FIELD:
+        return pick(n, y);
+    default:
+        if (!is_reset(n) || !form_of(n))
+            return field_is(n) ? USED : 0;
+        form_reset(form_of(n));
+        style_page(&now.page);
+        return USED | PLACES;
+    }
+}
+
+// The field that a label is for.
+static struct node *labeled(struct node *label) {
+    const char *name = node_value(label, W_for);
+    struct node *n = name ? node_by_id(label, name, strlen(name)) : label->first;
+    while (n && !name && !field_is(n) && field_kind(n) == NO_FIELD)
+        n = node_next(n, label);
+    return n && field_is(n) ? n : NULL;
+}
+
+int page_click(struct node *on, float x, float y) {
+    for (struct node *n = on; n; n = n->parent) {
+        struct node *target = node_is(n, W_label) ? labeled(n) : n;
+        if (target && field_is_off(target))
+            break;
+        if (!target || !can_have_keys(target))
+            continue;
+        int result = page_focus(target, is_typed(target));
+        if (is_typed(target) && target->box) {
+            struct edit *e = field_edit(target);
+            edit_move(e, n == target ? field_letter(n, x, y) : e->length, 0);
+            field_follow(target);
+            return result | USED | FIELD;
+        }
+        return result | use(target, x, y);
+    }
+    return page_focus(NULL, 0);
+}
+
+int page_drag(float x, float y) {
+    struct edit *e = page_typing();
+    if (!e)
+        return 0;
+    edit_move(e, field_letter(now.focused, x, y), 1);
+    field_follow(now.focused);
+    return USED | FIELD;
+}
+
+int page_key(uint32_t key) {
+    struct node *n = now.focused;
+    if (now.list.select)
+        return list_key(key & ~KEY_SHIFT);
+    if (!n || !n->box)
+        return 0;
+    if (is_typed(n))
+        return type(n, key);
+    const int kind = field_kind(n), is_back = key == KEY_UP || key == KEY_LEFT;
+    if (kind == RADIO_FIELD && (is_back || key == KEY_DOWN || key == KEY_RIGHT))
+        return check_next(n, is_back);
+    if ((kind == CHECK_FIELD || kind == RADIO_FIELD) && key == '\n')
+        return USED | form_enter(n);
+    if (kind == LIST_FIELD || (kind == CHOICE_FIELD && key != '\n' && key != ' '))
+        return list_look_for(n, key);
+    if (key != '\n' && (key != ' ' || is_link(n)))
+        return 0;
+    const struct area a = outside_window(n->box);
+    return use(n, a.x + a.wide / 2, a.y + a.high / 2);
+}

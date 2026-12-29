@@ -1196,22 +1196,6 @@ static int is_only(const struct node *n, word name) {
     return 1;
 }
 
-static int is_control(const struct node *n) {
-    return n->space == HTML && (n->name == W_input || n->name == W_button || n->name == W_select || n->name == W_textarea
-                                || n->name == W_option || n->name == W_optgroup || n->name == W_fieldset);
-}
-
-static int is_disabled(const struct node *n) {
-    if (!is_control(n))
-        return 0;
-    if (node_has(n, W_disabled))
-        return 1;
-    for (const struct node *p = n->parent; p && n->name != W_option; p = p->parent)
-        if (node_is(p, W_fieldset) && node_has(p, W_disabled))
-            return 1;
-    return 0;
-}
-
 static int has_language(const struct node *n, const struct test *t) {
     for (; n; n = n->parent) {
         const char *value = n->kind == ELEMENT ? node_value(n, W_lang) : NULL;
@@ -1222,12 +1206,18 @@ static int has_language(const struct node *n, const struct test *t) {
     return 0;
 }
 
-static int is_empty_input(const struct node *n) {
-    const char *value = node_value(n, W_value);
-    return (node_is(n, W_input) && (!value || !*value)) || (node_is(n, W_textarea) && !n->first);
+static int is_empty_input(struct node *n) {
+    n->state = (n->state & ~IS_EMPTY) | TEXT_MATTERS | (field_is_empty(n) ? IS_EMPTY : 0);
+    return n->state & IS_EMPTY;
+}
+
+static int can_hint(const struct node *n) {
+    return (node_is(n, W_input) || node_is(n, W_textarea)) && node_has(n, W_placeholder);
 }
 
 static int has_state(const struct test *t, struct node *n) {
+    const int is_control = field_is(n), is_off = is_control && field_is_off(n);
+    const int can_type = (node_is(n, W_input) || node_is(n, W_textarea)) && !node_has(n, W_readonly) && !is_off;
     switch (t->name) {
     case W_hover:
         n->state |= HOVER_MATTERS;
@@ -1250,27 +1240,31 @@ static int has_state(const struct test *t, struct node *n) {
     case W_checked:
         return n->state & CHECKED;
     case W_disabled:
-        return is_disabled(n);
+        return is_off;
     case W_enabled:
-        return is_control(n) && !is_disabled(n);
+        return is_control && !is_off;
     case W_read_write:
-        return (node_is(n, W_input) || node_is(n, W_textarea)) && !node_has(n, W_readonly) && !is_disabled(n);
+        return can_type;
     case W_read_only:
-        return !((node_is(n, W_input) || node_is(n, W_textarea)) && !node_has(n, W_readonly) && !is_disabled(n));
+        return !can_type;
     case W_required:
-        return is_control(n) && node_has(n, W_required);
+        return is_control && node_has(n, W_required);
     case W_optional:
-        return is_control(n) && !node_has(n, W_required);
+        return is_control && !node_has(n, W_required);
     case W_valid:
-        return is_control(n) && !(node_has(n, W_required) && is_empty_input(n));
+        return is_control && !(node_has(n, W_required) && is_empty_input(n));
     case W_invalid:
-        return is_control(n) && node_has(n, W_required) && is_empty_input(n);
+        return is_control && node_has(n, W_required) && is_empty_input(n);
     case W_placeholder_shown:
-        return node_has(n, W_placeholder) && is_empty_input(n);
+        return can_hint(n) && is_empty_input(n);
     case W_open:
         return node_has(n, W_open);
     case W_focus: case W_focus_visible:
-        return n->state & FOCUSED;
+        n->state |= FOCUS_MATTERS;
+        return n->state & (t->name == W_focus ? FOCUSED : FOCUS_SEEN);
+    case W_focus_within:
+        n->state |= FOCUS_IN_MATTERS;
+        return n->state & FOCUS_IN;
     case W_lang:
         return has_language(n, t);
     case W_dir:

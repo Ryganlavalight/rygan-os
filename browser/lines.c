@@ -83,7 +83,7 @@ int next_letter(struct letters *l) {
         return 0;
     const struct style *s = l->style;
     l->character = read_utf8(&l->at, l->end);
-    const struct letter now = letter_of(s, l->character);
+    const struct letter now = letter_of(s, s->text_transform == W_uppercase ? letter_upper(l->character) : l->character);  // for fields
     l->x += l->wide + (l->now.font ? closer(&l->now, &now) : 0);
     l->wide = now.advance + s->letter_spacing + (l->character == ' ' || l->character == 0xa0 ? s->word_spacing + l->stretch : 0);
     l->now = now;

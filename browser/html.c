@@ -598,6 +598,7 @@ static void push(struct reader *r, struct node *node) {
 
 static struct node *add_element(struct reader *r, const struct token *t, int space) {
     struct node *n = make_element(t->name, space, t->attributes, t->count);
+    n->form = field_is(n) ? r->form : NULL;
     put_new(r, n, top(r));
     push(r, n);
     return n;
@@ -1802,30 +1803,6 @@ static void read_all(struct reader *r) {
     free(r->table_text.items);
 }
 
-// What's checked or chosen in the forms when the page opens.
-static void check_fields(struct node *root) {
-    for (struct node *n = root; n; n = node_next(n, NULL)) {
-        if (node_is(n, W_input) && node_has(n, W_checked))
-            n->state |= CHECKED;
-        if (!node_is(n, W_select))
-            continue;
-        struct node *chosen = NULL, *first = NULL;
-        for (struct node *o = n->first; o; o = node_next(o, n)) {
-            if (!node_is(o, W_option))
-                continue;
-            first = first || node_has(o, W_disabled) ? first : o;
-            if (node_has(o, W_selected)) {
-                if (chosen && !node_has(n, W_multiple))
-                    chosen->state &= ~CHECKED;
-                chosen = o;
-                o->state |= CHECKED;
-            }
-        }
-        if (!chosen && first && !node_has(n, W_multiple) && !node_has(n, W_size))
-            first->state |= CHECKED;
-    }
-}
-
 struct page html_read(char *text, size_t length, int scripts) {
     struct reader *r = pool_take(&page_pool, sizeof *r);
     r->at = text;
@@ -1842,7 +1819,9 @@ struct page html_read(char *text, size_t length, int scripts) {
     for (struct node *n = r->page.root; n; n = node_next(n, NULL))
         if (node_is(n, W_base) && node_value(n, W_href) && !r->page.base)
             r->page.base = node_value(n, W_href);
-    check_fields(r->page.root);
+    for (struct node *n = r->page.root; n; n = node_next(n, NULL))
+        if (field_is(n))
+            field_reset(n);
     memset(found, 0, sizeof found);
     return r->page;
 }
