@@ -73,7 +73,7 @@ build/bearssl/bearssl.a: Makefile $(BEARSSL)
 		-DBR_AES_X86NI=0 -DBR_SSE2=0 -DBR_RDRAND=0 -DBR_USE_URANDOM=0 -DBR_USE_UNIX_TIME=0 -c
 	ar rcs $@ build/bearssl/objects/*.o
 
-build/rygan: Makefile $(wildcard kernel/*) programs/calls.h build/bearssl/bearssl.a
+build/rygan: Makefile $(wildcard kernel/*) $(wildcard programs/*.h) build/bearssl/bearssl.a
 	gcc $(CFLAGS) $(LDFLAGS) -Ibuild/bearssl/inc -T kernel/linker.ld -o $@ $(wildcard kernel/*.c) build/bearssl/bearssl.a
 
 build/programs/%: programs/%.c Makefile $(wildcard programs/*.h) programs/program.ld
@@ -177,7 +177,8 @@ $(TCC):
 # The compiler with all that it needs, as it will be on RYGAN's disk: Tiny C, its own library, musl and what programs can ask
 # RYGAN for. Tiny C builds its own library, and runs in build/ for that, because it looks for everything in the folder compiler.
 # The patch makes it name the line where something is missing, and not the next one that has code in it.
-build/compiler/tcc: Makefile $(TCC) compiler/start.c compiler/tcc.patch programs/rygan.h programs/ask.h programs/calls.h
+PROGRAM_HEADERS := $(addprefix programs/,rygan.h ask.h calls.h colors.h)
+build/compiler/tcc: Makefile $(TCC) compiler/start.c compiler/tcc.patch $(PROGRAM_HEADERS)
 	rm -rf build/tcc build/compiler
 	mkdir -p build/tcc build/compiler/lib
 	tar -xzf $(TCC) --strip-components=1 -C build/tcc
@@ -186,7 +187,7 @@ build/compiler/tcc: Makefile $(TCC) compiler/start.c compiler/tcc.patch programs
 		--tccdir=compiler --sysincludepaths=compiler/include --libpaths=compiler/lib --crtprefix=compiler/lib --elfinterp=none
 	$(MAKE) -C build/tcc tcc
 	cp -r /usr/include/x86_64-linux-musl build/compiler/include
-	cp build/tcc/include/*.h programs/rygan.h programs/ask.h programs/calls.h build/compiler/include/
+	cp build/tcc/include/*.h $(PROGRAM_HEADERS) build/compiler/include/
 	for name in crt1.o crti.o crtn.o libc.a libm.a; do cp /usr/lib/x86_64-linux-musl/$$name build/compiler/lib/ || exit; done
 	musl-gcc -O2 -c -o build/compiler/lib/start.o compiler/start.c
 	cp build/tcc/tcc $@

@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 2.6, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own that shows websites the way they're meant to look, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write new ones right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, opens the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
+**Where we are:** RYGAN 2.7, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own that shows websites the way they're meant to look, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, shows your programs and below them the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -91,7 +91,7 @@ In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all
 
 ## Run programs
 
-- `run snake` opens a program in a window of its own, and `snake` alone does, too. Up to 4 can run at once. **[X]** ends a program. Esc does too, or Ctrl+C for programs like Lua that may need Esc themselves.
+- **Apps** shows all programs that are on the disk, also those that you wrote. In the terminal, `run snake` opens one, and `snake` alone does, too. Up to 4 can run at once. **[X]** ends a program. Esc does too, or Ctrl+C for programs like Lua that may need Esc themselves.
 - **Play:** the store has `snake`, `blocks`, `2048`, `guess` and `adventure`. The adventure keeps your game if you give it a name, like `run adventure -a mygame`. The same line goes on with it later.
 - **Write your own:** `install python`, then make a file like `hello.py` in the Files app and type `print("Hello, I'm", 6 * 7)` in the editor. `run python hello.py` runs it. `run python` alone lets you try things line by line. `js` for JavaScript and `lua` work the same way. The Python is a small one, [MicroPython](https://docs.micropython.org/en/latest/), so it doesn't have all the modules of the big one.
 - A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others.
@@ -129,10 +129,38 @@ RYGAN can turn C code into programs. C is the language that RYGAN itself is writ
 3. If something is wrong with the code, the editor goes to that line and says what it is. Correct it, and press F5 again. To see this, leave out a `;` at the end of a line.
 
 - A program can use the standard C library, except for folders, threads and starting other programs. It only gets at the files that you name behind it when you run it, like all programs.
-- With `#include "rygan.h"`, it can also draw and read keys, like the games in the store. The file `compiler/include/rygan.h` says how, and `programs/guess.c` here is a short example.
 - `run hello.c` in the terminal does the same as F5. `run hello` starts the program again as it was the last time.
 - F5 only takes the file that's in the editor. If your code is in several files, name them all in the terminal, like `compile game.c map.c`. The program is named after the first one, so `run game` starts it.
 - The compiler is Tiny C, a program by others, and `compiler/licenses.txt` says by whom. The first F5 after an update copies it from the CD into the folder `compiler`. If something in there breaks, delete the folder in the Files app, and the next F5 gets it again. So don't keep your own files in it.
+
+## Make an app
+
+With `#include "rygan.h"`, your program can have a window of its own, with buttons and the mouse. This one counts your clicks:
+
+```c
+#include <stdio.h>
+#include "rygan.h"
+
+int main(void) {
+    int count = 0;
+    window("Counter", 24, 7);
+    button(0, 4, 24, 3, "Click me", 'c', GREEN);
+    for (;;) {
+        char text[24];
+        sprintf(text, "%d clicks", count);
+        put_text(8, 1, text, WHITE, BLACK);
+        if (wait_key() == 'c')
+            count++;
+    }
+}
+```
+
+- `window` takes a name, and how many characters fit next to each other and below each other.
+- `button` takes its place, its size, its text, a key and a color. A click on it is the same as pressing that key. The place at the top left is `0, 0`.
+- After a click anywhere else, `wait_key()` returns `KEY_CLICK`, and `mouse_column` and `mouse_row` say where it was. While someone drags the mouse, it returns `KEY_DRAG`.
+- The file `compiler/include/rygan.h` on RYGAN has the rest. If you use other `#include` lines, that one has to be the last.
+- [A calculator](compiler/calculator.c) is a bigger example. `programs/` has the games from the store. They work without the C library, so they are much smaller.
+- To take an app out of the menu, delete its program in the Files app.
 
 ## Browse the web
 

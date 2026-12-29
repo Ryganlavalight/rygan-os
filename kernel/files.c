@@ -543,7 +543,7 @@ int cd_is_ours(void) {
 static const char *copy_folder(const char *folder, struct file *theirs, uint32_t cd_start, uint8_t *data, size_t room) {
     const uint32_t per_cd_sector = CD_SECTOR / SECTOR;
     uint64_t start = -1, end = 0;
-    size_t missing = 0, old = 0, free = 0, first = FILES, last = 0;
+    size_t missing = 0, other = 0, free = 0, first = FILES, last = 0;
     for (struct file *file = theirs; file < theirs + FILES; file++) {
         if (!begins(file->name, folder)) {
             *file->name = 0;  // this one can stay where it is
@@ -554,11 +554,11 @@ static const char *copy_folder(const char *folder, struct file *theirs, uint32_t
         if (problem)
             return problem;
         missing += !ours;
-        old += ours && ours->changed < file->changed;
+        other += ours && ours->changed != file->changed;
         start = file->start < start ? file->start : start;
         end = file->start + sectors(file->size) > end ? file->start + sectors(file->size) : end;
     }
-    if (!missing && !old)
+    if (!missing && !other)
         return end ? NULL : "This CD doesn't have that folder.\n";
     for (struct file *file = files; file < files + FILES; file++)
         free += !*file->name;
@@ -599,7 +599,8 @@ static uint32_t read_list(uint8_t sector[CD_SECTOR], struct file *theirs) {
         ? start : 0;
 }
 
-// Gets a folder from RYGAN's CD, unless all of its files are on the disk already and none of them is older.
+// Gets a folder from RYGAN's CD, unless the disk has exactly the same one. What's in there has to fit this RYGAN, so even
+// something newer on the disk makes way.
 const char *folder_from_cd(const char *folder) {
     HOLD(lock);
     if (!files)

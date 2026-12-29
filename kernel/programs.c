@@ -149,6 +149,16 @@ static void say(struct program *p, const char *text) {
         print_to(p->text, *text++);
 }
 
+void program_title(struct program *p, const char *title, size_t length) {
+    length = length < sizeof p->title ? length : sizeof p->title - 1;
+    uint64_t flags = interrupts_off();
+    memset(p->title, 0, sizeof p->title);
+    memcpy(p->title, title, length);
+    p->text->changed = 1;
+    interrupts_restore(flags);
+    print_log(p->title);  // the tests want to know which page or app it is
+}
+
 // The browser is too big for the bootloader, so it stays on the CD until someone opens it. All of its windows use the same file.
 static const char *find_browser(struct program *p) {
     static char lock;
@@ -211,8 +221,10 @@ static void work(void) {
     if (tables)
         give_back(tables, 4);
 
-    if (p->is_browser || (p->drew && p->text == terminal))
+    if (p->is_browser || p->is_app || (p->drew && p->text == terminal))
         text_clear(p->text);
+    if (p->is_app && !problem)
+        p->stop = 1;  // closes its window
     if (!p->stop) {
         if (p->text->column)
             say(p, "\n");
@@ -241,9 +253,12 @@ size_t program_words(char *to, const char *typed) {
 
 enum { ORDINARY, THE_BROWSER, THE_COMPILER };
 
-// Starts a program in a window of its own, or in the terminal if it's the compiler. The file has to be in a block of memory,
-// which is given back later. Returns why that doesn't work, or NULL.
-static const char *start(const char *name, const char words[WORDS_ROOM], uint8_t *file, size_t size, int kind) {
+// Gets everything ready for a program, with a window of its own unless it's the compiler. Returns why that doesn't work, or
+// NULL.
+static const char *prepare(struct program **ready, const char *name, const char words[WORDS_ROOM], uint8_t *file, size_t size,
+                           int kind) {
+    static char lock;
+    HOLD(lock);  // the terminal and the Apps menu may want to start one at the same time
     int number = 0;
     while (number < PROGRAMS && programs[number].text)
         number++;
@@ -252,25 +267,36 @@ static const char *start(const char *name, const char words[WORDS_ROOM], uint8_t
     if (!kernel_tables)
         asm volatile("mov %%cr3, %0" : "=r"(kernel_tables));
 
-    struct program *p = &programs[number];
+    struct program *p = *ready = &programs[number];
     const int is_browser = kind == THE_BROWSER;
     *p = (struct program){ .file = file, .size = size, .is_browser = is_browser, .is_compiler = kind == THE_COMPILER,
                            .title = "Browser", .result = -1 };
     memcpy(p->name, name, strlen(name));
+    if (!is_browser)
+        memcpy(p->title, p->name, sizeof p->title);
     memcpy(p->words, words, sizeof p->words);
     p->is_standard = is_browser || (size > 4 && !memcmp(file, "\x7f" "ELF", 4));
     p->numbers[0] = 0x7f;     // the usual way to calculate: rounding to the nearest number, without interrupting anyone
     p->numbers[1] = 0x03;
     p->numbers[24] = 0x80;
     p->numbers[25] = 0x1f;
-    keyboard_escape = 0;
     struct text *text = p->is_compiler ? terminal
-        : is_browser ? desktop_open(number, p->title, 104, 44, 1) : desktop_open(number, p->name, 80, 25, 0);
+        : is_browser ? desktop_open(number, p->title, 104, 44, 1) : desktop_open(number, p->title, 80, 25, 0);
     if (!text)
         return "There isn't enough memory for its window.\n";
     if (is_browser && text == terminal)
         return "The browser needs the desktop.\n";
     p->text = text;
+    return NULL;
+}
+
+// Starts a program. The file has to be in a block of memory, which is given back later. Returns why that doesn't work, or NULL.
+static const char *start(const char *name, const char words[WORDS_ROOM], uint8_t *file, size_t size, int kind) {
+    struct program *p;
+    const char *problem = prepare(&p, name, words, file, size, kind);
+    if (problem)
+        return problem;
+    keyboard_escape = 0;
     if (!job_start(work, p)) {
         p->stop = p->ended = 1;
         if (p->text == terminal)
@@ -288,8 +314,8 @@ static const char *start(const char *name, const char words[WORDS_ROOM], uint8_t
     return NULL;
 }
 
-// Starts the program in this file, and prints why if that doesn't work.
-static void run_file(const char *file, size_t size, const char *name, const char words[WORDS_ROOM], int kind) {
+// Starts the program in this file. Returns 0 if that doesn't work, after it printed why.
+static int run_file(const char *file, size_t size, const char *name, const char words[WORDS_ROOM], int kind) {
     const size_t room = (size + SECTOR - 1) / SECTOR * SECTOR;
     uint8_t *data = memory_take(room);
     const char *problem = data ? file_load(file, data, room, &size) : "There isn't enough memory for a program.\n";
@@ -300,6 +326,7 @@ static void run_file(const char *file, size_t size, const char *name, const char
         if (data)
             memory_give_back(data);
     }
+    return !problem;
 }
 
 int program_compiler(const char *file, const char words[WORDS_ROOM]) {
@@ -323,8 +350,7 @@ int program_run(const char *name, const char *typed) {
         return 0;
     char words[WORDS_ROOM] = "";
     program_words(words, typed);
-    run_file(file, size, name, words, ORDINARY);
-    return 1;
+    return run_file(file, size, name, words, ORDINARY) ? 1 : -1;
 }
 
 void programs_print(void) {
@@ -392,7 +418,7 @@ void program_key(int number, char key) {
 
 void program_point(int number, int key, uint32_t x, uint32_t y) {
     struct program *p = &programs[number];
-    if (!p->is_browser)
+    if (!p->is_browser && (!p->is_app || key == KEY_MOVE))
         return;
     uint64_t flags = interrupts_off();
     if ((key == KEY_MOVE || key == KEY_DRAG) && p->added != p->taken && (uint8_t)p->keys[(p->added - 1) % PROGRAM_KEYS] == key)
@@ -459,6 +485,21 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         break;
     case ASK_TICKS:
         answer = ticks;
+        break;
+    case ASK_WINDOW:
+        if (!program_owns(p, a, b))
+            program_end(NOT_ITS_MEMORY);
+        if (p->is_browser || p->text == terminal)  // the browser's window can fill the screen, so that needs its own size
+            break;
+        p->is_app = 1;
+        program_title(p, (const char *)a, b);
+        desktop_size(p - programs, c, d);
+        break;
+    case ASK_WRITE:
+        if (!program_owns(p, a, b))
+            program_end(NOT_ITS_MEMORY);
+        p->drew = 1;
+        text_write(p->text, (uint32_t)c, c >> 32, (const char *)a, b, (uint32_t)d, d >> 32);
         break;
     default:
         if (p->is_browser && what <= ASK_COPY)

@@ -22,7 +22,8 @@ struct program {
     int is_browser;                          // 1 if it's RYGAN's own web browser. Only that one can use the internet
     int is_compiler;                         // 1 if it's RYGAN's compiler. Only that one may read all of your files
     int result;                              // what a standard program says at its end. 0 means that it did its work
-    char title[NAME_ROOM];                   // of the page in the browser
+    int is_app;                              // 1 if it asked for a window of its own size, so the mouse works in there
+    char title[NAME_ROOM];                   // of its window
     int drew;                                // whether it has drawn on the screen, instead of just printing
     volatile uint32_t keys[PROGRAM_KEYS];
     volatile uint16_t added, taken;
@@ -46,6 +47,7 @@ int program_map(struct program *p, uint64_t address, size_t bytes);     // 0 if 
 void program_unmap(struct program *p, uint64_t address, size_t bytes);
 int program_owns(struct program *p, uint64_t address, size_t bytes);    // whether all of this is its own memory
 void program_check(struct program *p);                                  // doesn't return if it should stop
+void program_title(struct program *p, const char *title, size_t length);
 uint32_t program_read_key(struct program *p);                           // 0 if there is none
 
 void browser_start(void);

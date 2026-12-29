@@ -49,16 +49,6 @@ void browser_end(int number) {
         drop(&orders[number][i]);
 }
 
-static void set_name(struct program *p, const char *name, size_t length) {
-    length = length < sizeof p->title ? length : sizeof p->title - 1;
-    uint64_t flags = interrupts_off();
-    memset(p->title, 0, sizeof p->title);
-    memcpy(p->title, name, length);
-    p->text->changed = 1;
-    interrupts_restore(flags);
-    print_log(p->title);  // the tests want to know which page it is
-}
-
 // Tells the browser what became of an order. `to` is where it wants to have what came, or 0.
 static int tell(struct program *p, struct order *order, struct fetched *fetched, uint64_t to) {
     if (order->state != HERE)
@@ -86,7 +76,7 @@ uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, 
     case ASK_NAME:
         if (!program_owns(p, a, b))
             program_end(NOT_ITS_MEMORY);
-        set_name(p, (const char *)a, b);
+        program_title(p, (const char *)a, b);
         break;
     case ASK_DRAW:
         if (b > MOST_WIDE || c > MOST_WIDE || !program_owns(p, a, b * c * sizeof(uint32_t)))
