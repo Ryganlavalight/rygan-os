@@ -5,11 +5,13 @@
 
 #define JOBS 8            // how many things RYGAN gets at the same time, for all browser windows together
 #define MOST (8 << 20)    // how many bytes one of them can have
+#define MOST_SENT (1 << 20)  // and how many it can send, in a form
 #define MOST_WIDE 65536   // no picture for the window can be wider than this, or higher
 
 enum { NOTHING, WANTED, COMING, HERE };
 static struct order {
     struct fetch fetch;
+    struct wanted wanted;
     volatile int state, stop;
 } orders[PROGRAMS][FETCHES];
 
@@ -23,6 +25,8 @@ static void work(void) {
         for (struct order *order = orders[0]; order < orders[PROGRAMS]; order++)
             if (change(order, WANTED, COMING)) {
                 web_fetch(&order->fetch);
+                if (order->wanted.is_page)
+                    cookies_save();
                 change(order, COMING, HERE);
             }
 }
@@ -41,12 +45,42 @@ static void drop(struct order *order) {
     if (order->fetch.data)
         memory_give_back(order->fetch.data);
     order->fetch.data = NULL;
+    if (order->wanted.body)
+        memory_give_back((void *)order->wanted.body);
+    order->wanted.body = 0;
     order->state = NOTHING;
 }
 
 void browser_end(int number) {
     for (int i = 0; i < FETCHES; i++)
         drop(&orders[number][i]);
+    for (int i = 0; i < PROGRAMS; i++)
+        if (i != number && program_is_browser(i))
+            return;
+    cookies_end();
+}
+
+// Copies what the browser wants to have, because it can change its own memory at any time. Returns 0 if there's no memory.
+static int take(struct program *p, struct order *order, const struct wanted *from) {
+    struct wanted *w = &order->wanted;
+    if (!program_owns(p, (uint64_t)from, sizeof *from))
+        program_end(NOT_ITS_MEMORY);
+    *w = *from;
+    const uint64_t body = w->body;
+    w->body = 0;
+    w->address[ADDRESS_ROOM - 1] = w->from[ADDRESS_ROOM - 1] = w->type[sizeof w->type - 1] = 0;
+    if (w->is_form) {
+        if (w->size > MOST_SENT || !program_owns(p, body, w->size))
+            program_end(NOT_ITS_MEMORY);
+        uint8_t *copy = memory_take(w->size + 1);
+        if (!copy)
+            return 0;
+        memcpy(copy, (const void *)body, w->size);
+        w->body = (uint64_t)copy;
+    }
+    order->fetch = (struct fetch){ .stop = &order->stop, .most = MOST, .wanted = w };
+    memcpy(order->fetch.address, w->address, sizeof w->address);
+    return 1;
 }
 
 static void set_name(struct program *p, const char *name, size_t length) {
@@ -94,23 +128,28 @@ uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, 
         text_picture(p->text, (const uint32_t *)a, b, c);
         break;
     case ASK_FETCH:
-        if (c >= ADDRESS_ROOM || (c && !program_owns(p, b, c)))
-            program_end(NOT_ITS_MEMORY);
         drop(order);
-        if (!c)
+        if (!b)
             break;
-        memset(order, 0, sizeof *order);
-        order->fetch.stop = &order->stop;
-        order->fetch.most = MOST;
-        order->fetch.may_pack = 1;
-        memcpy(order->fetch.address, (const void *)b, c);
-        order->state = WANTED;
+        order->stop = 0;
+        order->state = take(p, order, (const struct wanted *)b) ? WANTED : HERE;
+        if (order->state == HERE)
+            order->fetch = (struct fetch){ .problem = "There isn't enough memory for that.\n" };
         break;
     case ASK_COPY:
         if (!program_owns(p, a, b))
             program_end(NOT_ITS_MEMORY);
         clipboard_set((const char *)a, b);
         break;
+    case ASK_PASTE:
+        if (!p->may_paste)
+            break;
+        p->may_paste = 0;
+        b = b < clipboard_length ? b : clipboard_length;
+        if (!program_owns(p, a, b))
+            program_end(NOT_ITS_MEMORY);
+        memcpy((void *)a, clipboard, b);
+        return b;
     case ASK_FETCHED:
         return tell(p, order, (struct fetched *)b, c);
     }

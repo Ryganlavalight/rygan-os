@@ -34,6 +34,7 @@ void clock_print_calendar(const char *month, int year);  // the month is a name 
 void clock_set_zone(const char *name);  // prints them all if the name is empty
 const char *clock_zone(size_t number);  // the name of this time zone, or NULL after the last one
 uint64_t clock_now(void);        // how many seconds it is since 1970 in UTC, like Linux counts them
+uint64_t clock_of(int year, int month, int day);  // the same for the start of any day from then on
 #define CLOCK_SETTING 15
 void clock_setting(char text[CLOCK_SETTING]);  // the time zone, the way that the C library of standard programs wants it
 
@@ -316,13 +317,21 @@ void store_install(const char *name);
 void store_update(void);         // gets the newest of all programs that are on the disk
 void store_remove(const char *name);
 
+// cookies.c
+char *cookies_send(char *to, const char *address, const struct wanted *wanted, int sends_form);  // adds the line with them to a
+                                 // request, and returns its end
+void cookies_take(const char *answer, const char *address, const struct wanted *wanted);  // remembers those in its header
+void cookies_save(void);
+void cookies_end(void);          // the last window of the browser is closed
+
 // web.c
 void print_line(const char *text);  // up to the first line break
 struct fetch {                   // something that RYGAN gets from the web
     char address[ADDRESS_ROOM];  // pages move, so afterwards that's where it really was
     const volatile int *stop;    // points to something that turns 1 once nobody wants it any more
     size_t most;                 // how many bytes it can have
-    int may_pack;                // 1 if the answer may come compressed, as a gzip file
+    const struct wanted *wanted;  // what the browser ordered, or NULL if it's not for that. For the browser, the answer may come
+                                 // compressed, as a gzip file, and cookies go with it
     uint8_t *data;               // the answer with a 0 after it. It has to be given back, even after a problem
     size_t body, size;           // where the page or the file starts in there, and where it ends
     const char *problem;         // what went wrong, or NULL

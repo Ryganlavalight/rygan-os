@@ -124,8 +124,24 @@ static const char *receive(struct fetch *f, struct connection *c, struct secure 
     }
 }
 
+// Tells a website where someone comes from, because many only take a form if it's from one of their own pages. Others only
+// get to know which website it was.
+static char *add_origin(char *end, const struct fetch *f, int sends_form) {
+    const char *from = f->wanted->from;
+    const size_t length = path_in(from) - from;
+    if (!length || (starts(from, "https://") && !starts(f->address, "https://")))
+        return end;
+    const int is_ours = path_in(f->address) - f->address == (ptrdiff_t)length && !memcmp(from, f->address, length);
+    end = add(add(end, "\r\nReferer: "), from);
+    if (!is_ours)
+        end = add(end - strlen(from) + length, "/");
+    if (sends_form)
+        end = add(add(end, "\r\nOrigin: "), from) - strlen(from) + length;
+    return end;
+}
+
 // Asks a website for this page and reads the answer. Returns what went wrong, or NULL.
-static const char *request(struct fetch *f) {
+static const char *request(struct fetch *f, int sends_form) {
     char host[256];
     const char *url = f->address, *path = path_in(url);
     int is_secure = starts(url, "https://");
@@ -147,19 +163,33 @@ static const char *request(struct fetch *f) {
     const char *problem = network_find(host, &address, f->stop);
     if (problem)
         return problem;
+    const struct wanted *w = f->wanted;
+    const size_t sent = sends_form ? w->size : 0;
     f->body = f->size = 0;
-    f->data = memory_take(FIRST_ROOM);  // the question is in there first, until the answer comes
+    f->data = memory_take(FIRST_ROOM + sent);  // the question is in there first, until the answer comes
     if (!f->data)
         return "There isn't enough memory for that.\n";
-    char *text = (char *)f->data, *end = add(add(text, "GET "), *path == '/' ? "" : "/");
+    char number[21] = { 0 };
+    char *text = (char *)f->data, *end = add(add(text, sends_form ? "POST " : "GET "), *path == '/' ? "" : "/");
     end = add(add(add(end, path), " HTTP/1.1\r\nHost: "), host);
-    if (port != usual_port) {
-        char number[8] = { 0 };
-        end = add(add(end, ":"), digits(number + 7, port, 10));
-    }
+    if (port != usual_port)
+        end = add(add(end, ":"), digits(number + 20, port, 10));
     // Websites want to know which browser this is. RYGAN doesn't say its name, because it would give away who you are.
-    end = add(end, "\r\nUser-Agent: Mozilla/5.0 (compatible)\r\nConnection: close\r\n");
-    end = add(end, f->may_pack ? "Accept-Encoding: gzip\r\n\r\n" : "\r\n");
+    end = add(end, "\r\nUser-Agent: Mozilla/5.0 (compatible)\r\nConnection: close");
+    if (w) {
+        end = add(end, w->is_page ? "\r\nAccept: text/html,application/xhtml+xml,*/*;q=0.8" : "\r\nAccept: */*");
+        end = add(end, "\r\nAccept-Language: en-US,en;q=0.9\r\nAccept-Encoding: gzip");
+        end = add_origin(end, f, sends_form);
+        end = add(end, "\r\n");
+        end = cookies_send(end, f->address, w, sends_form) - 2;
+    }
+    if (sends_form) {
+        end = add(add(add(end, "\r\nContent-Type: "), w->type), "\r\nContent-Length: ");
+        end = add(end, digits(number + 20, sent, 10));
+    }
+    end = add(end, "\r\n\r\n");
+    memcpy(end, sent ? (const char *)w->body : "", sent);
+    end += sent;
     struct connection *c = tcp_call(address, port, f->stop);
     struct secure *secure = NULL;
     if (!c)
@@ -191,10 +221,13 @@ static int seconds_to_wait(const struct fetch *f) {
 }
 
 int web_fetch(struct fetch *f) {
-    for (int moves = 0; moves < 6; moves++) {
-        f->problem = request(f);
+    int sends_form = f->wanted && f->wanted->is_form;
+    for (int moves = 0; moves < 20; moves++) {  // logins often go back and forth between several websites
+        f->problem = request(f, sends_form);
         if (f->problem)
             return 0;
+        if (f->wanted)
+            cookies_take((const char *)f->data, f->address, f->wanted);
         int wait = moves < 5 ? seconds_to_wait(f) : 0;
         if (wait) {
             for (int i = 0; i < wait * 100 && !*f->stop; i++)
@@ -209,6 +242,7 @@ int web_fetch(struct fetch *f) {
         while ((uint8_t)*end >= ' ')
             end++;
         *end = 0;
+        sends_form &= !starts(status_of(f), " 301") && !starts(status_of(f), " 302") && !starts(status_of(f), " 303");
         int was_secure = starts(f->address, "https://");
         if (!follow_link(f->address, moved))
             f->problem = "The website sent RYGAN on to an address that makes no sense.\n";

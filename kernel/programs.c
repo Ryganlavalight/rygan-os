@@ -378,11 +378,18 @@ static void add_key(struct program *p, uint32_t key) {
 
 void program_key(int number, char key) {
     struct program *p = &programs[number];
+    if (p->is_browser && !p->ended) {
+        p->may_paste |= key == KEY_PASTE;
+        add_key(p, (uint8_t)key);
+        return;
+    }
+    if (key == (char)('\t' | KEY_SHIFT))
+        return;
     key &= ~KEY_SHIFT;
     if (p->ended)
         p->stop |= key == KEY_ESCAPE || key == '\n';
-    else if (!p->is_browser && key == (p->is_standard ? KEY_COPY : KEY_ESCAPE))  // Ctrl+C, because others may need Esc for
-        p->stop = 1;                                                             // something else
+    else if (key == (p->is_standard ? KEY_COPY : KEY_ESCAPE))  // Ctrl+C, because others may need Esc for something else
+        p->stop = 1;
     else if (key == KEY_PASTE)
         for (size_t i = 0; i < clipboard_length; i++)
             add_key(p, (uint8_t)clipboard[i]);
@@ -461,7 +468,7 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         answer = ticks;
         break;
     default:
-        if (p->is_browser && what <= ASK_COPY)
+        if (p->is_browser && what <= ASK_PASTE)
             answer = browser_asks(p, p - programs, what, a, b, c);
         else
             program_end("It asked RYGAN for something that doesn't exist.");

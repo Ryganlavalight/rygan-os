@@ -24,6 +24,7 @@ struct program {
     int result;                              // what a standard program says at its end. 0 means that it did its work
     char title[NAME_ROOM];                   // of the page in the browser
     int drew;                                // whether it has drawn on the screen, instead of just printing
+    volatile int may_paste;                  // someone pressed Ctrl+V, so the browser gets to know what's on the clipboard
     volatile uint32_t keys[PROGRAM_KEYS];
     volatile uint16_t added, taken;
 

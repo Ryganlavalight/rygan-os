@@ -137,10 +137,15 @@ static const char *write_time(char text[9], struct moment m) {
     return digits(text + 2, (m.hour + 11) % 12 + 1, 10);
 }
 
+#define DAYS_TO_1970 719528  // from the year 0
+
 uint64_t clock_now(void) {
-    const uint32_t days_to_1970 = 719528;  // from the year 0
     uint32_t seconds, days = clock_date(&seconds);
-    return (days - days_to_1970) * 86400ull + seconds;
+    return (days - DAYS_TO_1970) * 86400ull + seconds;
+}
+
+uint64_t clock_of(int year, int month, int day) {
+    return (day_number(year, month, day) - DAYS_TO_1970) * 86400ull;
 }
 
 const char *clock_time(char text[9]) {

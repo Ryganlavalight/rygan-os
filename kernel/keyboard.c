@@ -2,6 +2,7 @@
 #include "kernel.h"
 
 #define ESCAPE      0x01
+#define TAB         0x0f
 #define LEFT_SHIFT  0x2a
 #define RIGHT_SHIFT 0x36
 #define CAPS_LOCK   0x3a
@@ -76,6 +77,8 @@ void keyboard_interrupt(void) {
         caps = !caps;
     if (code == F5 && keyboard_for == FOR_DESKTOP)
         add(FOR_DESKTOP, KEY_F5);
+    if (code == TAB && shift && keyboard_for == FOR_DESKTOP)
+        add(FOR_DESKTOP, '\t' | KEY_SHIFT);
     if (control) {
         static const char letters[][2] = {
             { 'a', KEY_ALL }, { 'c', KEY_COPY }, { 'x', KEY_CUT }, { 'v', KEY_PASTE }, { 'z', KEY_UNDO }, { 'l', KEY_LINE },
