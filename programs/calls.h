@@ -20,7 +20,13 @@ enum {  // keys that aren't characters. No typed character has these numbers
 // To ask RYGAN for something, a program sets off this interrupt with one of the numbers below in rax.
 #define ASK 0x80
 enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, ASK_SLEEP, ASK_TICKS,
-       ASK_NAME, ASK_DRAW, ASK_FETCH, ASK_FETCHED, ASK_COPY, ASK_PASTE };  // the last six are only for RYGAN's browser
+       ASK_NAME, ASK_DRAW, ASK_FETCH, ASK_FETCHED, ASK_COPY,  // these five are only for RYGAN's browser
+       ASK_WINDOW, ASK_WRITE,
+       ASK_PASTE };                                           // and so is this one
+
+// ASK_WINDOW gives the program's window another name and another size, counted in characters. From then on, the program is an
+// app: it gets to know what the mouse does, and its window closes when it ends. ASK_WRITE writes a text at any place, with a
+// color for the characters and one for what's behind them.
 
 // ASK_NAME sets the name of the browser's window, and ASK_DRAW its picture, with how many dots it's wide and high. Someone can
 // change the size of the window at any time, and pictures with another size aren't shown. ASK_FETCH orders something from the
@@ -37,9 +43,10 @@ struct wanted {                  // what ASK_FETCH orders
     char type[100];              // the way that it's written down
 };
 
-// For the browser, ASK_KEY also returns what the mouse does: KEY_CLICK when the button goes down, KEY_DRAG for every new place
-// until it goes up, KEY_MOVE for those without the button, and KEY_WHEEL_UP or KEY_WHEEL_DOWN for every step of the wheel. The
-// place in the picture is in the bits from 8 and 20 on. When the mouse leaves the window, it's on the place NOWHERE, NOWHERE.
+// For the browser and for apps, ASK_KEY also returns what the mouse does: KEY_CLICK when the button goes down, KEY_DRAG for
+// every new place until it goes up, and KEY_WHEEL_UP or KEY_WHEEL_DOWN for every step of the wheel. The place in the window is
+// in the bits from 8 and 20 on, counted in dots. Only the browser also gets KEY_MOVE, for new places without the button. When
+// the mouse leaves its window, that's the place NOWHERE, NOWHERE.
 #define NOWHERE 4095
 struct fetched {
     uint64_t body, size;         // where the page starts in the answer, and where it ends. It may be a gzip file

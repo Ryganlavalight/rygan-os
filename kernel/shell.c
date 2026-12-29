@@ -423,7 +423,8 @@ static void keys(void) {
           "F5                  compiles and runs C code, or shows where a mistake is\n"
           "\nIn the browser:\n"
           "Ctrl+L              lets you type a new address\n"
-          "Backspace, F5       goes back to the last page, and loads this one again\n");
+          "Backspace, F5       goes back to the last page, and loads this one again\n"
+          "Tab, Shift+Tab      goes to the next field, button or link, or to the one before\n");
 }
 
 static void do_file(void);

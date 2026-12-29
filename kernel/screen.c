@@ -139,6 +139,17 @@ void text_put(struct text *text, size_t column, size_t row, char c, uint32_t ink
     flip_cursor(text);
 }
 
+void text_write(struct text *text, size_t column, size_t row, const char *string, size_t length, uint32_t ink, uint32_t paper) {
+    flip_cursor(text);
+    for (char looks; length && column < text->columns && row < text->rows; column++) {
+        const size_t size = font_char(string, length, &looks);
+        draw_char(place(text, column, row), text->width, text->scale, looks, ink, paper);
+        string += size;
+        length -= size;
+    }
+    flip_cursor(text);
+}
+
 void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_t high) {
     uint64_t flags = interrupts_off();
     const struct text now = *text;  // its window may get another size at any time

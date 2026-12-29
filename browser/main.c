@@ -741,7 +741,7 @@ static void press_window(uint32_t key) {
         wanted_scroll = -1;
         *part = 0;
         scroll_to(scroll_x, key == KEY_HOME ? 0 : INFINITY);
-    } else if (key == '\b') {
+    } else if (key == '\b' && !(now.focused && field_is(now.focused))) {  // someone who fills in a form doesn't want to lose that
         go_to_visit(visit - 1);
     } else if (key > ' ' && key < 127) {
         start_typing(0);

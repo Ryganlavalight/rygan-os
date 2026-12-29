@@ -11,6 +11,7 @@
 #define KEYS   (6 * CHAR_W)   // the menu is wider, because it also shows the keys for the apps
 #define ROWS   500            // how many rows the terminal remembers, with those that you see
 #define WHEEL  3              // how many rows a step of the mouse wheel is
+#define SOON   20             // a new window opens after this many ticks, if nothing is in it until then
 #define CLOSE  (4 * CHAR_W)   // this much of a window's bar, at its right end, closes it. As much before that changes its size
 
 static const char pointer[18][13] = {
@@ -54,10 +55,15 @@ static struct window apps[WINDOWS] = {
     { .name = "System monitor", .text = { .columns = 39, .rows = 7 } },
 };
 static int open[WINDOWS], count;   // the apps that are open, from the back to the front
-static volatile int is_new[PROGRAMS];  // 1 if a program just got a window, and it isn't open yet
+static volatile uint64_t is_new[PROGRAMS];  // since when a program has a window that isn't open yet, or 0
+static volatile struct {
+    size_t columns, rows;
+} wanted[PROGRAMS];                // the size that a program wants for its window, or 0
 
 static struct window wallpaper, taskbar, menu;
-static int menu_open, chosen;      // chosen is the app in the menu that the pointer is on, or -1
+static int menu_open, chosen;      // chosen is the line in the menu that the pointer is on, or -1
+static struct item listed[FILES];  // the programs in the menu. They come first, and the apps are below them, so that those
+static int listed_count;           // always stay in the same places
 
 static uint32_t *picture;          // what belongs on the screen
 static uint32_t width, height;
@@ -192,12 +198,39 @@ static void draw_taskbar(void) {
 
 static void draw_menu(void) {
     fill(&menu, 0, 0, menu.width, menu.height, GREY);
-    for (int app = 0; app < APPS; app++) {
-        fill(&menu, 1, 1 + app * BAR, menu.width - 2, BAR, app == chosen ? GREY : BLACK);
-        write(&menu, MARGIN, 1 + app * BAR, apps[app].name, app == chosen ? BLACK : GREY, app == chosen ? GREY : BLACK);
+    for (int line = 0; line < listed_count + APPS; line++) {
+        const int app = line - listed_count;
+        const uint32_t top = 1 + line * BAR, ink = line == chosen ? BLACK : GREY, paper = line == chosen ? GREY : BLACK;
+        const char *name = app < 0 ? listed[line].name : apps[app].name;
+        fill(&menu, 1, top, menu.width - 2, BAR, paper);
+        write(&menu, MARGIN, top, name, ink, paper);
+        if (*name >= 'a' && *name <= 'z')  // it looks better with a capital
+            write(&menu, MARGIN, top, (const char[]){ *name + 'A' - 'a', 0 }, ink, paper);
         const char key[] = { 'A', 'l', 't', '+', '1' + app, 0 };
-        write(&menu, TAB, 1 + app * BAR, key, app == chosen ? DARK : DIM, app == chosen ? GREY : BLACK);
+        if (app >= 0)
+            write(&menu, TAB, top, key, line == chosen ? DARK : DIM, paper);
     }
+    if (listed_count)
+        fill(&menu, 1, 1 + listed_count * BAR, menu.width - 2, 1, DARK);
+    fill(&menu, menu.width - 1, 0, 1, menu.height, GREY);  // once more, because of long names
+}
+
+// Finds out which programs are on the disk.
+// shortcut: the menu only has as many as fit on the screen, give it a second column once someone has more
+static void open_menu(void) {
+    const int count = folder_list("", listed), most = (taskbar.y - 2) / BAR - APPS;
+    listed_count = 0;
+    for (int i = 0; i < count && listed_count < most; i++) {
+        struct item *program = &listed[listed_count];
+        *program = listed[i];
+        if (!ends_with(program->name, PROGRAM_ENDING))
+            continue;
+        program->name[strlen(program->name) - strlen(PROGRAM_ENDING)] = 0;
+        listed_count++;
+    }
+    menu.height = (listed_count + APPS) * BAR + 2;
+    menu.y = taskbar.y - menu.height;
+    menu_open = 1;
 }
 
 static void show_all(void) {
@@ -225,7 +258,7 @@ static void move_pointer(uint32_t x, uint32_t y) {
     show_move(old_x, old_y, x, y, POINTER_WIDTH, POINTER_HEIGHT);
 
     int before = chosen;
-    chosen = is_over(&menu) ? (int)within(y - menu.y - 1, APPS * BAR - 1) / BAR : -1;
+    chosen = is_over(&menu) ? (int)within(y - menu.y - 1, menu.height - 3) / BAR : -1;
     if (menu_open && chosen != before) {
         draw_menu();
         show(&menu);
@@ -401,6 +434,14 @@ static int open_browser(void) {
     return TERMINAL;
 }
 
+// The same for a program from the menu.
+static int open_program(const char *name) {
+    if (program_run(name, "") > 0)
+        return -1;
+    print("> ");
+    return TERMINAL;
+}
+
 // Alt and a number bring an app to the front, in the order of the menu, and after those the programs. Alt+X closes a window.
 static void press_alt(char key) {
     int app = key - '1', is_open = 0;
@@ -502,13 +543,16 @@ static void hover(void) {
 static void press(void) {
     int app = -1, wants = FILER_STAYS;
     if (menu_open) {
-        app = chosen;
         menu_open = 0;
+        if (chosen >= 0)
+            app = chosen < listed_count ? open_program(listed[chosen].name) : chosen - listed_count;
         if (app == BROWSER)
             app = open_browser();
     } else if (is_over(&taskbar)) {
-        menu_open = pointer_x < TAB;
-        app = menu_open ? -1 : app_at(pointer_x / TAB);
+        if (pointer_x < TAB)
+            open_menu();
+        else
+            app = app_at(pointer_x / TAB);
     } else {
         int i = under_pointer();
         if (i < 0)
@@ -547,17 +591,41 @@ static void press(void) {
     show_front();
 }
 
-// Opens the windows of programs that just started, and takes away those of programs that are over.
+// Gives a program's window another size, and empties it.
+static void change_size(struct window *window, size_t columns, size_t rows) {
+    struct window new = *window;
+    new.text.columns = columns;
+    new.text.rows = rows;
+    new.text.cursor = 0;
+    set_up(&new);
+    new.picture = memory_take(new.width * new.height * sizeof *new.picture);
+    if (!new.picture)
+        return;
+    memory_give_back(window->picture);
+    *window = new;
+    set_up(window);
+    window->x = within(window->x, width - window->width);
+    window->y = within(window->y, taskbar.y - window->height);
+    text_clear(&window->text);
+}
+
+// Opens the windows of programs that just started, gives them the size that they want, and takes away those of programs that
+// are over. A new window waits for a moment, so that nobody sees it empty, or before it has the right size.
 static void look_after_programs(void) {
     for (int i = 0; i < PROGRAMS; i++) {
         struct window *window = &apps[APPS + i];
-        if (is_new[i]) {
+        if (window->picture && wanted[i].rows) {
+            change_size(window, wanted[i].columns, wanted[i].rows);
+            wanted[i].rows = 0;
+            show_front();
+        }
+        if (is_new[i] && (window->text.changed || ticks - is_new[i] > SOON)) {
             is_new[i] = dragging = selecting = 0;  // those are about the window that was at the front
             raise(APPS + i);
             show_front();
         } else if (window->picture && program_is_over(i)) {
             close(APPS + i);
-            dragging = selecting = 0;
+            wanted[i].rows = is_new[i] = dragging = selecting = 0;
             memory_give_back(window->picture);
             window->picture = NULL;
             program_forget(i);
@@ -657,8 +725,16 @@ struct text *desktop_open(int number, const char *name, size_t columns, size_t r
         resize(number);
     set_up(window);
     text_clear(&window->text);
-    is_new[number] = 1;
+    window->text.changed = 0;
+    is_new[number] = ticks;
     return &window->text;
+}
+
+void desktop_size(int number, size_t columns, size_t rows) {
+    wanted[number].columns = larger(within(columns, (width - 2 * MARGIN) / CHAR_W), 10);  // so there is room for a name
+    wanted[number].rows = larger(within(rows, (taskbar.y - BAR - 2 * MARGIN) / CHAR_H), 1);
+    while (wanted[number].rows)  // also if it should stop, because until then, the memory of its window may move
+        job_sleep(1);
 }
 
 void desktop_edit(void) {
@@ -669,7 +745,7 @@ const char *desktop_start(void) {
     screen_size(&width, &height);
     wallpaper = (struct window){ .width = width, .height = height };
     taskbar = (struct window){ .y = height - BAR, .width = width, .height = BAR };
-    menu = (struct window){ .y = taskbar.y - APPS * BAR - 2, .width = TAB + KEYS, .height = APPS * BAR + 2 };
+    menu = (struct window){ .width = TAB + KEYS, .height = taskbar.y };  // it can get this high
     struct window *windows[3 + APPS] = { &wallpaper, &taskbar, &menu };
     for (int app = 0; app < APPS; app++) {
         struct window *window = windows[3 + app] = &apps[app];

@@ -41,6 +41,20 @@ int main(int count, char **words) {
         return 0;
     }
 
+    if (count > 1 && !strcmp(words[1], "window")) {  // of an impossible size, and with a text that isn't its own
+        static const int sizes[][2] = { { 0, 0 }, { -5, -5 }, { 1 << 30, 1 << 30 }, { 12, 3 } };
+        for (int i = 0; i < 4; i++) {
+            ask(ASK_WINDOW, (uint64_t)"test window", 11, sizes[i][0], sizes[i][1]);
+            const uint64_t columns = ask(ASK_COLUMNS, 0, 0, 0, 0), rows = ask(ASK_ROWS, 0, 0, 0, 0);
+            CHECK(columns >= 10 && columns <= 160 && rows >= 1 && rows <= 50);
+        }
+        ask(ASK_WRITE, (uint64_t)"\xe2\x82", 2, 11, 0);  // the first part of a character
+        ask(ASK_WRITE, (uint64_t)"outside", 7, (uint64_t)-1, 0);
+        ask(ASK_WRITE, (uint64_t)KERNEL, 7, 0, 0);
+        printf("WRONG: it can show the kernel's memory\n");
+        return 0;
+    }
+
     CHECK(write(1, KERNEL, 10) == -1 && errno == EFAULT);
     CHECK(write(1, text, (size_t)-1) == -1 && errno == EFAULT);
     CHECK(read(0, KERNEL, 10) == -1 && errno == EFAULT);

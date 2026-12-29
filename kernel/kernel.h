@@ -4,12 +4,13 @@
 #include <stdint.h>
 #include "../programs/address.h"
 #include "../programs/calls.h"
+#include "../programs/colors.h"
 
 #define PAGE 4096                // the processor manages memory in pieces of this many bytes
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "2.6"
+#define VERSION "2.8"
 
 struct text;                     // see screen.c below
 struct connection;               // see tcp.c below
@@ -50,6 +51,7 @@ const char *desktop_start(void); // from now on print() writes in a window. Retu
 // The next one opens a window for a program and returns what it can write on, or NULL if there isn't enough memory. Without a
 // desktop, that's the terminal. If `fills` is 1, the window fills the screen until someone wants it to be this small.
 struct text *desktop_open(int number, const char *name, size_t columns, size_t rows, int fills);
+void desktop_size(int number, size_t columns, size_t rows);  // gives the window of the current job's program another size
 void desktop_edit(void);         // brings the editor to the front
 
 // disk.c
@@ -105,7 +107,7 @@ const char *file_new(const char *name);  // an empty one
 const char *file_delete(const char *name, int with_contents);  // or a folder, and everything in it if that's 1
 const char *file_move(const char *from, const char *to, int keep);  // gives it a new name, or makes a copy if keep is 1
 const char *folder_add(const char *name);
-const char *folder_from_cd(const char *folder);  // the same as on RYGAN's CD, unless what's on the disk is newer
+const char *folder_from_cd(const char *folder);  // makes it the same as on RYGAN's CD
 const char *file_from_cd(const char *name, uint8_t **to, size_t *size);  // straight into a block of memory
 int cd_is_ours(void);            // 0 if another CD is in the drive, or none
 const char *file_load(const char *name, void *to, size_t room, size_t *size);  // a file that isn't there counts as empty
@@ -204,7 +206,8 @@ void pc_answer(struct connection *c, const char *request);
 void programs_start(void);       // copies the programs from the ISO to a new disk
 const char *program_save(const char *file, const char *data, size_t size);  // like file_save()
 #define PROGRAMS 4               // how many can run at the same time
-int program_run(const char *name, const char *typed);  // starts it, in a window of its own. 0 if there is none
+int program_run(const char *name, const char *typed);  // starts it, in a window of its own. Returns 0 if there is none, and -1
+                                 // if that didn't work and it printed why
 void programs_print(void);       // those that are running
 void program_stop(const char *name);
 int program_close_all(const char *name);  // with this name. Returns how many there were
@@ -214,8 +217,8 @@ int program_compiler(const char *file, const char words[WORDS_ROOM]);  // runs R
                                  // terminal. Returns its result, or -1 if it didn't get to its end
 int program_browse(const char *address);  // opens the web browser. 0 if that didn't work, and it printed why
 void program_key(int number, char key);
-void program_point(int number, int key, uint32_t x, uint32_t y);  // for the browser, see calls.h. The key is KEY_CLICK,
-                                 // KEY_DRAG, KEY_MOVE, KEY_WHEEL_UP or KEY_WHEEL_DOWN
+void program_point(int number, int key, uint32_t x, uint32_t y);  // for the browser and for apps, see calls.h. The key is
+                                 // KEY_CLICK, KEY_DRAG, KEY_MOVE, KEY_WHEEL_UP or KEY_WHEEL_DOWN
 int program_is_browser(int number);  // whether it's one that still runs
 void program_close(int number);  // makes it stop
 int program_is_over(int number); // 1 if it has ended and nobody wants to see what it wrote any more
@@ -228,18 +231,6 @@ uint64_t program_stack_bottom(void);
 // screen.c
 #define CHAR_W 8                 // the size of the font's characters
 #define CHAR_H 16
-#define BLACK  0x000000
-#define DARK   0x444444
-#define DIM    0x777777          // text that matters less
-#define GREY   0xaaaaaa
-#define WHITE  0xffffff
-#define GREEN  0x2e8b2e
-#define LIT    0x44cc44          // green text
-#define RED    0xff5555          // these are for code in the editor and for standard programs
-#define YELLOW 0xcccc44
-#define BLUE   0x5588ff
-#define PURPLE 0xcc66cc
-#define CYAN   0x44cccc
 struct text {                    // something to write on: the whole screen, or a part of a window
     volatile uint32_t *at;       // its top left corner
     size_t width;                // of the picture that it's in, in pixels
@@ -267,6 +258,7 @@ void text_clear(struct text *text);
 void text_char(struct text *text, char c);
 void text_print(struct text *text, const char *string);
 void text_put(struct text *text, size_t column, size_t row, char c, uint32_t ink);
+void text_write(struct text *text, size_t column, size_t row, const char *string, size_t length, uint32_t ink, uint32_t paper);
 void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_t high);  // shows this in place of the text, if
                                  // it's just as big
 void text_move(struct text *text, int distance);  // moves the cursor this many characters, back if it's negative
