@@ -43,6 +43,8 @@ pages = {
         * { width: calc(""" + "(" * 9000 + "1px" + "; margin: -1e30px; font-size: 1e30px; --a: var(--b) var(--b); --b: var(--a) var(--a) }"
         + " >" * 9000 + "a {</style>" + "<table><tr><td colspan=999 rowspan=999>" * 300 + "<ul><li>" * 300 + "</b></table></p>" * 300
         + "&#999999999;&#0;&nothing;<a href=" + "x" * 9000 + ">x</a><div style=float:right>" * 300 + "<svg>" * 300,
+    "/login": """<title>Log in</title><form method=post><input name=user autofocus><p><input name=password type=password><p><select name=for>
+        <option>Today<option value=always>All days</select><p><label><input type=checkbox name=sure>Sure</label><p><button name=go>Go</button></form>""",
     "/again": "<title>Second try</title>",
     "/busy": "<title>Busy page</title>" + "<div style=float:right>x" * 200000,
 }
@@ -68,6 +70,9 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif self.path.endswith(".css"):
             assert "gzip" in self.headers["Accept-Encoding"]
             self.answer(200, "text/css", gzip.compress(pages[self.path].encode()), ("Content-Encoding", "gzip"))
+        elif self.path == "/home":
+            knows_you = self.headers["Cookie"] == "session=7f3a"
+            self.answer(200, "text/html", b"<title>Hello Ada</title>" if knows_you else b"<title>Who are you</title>")
         elif self.path in pages:
             self.answer(200, "text/html; charset=utf-8", pages[self.path].encode())
         elif self.path == "/text":
@@ -88,6 +93,12 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.answer(200, "image/svg+xml", svg)
         else:
             self.answer(404, "text/html", b"<title>Not here</title>")
+    def do_POST(self):
+        data, host = self.rfile.read(int(self.headers["Content-Length"])), "http://" + self.headers["Host"]
+        if (data, self.headers["Origin"]) == (b"user=Ada+B&password=p%2Fw&for=always&sure=on&go=", host):
+            self.answer(303, "text/html", b"", ("Location", "home"), ("Set-Cookie", "session=7f3a; Max-Age=999; HttpOnly; SameSite=Strict"))
+        else:
+            self.answer(403, "text/html", b"<title>WRONG</title>" + data)
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
 print(server.server_port, flush=True)
 server.serve_forever()' > "$log.1" 2> "$log.2" &
@@ -137,6 +148,10 @@ free() {
         line "$site/text" && saw 1 "^http://$site/text$" && line "$site/file" && saw 1 "^A file$" &&
         line "$site/blue.jpg" && saw 1 "^http://$site/blue.jpg$" && dot 640 64 001 &&
         line "10.0.2.2:1" && saw 1 "^That didn't work$" &&
+        line "$site/home" && saw 1 "^Who are you$" && line "$site/login" && saw 1 "^Log in$" && sleep 1 &&
+        letters "Ada X" && press backspace && letters "B" && press tab && letters "p/w" && press tab a tab spc ret && saw 1 "^Hello Ada$" &&
+        click 1260 12 && sleep 0.5 && line "browse $site/home" && saw 2 "^Hello Ada$" && click 1260 12 && sleep 0.5 &&
+        line "delete settings/cookies" && line "browse $site/home" && saw 2 "^Who are you$" &&
         line "$site/busy" && sleep 3 && click 1260 12 && sleep 0.5 && app 4 && saw 3 "^Browser$" && click 1260 12 && sleep 0.5 &&
         line "mem" && sleep 1 && line "uptime" && saw 1 "running for" && free > "$log.5"
     echo quit 2> /dev/null
@@ -147,4 +162,4 @@ if ! grep -q "running for" "$log" || grep -q "WRONG" "$log" || ! cmp "$log.4" "$
     cat "$log" "$log.2"
     exit 1
 fi
-echo "RYGAN's browser shows pages with styles, pictures and menus, and nasty pages can't break it."
+echo "RYGAN's browser shows pages with styles, pictures and menus, logs in to a website, and nasty pages can't break it."
