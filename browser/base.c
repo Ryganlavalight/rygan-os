@@ -10,7 +10,7 @@ struct block {
     size_t size;
     _Alignas(16) char data[];
 };
-struct pool page_pool, style_pool, drawing_pool, layout_pool;
+struct pool page_pool, style_pool, old_styles, drawing_pool, layout_pool;
 static size_t taken, steps;
 
 void *pool_take(struct pool *pool, size_t size) {

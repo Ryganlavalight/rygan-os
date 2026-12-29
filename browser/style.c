@@ -2517,6 +2517,10 @@ void style_again(struct node *top) {
 void style_page(struct page *page) {
     for (struct node *n = page->root; n; n = node_next(n, NULL))
         forget_styles(n);
+    if (!old_styles.blocks) {
+        old_styles = style_pool;
+        style_pool = (struct pool){ 0 };
+    }
     pool_empty(&style_pool);
     memset(shared, 0, sizeof shared);
     page_quirks = page->quirks;

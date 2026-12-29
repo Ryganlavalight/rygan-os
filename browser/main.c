@@ -335,8 +335,15 @@ static uint8_t *take(int order) {
     return all;
 }
 
+static uint8_t *page_data;   // what came for a page, until it's open
+
+static void drop_page_data(void) {
+    free(page_data);
+    page_data = NULL;
+}
+
 static void take_page(void) {
-    uint8_t *data = take(0);
+    uint8_t *data = page_data = take(0);
     arrive(fetched.address, is_answer);
     if (!data || *fetched.problem) {
         *part = 0;
@@ -344,7 +351,7 @@ static void take_page(void) {
         show_text("<title>That didn't work</title>" LOOK "<h1>That didn't work</h1><p>%s<p>%s", data ? fetched.problem : "This page is too big for the browser.",
                   scheme_of(fetched.address) == 8 && strstr(fetched.problem, "answer")
                       ? "If this website is an old one, or one at home, type http:// before its address." : "");
-        free(data);
+        drop_page_data();
         return;
     }
     const char *type = header_line((char *)data, "content-type:");
@@ -370,7 +377,7 @@ static void take_page(void) {
         show_text("<title>A file</title>" LOOK "<h1>This is a file, not a page</h1><p>To download it, type this in the terminal:<pre>get %s</pre>",
                   fetched.address, "");
     }
-    free(data);
+    drop_page_data();
 }
 
 static void take_file(int order) {
@@ -820,6 +827,7 @@ int main(int count, char **words) {
         if (++failures > 3)
             return 1;
         page_rescue();
+        drop_page_data();
         show_text("<title>That didn't work</title>" LOOK "<h1>This page is too much for RYGAN's browser</h1><p>%s", problem, "");
     } else {
         show_page(start_page, start_page_end - start_page, "");

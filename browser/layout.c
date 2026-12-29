@@ -914,7 +914,9 @@ void scroll_room(const struct box *b, float *right, float *down) {
 void layout_forget(void) {
     lines_forget();
     pool_empty(&layout_pool);
+    pool_empty(&old_styles);
     page_box = NULL;
+    page_texts.count = 0;
     floats.count = 0;
     measuring = 0;
 }
