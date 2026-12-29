@@ -116,18 +116,28 @@ static int is_known_type(const char *type) {
     return !type;
 }
 
+// A <picture> can offer several versions. This finds the first one that's for this screen, or returns NULL.
+static const struct node *version_of(const struct node *n, const char **best, size_t *length) {
+    for (const struct node *s = node_is(n->parent, W_picture) ? n->parent->first : NULL; s && s != n; s = s->after) {
+        const char *list = node_is(s, W_source) ? node_value(s, W_srcset) : NULL, *media = node_value(s, W_media);
+        if (list && is_known_type(node_value(s, W_type)) && (!media || css_media(css_tokens(media, strlen(media))))
+            && (*best = best_source(list, shown_width(s), NULL, length)))
+            return s;
+    }
+    return NULL;
+}
+
+const struct node *picture_sizes(const struct node *n) {
+    const char *link;
+    size_t length;
+    const struct node *version = version_of(n, &link, &length);
+    return version && (node_has(version, W_width) || node_has(version, W_height)) ? version : n;
+}
+
 static const char *source_of(struct node *n, size_t *length) {
     static const word names[] = { W_src, W_data_src, 0 };
-    if (node_is(n->parent, W_picture))
-        for (struct node *s = n->parent->first; s && s != n; s = s->after) {
-            const char *list = node_is(s, W_source) ? node_value(s, W_srcset) : NULL, *media = node_value(s, W_media);
-            const char *best = list && is_known_type(node_value(s, W_type)) && (!media || css_media(css_tokens(media, strlen(media))))
-                               ? best_source(list, shown_width(s), NULL, length) : NULL;
-            if (best)
-                return best;
-        }
-    const char *list = node_value(n, W_srcset), *best = list ? best_source(list, shown_width(n), node_value(n, W_src), length) : NULL;
-    if (best)
+    const char *best = NULL, *list = node_value(n, W_srcset);
+    if (version_of(n, &best, length) || (list && (best = best_source(list, shown_width(n), node_value(n, W_src), length))))
         return best;
     if (n->name == W_video) {
         const char *poster = node_value(n, W_poster);
@@ -169,7 +179,8 @@ int is_picture(struct node *n) {
         return 1;
     case W_img: {
         const struct file *f = picture_file(n);
-        return f ? f->state != MISSING && (f->state != HERE || picture_size(n->file, &w, &h, &ratio)) : !node_value(n, W_alt);
+        const char *alt = node_value(n, W_alt);
+        return f ? f->state != MISSING && (f->state != HERE || picture_size(n->file, &w, &h, &ratio)) : !alt || !*alt;
     }
     case W_object:
         return !n->first || picture_size(picture_file(n), &w, &h, &ratio);

@@ -103,7 +103,8 @@ struct box *field_box(struct node *n) {
     switch (kind) {
     case BUTTON_FIELD: case IMAGE_FIELD: {
         struct box *t = pool_take(&layout_pool, sizeof *t);
-        *t = (struct box){ .kind = TEXT_BOX, .node = n, .style = s, .text = field_label(n), .length = strlen(field_label(n)), .on_line = 1, .parent = b };
+        const char *label = *field_label(n) ? field_label(n) : "\xe2\x80\x8b";  // nobody sees that one, but it's as high as others
+        *t = (struct box){ .kind = TEXT_BOX, .node = n, .style = s, .text = label, .length = strlen(label), .on_line = 1, .parent = b };
         b->kind = FLOW_BOX;
         b->has_lines = b->centers = 1;
         b->first = b->last = t;
@@ -136,14 +137,26 @@ struct box *field_box(struct node *n) {
         b->natural_h = line + 2;
         break;
     }
+    case CHECK_FIELD: case RADIO_FIELD:
+        b->natural_w = b->natural_h = s->appearance == W_none ? 0 : 13;
+        break;
     default:                     // the style sheet of the browser knows the size of the others
         break;
     }
     return b;
 }
 
+static int kind_of_box(const struct box *b) {
+    return b->node && !b->part ? field_kind(b->node) : NO_FIELD;
+}
+
+int is_field_box(const struct box *b) {
+    const int kind = kind_of_box(b);
+    return kind != NO_FIELD && kind != IMAGE_FIELD;
+}
+
 void field_lines(struct box *b) {
-    const int kind = b->node && !b->part ? field_kind(b->node) : NO_FIELD;
+    const int kind = kind_of_box(b);
     const struct style *s = b->style;
     if (kind == CHECK_FIELD || kind == RADIO_FIELD || kind == RANGE_FIELD || kind == BAR_FIELD)
         b->base = b->h;
@@ -399,8 +412,10 @@ void paint_field(const struct box *b, struct area a) {
         paint_choice(b, a);
     if (b->style->appearance == W_none)
         return;
+    const float size = min2(a.wide, a.high);  // of a mark. It stays square, even if the page stretches its box
     if (kind == CHECK_FIELD || kind == RADIO_FIELD)
-        paint_check(whole(a), kind == RADIO_FIELD, n->state & CHECKED, is_off);
+        paint_check(whole((struct area){ a.x + (a.wide - size) / 2, a.y + (a.high - size) / 2, size, size }), kind == RADIO_FIELD,
+                    n->state & CHECKED, is_off);
     else if (kind == RANGE_FIELD)
         paint_range(n, a, is_off);
     else if (kind == BAR_FIELD)

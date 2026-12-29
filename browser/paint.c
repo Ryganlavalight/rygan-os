@@ -79,12 +79,8 @@ static struct edges moved_ink(struct edges i, float x, float y) {
     return (struct edges){ i.left + x, i.top + y, i.right + x, i.bottom + y };
 }
 
-// The window shows what's outside of the page's own box, too. So that one never cuts anything off.
 int box_clips(const struct box *b) {
-    const struct node *n = b->part ? NULL : b->node;
-    if (b->kind == INLINE_BOX || !scrolls(b) || (n && n == now.page.html))
-        return 0;
-    return !(n && n == now.page.body && now.page.html->style && now.page.html->style->overflow_x == W_visible);
+    return b->kind != INLINE_BOX && scrolls(b);
 }
 
 static int can_scroll(const struct box *b) {

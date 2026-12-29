@@ -1,5 +1,5 @@
 // Grids: columns and rows with sizes of their own, and items that can go over several of them.
-#include "layout.h"
+#include "picture.h"
 
 #define MOST_TRACKS 2000
 #define MOST_FIELDS 4000000      // of one grid
@@ -357,7 +357,7 @@ static int fills(const struct box *b, const struct box *c, int side) {
     const word way = align_in(b, c, side);
     if (side ? m[TOP].kind == AUTO || m[BOTTOM].kind == AUTO : m[LEFT].kind == AUTO || m[RIGHT].kind == AUTO)
         return 0;
-    return way == W_stretch || (way == W_normal && c->kind != REPLACED_BOX && !c->style->ratio);
+    return way == W_stretch || (way == W_normal && (c->kind != REPLACED_BOX || is_field_box(c)) && !c->style->ratio);
 }
 
 static float item_width(const struct box *b, struct box *c, float field, float field_h) {

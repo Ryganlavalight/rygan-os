@@ -1043,7 +1043,7 @@ static void start_in_body(struct reader *r, struct token *t) {
         styled_insert(r, r->styled_count, NULL);
         r->frames_ok = 0;
     } else if (name == W_table) {
-        if (!r->page.quirks)
+        if (r->page.age != OLD)
             close_p(r);
         add_element(r, t, HTML);
         r->frames_ok = 0;
@@ -1505,7 +1505,7 @@ static void in_frames(struct reader *r, struct token *t) {
     }
 }
 
-static int is_old(const struct token *t) {
+static int age_of(const struct token *t) {
     static const char *const old[] = {
         "+//silmaril//dtd html pro v0r11 19970101//", "-//as//dtd html 3.0 aswedit + extensions//", "-//ietf//dtd html",
         "-//metrius//dtd metrius presentational//", "-//microsoft//dtd internet explorer", "-//netscape comm. corp.//dtd",
@@ -1515,18 +1515,23 @@ static int is_old(const struct token *t) {
         "-//w3o//dtd w3 html 3.0//", "-//webtechs//dtd mozilla html",
     };
     if (t->broken || t->name != W_html)
-        return 1;
+        return OLD;
     for (size_t i = 0; t->public && i < sizeof old / sizeof *old; i++)
         if (strlen(t->public) >= strlen(old[i]) && same(t->public, strlen(old[i]), old[i]))
-            return 1;
+            return OLD;
     if (t->public && (same(t->public, strlen(t->public), "html") || same(t->public, strlen(t->public), "-/w3c/dtd html 4.0 transitional/en")
                       || same(t->public, strlen(t->public), "-//w3o//dtd w3 html strict 3.0//en//")))
-        return 1;
+        return OLD;
     if (t->system && same(t->system, strlen(t->system), "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd"))
-        return 1;
-    static const char old_html[] = "-//w3c//dtd html 4.01 ";
-    return t->public && !t->system && strlen(t->public) > strlen(old_html) && same(t->public, strlen(old_html), old_html)
-           && (same(t->public + strlen(old_html), 14, "transitional//") || same(t->public + strlen(old_html), 10, "frameset//"));
+        return OLD;
+    static const char *const between[] = { "-//w3c//dtd html 4.01 ", "-//w3c//dtd xhtml 1.0 " };
+    for (size_t i = 0; t->public && i < 2; i++) {
+        const size_t length = strlen(between[i]);
+        if (strlen(t->public) > length && same(t->public, length, between[i])
+            && (same(t->public + length, 14, "transitional//") || same(t->public + length, 10, "frameset//")))
+            return i || t->system ? HALF_OLD : OLD;
+    }
+    return MODERN;
 }
 
 static void before_body(struct reader *r, struct token *t) {
@@ -1550,10 +1555,10 @@ static void before_body(struct reader *r, struct token *t) {
             n->text = (char *)(t->public ? t->public : t->system ? "" : NULL);
             n->attributes = NULL;
             node_put(document, NULL, n);
-            r->page.quirks = is_old(t);
+            r->page.age = age_of(t);
             return;
         }
-        r->page.quirks = 1;
+        r->page.age = OLD;
         step(r, t);
         return;
     }
@@ -1826,13 +1831,13 @@ struct page html_read(char *text, size_t length, int scripts) {
     return r->page;
 }
 
-struct node *html_read_part(struct node *context, char *text, size_t length, int scripts, int quirks) {
+struct node *html_read_part(struct node *context, char *text, size_t length, int scripts, int age) {
     struct reader *r = pool_take(&page_pool, sizeof *r);
     r->at = text;
     r->end = text + length;
     r->scripts = scripts;
     r->page.root = node_new(DOCUMENT);
-    r->page.quirks = quirks;
+    r->page.age = age;
     r->context = context;
     r->frames_ok = 1;
     struct node *top = make_element(W_html, HTML, NULL, 0), *result = node_new(FRAGMENT);

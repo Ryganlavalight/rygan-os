@@ -467,9 +467,12 @@ static struct box *missing_picture(struct node *n) {
     const char *alt = node_value(n, W_alt);
     struct style *s = pool_take(&layout_pool, sizeof *s), *left = style_anonymous(n->style, W_block);
     *s = *n->style;
-    if (s->display == W_inline) {  // its size only counts for the picture
+    if (s->display == W_inline) {
         s->display = W_inline_block;
-        s->width = s->height = (struct length){ .kind = AUTO };
+        if (s->width.kind == AUTO || s->height.kind == AUTO || (alt && *alt && page_age != OLD))  // it was only meant for the picture
+            s->width = s->height = (struct length){ .kind = AUTO };
+        else
+            s->overflow_x = s->overflow_y = W_hidden;
     }
     s->ratio = 0;
     struct box *b = new_box(FLOW_BOX, n, s);
@@ -563,7 +566,7 @@ static int is_on_line(const struct style *s) {
 static int has_own_flow(const struct box *b, int is_item) {
     const struct style *s = b->style;
     return b->kind != FLOW_BOX || is_item || is_on_line(s) || is_loose(b) || s->display == W_flow_root || s->display == W__webkit_box
-           || (s->overflow_x != W_visible && s->overflow_x != W_clip) || s->columns || s->column_width.kind != AUTO
+           || (scrolls(b) && s->overflow_x != W_clip) || s->columns || s->column_width.kind != AUTO
            || (b->node && !b->part && (node_is(b->node, W_button) || node_is(b->node, W_fieldset) || (b->node->parent && b->node->parent->kind == DOCUMENT)));
 }
 

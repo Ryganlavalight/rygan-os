@@ -15,7 +15,7 @@
 #define PATIENCE (3 * TICKS_PER_SECOND)  // so long a new page waits for its style sheets
 #define PAUSE    (TICKS_PER_SECOND / 4)  // pictures change where things are, but not more often than this
 #define BLINK    (TICKS_PER_SECOND / 2)  // so long the cursor is there, and then it's gone just as long
-#define SEARCH   "https://en.wikipedia.org/w/index.php?search="
+#define SEARCH   "https://html.duckduckgo.com/html/?q="  // made for browsers without JavaScript
 
 #define SHADE    0xff222222
 #define DARK     0xff101010

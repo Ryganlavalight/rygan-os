@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 2.8, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own that shows websites the way they're meant to look and logs in to them, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, shows your programs and below them the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
+**Where we are:** RYGAN 2.8.1, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own that shows websites the way they're meant to look and logs in to them, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, shows your programs and below them the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -164,7 +164,7 @@ int main(void) {
 
 ## Browse the web
 
-**Apps**, then **Browser** opens RYGAN's own web browser. Click on the row at the top, type an address like `example.com`, and press Enter. If you type anything else, like `black cat`, you get to read about it on Wikipedia.
+**Apps**, then **Browser** opens RYGAN's own web browser. Click on the row at the top, type an address like `example.com`, and press Enter. If you type anything else, like `black cat`, DuckDuckGo searches the web for it. Sometimes it first asks you to click on a few pictures, to be sure that you're human.
 
 - The window fills the screen. **[-]** in its bar makes it smaller, and **[ ]** lets it fill the screen again.
 - The arrows at the top go back and forward, and Backspace goes back, too. F5 loads the page again. The wheel, the arrow keys, Page Up, Page Down, Home and End move the page, and Esc stops one that takes too long. Ctrl+L lets you type a new address.

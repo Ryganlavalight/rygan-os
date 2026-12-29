@@ -94,8 +94,8 @@ optgroup { font-weight: bolder }
 button, input:is([type=button i], [type=submit i], [type=reset i]) { padding: 1px 6px; border: 2px outset buttonborder;
     background-color: buttonface; color: buttontext; text-align: center; cursor: default; box-sizing: border-box }
 input:is([type=button i], [type=submit i], [type=reset i]) { white-space: pre }
-input:is([type=checkbox i], [type=radio i]) { margin: 3px 3px 3px 4px; padding: 0; border: none; width: 13px; height: 13px; box-sizing: border-box;
-    background: none; cursor: default; overflow: visible }
+input:is([type=checkbox i], [type=radio i]) { margin: 3px 3px 3px 4px; padding: 0; border: none; box-sizing: border-box; background: none;
+    cursor: default; overflow: visible }
 input[type=radio i] { margin: 3px 3px 0 5px }
 input[type=range i] { margin: 2px; padding: 0; border: none; width: 129px; height: 16px; background: none; color: #9d968e; cursor: default }
 input[type=color i] { width: 50px; height: 27px; padding: 1px 2px; background: buttonface; border: 1px solid buttonborder; box-sizing: border-box;
@@ -116,6 +116,14 @@ textarea[wrap=off i] { white-space: pre }
 :focus-visible { outline: 1px auto #101010 }
 :any-link:focus-visible { outline-offset: 1px }
 input:is([type=checkbox i], [type=radio i]):focus-visible { outline-offset: 2px }
+
+/* Only for pages that count on what browsers did before 2000. */
+table:-internal-old { font-size: medium; font-weight: normal; font-style: normal; font-variant: normal; line-height: normal;
+    white-space: normal; text-align: start }
+form:-internal-old { margin-bottom: 1em }
+input:not([type=image i]):-internal-old, textarea:-internal-old { box-sizing: border-box }
+img[align=left i]:-internal-old { margin-right: 3px }
+img[align=right i]:-internal-old { margin-left: 3px }
 
 svg:not(:root) { overflow: hidden }
 svg|text, svg|foreignobject { display: block }

@@ -10,7 +10,7 @@
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "2.8"
+#define VERSION "2.8.1"
 
 struct text;                     // see screen.c below
 struct connection;               // see tcp.c below

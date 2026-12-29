@@ -18,8 +18,13 @@ int only_sizes(void) {
     return measuring > 0;
 }
 
+// What the outermost part of a page says about scrolling is meant for the window. If it says nothing, it's what the <body> says.
+static int is_for_window(const struct node *n) {
+    return n && (n == now.page.html || (n == now.page.body && now.page.html->style->overflow_x == W_visible));
+}
+
 int scrolls(const struct box *b) {
-    return b->style->overflow_x != W_visible;
+    return b->style->overflow_x != W_visible && (b->part || !is_for_window(b->node));
 }
 
 // Sizes.
@@ -345,19 +350,21 @@ static float sum(struct strut s) {
 }
 
 // Adds all margins that touch the one at the top of a block. Returns 1 if the one at its bottom touches them, too, because it's empty.
-static int margins_at_top(struct box *b, const struct flow *f, float around, struct strut *s) {
+// Without the margins, it would begin at y in the flow.
+static int margins_at_top(struct box *b, const struct flow *f, float around, float y, struct strut *s) {
     const struct style *style = b->style;
     page_steps(1);
     set_sides(b, around);
     add_margin(s, b->margin[TOP]);
     if (b->own_flow || b->border[TOP] || b->padding[TOP] || (b->has_lines && !has_no_lines(b)))
         return 0;
-    int seen_float = f->count > 0;
+    int seen_float = 0;
     for (struct box *c = b->has_lines ? NULL : b->first; c; c = c->next) {
         seen_float |= !is_out(c) && c->style->floats != W_none;
         if (is_out(c) || c->style->floats != W_none)
             continue;
-        if ((c->style->clear != W_none && seen_float) || !margins_at_top(c, f, block_width(b, around, NOTHING) - across(b), s))
+        if ((c->style->clear != W_none && (seen_float || flow_bottom(f, c->style->clear) > y + sum(*s)))
+            || !margins_at_top(c, f, block_width(b, around, NOTHING) - across(b), y, s))
             return 0;
         add_margin(s, c->margin[BOTTOM]);
     }
@@ -381,6 +388,13 @@ static float block_x(const struct box *b, const struct style *around, float room
 
 static float lay_inside(struct box *b, struct flow *f, float x, float y, float h, int is_open, struct strut *under);
 
+// What the heights of the parts in a box go by if they're in percent, and nobody chose a height for the box.
+static float unknown_height(const struct box *b, float around_h) {
+    if (page_age != OLD || around_h == NOTHING)
+        return NOTHING;
+    return around_h - (b->node && node_is(b->node, W_body) ? upright(b) + b->margin[TOP] + b->margin[BOTTOM] : 0);
+}
+
 // A block that shares its floats and margins with what's around it.
 static void lay_block(struct box *b, struct flow *f, float x, float y, float around_h) {
     float h = chosen_height(b, b->style->height, around_h), least = 0;
@@ -390,7 +404,7 @@ static void lay_block(struct box *b, struct flow *f, float x, float y, float aro
     else if (ratio_of(b))
         least = height_by_ratio(b, b->w);
     b->base = b->last_base = NOTHING;
-    const float inner_h = h != NOTHING ? max2(h - upright(b), 0) : least ? least - upright(b) : page_quirks ? around_h : NOTHING;
+    const float inner_h = h != NOTHING ? max2(h - upright(b), 0) : least ? least - upright(b) : unknown_height(b, around_h);
     const float inside = lay_inside(b, f, x, y, inner_h, !b->border[TOP] && !b->padding[TOP], &under);
     const int is_closed = h != NOTHING || b->border[BOTTOM] || b->padding[BOTTOM];
     const float natural = max2(least, inside + (is_closed ? sum(under) : 0) + upright(b));
@@ -432,6 +446,7 @@ static float lay_beside(struct box *b, const struct style *around, struct flow *
 static float lay_blocks(struct box *b, struct flow *f, float x, float y, float w, float h, int is_open, struct strut *under) {
     float pos = 0;               // where the last block ends
     struct strut margins = { 0 };  // since then
+    int stays_in = 0;            // 1 if they can't reach out of this box at its end
     const float left = b->border[LEFT] + b->padding[LEFT], top = b->border[TOP] + b->padding[TOP];
     for (struct box *c = b->first; c; c = c->next) {
         page_steps(1);
@@ -451,7 +466,7 @@ static float lay_blocks(struct box *b, struct flow *f, float x, float y, float w
             continue;
         }
         struct strut all = margins;
-        const int is_empty = margins_at_top(c, f, w, &all);
+        const int is_empty = margins_at_top(c, f, w, y + pos, &all);
         const float bottom = c->style->clear == W_none ? NOTHING : flow_bottom(f, c->style->clear);
         float at = is_open ? 0 : pos + sum(all);
         const int is_cleared = bottom != NOTHING && bottom - y > at;
@@ -472,17 +487,27 @@ static float lay_blocks(struct box *b, struct flow *f, float x, float y, float w
             b->base = c->y + c->base;
         if (c->last_base != NOTHING)
             b->last_base = c->y + c->last_base;
-        if (is_empty && !is_cleared) {
+        if (is_empty) {
+            add_margin(&all, c->margin[BOTTOM]);
             margins = all;
-            add_margin(&margins, c->margin[BOTTOM]);
+            // Floats part it from the margins before it, which then stay in this box. In other browsers, they do that even if they
+            // end long before, as long as that's not above this box.
+            if (is_cleared || (bottom != NOTHING && y - top + sum(all) < bottom)) {
+                margins = (struct strut){ 0 };
+                margins_at_top(c, f, w, y + pos, &margins);
+                add_margin(&margins, c->margin[BOTTOM]);
+                pos = at - sum(margins);
+                is_open = 0;
+                stays_in = 1;
+            }
             continue;
         }
         pos = at + c->h;
         margins = c->under;
-        is_open = 0;
+        is_open = stays_in = 0;
     }
-    *under = is_open ? (struct strut){ 0 } : margins;
-    return pos;
+    *under = is_open || stays_in ? (struct strut){ 0 } : margins;
+    return stays_in ? pos + sum(margins) : pos;
 }
 
 // "line-clamp: 3" only shows the first three lines, even if they are in blocks inside. Returns where the last one ends, or NOTHING.
@@ -584,7 +609,7 @@ static int goes_by_height(const struct box *b) {
         const struct style *s = c->style;
         if (length_has_part(s->height) || length_has_part(s->min_height) || length_has_part(s->max_height) || s->height.kind == STRETCH)
             return 1;
-        if ((c->kind == INLINE_BOX || (page_quirks && c->kind == FLOW_BOX)) && goes_by_height(c))
+        if ((c->kind == INLINE_BOX || (page_age == OLD && c->kind == FLOW_BOX)) && goes_by_height(c))
             return 1;
     }
     return 0;
@@ -643,8 +668,8 @@ void layout(struct box *b, float w, float h, int h_counts, float around_w, float
     }
     const float by_ratio = h == NOTHING && ratio_of(b) ? height_by_ratio(b, w) : NOTHING, sides = upright(b), inner_w = max2(w - across(b), 0);
     float inside, inner_h = h != NOTHING ? h_counts ? max2(h - sides, 0) : NOTHING : by_ratio != NOTHING ? by_ratio - sides : NOTHING;
-    if (h == NOTHING && inner_h == NOTHING && page_quirks && b->kind != CELL_BOX)
-        inner_h = around_h;
+    if (h == NOTHING && inner_h == NOTHING && b->kind != CELL_BOX)
+        inner_h = unknown_height(b, around_h);
     const float least = max2(limited_height(b, 0, around_h) - sides, 0), most = max2(limited_height(b, 1e9f, around_h) - sides, 0);
     switch (b->kind) {
     case FLEX_BOX:
@@ -743,22 +768,28 @@ static void lay_away(struct box *b, const struct box *parent, struct around a) {
     const float from_x = parent->page_x + b->x - a.x, from_y = parent->page_y + b->y - a.y;  // where it would be otherwise
     const float ends = b->margin[TOP] + b->margin[BOTTOM];
     const float room = a.w - (left == NOTHING ? free_x ? from_x : 0 : left) - (right == NOTHING ? 0 : right) - side_margins(b);
-    const int fills = b->kind != TABLE_BOX && !b->centers;
-    const int stretches_x = s->justify_self == W_auto || s->justify_self == W_normal || s->justify_self == W_stretch;
-    const int stretches_y = s->align_self == W_auto || s->align_self == W_normal || s->align_self == W_stretch;
+    const int fills = b->kind != TABLE_BOX && (b->kind != REPLACED_BOX || is_field_box(b));
+    const int fills_x = fills && left != NOTHING && right != NOTHING
+                        && (s->justify_self == W_auto || s->justify_self == W_normal || s->justify_self == W_stretch);
+    const int fills_y = fills && top != NOTHING && bottom != NOTHING
+                        && (s->align_self == W_auto || s->align_self == W_normal || s->align_self == W_stretch);
     float w, h = NOTHING;
     if (b->kind == REPLACED_BOX) {
         replaced_size(b, a.w, a.h, &w, &h);
+        if (fills_x && s->width.kind == AUTO)
+            w = limited_width(b, max2(room, across(b)), a.w);
+        if (fills_y && s->height.kind == AUTO)
+            h = limited_height(b, max2(a.h - top - bottom - ends, upright(b)), a.h);
     } else {
         h = chosen_height(b, s->height, a.h);
-        if (h == NOTHING && top != NOTHING && bottom != NOTHING && fills && stretches_y && !(s->ratio && s->width.kind != AUTO))
+        if (h == NOTHING && fills_y && !(s->ratio && s->width.kind != AUTO))
             h = max2(a.h - top - bottom - ends, upright(b));
         h = h == NOTHING ? NOTHING : limited_height(b, h, a.h);
         w = chosen_width(b, s->width, a.w);
         if (w == NOTHING && ratio_of(b) && h != NOTHING && (left == NOTHING || right == NOTHING))
             w = width_by_ratio(b, h);
         if (w == NOTHING)
-            w = left != NOTHING && right != NOTHING && fills && stretches_x ? max2(room, across(b)) : fitting_width(b, room);
+            w = fills_x ? max2(room, across(b)) : fitting_width(b, room);
         w = limited_width(b, w, a.w);
     }
     layout(b, snap(w), h, 1, a.w, a.h);

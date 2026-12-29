@@ -20,6 +20,8 @@ fs.writeFileSync(config, `<fontconfig><dir>${path.dirname(config)}</dir>` + Obje
       exact.replaceSync('* { text-rendering: geometricPrecision !important }');
       document.adoptedStyleSheets = [exact];
       return [...document.querySelectorAll('*')].flatMap((part, i) => {
+        if (!i)  // for the page itself, it's how far you can scroll
+          return [`0 0 0 ${document.scrollingElement.scrollWidth} ${document.scrollingElement.scrollHeight}`];
         const place = part.getBoundingClientRect();
         // Browsers have different ideas of where a part of a line starts and ends, but only one of where its letters are.
         const counts = document.body.contains(part) && !/inline$|column/.test(getComputedStyle(part).display) && (place.width || place.height);

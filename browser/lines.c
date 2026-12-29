@@ -596,7 +596,10 @@ static struct stop fill(struct maker *m, size_t start, uint32_t letters, float i
             const int can_wrap = bit->kind == WORD && s->text_wrap == W_wrap;
             if (stop.is_set && !(can_wrap && s->word_break == W_break_all))
                 return stop;
-            const float next = !is_solid && room < m->w - 0.02f ? flow_next(m->flow, m->y + m->top) : NOTHING;
+            const int splits = can_wrap && can_split(s);
+            float fits = 0;
+            uint32_t end = splits ? letters_that_fit(l, bit, from, room - used - blanks, &fits) : from;
+            const float next = !is_solid && end <= from && room < m->w - 0.02f ? flow_next(m->flow, m->y + m->top) : NOTHING;
             if (next != NOTHING) {  // there could be more room further down, below a float
                 m->top = next - m->y;
                 free_room(m);
@@ -605,9 +608,7 @@ static struct stop fill(struct maker *m, size_t start, uint32_t letters, float i
                 i = start - 1;
                 continue;
             }
-            if (can_wrap && can_split(s)) {
-                float fits;
-                uint32_t end = letters_that_fit(l, bit, from, room - used - blanks, &fits);
+            if (splits) {
                 if (end <= from && stop.is_set)
                     return stop;
                 if (end <= from) {  // at least one, or it would never end
@@ -679,7 +680,7 @@ static void open_level(struct maker *m, struct box *b, float x, int starts) {
         level.piece = m->l->piece_count - 1;
     }
     level.first = m->l->piece_count;
-    if (!page_quirks)
+    if (page_age == MODERN || (b != m->b && across(b) != 0))
         give_height(&level, s);
     ADD(&levels) = level;
 }
@@ -823,6 +824,8 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
         levels.count = j;
         open_level(m, b, x, 0);
     }
+    if (m->b->marker && l->count == 1)  // the mark of a list makes the line as high as letters would, on old pages, too
+        give_height(&levels.items[m->first_level], m->b->style);
     for (; i < stop->bit + (stop->letters > 0) && i < l->bit_count; i++, letters = 0) {
         const struct bit *bit = &l->bits[i];
         struct box *b = bit->box;
@@ -874,10 +877,9 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
             blanks += w;
             blank_text = text - l->pieces;
             blank_end = bit->start + bit->length;
-            if (!bit->drops) {
-                is_solid = 1;
+            is_solid |= !bit->drops;
+            if (!level->has_height && (!bit->drops || more_comes(l, i + 1, stop)))
                 give_height(level, level->box->style);
-            }
             break;
         case WHOLE: {
             use_blanks(&l->pieces[blank_text], blank_end, &x, &blanks);

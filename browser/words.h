@@ -133,7 +133,7 @@
     X(context_stroke) X(from_font) X(length) X(pre_wrap) X(pre_line) X(stable) X(ease) X(ease_in) X(ease_out) X(ease_in_out) \
     X(paused) X(reverse) X(step_end) X(step_start) X(textfield) X(searchfield) X(menulist) X(menulist_button) \
     X(margin_start) X(margin_end) X(padding_start) X(inline_start) X(inline_end) X(padding_box) X(flow_start) X(flow_end) \
-    X(_internal_center) X(_webkit_link) X(captiontext) X(infobackground) X(infotext) X(marktext) X(menutext) \
+    X(_internal_center) X(_internal_old) X(_webkit_link) X(captiontext) X(infobackground) X(infotext) X(marktext) X(menutext) \
     X(threeddarkshadow) X(threedface) X(threedhighlight) X(threedlightshadow) X(threedshadow) X(window) X(windowtext) X(_webkit_flex) X(_webkit_inline_flex) \
     X(close_quote) X(open_quote) \
     X(patterncontentunits) X(textlength) X(dominant_baseline) X(mask_type) X(clippathunits) X(maskcontentunits) X(requiredextensions) X(low) X(high) X(optimum)

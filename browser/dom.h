@@ -46,16 +46,19 @@ enum { HOVERED = 1, CHECKED = 2, VISITED = 4, FOCUSED = 8,  // it gets the keys
        ALL_MATTER = HOVER_MATTERS | FOCUS_MATTERS | FOCUS_IN_MATTERS | TEXT_MATTERS,
        IS_EMPTY = 1024 };        // the field was, when it got its style
 
+// Pages that are OLD count on what browsers did before 2000. With those that are HALF_OLD, that's only how high a line is.
+enum { MODERN, HALF_OLD, OLD };
+
 struct page {
     struct node *root;           // the document
     struct node *html, *body;
-    int quirks;                  // it's written for browsers from before 2000
+    int age;                     // MODERN, HALF_OLD or OLD
     const char *base;            // the address that its links go by, if that's not its own, or NULL
 };
 
 // html.c
 struct page html_read(char *text, size_t length, int scripts);  // the text changes. It has to stay as long as the page does
-struct node *html_read_part(struct node *context, char *text, size_t length, int scripts, int quirks);  // returns a FRAGMENT
+struct node *html_read_part(struct node *context, char *text, size_t length, int scripts, int age);  // returns a FRAGMENT
 char *html_clean(const uint8_t *data, size_t size, size_t *length);  // any page as UTF-8, with room for a 0 at its end
 
 struct node *node_new(int kind);

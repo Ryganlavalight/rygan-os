@@ -79,4 +79,5 @@ int css_matches(const struct selector *selector, struct node *node);
 void css_enter(const struct node *node);  // the parts in this one come next, and css_find() needs to know what's around them
 void css_leave(const struct node *node);
 const char *css_address(const char *link, size_t *length);  // in page.c: the whole address of something that a style sheet needs
+extern int page_age;                      // in style.c, too
 int css_can(struct tokens declaration);   // in style.c: whether the browser understands this

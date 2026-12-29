@@ -1,0 +1,5 @@
+<!DOCTYPE html><title>Pictures with several versions</title>
+<p>a <picture><source media="(min-width: 500px)" srcset="/wide.svg" width="84" height="29"><img src="/small.svg" width="25" height="25" alt=""></picture> b
+<p>a <picture><source media="(max-width: 500px)" srcset="/small.svg" width="84" height="29"><img src="/wide.svg" width="25" height="25" alt=""></picture> b
+<p>a <picture><source srcset="/one.svg"><source srcset="/two.svg" width="84" height="29"><img src="/three.svg" width="25" height="25" alt=""></picture> b
+<p>a <picture><source type="image/unknown" srcset="/one.xyz" width="10" height="10"><source srcset="/two.svg" width="84" height="29"><img src="/three.svg" width="25" height="25" alt=""></picture> b

@@ -1,5 +1,6 @@
 // Lays out pages without RYGAN, and compares that with what Chromium does. For page.html, the lines of page.txt say where it puts
-// things: the number of a part of the page, how far it is from the left and from the top, and how wide and high it is.
+// things: the number of a part of the page, how far it is from the left and from the top, and how wide and high it is. Number 0 is
+// all that you can scroll to.
 #include "browser/paint.h"
 #include <stdio.h>
 
@@ -45,7 +46,8 @@ static int check(const char *name) {
             n = node_next(n, NULL);
             number += n && n->kind == ELEMENT;
         }
-        const struct area at = place_of(n ? n->box : NULL);
+        const struct area all = { 0, 0, max2(page_box->reach_right, screen.wide), max2(page_box->reach_bottom, screen.high) };
+        const struct area at = wanted ? place_of(n ? n->box : NULL) : all;
         if (fabsf(at.x - x) < 0.6f && fabsf(at.y - y) < 0.6f && fabsf(at.wide - w) < 0.6f && fabsf(at.high - h) < 0.6f)
             continue;
         if (++wrong < 9)

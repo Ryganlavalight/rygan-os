@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
-int page_quirks;
+int page_age;
 float root_font_size = 16;
 
 // Names like --color, and what they stand for in a part of the page. Parts inside of it have them, too.
@@ -1978,9 +1978,11 @@ static int is_early(word property) {
     return property == W_font_size || property == W_font || property == W_font_family || property == W_color_scheme || property == W_color;
 }
 static uint8_t gives_look[WORD_COUNT];  // backgrounds and borders. A button or a field that has its own is drawn like any other box
+static uint8_t takes_dots[WORD_COUNT];  // sizes that need no unit on an old page, like in "width: 100"
 
 struct source { const struct body *body; int origin; };  // where the rules are, from the weakest to the strongest
 static void use_all(struct making *m, const struct source *sources, int count, int early) {
+    const int plain_numbers = m->context.plain_numbers;
     m->late = !early;
     for (int important = 0; important < 2; important++)
         for (int origin = FROM_PAGE; origin >= FROM_BROWSER; origin -= important ? 2 : FROM_PAGE + 1)
@@ -1990,12 +1992,14 @@ static void use_all(struct making *m, const struct source *sources, int count, i
                     continue;
                 for (int j = 0; j < b->count; j++) {
                     const word property = b->items[j].property;
+                    m->context.plain_numbers = plain_numbers || (page_age == OLD && property < WORD_COUNT && takes_dots[property]);
                     if (b->items[j].important == important && (is_early(property) == early || property == W_font))
                         use(m, &b->items[j]);
                     if (sources[i].origin == FROM_PAGE && property < WORD_COUNT && gives_look[property])
                         m->style->own_look = 1;
                 }
             }
+    m->context.plain_numbers = plain_numbers;
 }
 
 static struct variables *new_variables(const struct variables *around, int count) {
@@ -2220,9 +2224,10 @@ static void hint_cell(letters *text, const struct node *n) {
 }
 
 static void hint_picture(letters *text, const struct node *n) {
-    const char *wide = node_value(n, W_width), *high = node_value(n, W_height);
-    hint_size(text, n, W_width, "width");
-    hint_size(text, n, W_height, "height");
+    const struct node *sizes = picture_sizes(n);
+    const char *wide = node_value(sizes, W_width), *high = node_value(sizes, W_height);
+    hint_size(text, sizes, W_width, "width");
+    hint_size(text, sizes, W_height, "height");
     hint_size(text, n, W_hspace, "margin-left");
     hint_size(text, n, W_hspace, "margin-right");
     hint_size(text, n, W_vspace, "margin-top");
@@ -2523,7 +2528,7 @@ void style_page(struct page *page) {
     }
     pool_empty(&style_pool);
     memset(shared, 0, sizeof shared);
-    page_quirks = page->quirks;
+    page_age = page->age;
     root_font_size = 16;
     if (!usual_style.font)
         set_font(&usual_style);
@@ -2533,13 +2538,13 @@ void style_page(struct page *page) {
 }
 
 // The page's own rules and styles wait while a drawing gets its own.
-static struct { struct pool styles; float font_size; int quirks; } waiting;
+static struct { struct pool styles; float font_size; int age; } waiting;
 static int FLEETING is_waiting;
 
 static void go_back_to_page(void) {
     memset(shared, 0, sizeof shared);
     root_font_size = waiting.font_size;
-    page_quirks = waiting.quirks;
+    page_age = waiting.age;
     css_aside(0);
     drawing_pool = style_pool;
     style_pool = waiting.styles;
@@ -2552,7 +2557,7 @@ void style_rescue(void) {
 }
 
 void style_drawing(struct node *svg) {
-    waiting = (typeof(waiting)){ style_pool, root_font_size, page_quirks };
+    waiting = (typeof(waiting)){ style_pool, root_font_size, page_age };
     is_waiting = 1;
     style_pool = drawing_pool;
     css_aside(1);
@@ -2568,7 +2573,7 @@ void style_drawing(struct node *svg) {
     }
     memset(shared, 0, sizeof shared);
     root_font_size = 16;
-    page_quirks = 0;
+    page_age = MODERN;
     style_part(svg, &usual_style);
     go_back_to_page();
 }
@@ -2587,6 +2592,11 @@ void style_start(void) {
         same_as[other_names[i].name] = other_names[i].same;
     for (word w = 1; w < WORD_COUNT; w++)
         gives_look[w] = !strncmp(word_text(w), "background", 10) || (!strncmp(word_text(w), "border", 6) && w != W_border_spacing && w != W_border_collapse);
+    static const word sizes[] = { W_width, W_height, W_min_width, W_min_height, W_max_width, W_max_height, W_top, W_right, W_bottom, W_left, W_margin,
+        W_margin_top, W_margin_right, W_margin_bottom, W_margin_left, W_padding, W_padding_top, W_padding_right, W_padding_bottom, W_padding_left,
+        W_font_size, W_letter_spacing, W_word_spacing, W_text_indent, W_vertical_align, W_border_width, W_border_spacing, 0 };
+    for (const word *w = sizes; *w; w++)
+        takes_dots[*w] = 1;
     for (size_t i = 0; i < OTHER_FONTS; i++)
         other_font_names[i] = word_of(other_fonts[i].name, strlen(other_fonts[i].name));
     static const word families[] = { W_serif, 0 };

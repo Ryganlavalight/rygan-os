@@ -170,8 +170,8 @@ float letters_up(const struct style *style);
 float letters_down(const struct style *style);
 void style_again(struct node *top);                     // the same with a new state, like when the mouse is on it
 void style_rescue(void);                                // after a page has failed
+const struct node *picture_sizes(const struct node *n);  // in picture.c: the part of the page that says how big this picture is
 int style_differs(const struct style *a, const struct style *b);  // 0 if not, 1 if it only has other colors, 2 if its place changes
-extern int page_quirks;
 extern float root_font_size;
 
 // value.c. All of these move `t` behind what they read, and return 0 if that's not there.

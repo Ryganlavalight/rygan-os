@@ -350,7 +350,7 @@ static int read_state(struct tokens *t, struct test *test, struct selector *sele
         static const word known[] = { W_active, W_any_link, W_autofill, W_checked, W_default, W_disabled, W_empty, W_enabled, W_first_child,
             W_first_of_type, W_focus, W_focus_visible, W_focus_within, W_hover, W_in_range, W_indeterminate, W_invalid, W_last_child,
             W_last_of_type, W_link, W_only_child, W_only_of_type, W_open, W_optional, W_placeholder_shown, W_popover_open, W_read_only,
-            W_read_write, W_required, W_root, W_scope, W_target, W_valid, W_visited, W__webkit_autofill, W_host, 0 };
+            W_read_write, W_required, W_root, W_scope, W_target, W_valid, W_visited, W__webkit_autofill, W__internal_old, W_host, 0 };
         for (const word *k = known; *k; k++)
             if (*k == name->name) {
                 selector->weight += 1 << 10;
@@ -1230,6 +1230,8 @@ static int has_state(const struct test *t, struct node *n) {
         return n->parent && n->parent->kind == DOCUMENT;
     case W_scope:
         return n->parent && n->parent->kind == DOCUMENT;
+    case W__internal_old:        // only the style sheet of the browser uses this
+        return page_age == OLD;
     case W_first_child: case W_last_child: case W_only_child: case W_first_of_type: case W_last_of_type: case W_only_of_type:
         return is_only(n, t->name);
     case W_empty:
