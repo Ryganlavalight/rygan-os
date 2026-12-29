@@ -53,18 +53,18 @@ free() {
         line "mem" && saw 1 "MB, .*MB free.$" && sleep 1 && free > "$log.2" &&
         line "run lua hello.lua" && saw 1 "hello from Lua 5.4  *0.25  *0$" &&
         saw 1 "^private stays private  *12 PM on 04 July$" && saw 1 "^your name" &&
-        line "rygaan" && press backspace && saw 1 "^hello rygaan" && saw 1 "^This program has ended" && press esc && sleep 0.5 &&
+        line "rygaan" && press backspace && saw 1 "^hello rygaan" && saw 1 "^This program has ended" && leave &&
         line "python hello.py made" && saw 1 "^hello from python 12 1267650600228229401496703205376 True$" &&
-        saw 2 "^This program has ended" && press esc && sleep 0.5 && line "read made" && saw 1 "^python was here$" &&
+        saw 2 "^This program has ended" && leave && line "read made" && saw 1 "^python was here$" &&
         line "js hello.js" && saw 1 "^who is there" && line "js" && saw 1 "^hello from js, js \\[ 2, 4 \\] 1267650600228229401496703205376n$" &&
-        saw 1 "^js waited until 12$" && saw 3 "^This program has ended" && press esc && sleep 0.5 &&
+        saw 1 "^js waited until 12$" && saw 3 "^This program has ended" && leave &&
         line "adventure -a game" && saw 1 "Would you like instructions" && line "no" && saw 1 "^You are standing" &&
         line "in" && saw 1 "brass lamp nearby" && line "take lamp" && saw 1 "^OK" && press ctrl-c && sleep 0.5 &&
         line "adventure -a game" && saw 1 "You have garnered" && line "inventory" && saw 1 "^Brass lantern" && press alt-x && sleep 0.5 &&
-        line "run damaged" && saw 1 "^damaged crashed. Its file is damaged" && press esc && sleep 0.5 &&
-        line "run test mine" && saw 1 "^red, and the test is done" && saw 1 "^test crashed. It used memory" && press esc && sleep 0.5 &&
-        line "run test fetch" && saw 1 "^test crashed. It asked RYGAN for something that doesn't exist" && press esc && sleep 0.5 &&
-        line "run test window" && saw 4 "^test window$" && saw 2 "^test crashed. It used memory" && press esc && sleep 0.5 &&
+        line "run damaged" && saw 1 "^damaged crashed. Its file is damaged" && leave &&
+        line "run test mine" && saw 1 "^red, and the test is done" && saw 1 "^test crashed. It used memory" && leave &&
+        line "run test fetch" && saw 1 "^test crashed. It asked RYGAN for something that doesn't exist" && leave &&
+        line "run test window" && saw 4 "^test window$" && saw 2 "^test crashed. It used memory" && leave &&
         line "read mine" && saw 1 "^three$" && line "read private" && saw 1 "^secret$" &&
         line "run test calculate 2" && terminal && line "run test calculate 3" && terminal && line "run life" && terminal &&
         line "run snake" && sleep 1 && mouse 9 9 false && sleep 0.3 && echo "screendump $log.3" && sleep 0.3 && terminal &&

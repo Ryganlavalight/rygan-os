@@ -117,7 +117,7 @@ address="http://10.0.2.2:$port"
         line "get https://10.0.2.2:$port/page x" && saw 1 "can't agree on how to encrypt" &&
         line "get $address/big.png web/big.png" && saw 1 "^Saved 3000000 bytes in web/big.png.$" &&
         line "install $address/crasher" && saw 1 "^Installed. To start it, type: run crasher$" &&
-        line "run crasher" && saw 1 "^crasher crashed. It used memory" && press esc && sleep 0.5 &&
+        line "run crasher" && saw 1 "^crasher crashed. It used memory" && leave &&
         line "write store-address https://10.0.2.2:$good/store" && saw 1 "^Saved in store-address" &&
         line "store" && saw 1 "^guess                 Find the number" && saw 1 "^oops      installed   Crashes on purpose" &&
         saw 1 "^snake     update      Eat the apples" &&

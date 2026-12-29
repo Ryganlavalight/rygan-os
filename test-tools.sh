@@ -34,6 +34,11 @@ enter() {
     press "$@" ret
 }
 
+# Closes a program's window with Esc. If the program has just ended, that only works a moment later.
+leave() {
+    sleep 0.3 && press esc && sleep 0.5
+}
+
 # Moves the mouse to this place on the 1280x800 screen, with its button up (false) or down (true).
 mouse() {
     echo "{\"execute\": \"input-send-event\", \"arguments\": {\"events\": [" \

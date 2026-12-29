@@ -75,7 +75,7 @@ picture() {
         line 'scanf("%49s", name) // 49 letters' && line 'printf("hello %s!", name);' && line "}" && sleep 7 &&
         press f5 && saw 1 "^Copying the folder compiler/" && saw 1 "^hello.c:5: error: ';' expected" && sleep 0.5 &&
         echo "screendump $log.colors" && sleep 0.5 && press semicolon f5 && saw 1 "^your name? " && line "rygan" &&
-        saw 1 "hello rygan!$" && press esc && sleep 0.5 && app 1 &&
+        saw 1 "hello rygan!$" && leave && app 1 &&
         line "run calculator.c" && saw 1 "^Calculator$" && sleep 0.5 &&
         calculator 0 1 && calculator 3 2 && calculator 2 2 && calculator 2 4 && picture 1 &&
         calculator 0 0 && picture 2 && letters 42 && picture 3 && click 348 92 && picture 4 &&
