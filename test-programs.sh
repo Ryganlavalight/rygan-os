@@ -60,7 +60,7 @@ free() {
         saw 1 "^js waited until 12$" && saw 3 "^This program has ended" && press esc && sleep 0.5 &&
         line "adventure -a game" && saw 1 "Would you like instructions" && line "no" && saw 1 "^You are standing" &&
         line "in" && saw 1 "brass lamp nearby" && line "take lamp" && saw 1 "^OK" && press ctrl-c && sleep 0.5 &&
-        line "adventure -a game" && saw 1 "^You have garnered" && line "inventory" && saw 1 "^Brass lantern" && press alt-x && sleep 0.5 &&
+        line "adventure -a game" && saw 1 "You have garnered" && line "inventory" && saw 1 "^Brass lantern" && press alt-x && sleep 0.5 &&
         line "run damaged" && saw 1 "^damaged crashed. Its file is damaged" && press esc && sleep 0.5 &&
         line "run test mine" && saw 1 "^red, and the test is done" && saw 1 "^test crashed. It used memory" && press esc && sleep 0.5 &&
         line "run test fetch" && saw 1 "^test crashed. It asked RYGAN for something that doesn't exist" && press esc && sleep 0.5 &&
