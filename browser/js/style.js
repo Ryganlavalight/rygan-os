@@ -249,7 +249,7 @@ const isIndex = key => key >= '0' && key < ':' && `${+key}` === key;
 class CSSRule {
     constructor() { illegal(); }
     get type() { return store(this).kind[1]; }
-    get cssText() { return textOfRule(store(this)); }
+    get cssText() { return textOfRule(this); }
     set cssText(text) {}
     get parentRule() { return store(this).around instanceof CSSRule ? store(this).around : null; }
     get parentStyleSheet() { return sheetAround(this); }
@@ -322,15 +322,26 @@ class CSSRuleList {
     item(index) { return this[index] ?? null; }
 }
 defineProperty(CSSRuleList.prototype, Symbol.iterator, { value: listValues, writable: true, configurable: true });
-const rulesOf = owner => store(owner).list ||= listOf(CSSRuleList.prototype, () => itemsOf(owner).map(entry => objectOfRule(entry, owner)));
-function textOfRule(data) {
+const rulesOf = owner => store(owner).list ||= listOf(CSSRuleList.prototype, () => {
+    const data = store(owner), items = itemsOf(owner);
+    if (data.rulesFor !== items || data.rules.length !== items.length)
+        data.rules = items.map(entry => objectOfRule(entry, owner)), data.rulesFor = items;
+    return data.rules;
+});
+function textOfRule(rule) {       // for scripts, so without what makes no sense
+    const data = store(rule);
+    if (rule instanceof CSSGroupingRule)
+        return `${data.text} {\n${itemsOf(rule).map(entry => `  ${textOfRule(objectOfRule(entry, rule))}\n`).join('')}}`;
     if (data.style)
-        return `${data.text} { ${store(data.style).node ? '' : writeDeclarations(store(data.style).list)} }`;
-    if (data.items)
-        return `${data.text} {\n  ${data.items.map(sourceOf).join('\n  ')}\n}`;
-    return data.body === undefined ? `${data.text};` : `${data.text} { ${data.kind?.[1] === 1 ? writeDeclarations(readDeclarations(data.body)) : data.body.trim()} }`;
+        return `${data.text} { ${writeDeclarations(store(data.style).list)} }`;
+    return data.body === undefined ? `${data.text};` : `${data.text} { ${data.kind[1] === 1 ? writeDeclarations(readDeclarations(data.body)) : data.body.trim()} }`;
 }
-const sourceOf = entry => entry.object && (store(entry.object).isChanged) ? textOfRule(store(entry.object)) : entry.body === undefined ? `${entry.text};` : `${entry.text} {${entry.body}}`;
+const sourceOf = entry => {       // for the browser
+    const data = entry.object ? store(entry.object) : {};
+    if (!data.isChanged)
+        return entry.body === undefined ? `${entry.text};` : `${entry.text} {${entry.body}}`;
+    return entry.object instanceof CSSGroupingRule ? `${data.text} {${itemsOf(entry.object).map(sourceOf).join('\n')}}` : textOfRule(entry.object);
+};
 const sheetAround = rule => {
     let owner = rule;
     while (owner instanceof CSSRule)
@@ -354,6 +365,7 @@ function putRule(owner, text, index) {
         list.push(found[0]);
     else
         list.splice(index, 0, found[0]);
+    store(owner).rules = [];
     ruleChanged(owner);
     return index;
 }
@@ -362,6 +374,7 @@ function dropRule(owner, index) {
     if (index >= list.length || index < 0)
         fail('IndexSizeError', `The index provided (${index}) is larger than the maximum index (${list.length - 1}).`);
     const [gone] = list.splice(index, 1);
+    store(owner).rules = [];
     if (gone.object)
         store(gone.object).around = null;
     ruleChanged(owner);

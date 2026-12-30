@@ -15,7 +15,7 @@ class Document extends Node {
     get characterSet() { return 'UTF-8'; }
     get charset() { return 'UTF-8'; }
     get inputEncoding() { return 'UTF-8'; }
-    get contentType() { return 'text/html'; }
+    get contentType() { return store(this).contentType ?? 'text/html'; }
     get defaultView() { return this === document ? window : null; }
     get readyState() { return this === document ? native.state() : 'complete'; }
     get currentScript() { return native.script(); }

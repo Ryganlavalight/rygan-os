@@ -118,7 +118,7 @@ FUNCTION(copy_text) {
 // Texts as bytes. Half a character, like the first part of an emoji alone, is a \ufffd there.
 JSValue bytes_new(JSContext *ctx, const uint8_t *bytes, size_t size) {
     const JSValue buffer = JS_NewArrayBufferCopy(ctx, bytes, size);
-    const JSValue array = JS_IsException(buffer) ? JS_EXCEPTION : JS_NewTypedArray(ctx, 1, (JSValueConst *)&buffer, JS_TYPED_ARRAY_UINT8);
+    const JSValue array = JS_IsException(buffer) ? JS_EXCEPTION : JS_NewTypedArray(ctx, 3, (JSValueConst[]){ buffer, JS_UNDEFINED, JS_UNDEFINED }, JS_TYPED_ARRAY_UINT8);
     JS_FreeValue(ctx, buffer);
     return array;
 }

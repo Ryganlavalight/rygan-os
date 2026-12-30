@@ -164,7 +164,7 @@ class NamedNodeMap {
 }
 
 class Element extends Node {
-    get prefix() { return null; }
+    get prefix() { return this.namespaceURI === null && this.nodeName.includes(':') ? this.nodeName.split(':')[0] : null; }
     get attributes() {           // shortcut: it doesn't change with the part, make it a list in live.c if a page counts on that
         const all = create(NamedNodeMap.prototype);
         store(all).owner = this;
@@ -485,3 +485,4 @@ share({ SVGElement });
 giveHandlers(SVGElement.prototype, handlerNames);
 native.looks('svg', '', SVGElement.prototype);
 native.looks('math', '', Element.prototype);
+native.looks('other', '', Element.prototype);

@@ -4,7 +4,7 @@
 #include "script.h"
 
 static JSClassID node_class, named_class;
-static JSValue protos[3][WORD_COUNT], usual_protos[3], kind_protos[FRAGMENT + 1], custom_proto;
+static JSValue protos[OTHER + 1][WORD_COUNT], usual_protos[OTHER + 1], kind_protos[FRAGMENT + 1], custom_proto;
 static LIST(JSValue) leaving;    // objects of parts that were just taken out
 
 static JSValue value_of(void *object) { return JS_MKPTR(JS_TAG_OBJECT, object); }
@@ -161,9 +161,9 @@ static JSValue get_name(JSContext *ctx, JSValueConst this, int is_local) {
     THIS;
     if (n->kind != ELEMENT)
         return n->kind == DOCTYPE ? JS_NewString(ctx, word_text(n->name)) : JS_NewString(ctx, names[n->kind]);
-    const char *name = node_proper_name(n, n->name);
+    const char *name = node_proper_name(n, n->name), *colon = strchr(name, ':');
     if (n->space != HTML || is_local)
-        return JS_NewString(ctx, name);
+        return JS_NewString(ctx, is_local && colon ? colon + 1 : name);
     char big[100];
     size_t length = 0;
     for (; name[length] && length < sizeof big; length++)
@@ -175,7 +175,7 @@ static JSValue get_space(JSContext *ctx, JSValueConst this) {
     static const char *const names[] = { [HTML] = "http://www.w3.org/1999/xhtml", [SVG] = "http://www.w3.org/2000/svg",
                                          [MATH] = "http://www.w3.org/1998/Math/MathML" };
     THIS;
-    return n->kind == ELEMENT ? JS_NewString(ctx, names[n->space]) : JS_NULL;
+    return n->kind == ELEMENT && n->space != OTHER ? JS_NewString(ctx, names[n->space]) : JS_NULL;
 }
 
 static JSValue is_connected(JSContext *ctx, JSValueConst this) {
@@ -583,15 +583,23 @@ static JSValue create_element(JSContext *ctx, JSValueConst this, int argc, JSVal
     size_t length;
     const char *name = JS_ToCStringLen(ctx, &length, argv[has_space]), *space = has_space ? JS_ToCString(ctx, argv[0]) : NULL;
     const char *colon = name && has_space ? memchr(name, ':', length) : NULL;  // like "svg:path"
-    const char *start = colon ? colon + 1 : name;
     struct node *n = NULL;
+    int language = !has_space || (space && !strcmp(space, "http://www.w3.org/1999/xhtml")) ? HTML : OTHER;
+    for (int i = SVG; space && i <= MATH; i++)
+        language = strcmp(space, spaces[i]) ? language : i;
+    const char *start = colon && language != OTHER ? colon + 1 : name;
     if (name && length && (is_letter(*start) || *start == '_' || *start < 0) && strcspn(start, " \n\t\r\f/><") == length - (start - name)) {
         n = node_make(ELEMENT);
         n->name = word_small(start, length - (start - name));
-        for (int i = SVG; space && i <= MATH; i++)
-            n->space = strcmp(space, spaces[i]) ? n->space : i;
+        n->space = language;
         if (node_is(n, W_template))
             node_put(n, NULL, node_make(FRAGMENT));
+        const JSValue is = argc > has_space + 1 && JS_IsObject(argv[has_space + 1]) ? JS_GetPropertyStr(ctx, argv[has_space + 1], "is") : JS_UNDEFINED;
+        const char *own_name = JS_IsString(is) ? JS_ToCString(ctx, is) : NULL;  // like <button is="my-button">
+        if (own_name)
+            node_set(n, W_is, own_name, strlen(own_name));
+        JS_FreeCString(ctx, own_name);
+        JS_FreeValue(ctx, is);
     } else if (name) {
         script_error(ctx, "InvalidCharacterError", "The tag name provided is not a valid name.");
     }
@@ -878,7 +886,7 @@ static JSValue make_names(JSContext *ctx, JSValueConst this, int argc, JSValueCo
 }
 
 static JSValue set_proto(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {  // native.looks("html", "a", what all links have). "" is for all others, "-" for names with one
-    static const struct { const char *name; int space, kind; } kinds[] = { { "html", HTML, ELEMENT }, { "svg", SVG, ELEMENT }, { "math", MATH, ELEMENT },
+    static const struct { const char *name; int space, kind; } kinds[] = { { "html", HTML, ELEMENT }, { "svg", SVG, ELEMENT }, { "math", MATH, ELEMENT }, { "other", OTHER, ELEMENT },
         { "document", 0, DOCUMENT }, { "text", 0, TEXT }, { "comment", 0, REMARK }, { "doctype", 0, DOCTYPE }, { "fragment", 0, FRAGMENT } };
     (void)this, (void)argc;
     const char *kind = JS_ToCString(ctx, argv[0]), *name = JS_ToCString(ctx, argv[1]);

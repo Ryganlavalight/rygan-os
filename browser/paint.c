@@ -9,6 +9,7 @@ static struct move moved;        // the same for what's painted now. Boxes that 
 
 // Finding out what's under the mouse works like painting a single dot. What would be painted there last is on top.
 static struct node *found;
+typeof(paint_all_there) paint_all_there;
 static int FLEETING finding;
 static const struct box *canvas;  // the box that gives the whole window its background
 
@@ -313,6 +314,7 @@ static void find(const struct box *b, struct area area) {
     if (layer->mask && layer->mask->cover[(size_t)(here.y - layer->mask->at.y) * layer->mask->at.wide + here.x - layer->mask->at.x] < 128)
         return;
     found = b->node->kind == ELEMENT ? b->node : b->node->parent;
+    ADD(&paint_all_there) = found;
 }
 
 // What's painted into a layer first, because it changes as a whole.
@@ -973,6 +975,7 @@ struct node *paint_find(struct dots view, float x, float y, int at_x, int at_y) 
     struct layer one = { .at = { at_x, at_y, 1, 1 }, .clip = { at_x, at_y, 1, 1 }, .fade = 1 }, *before = layer;
     paint_scrolled(view, x, y);
     found = NULL;
+    paint_all_there.count = 0;
     if (!page_box || !dots_both(view, one.clip).wide || !dots_both(view, one.clip).high)
         return NULL;
     layer = &one;

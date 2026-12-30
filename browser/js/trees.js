@@ -162,6 +162,7 @@ const walkerFor = (kind, root, shows, filter) => {
 };
 
 // A range has a node and a place in it for its start and for its end.
+// shortcut: these don't move along when a script changes the page around them, only make them do that if a page needs it
 const lengthOf = node => nodeKind(node) === 3 || nodeKind(node) === 8 ? node.data.length : node.childNodes.length;
 const comparePlaces = (a, i, b, j) => {  // -1, 0 or 1
     if (a === b)
@@ -317,41 +318,42 @@ function takeContents(range, how) {
     const { startContainer: start, startOffset: from, endContainer: end, endOffset: to } = range, fragment = document.createDocumentFragment();
     if (range.collapsed)
         return fragment;
-    const takes = how !== 'clone';
-    if (start === end && isText(start)) {
-        fragment.append(start.data.slice(from, to));
-        if (takes)
-            start.replaceData(from, to - from, '');
-    } else {
-        const root = range.commonAncestorContainer;
-        const copyInto = (parent, into) => {
-            for (let node = parent.firstChild, next; node; node = next) {
-                next = node.nextSibling;
-                if (!range.intersectsNode(node) && node !== start && node !== end)
-                    continue;
-                const at = listIndex(parent.childNodes, node);
-                if (comparePlaces(parent, at, start, from) >= 0 && comparePlaces(parent, at + 1, end, to) <= 0) {
-                    into.appendChild(takes ? node : node.cloneNode(true));
-                } else if (isText(node)) {
-                    const first = node === start ? from : 0, last = node === end ? to : node.data.length;
-                    into.appendChild(document.createTextNode(node.data.slice(first, last)));
-                    if (takes)
-                        node.replaceData(first, last - first, '');
-                } else {
-                    const copy = node.cloneNode(false);
-                    into.appendChild(copy);
-                    copyInto(node, copy);
-                }
+    const takes = how !== 'clone', steps = [];  // nothing changes before it's clear what's in the range
+    const copyInto = (parent, into) => {
+        for (const node of parent.childNodes) {
+            const at = listIndex(parent.childNodes, node);
+            if (!range.intersectsNode(node) && node !== start && node !== end)
+                continue;
+            if (comparePlaces(parent, at, start, from) >= 0 && comparePlaces(parent, at + 1, end, to) <= 0) {
+                steps.push(() => into.appendChild(takes ? node : node.cloneNode(true)));
+            } else if (isText(node)) {
+                steps.push(() => into.appendChild(cutText(node, node === start ? from : 0, node === end ? to : node.data.length)));
+            } else {
+                const copy = node.cloneNode(false);
+                steps.push(() => into.appendChild(copy));
+                copyInto(node, copy);
             }
-        };
-        const edge = isText(start) || start !== root ? [start, from] : [root, from];
-        copyInto(root, fragment);
+        }
+    };
+    const cutText = (node, first, last) => {
+        const copy = document.createTextNode(node.data.slice(first, last));
         if (takes)
-            assign(store(range), { start: edge, end: edge });
-        return fragment;
+            node.replaceData(first, last - first, '');
+        return copy;
+    };
+    let top = start, left = [start, from];   // where the range is afterwards
+    if (!start.contains(end)) {
+        while (!parentOf(top).contains(end))
+            top = parentOf(top);
+        left = [parentOf(top), listIndex(parentOf(top).childNodes, top) + 1];
     }
+    if (start === end && isText(start))
+        fragment.appendChild(cutText(start, from, to));
+    else
+        copyInto(range.commonAncestorContainer, fragment);
+    steps.forEach(step => step());
     if (takes)
-        range.collapse(true);
+        assign(store(range), { start: left, end: left });
     return fragment;
 }
 
@@ -403,9 +405,15 @@ class Selection {
     toString() { return store(this).range && !this.isCollapsed ? store(this).range.toString() : native.selected(); }
 }
 const selection = create(Selection.prototype);
+let isTelling = false;
 function markRange(range, isBack = false) {
     assign(store(selection), { range, isBack });
-    later(() => fire(document, 'selectionchange'));
+    if (!isTelling)
+        later(() => {
+            isTelling = false;
+            fire(document, 'selectionchange');
+        });
+    isTelling = true;
 }
 share({ NodeFilter, TreeWalker, NodeIterator, AbstractRange, StaticRange, Range, Selection });
 show(window, { getSelection() { return selection; } });
@@ -468,7 +476,11 @@ class DOMParser {
     parseFromString(text, type) {
         if (!/^(text\/(html|xml)|application\/(xml|xhtml\+xml)|image\/svg\+xml)$/.test(type))
             throw new TypeError(`Failed to execute 'parseFromString' on 'DOMParser': The provided value '${type}' is not a valid enum value of type SupportedType.`);
-        return type === 'text/html' ? native.document(`${text}`) : readXML(`${text}`);
+        if (type === 'text/html')
+            return native.document(`${text}`);
+        const made = readXML(`${text}`);
+        store(made).contentType = type;
+        return made;
     }
 }
 class XMLSerializer {

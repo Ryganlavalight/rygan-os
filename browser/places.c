@@ -140,6 +140,16 @@ static struct node *around_of(const struct node *n) {  // offsetParent
     return NULL;
 }
 
+static float left_of(const struct box *b) {  // an inline part starts where its first line does, even if others start further left
+    const struct box *in = b->parent;
+    while (b->kind == INLINE_BOX && in && !in->has_lines)
+        in = in->parent;
+    for (size_t i = 0; b->kind == INLINE_BOX && in && in->lines && i < in->lines->piece_count; i++)
+        if (in->lines->pieces[i].box == b)
+            return in->page_x + in->lines->pieces[i].x;
+    return on_page(b).x;
+}
+
 static float size_of(struct node *n, const struct box *b, int which) {
     const int is_inline = b->kind == INLINE_BOX;
     const struct node *around = which == OFFSET_X || which == OFFSET_Y ? around_of(n) : NULL;
@@ -151,7 +161,7 @@ static float size_of(struct node *n, const struct box *b, int which) {
     case OFFSET_H:
         return on_page(b).high;
     case OFFSET_X:
-        return on_page(b).x - (a ? a->page_x + a->border[LEFT] : 0);
+        return left_of(b) - (a ? a->page_x + a->border[LEFT] : 0);
     case OFFSET_Y:
         return on_page(b).y - (a ? a->page_y + a->border[TOP] : 0);
     case CLIENT_W:
@@ -252,6 +262,21 @@ FUNCTION(find_at) {              // the part of the page at this place in the wi
     if (!page_box || !(x >= 0 && y >= 0 && x < screen.wide && y < screen.high))
         return JS_NULL;
     return object_of(ctx, paint_find(paint_view, now.scroll_x, now.scroll_y, paint_view.x + x, paint_view.y + y));
+}
+
+FUNCTION(find_all_at) {          // the same with everything that's behind it
+    const JSValue list = JS_NewArray(ctx), first = find_at(ctx, this, argc, argv);
+    uint32_t count = 0;
+    for (size_t i = JS_IsNull(first) ? 0 : paint_all_there.count; i--;) {
+        struct node *n = paint_all_there.items[i];
+        size_t k = i + 1;
+        while (k < paint_all_there.count && paint_all_there.items[k] != n)
+            k++;
+        if (k == paint_all_there.count)
+            JS_DefinePropertyValueUint32(ctx, list, count++, object_of(ctx, n), JS_PROP_C_W_E);
+    }
+    JS_FreeValue(ctx, first);
+    return list;
 }
 
 enum { AT_START, IN_MIDDLE, AT_END, CLOSEST };
@@ -383,7 +408,7 @@ const struct functions place_functions[] = {
               JS_CGETSET_MAGIC_DEF("scrollWidth", get_size, NULL, SCROLL_W), JS_CGETSET_MAGIC_DEF("scrollHeight", get_size, NULL, SCROLL_H),
               JS_CGETSET_MAGIC_DEF("scrollLeft", get_scroll, set_scroll, 0), JS_CGETSET_MAGIC_DEF("scrollTop", get_scroll, set_scroll, 1)),
     FUNCTIONS("native", JS_CFUNC_DEF("place", 1, get_place), JS_CFUNC_DEF("visible", 6, get_visible), JS_CFUNC_DEF("rectangles", 1, get_rectangles), JS_CFUNC_DEF("around", 1, get_around), JS_CFUNC_DEF("window", 0, get_window),
-              JS_CFUNC_DEF("scroll", 2, scroll_window), JS_CFUNC_DEF("at", 2, find_at), JS_CFUNC_DEF("showPart", 3, show_part),
+              JS_CFUNC_DEF("scroll", 2, scroll_window), JS_CFUNC_DEF("at", 2, find_at), JS_CFUNC_DEF("allAt", 2, find_all_at), JS_CFUNC_DEF("showPart", 3, show_part),
               JS_CFUNC_DEF("seen", 1, get_seen), JS_CFUNC_DEF("isShown", 1, is_shown)),
     { 0 }
 };

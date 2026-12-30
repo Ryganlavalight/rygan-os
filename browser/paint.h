@@ -11,6 +11,7 @@ struct move move_inside(const struct box *b);     // from the places of what's i
 void paint_page(struct dots view, float x, float y);  // into this part of the window. The page was scrolled by x and y
 void paint_scrolled(struct dots view, float x, float y);  // the same without painting it, for whoever wants to know where something is
 struct node *paint_find(struct dots view, float x, float y, int at_x, int at_y);  // the part that's there in the window, or NULL
+extern LIST(struct node *) paint_all_there;  // and what's behind that, from the back to the front. The same one can be in it more than once
 struct matrix turns_of(const struct style *s, struct area area);  // what "transform" does with something in this area
 struct edges turned_edges(struct edges edges, struct matrix matrix);
 int box_turns(const struct box *b, struct matrix *matrix);  // what "transform" does with it. Returns 0 if there's nothing like that

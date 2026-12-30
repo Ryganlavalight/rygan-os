@@ -168,14 +168,7 @@ const inputs = {
     escape() { return !closeDialog(); },
 };
 
-// Something was scrolled. A little later, it has stopped.
-const scrolling = new Map();
-function tellScrolled(part) {
-    const target = part ?? document;
-    fire(target, 'scroll', { bubbles: !part });
-    dropTimer(scrolling.get(target));
-    scrolling.set(target, later(() => {
-        scrolling.delete(target);
-        fire(target, 'scrollend', { bubbles: !part });
-    }, 100));
+function tellScrolled(part) {    // nothing moves slowly here, so it's always over right away
+    for (const type of ['scroll', 'scrollend'])
+        fire(part ?? document, type, { bubbles: !part });
 }

@@ -61,6 +61,11 @@ static int needs_unit(word property) {
     return 0;
 }
 
+static int keeps_case(word property) {  // there can be names in it that a page has made up
+    return property == W_font_family || property == W_font || !strncmp(word_text(property), "animation", 9) || !strncmp(word_text(property), "grid", 4)
+        || !strncmp(word_text(property), "counter", 7) || !strncmp(word_text(property), "list-style", 10) || !strncmp(word_text(property), "container", 9);
+}
+
 static void write_tokens(struct tokens t, word property, chars *to) {
     const int is_size = needs_unit(property), is_own = !property;  // own: the value of a name like --color stays the way it is
     const struct token *start = t.at, *colors = NULL;
@@ -82,7 +87,7 @@ static void write_tokens(struct tokens t, word property, chars *to) {
         }
         switch (a->kind) {
         case NAME: case FUNCTION:
-            if (a->name < WORD_COUNT && !is_own && property != W_font_family)
+            if (!is_own && !keeps_case(property))
                 add(to, word_text(a->name));
             else
                 for (uint32_t i = 0; a->kind == NAME ? i < a->length : i < word_length(a->name); i++)

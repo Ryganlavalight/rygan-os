@@ -82,9 +82,7 @@ return {
     },
     moved: (from, to, state) => {  // to another visit of the same page
         history_state = JSON.parse(state ?? 'null');
-        fire(window, 'popstate', { state: history_state }, window.PopStateEvent);
-        if (readURL(from)?.hash !== readURL(to)?.hash)
-            fire(window, 'hashchange', { oldURL: from, newURL: to }, window.HashChangeEvent);
+        tellPart(from, to);
     },
     sheet: node => node ? sourceOfSheet(store(node).sheet) : document.adoptedStyleSheets.map(sourceOfSheet).join('\n'),
     input: (what, ...args) => inputs[what](...args),

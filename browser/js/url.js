@@ -426,10 +426,11 @@ function goToPart(from, to, isInstead) {  // another part of the same page
     native.showAnchor(writeURL(to));
     tellPart(writeURL(from), writeURL(to));
 }
-const tellPart = (oldURL, newURL) => later(() => {
+function tellPart(oldURL, newURL) {
     fire(window, 'popstate', { state: history_state }, window.PopStateEvent);
-    fire(window, 'hashchange', { oldURL, newURL }, window.HashChangeEvent);
-});
+    if (oldURL !== newURL && isSamePage(readURL(oldURL), readURL(newURL)))
+        later(() => fire(window, 'hashchange', { oldURL, newURL }, window.HashChangeEvent));
+}
 class Location {
     constructor() { illegal(); }
 }
@@ -442,6 +443,12 @@ const location = create(Location.prototype);
         get href() { return native.address(); },
         set href(value) { goTo(value, 'assign'); },
         get origin() { return originOf(here()); },
+        get hash() { return here().hash ? `#${here().hash}` : ''; },
+        set hash(value) {        // even without one, that stays on the same page
+            const from = here(), to = readURL(`#${`${value}`.replace(/^#/, '')}`, from);
+            if ((from.hash ?? '') !== to.hash)
+                goToPart(from, to, false);
+        },
         get ancestorOrigins() { return []; },
         assign(address) { goTo(address, 'assign'); },
         replace(address) { goTo(address, 'replace'); },

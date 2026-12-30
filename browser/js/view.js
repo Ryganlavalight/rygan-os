@@ -158,9 +158,9 @@ show(Element.prototype, {
 show(Document.prototype, {
     elementFromPoint(x, y) { return native.at(x, y); },
     elementsFromPoint(x, y) {
-        const all = [];
-        for (let node = native.at(x, y); node && node.nodeType === 1; node = parentOf(node))
-            all.push(node);
+        const all = native.allAt(x, y);
+        if (all.length && !all.includes(document.documentElement))  // it's behind everything, even where it paints nothing
+            all.push(document.documentElement);
         return all;
     },
     caretRangeFromPoint(x, y) {

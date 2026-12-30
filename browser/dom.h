@@ -20,7 +20,7 @@ struct edit {                    // text that someone can change: in a field, or
     int is_new;                  // it isn't what the page says any more
 };
 enum { DOCUMENT, ELEMENT, TEXT, REMARK, DOCTYPE, FRAGMENT };
-enum { HTML, SVG, MATH };        // the languages that a part can be in
+enum { HTML, SVG, MATH, OTHER };  // the languages that a part can be in
 struct node {
     struct node *parent, *first, *last, *before, *after;
     uint8_t kind, space;

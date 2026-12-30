@@ -848,7 +848,9 @@ static void settle_inline(struct box *b, struct box *block, struct around away, 
             settle(c, block, away, fixed);
             continue;
         }
-        const struct around own = { block->page_x + c->x + c->border[LEFT], block->page_y + c->y + c->border[TOP],
+        c->page_x = block->page_x + c->x;
+        c->page_y = block->page_y + c->y;
+        const struct around own = { c->page_x + c->border[LEFT], c->page_y + c->border[TOP],
                                     c->w - c->border[LEFT] - c->border[RIGHT], c->h - c->border[TOP] - c->border[BOTTOM] };
         const int holds = c->style->position != W_static || holds_away(c->style);
         settle_inline(c, block, holds ? own : away, holds_away(c->style) ? own : fixed);
@@ -923,6 +925,12 @@ static void settle(struct box *b, struct box *parent, struct around away, struct
     if (b->legend)
         settle(b->legend, b, away, fixed);
     depth--;
+    if (b->node && (b->node->scroll_x || b->node->scroll_y) && scrolls(b)) {  // there may be less in it than before
+        float right, down;
+        scroll_room(b, &right, &down);
+        b->node->scroll_x = max2(0, min2(b->node->scroll_x, right));
+        b->node->scroll_y = max2(0, min2(b->node->scroll_y, down));
+    }
     // How far everything in the one around it reaches.
     if (s->position != W_fixed) {
         const float right = scrolls(b) ? b->w : b->reach_right, down = scrolls(b) ? b->h : b->reach_bottom;
