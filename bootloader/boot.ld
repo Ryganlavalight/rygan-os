@@ -1,18 +1,15 @@
 /* Where the bootloader goes in memory: the first 512 bytes where the BIOS puts them, and the rest right behind them. */
 OUTPUT_FORMAT(binary)
+NOCROSSREFS_TO(.start .rest .files)
 
 SECTIONS
 {
     . = 0x7c00;
-    .text : { *(.start) *(.text .text.*) }
-    .rodata : { *(.rodata .rodata.*) }
-    .data : { *(.data .data.*) *(.bss .bss.* COMMON) }
-
-    /* The first 512 bytes load a floppy disk's first track, which has 18 sectors of 512 bytes. RYGAN comes after that. */
-    ASSERT(. <= 0x7c00 + 18 * 512, "The bootloader has to fit on the first track of a floppy disk")
-    . = 0x7c00 + 18 * 512;
+    .start : { *(.start) }
+    ASSERT(. == 0x7e00, "The first part has to have exactly 512 bytes")
+    .rest : { *(.next) *(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.* COMMON) }
     .files : { *(.files) }
-    sectors = (SIZEOF(.files) + 511) / 512;
+    sectors = (. - 0x7e00 + 511) / 512;
     ASSERT(. <= 0x90000, "RYGAN and its programs don't fit in the memory that the BIOS can load them to")
 
     /DISCARD/ : { *(.eh_frame* .note* .comment) }

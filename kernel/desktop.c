@@ -73,7 +73,7 @@ static uint32_t grab_x, grab_y;    // which holds it at this place
 static int selecting;              // 1 while the pointer selects text in the window at the front
 static int has_selection;          // 1 if some of the terminal's text is selected, from one of these characters to the other
 static size_t select_from, select_to;  // They're counted from the oldest one that it remembers
-static volatile int wants_editor;  // 1 if a command wants the editor to come to the front
+static volatile int wanted_app = -1;  // if something wants this app to come to the front
 
 static uint32_t smaller(uint32_t a, uint32_t b) {
     return a < b ? a : b;
@@ -664,9 +664,9 @@ static void work(void) {
             if (!button)
                 hover();
         }
-        if (wants_editor) {
-            wants_editor = 0;
-            raise(EDITOR);
+        if (wanted_app >= 0) {
+            raise(wanted_app);
+            wanted_app = -1;
             show_front();
         }
         editor_show();
@@ -738,7 +738,11 @@ void desktop_size(int number, size_t columns, size_t rows) {
 }
 
 void desktop_edit(void) {
-    wants_editor = 1;
+    wanted_app = EDITOR;
+}
+
+void desktop_terminal(void) {
+    wanted_app = TERMINAL;
 }
 
 const char *desktop_start(void) {

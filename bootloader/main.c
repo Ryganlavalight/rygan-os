@@ -16,7 +16,7 @@
 enum { PRESENT = 1, WRITE = 2, LARGE = 0x80 };
 #define NO_CODE (1ul << 63)
 
-// These files are on the disk right behind the bootloader, so boot.S has loaded them already.
+// These files are right behind the bootloader, so they're in memory already.
 #define FILE(name, path) \
     extern char file_##name[], size_##name[]; \
     asm(".pushsection .files, \"a\"\n .balign 8\n" \
@@ -24,6 +24,9 @@ enum { PRESENT = 1, WRITE = 2, LARGE = 0x80 };
 #define PROGRAM(name) FILE(name, "build/programs/" #name)
 FILE(rygan, "build/bootloader/rygan")
 PROGRAMS(PROGRAM)  // the Makefile has the list
+
+// Where disk.S has the entry of this version in its list, or 0 if RYGAN comes from the CD. The name is at its byte 8.
+extern uint16_t chosen;
 
 // What boot.S got from the BIOS: the pieces of memory that are free to use, and the screen.
 extern struct __attribute__((packed)) piece {
@@ -57,6 +60,9 @@ static struct limine_module_response programs_answer = {
     .modules = SEEN(programs),
 };
 
+static struct limine_file this_file;
+static struct limine_executable_file_response file_answer = { .executable_file = SEEN(this_file) };
+
 static const struct {
     uint64_t question[4];
     void *answer;
@@ -65,6 +71,7 @@ static const struct {
     { LIMINE_MEMMAP_REQUEST_ID, SEEN(memory_answer) },
     { LIMINE_HHDM_REQUEST_ID, SEEN(window_answer) },
     { LIMINE_MODULE_REQUEST_ID, SEEN(programs_answer) },
+    { LIMINE_EXECUTABLE_FILE_REQUEST_ID, SEEN(file_answer) },
 };
 
 static uint64_t next;     // the first page behind RYGAN that we haven't used yet
@@ -131,6 +138,8 @@ _Noreturn void main64(void) {
         add_region(start, end, start < PLACE ? LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE : LIMINE_MEMMAP_USABLE);
     }
 
+    if (chosen)
+        this_file.path = (char *)(WINDOW + chosen + 8);
     screen.address = (void *)(WINDOW + mode.picture);
     screen.width = mode.width;
     screen.height = mode.height;

@@ -52,6 +52,7 @@ LDFLAGS := -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x
 
 # Every .c file in programs/ is a program for the store. These ones are on the ISO, too.
 PROGRAMS := build/programs/oops build/programs/snake
+VERSION  := $(shell sed -n 's/^\#define VERSION "\(.*\)"$$/\1/p' kernel/kernel.h)
 STORE    := $(patsubst programs/%.c,%,$(wildcard programs/*.c)) lua python adventure
 
 .PHONY: all run store test clean
@@ -175,8 +176,9 @@ $(TCC):
 	echo "$(TCC_SHA256)  $@" | sha256sum -c -
 
 # The compiler with all that it needs, as it will be on RYGAN's disk: Tiny C, its own library, musl and what programs can ask
-# RYGAN for. Tiny C builds its own library, and runs in build/ for that, because it looks for everything in the folder compiler.
-# The patch makes it name the line where something is missing, and not the next one that has code in it.
+# RYGAN for. {B} stands for the folder with all of that, which RYGAN tells it. Without that, it's the folder compiler, so Tiny C
+# runs in build/ to build its own library. The patch makes it name the line where something is missing, and not the next one
+# that has code in it.
 PROGRAM_HEADERS := $(addprefix programs/,rygan.h ask.h calls.h colors.h)
 build/compiler/tcc: Makefile $(TCC) compiler/start.c compiler/tcc.patch $(PROGRAM_HEADERS)
 	rm -rf build/tcc build/compiler
@@ -184,7 +186,7 @@ build/compiler/tcc: Makefile $(TCC) compiler/start.c compiler/tcc.patch $(PROGRA
 	tar -xzf $(TCC) --strip-components=1 -C build/tcc
 	patch -d build/tcc -p1 < compiler/tcc.patch
 	cd build/tcc && ./configure --cc=musl-gcc --extra-cflags=-O2 --extra-ldflags="-static -no-pie -s" --config-musl --enable-static \
-		--tccdir=compiler --sysincludepaths=compiler/include --libpaths=compiler/lib --crtprefix=compiler/lib --elfinterp=none
+		--tccdir=compiler --sysincludepaths={B}/include --libpaths={B}/lib --crtprefix={B}/lib --elfinterp=none
 	$(MAKE) -C build/tcc tcc
 	cp -r /usr/include/x86_64-linux-musl build/compiler/include
 	cp build/tcc/include/*.h $(PROGRAM_HEADERS) build/compiler/include/
@@ -194,10 +196,24 @@ build/compiler/tcc: Makefile $(TCC) compiler/start.c compiler/tcc.patch $(PROGRA
 	cd build && for name in libtcc1.c stdatomic.c builtin.c dsohandle.c va_list.c atomic.S alloca.S; do \
 	    compiler/tcc -Itcc -c -o tcc/lib/$$name.o tcc/lib/$$name || exit; done && compiler/tcc -ar compiler/lib/libtcc1.a tcc/lib/*.o
 
-# What RYGAN gets from its CD when it needs that: the browser, and the compiler, which it copies to its disk. The CD has all of
-# it as a disk in RYGAN's own format.
-build/files.img: files.py build/compiler/tcc build/browser/cd/browser
-	python3 files.py $@ compiler=build/compiler browser=build/browser/cd
+# The bootloader, RYGAN and the programs are one file. There are two of them, because the first 512 bytes for the CD (cd.S) and
+# for RYGAN's own disk (disk.S) aren't the same. The CD holds the first one as a floppy disk, because that's when the BIOS starts
+# it like any other disk: with the first 512 bytes.
+# shortcut: needs a classic BIOS, add a second bootloader if RYGAN ever has to start on a PC with UEFI
+build/bootloader/disk/start: Makefile $(wildcard bootloader/*) kernel/limine.h build/rygan $(PROGRAMS)
+	rm -rf build/bootloader
+	mkdir -p build/bootloader/cd build/bootloader/disk
+	strip -o build/bootloader/rygan build/rygan
+	for place in cd disk; do \
+	    gcc $(CFLAGS) $(LDFLAGS) '-DPROGRAMS(X)=$(patsubst build/programs/%,X(%),$(PROGRAMS))' -T bootloader/boot.ld \
+	        -o build/bootloader/$$place/start bootloader/$$place.S bootloader/boot.S bootloader/main.c || exit; done
+	truncate -s 1440K build/bootloader/cd/start
+
+# A folder with all of this version, which RYGAN copies to its disk: how it starts, the browser and the compiler. The CD has it
+# as a disk in RYGAN's own format.
+build/files.img: files.py build/bootloader/disk/start build/compiler/tcc build/browser/cd/browser
+	python3 files.py $@ rygan/$(VERSION)/compiler=build/compiler rygan/$(VERSION)=build/browser/cd \
+		rygan/$(VERSION)=build/bootloader/disk
 
 # The website for the store: all programs, and a list with what the first line of each one says about it.
 store: $(addprefix build/programs/,$(STORE))
@@ -207,20 +223,12 @@ store: $(addprefix build/programs/,$(STORE))
 	    echo "$$(sha256sum < build/store/$$name | cut -c -64) $$name $$(head -n 1 programs/$$name.[ct]* | cut -c 4-)"; \
 	done > build/store/list
 
-# The bootloader, RYGAN and the programs are one file. The CD holds it as a floppy disk, because that's when the BIOS starts
-# it like any other disk: with the first 512 bytes.
-# shortcut: needs a classic BIOS, add a second bootloader if RYGAN ever has to start on a PC with UEFI
-rygan.iso: Makefile $(wildcard bootloader/*) kernel/limine.h build/rygan $(PROGRAMS) build/files.img
-	mkdir -p build/bootloader/cd
-	strip -o build/bootloader/rygan build/rygan
-	gcc $(CFLAGS) $(LDFLAGS) '-DPROGRAMS(X)=$(patsubst build/programs/%,X(%),$(PROGRAMS))' -T bootloader/boot.ld \
-		-o build/bootloader/cd/floppy.img bootloader/boot.S bootloader/main.c
-	truncate -s 1440K build/bootloader/cd/floppy.img
+rygan.iso: build/files.img
 	cp build/bearssl/LICENSE.txt build/bootloader/cd/bearssl-license.txt
 	cat browser/licenses.txt build/webp/COPYING build/fonts/usr/share/doc/*/copyright > build/bootloader/cd/browser-licenses.txt
 	cat compiler/licenses.txt build/tcc/COPYING > build/bootloader/cd/compiler-licenses.txt
 	cp build/files.img build/bootloader/cd/files.img
-	xorriso -as mkisofs -r -J -b floppy.img build/bootloader/cd -o $@
+	xorriso -as mkisofs -r -J -b start build/bootloader/cd -o $@
 
 disk.img:
 	truncate -s 64M $@

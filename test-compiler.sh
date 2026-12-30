@@ -1,6 +1,6 @@
 #!/bin/sh
 # Boots RYGAN with a disk from before RYGAN 2.2, types a program in the editor, and compiles it and runs it from there. Then
-# it uses an app with buttons.
+# it uses an app with buttons. The disk is too small for all of RYGAN, so the compiler comes from the CD when it's needed.
 . ./test-tools.sh
 mine=$(mktemp -d)
 trap 'rm -rf "$mine" "$log" "$log".*' EXIT
@@ -54,7 +54,7 @@ for path, _, names in os.walk(folder):
         content = open(file, "rb").read()
         entries += struct.pack("<48sQQ", os.path.relpath(file, folder).encode(), len(content), 33 + len(data) // 512)
         data += content + bytes(-len(content) % 512)
-open(disk, "wb").write(label.ljust(512, b"\0") + entries.ljust(32 * 512, b"\0") + data.ljust(16 << 20, b"\0"))' "$mine" "$log.disk"
+open(disk, "wb").write(label.ljust(512, b"\0") + entries.ljust(32 * 512, b"\0") + data.ljust(10 << 20, b"\0"))' "$mine" "$log.disk"
 
 # Clicks on this button of the calculator. The first ones are at 0, 0.
 calculator() {
@@ -69,11 +69,11 @@ picture() {
 # where that belongs, and later to a mistake in a file that isn't open. QEMU needs a few seconds for all these keys. In between,
 # the calculator gets 7 * 6 with the mouse, is cleared, gets 42 from the keyboard, and opens again from the Apps menu.
 {
-    saw 1 "^Disk: 16 MB, 7 files.$" && saw 1 "^Type help" && sleep 1 &&
+    saw 1 "^Disk: 10 MB, 7 files.$" && saw 1 "can't move to the disk. The disk is full." && saw 1 "^Type help" && sleep 1 &&
         app 2 && click 240 432 && sleep 0.2 && line "hello.c" && sleep 0.5 &&
         line "#include <stdio.h>" && line "int main(void) {" && line "char name[50];" && line 'printf("your name? ");' &&
         line 'scanf("%49s", name) // 49 letters' && line 'printf("hello %s!", name);' && line "}" && sleep 7 &&
-        press f5 && saw 1 "^Copying the folder compiler/" && saw 1 "^hello.c:5: error: ';' expected" && sleep 0.5 &&
+        press f5 && saw 1 "^Copying the folder rygan/.*/compiler/" && saw 1 "^hello.c:5: error: ';' expected" && sleep 0.5 &&
         echo "screendump $log.colors" && sleep 0.5 && press semicolon f5 && saw 1 "^your name? " && line "rygan" &&
         saw 1 "hello rygan!$" && leave && app 1 &&
         line "run calculator.c" && saw 1 "^Calculator$" && sleep 0.5 &&
@@ -88,11 +88,8 @@ picture() {
         saw 1 "^right, more and 1 9 1.41 4285714285$" && sleep 0.3 && press esc && sleep 0.5 &&
         line "compile guess.c" && saw 2 "^Compiled" &&
         line "run guess" && saw 1 "^I'm thinking" && sleep 0.3 && press esc && sleep 0.5 &&
-        line "write compiler/include/stdio.h nonsense" && line "compile hello.c" && saw 2 "^Copying the" && saw 3 "^Compiled" &&
-        echo "eject -f ide1-cd0" && line "compile hello.c" && saw 4 "^Compiled" &&
-        line "delete compiler/tcc" && saw 1 "^Deleted.$" && line "compile hello.c" && saw 1 "^RYGAN's CD isn't in the drive" &&
-        echo "change ide1-cd0 rygan.iso" && line "compile hello.c" && saw 3 "^Copying the" && saw 5 "^Compiled" &&
-        line "reboot" && saw 1 "^Disk: 16 MB, [2-9][0-9]* files.$" && saw 2 "^Type help" && sleep 1 &&
+        echo "eject -f ide1-cd0" && line "compile hello.c" && saw 3 "^Compiled" &&
+        echo "change ide1-cd0 rygan.iso" && line "reboot" && saw 1 "^Disk: 10 MB, [2-9][0-9]* files.$" && saw 2 "^Type help" && sleep 1 &&
         app 1 && line "read result" && saw 1 "^1 9 1.41 4285714285$" && line "shutdown" && sleep 3
     echo quit 2> /dev/null
 } | vm
@@ -116,9 +113,12 @@ for path, _, names in os.walk(folder):
     cat "$log"
     exit 1
 fi
+# Whether two pictures are the same above the taskbar, where the clock is.
+same() {
+    cmp -s -n $((776 * 1280 * 3)) "$log.$1" "$log.$2"
+}
+same 1 3 && ! same 1 2 && ! same 3 4 || { echo "FAILED: 7 * 6 isn't 42 in the calculator"; exit 1; }
 # Words of the language, functions, texts and numbers, the line with the mistake, and what's wrong there
-[ "$(cksum < "$log.1")" = "$(cksum < "$log.3")" ] && [ "$(cksum < "$log.1")" != "$(cksum < "$log.2")" ] &&
-    ! cmp -s "$log.3" "$log.4" || { echo "FAILED: 7 * 6 isn't 42 in the calculator"; exit 1; }
 for color in '\x55\x88\xff' '\x44\xcc\xcc' '\x44\xcc\x44' '\xcc\xcc\x44' '\x55\x11\x11' '\xff\x55\x55'; do
     LC_ALL=C grep -aqP "$color" "$log.colors" || { echo "FAILED: the color $color isn't in the editor"; exit 1; }
 done

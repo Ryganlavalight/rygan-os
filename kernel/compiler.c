@@ -1,5 +1,5 @@
-// Turns C code into programs. The compiler is Fabrice Bellard's Tiny C (tinycc.org), a standard program that comes from RYGAN's
-// CD, together with musl, the C library. It runs in the terminal, so that's where it says what's wrong with your code.
+// Turns C code into programs. The compiler is Fabrice Bellard's Tiny C (tinycc.org), a standard program that comes with RYGAN,
+// together with musl, the C library. It runs in the terminal, so that's where it says what's wrong with your code.
 #include "kernel.h"
 
 static struct {
@@ -62,14 +62,15 @@ static const char *compile(const char *files, char name[NAME_ROOM], int starts) 
     while (starts && program_close_all(name))
         job_sleep(1);
 
-    // Without RYGAN's CD, the compiler that's on the disk already will do.
-    const char *problem = cd_is_ours() || !file_exists(COMPILER "tcc") ? folder_from_cd(COMPILER) : NULL;
+    // It's only missing if the disk is too small for all of RYGAN.
+    const char *problem = file_exists(COMPILER "tcc") ? NULL : folder_from_cd(COMPILER);
     if (problem)
         return problem;
     memcpy(file, name, length);
     memcpy(file + length, PROGRAM_ENDING, sizeof PROGRAM_ENDING);
     // Calling a function that doesn't exist is a mistake here. Otherwise it would be one at the end, when there are no lines.
-    size_t at = program_words(words, "-static -Wall -Werror=implicit-function-declaration " COMPILER "lib/start.o -o");
+    size_t at = program_words(words, "-static -Wall -Werror=implicit-function-declaration -B" HOME "compiler "
+                                     COMPILER "lib/start.o -o");
     memcpy(words + at, file, strlen(file));
     program_words(words + at + strlen(file) + 1, files);
     int result = program_compiler(COMPILER "tcc", words);

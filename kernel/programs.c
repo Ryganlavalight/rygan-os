@@ -7,7 +7,7 @@
 #define MOST_PAGES     ((128 << 20) / PAGE)  // that a program can have
 #define KEPT_FREE      (32 << 20)      // so many bytes stay free for RYGAN itself
 #define THREAD_ADDRESS 0xc0000100      // one of the processor's special registers
-#define BROWSER        "browser/browser"  // the browser's file on RYGAN's CD
+#define BROWSER        HOME "browser"  // the browser's file
 
 // The ISO comes with some programs. The Makefile has the list.
 __attribute__((used, section(".limine_requests")))
@@ -159,7 +159,7 @@ void program_title(struct program *p, const char *title, size_t length) {
     print_log(p->title);  // the tests want to know which page or app it is
 }
 
-// The browser is too big for the bootloader, so it stays on the CD until someone opens it. All of its windows use the same file.
+// The browser is too big for the bootloader, so RYGAN only reads it when someone opens it. All of its windows use the same file.
 static const char *find_browser(struct program *p) {
     static char lock;
     static uint8_t *file;
@@ -167,7 +167,7 @@ static const char *find_browser(struct program *p) {
     HOLD(lock);
     if (!file)
         say(p, "Opening the browser...\n");
-    const char *problem = file ? NULL : file_from_cd(BROWSER, &file, &size);
+    const char *problem = file ? NULL : file_of_rygan(BROWSER, &file, &size);
     if (problem)
         file = NULL;
     p->file = file;

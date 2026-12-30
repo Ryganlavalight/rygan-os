@@ -146,7 +146,7 @@ static void find(void) {
             print("\n");
             count++;
         }
-        if (!begins(name, SETTINGS) && !begins(name, COMPILER))  // it remembers what you typed, so it would always find that
+        if (!begins(name, SETTINGS) && !begins(name, OWN))  // it remembers what you typed, so it would always find that
             count += find_in(name);
     }
     if (!count)
@@ -388,7 +388,7 @@ static void wait_for_the_end(void) {
     print("That didn't work. Stop the VM in Proxmox instead.\n");
 }
 
-static void reboot(void) {
+void reboot(void) {
     outb(0x64, 0xfe);  // the keyboard controller can also press the reset button
     wait_for_the_end();
 }
@@ -618,7 +618,7 @@ static void suggest_files(const char *folder, int also_own) {
         const char *name = items[i].name, *c = name;
         while (*c > ' ')
             c++;
-        if (!*c && (also_own || (!begins(name, SETTINGS) && !begins(name, COMPILER))))
+        if (!*c && (also_own || (!begins(name, SETTINGS) && !begins(name, OWN))))
             line_suggest(name);  // nobody can type those with a space, which are programs, or with something like é
     }
 }

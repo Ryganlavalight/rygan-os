@@ -10,7 +10,7 @@
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "2.8.1"
+#define VERSION "2.9"
 
 struct text;                     // see screen.c below
 struct connection;               // see tcp.c below
@@ -40,7 +40,7 @@ uint64_t clock_of(int year, int month, int day);  // the same for the start of a
 void clock_setting(char text[CLOCK_SETTING]);  // the time zone, the way that the C library of standard programs wants it
 
 // compiler.c
-#define COMPILER "compiler/"     // the folder with the compiler and all that it needs
+#define COMPILER HOME "compiler/"  // the folder with the compiler and all that it needs
 void compiler_run(const char *files);  // turns C code into a program
 void compiler_try(const char *file, const char *typed);  // and starts it, too. If there's a mistake, the editor shows it
 void compiler_says(char c);      // for everything that the compiler prints
@@ -53,6 +53,7 @@ const char *desktop_start(void); // from now on print() writes in a window. Retu
 struct text *desktop_open(int number, const char *name, size_t columns, size_t rows, int fills);
 void desktop_size(int number, size_t columns, size_t rows);  // gives the window of the current job's program another size
 void desktop_edit(void);         // brings the editor to the front
+void desktop_terminal(void);     // or the terminal
 
 // disk.c
 extern uint32_t disk_sectors;    // how many there are
@@ -90,11 +91,14 @@ void filer_show(void);
 #define FILES     4096           // the most there can be
 #define NAME_ROOM 104            // for the name of a file with all its folders, and a 0 at the end
 #define SETTINGS  "settings/"    // the folder with what RYGAN remembers for itself
+#define OWN       "rygan/"       // the folder with RYGAN itself. Only an update changes something in there
+#define HOME      OWN VERSION "/"  // each version has a folder of its own, with what starts it, its browser and its compiler
 struct item {                    // in a folder
     char name[NAME_ROOM];        // with a / at the end if it's a folder itself
     uint64_t size;
 };
 void files_start(void);          // also prints what it found
+void files_update(void);         // copies RYGAN to the disk if there's another CD than the last time
 void files_print(const char *folder);  // the outermost one if the name is empty
 size_t folder_list(const char *folder, struct item items[FILES]);  // returns how many there are. The folder ends with a /
 int files_next(size_t *place, char name[NAME_ROOM]);  // goes through all files, from place 0 on. 0 after the last one
@@ -108,8 +112,8 @@ const char *file_delete(const char *name, int with_contents);  // or a folder, a
 const char *file_move(const char *from, const char *to, int keep);  // gives it a new name, or makes a copy if keep is 1
 const char *folder_add(const char *name);
 const char *folder_from_cd(const char *folder);  // makes it the same as on RYGAN's CD
-const char *file_from_cd(const char *name, uint8_t **to, size_t *size);  // straight into a block of memory
-int cd_is_ours(void);            // 0 if another CD is in the drive, or none
+const char *file_of_rygan(const char *name, uint8_t **to, size_t *size);  // from the disk, or from the CD if it isn't there. It
+                                 // goes straight into a block of memory
 const char *file_load(const char *name, void *to, size_t room, size_t *size);  // a file that isn't there counts as empty
 extern volatile uint64_t file_changes;  // how many there have been
 uint64_t files_size(uint64_t *count);  // how many bytes all the files have together
@@ -211,7 +215,7 @@ int program_run(const char *name, const char *typed);  // starts it, in a window
 void programs_print(void);       // those that are running
 void program_stop(const char *name);
 int program_close_all(const char *name);  // with this name. Returns how many there were
-#define WORDS_ROOM (2 * LINE_SIZE)  // for a list of the words that a program gets, with a 0 after each and one more at the end
+#define WORDS_ROOM (3 * LINE_SIZE)  // for a list of the words that a program gets, with a 0 after each and one more at the end
 size_t program_words(char *to, const char *typed);  // makes a list like that where there are only zeros. Returns its length
 int program_compiler(const char *file, const char words[WORDS_ROOM]);  // runs RYGAN's compiler, which is in this file, in the
                                  // terminal. Returns its result, or -1 if it didn't get to its end
@@ -285,6 +289,7 @@ uint64_t secure_random(void);    // nobody can guess this number either
 
 // shell.c
 _Noreturn void shell(void);
+void reboot(void);               // only returns if that didn't work
 // Calls line_suggest() with everything that could be in this line from `part` on. The word starts at `start`, and what's
 // between the two are folders.
 void shell_suggest(const char *line, int start, int part);
@@ -373,6 +378,18 @@ static inline uint32_t inl(uint16_t port) {
     uint32_t value;
     asm volatile("inl %1, %0" : "=a"(value) : "Nd"(port));
     return value;
+}
+
+// Reads a register of one of the devices on the PCI bus. After that, outl(0xcfc, ...) changes the same one. A chip can be up to
+// 8 devices, and those have numbers next to each other.
+#define PCI_DEVICES (1 << 16)    // how many places there are for them
+#define PCI_COMMAND 4            // this register says what a device may do:
+#define PCI_PORTS   1            // answer at its ports,
+#define PCI_MEMORY  2            // answer at its place in memory,
+#define PCI_MASTER  4            // and use the VM's memory by itself
+static inline uint32_t pci(uint32_t device, uint32_t what) {
+    outl(0xcf8, 0x80000000 | device << 8 | what);
+    return inl(0xcfc);
 }
 
 static inline uint8_t inb(uint16_t port) {
