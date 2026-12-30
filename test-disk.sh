@@ -26,7 +26,9 @@ failed() {
         saw 1 "^Disk: 64 MB, 2[0-9]* files.$" && saw 2 "^Type help" && sleep 1 && app 1 &&
         line "delete rygan" && saw 1 "^That's a part of RYGAN" && line "write rygan/x y" && saw 2 "^That's a part of RYGAN" &&
         line "write hello.c int main(void) { return 0; }" && line "compile hello.c" && saw 1 "^Compiled" &&
-        line "browse http://10.0.2.2:1/" && saw 1 "^That didn't work" && press alt-x && sleep 0.5 && app 1 &&
+        letters "edit rygan/" && press tab && line "compiler/include/rygan.h" && sleep 1 && press x && sleep 2 &&
+        app 1 && line "edit hello.c" && sleep 1 && letters "/**/" && sleep 2 && app 1 && line "read hello.c" &&
+        saw 1 "^/[*][*]/int main" && line "browse http://10.0.2.2:1/" && saw 1 "^That didn't work" && press alt-x && sleep 0.5 && app 1 &&
         line "shutdown" && sleep 3
     echo quit 2> /dev/null
 } | vm -boot order=cd

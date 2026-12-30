@@ -51,7 +51,6 @@ static const char too_long[] = "That name is too long.\n";
 static const char disk_full[] = "The disk is full. Delete a file first.\n";
 static const char cd_failed[] = "RYGAN's CD isn't in the drive, or it can't be read.\n";
 static const char no_memory[] = "There isn't enough memory for that.\n";
-static const char not_yours[] = "That's a part of RYGAN itself, so it has to stay as it is.\n";
 
 // From now on RYGAN leaves the disk alone. It could still answer late, and that answer mustn't pass for the next one.
 static const char *failed(void) {
@@ -367,7 +366,7 @@ static const char *put(const char *name, uint64_t kept, const char *text, size_t
     if (!*name || is_folder(name))
         return "That isn't the name of a file.\n";
     if (begins(name, OWN))
-        return not_yours;
+        return NOT_YOURS;
     struct file *file = find(name), old = { 0 }, new = { 0 };
     if (file && must_be_new)
         return there_already;
@@ -456,7 +455,7 @@ const char *file_delete(const char *name, int with_contents) {
     for (struct file *file = files; *clean && file < files + FILES; file++)
         if (belongs(file, clean)) {
             if (begins(file->name, OWN))
-                return not_yours;
+                return NOT_YOURS;
             found++;
             inside += file->name[strlen(clean)] && file->name[strlen(clean) + 1];
         }
@@ -478,7 +477,7 @@ const char *folder_add(const char *name) {
         return why_not;
     if (!copy_name(new.name, name))
         return *name ? too_long : "A folder needs a name, like: folder pictures\n";
-    const char *problem = begins(new.name, OWN) ? not_yours : check_new(new.name);
+    const char *problem = begins(new.name, OWN) ? NOT_YOURS : check_new(new.name);
     struct file *place = find("");
     if (problem || !place)
         return problem ? problem : full;
@@ -515,14 +514,14 @@ const char *file_move(const char *from, const char *to, int keep) {
     size_t old_length = strlen(old), new_length = strlen(new), found = 0, free = 0;
     if (begins(new, old) && new[old_length] == '/')
         return "A folder can't go into itself.\n";
-    const char *problem = begins(new, OWN) ? not_yours : check_new(new);
+    const char *problem = begins(new, OWN) ? NOT_YOURS : check_new(new);
     if (problem)
         return problem;
     for (struct file *file = files; file < files + FILES; file++) {
         free += !*file->name;
         if (belongs(file, old)) {
             if (begins(file->name, OWN) && !keep)
-                return not_yours;
+                return NOT_YOURS;
             found++;
             if (strlen(file->name) - old_length + new_length >= NAME_ROOM)
                 return too_long;

@@ -92,6 +92,7 @@ void filer_show(void);
 #define NAME_ROOM 104            // for the name of a file with all its folders, and a 0 at the end
 #define SETTINGS  "settings/"    // the folder with what RYGAN remembers for itself
 #define OWN       "rygan/"       // the folder with RYGAN itself. Only an update changes something in there
+#define NOT_YOURS "That's a part of RYGAN itself, so it has to stay as it is.\n"
 #define HOME      OWN VERSION "/"  // each version has a folder of its own, with what starts it, its browser and its compiler
 struct item {                    // in a folder
     char name[NAME_ROOM];        // with a / at the end if it's a folder itself
