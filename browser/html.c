@@ -5,137 +5,6 @@
 
 #define DEEPEST 500              // parts in parts. Chrome has about the same limit
 
-struct node *node_new(int kind) {
-    struct node *node = pool_take(&page_pool, sizeof *node);
-    node->kind = kind;
-    return node;
-}
-
-void node_take_out(struct node *node) {
-    struct node *parent = node->parent;
-    if (!parent)
-        return;
-    *(node->before ? &node->before->after : &parent->first) = node->after;
-    *(node->after ? &node->after->before : &parent->last) = node->before;
-    node->parent = node->before = node->after = NULL;
-}
-
-void node_put(struct node *parent, struct node *before, struct node *node) {
-    node_take_out(node);
-    node->parent = parent;
-    node->after = before;
-    node->before = before ? before->before : parent->last;
-    *(node->before ? &node->before->after : &parent->first) = node;
-    *(before ? &before->before : &parent->last) = node;
-}
-
-struct node *node_next(const struct node *node, const struct node *top) {
-    if (node->first)
-        return node->first;
-    while (node && node != top && !node->after)
-        node = node->parent;
-    return node && node != top ? node->after : NULL;
-}
-
-struct node *node_copy(const struct node *node) {
-    struct node *copy = node_new(node->kind);
-    const struct node empty = *copy;
-    *copy = *node;
-    copy->parent = copy->first = copy->last = copy->before = copy->after = NULL;
-    copy->box = empty.box, copy->file = empty.file;
-    for (const struct node *n = node->first; n; n = n->after)
-        node_put(copy, NULL, node_copy(n));
-    return copy;
-}
-
-// The ones that were found last are remembered, because drawings ask for the same ones again and again.
-static struct { const struct node *top; word id; struct node *node; } found[1024];
-
-struct node *node_by_id(const struct node *near, const char *id, size_t length) {
-    const word name = word_of(id, length);
-    const struct node *top = near;
-    while (top->parent)
-        top = top->parent;
-    typeof(*found) *f = &found[(name * 31 + ((uintptr_t)top >> 4)) % (sizeof found / sizeof *found)];
-    if (f->top == top && f->id == name)
-        return f->node;
-    const struct node *n = top;
-    while (n && !(n->kind == ELEMENT && n->id == name))
-        n = node_next(n, NULL);
-    f->top = top, f->id = name, f->node = (struct node *)n;
-    return f->node;
-}
-
-static struct attribute *attribute(const struct node *node, word name) {
-    for (int i = 0; i < node->attribute_count; i++)
-        if (node->attributes[i].name == name)
-            return &node->attributes[i];
-    return NULL;
-}
-
-const char *node_value(const struct node *node, word name) {
-    const struct attribute *a = attribute(node, name);
-    return a ? a->value : NULL;
-}
-
-int node_has(const struct node *node, word name) {
-    return attribute(node, name) != NULL;
-}
-
-int node_is(const struct node *node, word name) {
-    return node && node->kind == ELEMENT && node->name == name && node->space == HTML;
-}
-
-// The id and the classes come up all the time, so they get numbers.
-static void keep_names(struct node *node, const struct attribute *a) {
-    if (a->name == W_id)
-        node->id = word_of(a->value, a->length);
-    if (a->name != W_class)
-        return;
-    int count = 0;
-    for (size_t i = 0; i < a->length; i++)
-        count += !is_blank(a->value[i]) && (!i || is_blank(a->value[i - 1]));
-    node->classes = pool_take(&page_pool, count * sizeof(word));
-    node->class_count = 0;
-    for (size_t i = 0; i < a->length; i++) {
-        size_t start = i;
-        while (i < a->length && !is_blank(a->value[i]))
-            i++;
-        if (i > start && node->class_count < count)
-            node->classes[node->class_count++] = word_of(a->value + start, i - start);
-    }
-}
-
-void node_set(struct node *node, word name, const char *value, size_t length) {
-    struct attribute *a = attribute(node, name);
-    if (!value) {
-        if (a)
-            *a = node->attributes[--node->attribute_count];
-        return;
-    }
-    if (!a) {
-        struct attribute *more = pool_take(&page_pool, (node->attribute_count + 1) * sizeof *more);
-        if (node->attribute_count)
-            memcpy(more, node->attributes, node->attribute_count * sizeof *more);
-        node->attributes = more;
-        a = &more[node->attribute_count++];
-        a->name = name;
-    }
-    a->value = pool_copy(&page_pool, value, length);
-    a->length = length;
-    keep_names(node, a);
-}
-
-size_t node_text(const struct node *top, char *to, size_t room) {
-    size_t length = 0;
-    for (const struct node *n = top; n; n = node_next(n, top))
-        for (size_t i = 0; n->kind == TEXT && i < n->length && length + 1 < room; i++)
-            to[length++] = n->text[i];
-    if (room)
-        to[length] = 0;
-    return length;
-}
-
 // The tokenizer: cuts the text into tags and what's between them.
 struct token {
     enum { START, END, LETTERS, NOTE, KIND, FINISHED } kind;
@@ -149,9 +18,15 @@ struct token {
     int broken;
 };
 
+struct input { char *at, *end; struct input *next; };
 struct reader {
     struct page page;
     char *at, *end;
+    struct input *behind;        // what comes after that. It's only more than one text if a script has written something
+    struct input *stop;          // behind the place where the script that's running now writes, or NULL if it didn't yet
+    char *ahead;                 // how far someone has looked for files that will be needed
+    struct node *script;         // the one that has just come to its end
+    int is_finished;
     int scripts;
     word raw;                    // everything up to the end of this tag is text
     int raw_codes;               // and has codes like &amp; in it
@@ -279,15 +154,15 @@ static void read_attributes(struct reader *r, struct token *t) {
         if (known || t->count == 1000)
             continue;
         if (t->count == t->room) {
-            struct attribute *more = pool_take(&page_pool, (t->room = t->room ? t->room * 2 : 8) * sizeof *more);
+            struct attribute *more = pool_take(read_pool(), (t->room = t->room ? t->room * 2 : 8) * sizeof *more);
             if (t->count)
                 memcpy(more, t->attributes, t->count * sizeof *more);
             t->attributes = more;
         }
-        char *copy = pool_copy(&page_pool, value, length);
+        char *copy = pool_copy(read_pool(), value, length);
         length = replace_codes(copy, length, 1);
         copy[length] = 0;
-        t->attributes[t->count++] = (struct attribute){ w, copy, length };
+        t->attributes[t->count++] = (struct attribute){ .name = w, .value = copy, .length = length };
     }
     r->at = at;
 }
@@ -329,7 +204,7 @@ static void read_kind(struct reader *r, struct token *t) {
         char *start = at + 1, *close = memchr(start, *at, end - start);
         t->broken |= !close;
         close = close ? close : end;
-        *(i ? &t->system : &t->public) = pool_copy(&page_pool, start, close - start);
+        *(i ? &t->system : &t->public) = pool_copy(read_pool(), start, close - start);
         at = close + 1;
     }
 }
@@ -368,9 +243,7 @@ static char *find_raw_end(struct reader *r) {
 
 static void read_token(struct reader *r) {
     struct token *t = &r->token;
-    struct attribute *room = t->attributes;
     *t = (struct token){ .attributes = NULL };
-    (void)room;
     page_steps(20);
     if (r->at >= r->end) {
         t->kind = FINISHED;
@@ -578,14 +451,22 @@ static void put_new(struct reader *r, struct node *node, struct node *target) {
     node_put(spot.parent, spot.before, node);
 }
 
+static struct attribute *copy_list(const struct attribute *list, int count) {
+    struct attribute *copy = pool_take(read_pool(), count * sizeof *copy + 1);
+    if (count)
+        memcpy(copy, list, count * sizeof *copy);
+    return copy;
+}
+
 static struct node *make_element(word name, int space, struct attribute *attributes, int count) {
     struct node *n = node_new(ELEMENT);
     n->name = name;
     n->space = space;
     n->attributes = attributes;
     n->attribute_count = count;
-    for (int i = 0; i < count; i++)
-        keep_names(n, &attributes[i]);
+    node_names(n);
+    if (space == HTML && ((name == W_input && node_has(n, W_checked)) || (name == W_option && node_has(n, W_selected))))
+        n->state |= CHECKED;
     if (space == HTML && name == W_template)
         node_put(n, NULL, node_new(FRAGMENT));
     return n;
@@ -599,6 +480,8 @@ static void push(struct reader *r, struct node *node) {
 static struct node *add_element(struct reader *r, const struct token *t, int space) {
     struct node *n = make_element(t->name, space, t->attributes, t->count);
     n->form = field_is(n) ? r->form : NULL;
+    if (n->form)
+        n->form->state |= HAS_FIELDS;
     put_new(r, n, top(r));
     push(r, n);
     return n;
@@ -627,9 +510,13 @@ static void add_text(struct reader *r, char *text, size_t length) {
             return;
         }
         if (last->length + length > last->room) {
-            char *more = pool_take(&page_pool, last->room = (last->length + length) * 2);
+            const size_t room = (last->length + length) * 2;
+            char *more = heap_take(room);
             memcpy(more, last->text, last->length);
+            if (last->room)
+                heap_drop(last->text, last->room);
             last->text = more;
+            last->room = room;
         }
         memcpy(last->text + last->length, text, length);
         last->length += length;
@@ -643,7 +530,7 @@ static void add_text(struct reader *r, char *text, size_t length) {
 
 static void add_note(const struct token *t, struct spot spot) {
     struct node *n = node_new(REMARK);
-    n->text = pool_copy(&page_pool, t->text, t->length);
+    n->text = pool_copy(read_pool(), t->text, t->length);
     n->length = t->length;
     node_put(spot.parent, spot.before, n);
 }
@@ -681,7 +568,7 @@ static void styled_insert(struct reader *r, int at, struct node *n) {
         styled_remove(r, at > 0 ? (at--, 0) : 0);
     memmove(&r->styled[at + 1], &r->styled[at], (r->styled_count++ - at) * sizeof *r->styled);
     r->styled[at].node = n;
-    r->styled[at].attributes = n ? n->attributes : NULL;
+    r->styled[at].attributes = n ? copy_list(n->attributes, n->attribute_count) : NULL;  // a script may change those of the part
     r->styled[at].count = n ? n->attribute_count : 0;
 }
 
@@ -724,7 +611,8 @@ static void open_styled_again(struct reader *r) {
     while (i > 0 && r->styled[i - 1].node && place_in_open(r, r->styled[i - 1].node) < 0)
         i--;
     for (; i < r->styled_count; i++) {
-        const struct token t = { .name = r->styled[i].node->name, .attributes = r->styled[i].attributes, .count = r->styled[i].count };
+        const int count = r->styled[i].count;
+        const struct token t = { .name = r->styled[i].node->name, .attributes = copy_list(r->styled[i].attributes, count), .count = count };
         page_steps(100);
         r->styled[i].node = add_element(r, &t, HTML);
     }
@@ -795,7 +683,7 @@ static void adopt(struct reader *r, word name) {
                 memmove(&r->open[node_at], &r->open[node_at + 1], (--r->depth - node_at) * sizeof *r->open);
                 continue;
             }
-            struct node *copy = make_element(n->name, HTML, r->styled[listed].attributes, r->styled[listed].count);
+            struct node *copy = make_element(n->name, HTML, copy_list(r->styled[listed].attributes, r->styled[listed].count), r->styled[listed].count);
             r->styled[listed].node = r->open[node_at] = copy;
             if (last == block)
                 mark = listed + 1;
@@ -808,7 +696,7 @@ static void adopt(struct reader *r, word name) {
         r->foster = foster;
         node_put(spot.parent, spot.before == last ? last->after : spot.before, last);
         const int listed = place_in_styled(r, element);
-        struct node *copy = make_element(element->name, HTML, r->styled[listed].attributes, r->styled[listed].count);
+        struct node *copy = make_element(element->name, HTML, copy_list(r->styled[listed].attributes, r->styled[listed].count), r->styled[listed].count);
         while (block->first)
             node_put(copy, NULL, block->first);
         node_put(block, NULL, copy);
@@ -900,6 +788,9 @@ static void in_head(struct reader *r, struct token *t) {
         }
         if (IS(name, W_base, W_basefont, W_bgsound, W_link, W_meta)) {
             add_empty(r, t);
+            for (int i = 0; name == W_base && i < t->count; i++)
+                if (t->attributes[i].name == W_href && !r->page.base)
+                    r->page.base = t->attributes[i].value;
             return;
         }
         if (name == W_title) {
@@ -1305,7 +1196,7 @@ static void in_table_text(struct reader *r, struct token *t) {
             ADD(&r->table_text) = t->text[i];
         return;
     }
-    struct token text = { .kind = LETTERS, .text = pool_copy(&page_pool, r->table_text.items ? r->table_text.items : "", r->table_text.count),
+    struct token text = { .kind = LETTERS, .text = pool_copy(read_pool(), r->table_text.items ? r->table_text.items : "", r->table_text.count),
                           .length = r->table_text.count };
     r->mode = r->mode_before;
     if (blanks(&text) < text.length)
@@ -1484,7 +1375,7 @@ static void in_frames(struct reader *r, struct token *t) {
     if (t->kind == LETTERS) {
         for (size_t i = 0; i < t->length; i++)
             if (is_blank(t->text[i]))
-                add_text(r, pool_copy(&page_pool, &t->text[i], 1), 1);
+                add_text(r, pool_copy(read_pool(), &t->text[i], 1), 1);
     } else if (t->kind == NOTE) {
         add_note(t, (struct spot){ top(r), NULL });
     } else if (t->kind == START && name == W_html) {
@@ -1747,6 +1638,7 @@ static void by_mode(struct reader *r, struct token *t) {
         if (t->kind == LETTERS) {
             add_text(r, t->text, t->length);
         } else {
+            r->script = node_is(top(r), W_script) && t->kind == END ? top(r) : NULL;
             r->depth--;
             r->mode = r->mode_before;
             if (t->kind == FINISHED)
@@ -1793,8 +1685,47 @@ static void by_mode(struct reader *r, struct token *t) {
     }
 }
 
-static void read_all(struct reader *r) {
-    do {
+// Whether the next piece of the text is there from its start to its end. If not, a script may still write the rest.
+static int is_whole(struct reader *r) {
+    const char *at = r->at, *end = r->end;
+    const char next = end - at > 1 ? at[1] : 0;
+    if (r->raw)
+        return find_raw_end(r) != NULL;
+    if (*at != '<')
+        return 1;
+    if (!next || (end - at < 4 && next == '!'))
+        return 0;
+    if (!memcmp(at, "<!-", 3))
+        return find_text((char *)at + 2, end, "-->") != NULL;
+    char quote = 0;
+    for (at++; at < end && (quote || *at != '>'); at++)
+        quote = quote ? *at == quote ? 0 : quote : *at == '"' || *at == '\'' ? *at : 0;
+    return at < end;
+}
+
+static char *join(const char *a, size_t length, const char *b, size_t more) {
+    char *both = pool_take(read_pool(), length + more + 1);
+    memcpy(both, a, length);
+    memcpy(both + length, b, more);
+    return both;
+}
+
+static int has_token(struct reader *r) {
+    while (r->behind && (r->at >= r->end || !is_whole(r))) {
+        const struct input *next = r->behind;
+        const size_t rest = r->end - r->at, more = next->end - next->at;
+        if (next == r->stop)
+            return 0;
+        r->at = rest ? join(r->at, rest, next->at, more) : next->at;
+        r->end = r->at + rest + more;
+        r->behind = next->next;
+    }
+    return 1;
+}
+
+struct node *html_go_on(struct reader *r) {
+    r->script = NULL;
+    while (!r->is_finished && !r->script && has_token(r)) {
         read_token(r);
         struct token *t = &r->token;
         if (r->skip_line && t->kind == LETTERS && t->length && *t->text == '\n') {  // the first line break in <pre> doesn't count
@@ -1802,39 +1733,115 @@ static void read_all(struct reader *r) {
             t->length--;
         }
         r->skip_line = 0;
+        r->is_finished = t->kind == FINISHED;
         if (t->kind != LETTERS || t->length)
             step(r, t);
-    } while (r->token.kind != FINISHED);
-    free(r->table_text.items);
+    }
+    if (r->is_finished) {
+        free(r->table_text.items);
+        r->table_text.items = NULL;
+    }
+    return r->script;
 }
 
-struct page html_read(char *text, size_t length, int scripts) {
-    struct reader *r = pool_take(&page_pool, sizeof *r);
+struct input *html_stop(struct reader *r, struct input *stop) {
+    struct input *before = r->stop;
+    r->stop = stop;
+    return before;
+}
+
+void html_write(struct reader *r, const char *text, size_t length) {
+    if (!r->stop) {
+        struct input *rest = r->stop = pool_take(read_pool(), sizeof *rest);
+        *rest = (struct input){ r->at, r->end, r->behind };
+        r->behind = rest;
+        r->at = r->end = (char *)"";
+    }
+    struct input *last = NULL;
+    for (struct input *i = r->behind; i != r->stop; i = i->next)
+        last = i;
+    char **at = last ? &last->at : &r->at, **end = last ? &last->end : &r->end;
+    const size_t rest = *end - *at;
+    *at = join(*at, rest, text, length);
+    *end = *at + rest + length;
+}
+
+struct node *html_look_ahead(struct reader *r) {
+    if (r->behind || r->is_finished)
+        return NULL;
+    struct reader look = { .at = r->ahead > r->at && r->ahead <= r->end ? r->ahead : r->at, .end = r->end };
+    struct node *found = NULL;
+    while (!found && look.at < look.end && (look.at = memchr(look.at, '<', look.end - look.at))) {
+        if (look.end - look.at > 3 && !memcmp(look.at, "<!--", 4)) {
+            char *close = find_text(look.at + 4, look.end, "-->");
+            look.at = close ? close : look.end;
+            continue;
+        }
+        if (look.end - look.at < 2 || !is_letter(look.at[1])) {
+            look.at++;
+            continue;
+        }
+        read_token(&look);       // this only changes the text if it isn't a tag
+        const word name = look.token.kind == START ? look.token.name : W_NONE;
+        if (name == W_script || name == W_link)
+            found = make_element(name, HTML, look.token.attributes, look.token.count);
+        if (IS(name, W_script, W_style, W_textarea, W_title, W_noscript, W_template)) {
+            look.raw = name;
+            char *close = find_raw_end(&look);
+            look.at = close ? close : look.end;
+            look.raw = W_NONE;
+        }
+    }
+    r->ahead = look.at ? look.at : r->end;
+    return found;
+}
+
+void page_find_parts(struct page *page) {
+    page->html = page->body = NULL;
+    for (struct node *n = page->root->first; n; n = n->after)
+        page->html = n->kind == ELEMENT && !page->html ? n : page->html;
+    for (struct node *n = page->html ? page->html->first : NULL; n; n = n->after)
+        if (!page->body && (node_is(n, W_body) || node_is(n, W_frameset)))
+            page->body = n;
+}
+
+struct reader *html_start(struct node *root, char *text, size_t length, int scripts) {
+    struct reader *r = pool_take(read_pool(), sizeof *r);
     r->at = text;
     r->end = text + length;
     r->scripts = scripts;
     r->frames_ok = 1;
-    r->page.root = node_new(DOCUMENT);
-    read_all(r);
-    for (struct node *n = r->page.root->first; n; n = n->after)
-        r->page.html = node_is(n, W_html) ? n : r->page.html;
-    for (struct node *n = r->page.html->first; n; n = n->after)
-        if (!r->page.body && (node_is(n, W_body) || node_is(n, W_frameset)))
-            r->page.body = n;
-    for (struct node *n = r->page.root; n; n = node_next(n, NULL))
-        if (node_is(n, W_base) && node_value(n, W_href) && !r->page.base)
-            r->page.base = node_value(n, W_href);
-    for (struct node *n = r->page.root; n; n = node_next(n, NULL))
-        if (field_is(n))
-            field_reset(n);
-    memset(found, 0, sizeof found);
-    return r->page;
+    r->page.root = root ? root : node_new(DOCUMENT);
+    return r;
 }
 
-struct node *html_read_part(struct node *context, char *text, size_t length, int scripts, int age) {
-    struct reader *r = pool_take(&page_pool, sizeof *r);
-    r->at = text;
-    r->end = text + length;
+const struct page *html_page(struct reader *r) {
+    page_find_parts(&r->page);
+    return &r->page;
+}
+
+struct page html_read(char *text, size_t length, int scripts) {
+    struct reader *r = html_start(NULL, text, length, scripts);
+    while (html_go_on(r))
+        ;
+    return *html_page(r);
+}
+
+struct node *html_read_whole(const char *text, size_t length) {
+    struct chunk *chunk = chunk_new(length * 8), *before = read_into(chunk);
+    struct node *root = html_read(pool_copy(&chunk->pool, text, length), length, 0).root;
+    read_into(before);
+    chunk_leave(chunk);
+    return root;
+}
+
+struct node *html_read_part(struct node *context, const char *text, size_t length, int scripts, int age) {
+    static struct reader reader;  // that's more memory than most of these need for everything else
+    struct reader *r = &reader;
+    struct chunk *chunk = chunk_new(length * 8), *before = read_into(chunk);
+    memset(r, 0, sizeof *r);
+    r->at = pool_copy(&chunk->pool, text, length);
+    r->end = r->at + length;
     r->scripts = scripts;
     r->page.root = node_new(DOCUMENT);
     r->page.age = age;
@@ -1854,9 +1861,13 @@ struct node *html_read_part(struct node *context, char *text, size_t length, int
     reset_mode(r);
     for (struct node *n = context; n && !r->form; n = n->parent)
         r->form = node_is(n, W_form) ? n : NULL;
-    read_all(r);
+    for (struct node *script; (script = html_go_on(r));)
+        script->state |= HAS_RUN;  // a piece of HTML that a script puts somewhere can't bring others
     while (top->first)
         node_put(result, NULL, top->first);
+    node_drop(r->page.root);
+    read_into(before);
+    chunk_leave(chunk);
     return result;
 }
 
@@ -1888,7 +1899,7 @@ char *html_clean(const uint8_t *data, size_t size, size_t *length) {
     size_t old = 0;
     for (size_t i = 0; i < size; i++)
         old += data[i] >= 0x80;
-    char *text = pool_take(&page_pool, size + old * 2 + 1), *to = text;
+    char *text = pool_take(read_pool(), size + old * 2 + 1), *to = text;
     for (size_t i = 0; i < size; i++) {
         const uint8_t c = data[i];
         if (c == '\r') {

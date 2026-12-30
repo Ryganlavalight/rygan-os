@@ -55,7 +55,7 @@ static int can_have_keys(const struct node *n) {
 
 int page_focus(struct node *n, int is_seen) {
     struct node *before = now.focused;
-    const int new = n ? FOCUSED | (is_seen ? FOCUS_SEEN : 0) : 0;
+    const uint32_t new = n ? FOCUSED | (is_seen ? FOCUS_SEEN : 0) : 0;
     if (n == before && (!n || (n->state & (FOCUSED | FOCUS_SEEN)) == new))
         return 0;
     now.focused = n;
@@ -81,20 +81,11 @@ int page_start_focus(void) {
     return 0;
 }
 
-// Radio buttons with the same name belong together, and only one of them can be on.
-static int is_same_group(const struct node *a, const struct node *b) {
-    const char *name = field_kind(a) == RADIO_FIELD ? node_value(a, W_name) : NULL, *other = node_value(b, W_name);
-    return a == b || (name && *name && other && field_kind(b) == RADIO_FIELD && !strcmp(name, other) && form_of(a) == form_of(b));
-}
-
 static int check(struct node *n) {
     const int is_radio = field_kind(n) == RADIO_FIELD;
     if (is_radio && n->state & CHECKED)
         return USED;
-    for (struct node *other = is_radio ? now.page.root : NULL; other; other = node_next(other, NULL))
-        if (other != n && is_same_group(other, n))
-            other->state &= ~CHECKED;
-    n->state ^= CHECKED;
+    field_check(n, !(n->state & CHECKED));
     style_page(&now.page);
     return USED | PLACES;
 }

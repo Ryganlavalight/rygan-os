@@ -4,6 +4,7 @@
 
 struct attribute {
     word name;
+    int is_own;                  // the value has its own memory, because a script wrote it
     const char *value;           // with a 0 at its end
     size_t length;
 };
@@ -16,6 +17,7 @@ struct edit {                    // text that someone can change: in a field, or
     int has_lines;               // it can have more than one
     int is_secret;               // nobody can copy it
     int is_fixed;                // it never gets more room
+    int is_new;                  // it isn't what the page says any more
 };
 enum { DOCUMENT, ELEMENT, TEXT, REMARK, DOCTYPE, FRAGMENT };
 enum { HTML, SVG, MATH };        // the languages that a part can be in
@@ -27,9 +29,10 @@ struct node {
     word *classes;
     struct attribute *attributes;
     uint16_t class_count, attribute_count;
-    uint16_t state;              // see below
+    uint16_t class_room, attribute_room;  // how many fit into these lists if they have their own memory, or 0 if not
+    uint32_t state;              // see below
     char *text;                  // of a text
-    size_t length, room;
+    size_t length, room;         // room is 0 if it doesn't have its own memory, like all that came with the page
     struct style *style, *before_style, *after_style, *marker_style, *placeholder_style, *letter_style;
     const struct body *hints, *own_style;  // styles from attributes like width, and from the attribute style
     struct box *box;             // the first one that shows it
@@ -37,6 +40,9 @@ struct node {
     float scroll_x, scroll_y;    // how far its content was moved
     struct edit *edit;           // what's in a field, once someone has been there. Until then, that's what the page says
     struct node *form;           // the one that was open when this field came. In tables, it isn't always around it
+    struct chunk *chunk;         // the memory that it's in, or NULL if that's the page's own, or see IS_OWN
+    struct chunk *looks;         // the one for hints and own_style, once a script has changed them. NULL if they're where the part is
+    void *object;                // what scripts see of it, or NULL as long as none did, see objects.c
 };
 enum { HOVERED = 1, CHECKED = 2, VISITED = 4, FOCUSED = 8,  // it gets the keys
        FOCUS_SEEN = 16,          // and has a line around it that shows that
@@ -44,7 +50,19 @@ enum { HOVERED = 1, CHECKED = 2, VISITED = 4, FOCUSED = 8,  // it gets the keys
        // The page has rules for some of these, so its style is another one when they change:
        HOVER_MATTERS = 64, FOCUS_MATTERS = 128, FOCUS_IN_MATTERS = 256, TEXT_MATTERS = 512,  // whether a field is empty
        ALL_MATTER = HOVER_MATTERS | FOCUS_MATTERS | FOCUS_IN_MATTERS | TEXT_MATTERS,
-       IS_EMPTY = 1024 };        // the field was, when it got its style
+       IS_EMPTY = 1024,          // the field was, when it got its style
+       IS_OWN = 2048,            // it has its own memory, because a script made it
+       IS_DEAD = 4096,           // nobody needs it any more, and it goes with the next nodes_clean()
+       HAS_RUN = 8192,           // a script does that only once
+       IS_COPY = 16384,          // of something in a drawing, see svg_copy(). Scripts don't see it
+       TOUCHED = 32768,          // someone or a script has checked or chosen it, so what the page says doesn't count any more
+       NOT_ASYNC = 65536,        // a script that wants to run after those that came before it
+       OWN_LOOKS = 131072,       // a script has changed the attributes that its look comes from
+       HAS_FIELDS = 262144,      // some of them can point to this form, so its memory has to stay
+       OWN_RULES = 524288,       // a script has changed the rules in its style sheet, so script_sheet() knows them
+       IS_CUSTOM = 1048576,      // it's one of those that the page has made itself, like <my-menu>, see js/watch.js
+       LOADS = 2097152,          // scripts get to know when its file is here, see loads.c
+       IS_ABOVE = 4194304 };     // the whole page, like a dialog
 
 // Pages that are OLD count on what browsers did before 2000. With those that are HALF_OLD, that's only how high a line is.
 enum { MODERN, HALF_OLD, OLD };
@@ -56,22 +74,59 @@ struct page {
     const char *base;            // the address that its links go by, if that's not its own, or NULL
 };
 
-// html.c
-struct page html_read(char *text, size_t length, int scripts);  // the text changes. It has to stay as long as the page does
-struct node *html_read_part(struct node *context, char *text, size_t length, int scripts, int age);  // returns a FRAGMENT
+void page_find_parts(struct page *page);  // <html> and <body>, after something in there has changed. Both can be NULL
+
+// html.c. The text changes while it's read, and has to stay as long as the page does.
+struct page html_read(char *text, size_t length, int scripts);
+struct node *html_read_part(struct node *context, const char *text, size_t length, int scripts, int age);  // returns a FRAGMENT. This text can go
+
+// The same step by step, because scripts run as soon as they're complete, and only see what's in front of them.
+struct reader *html_start(struct node *root, char *text, size_t length, int scripts);  // the root is an empty DOCUMENT, or NULL for a new one
+struct node *html_go_on(struct reader *r);           // reads up to the end of the next script, and returns that. NULL if there's no more
+const struct page *html_page(struct reader *r);      // as far as it's there
+void html_write(struct reader *r, const char *text, size_t length);  // what a script writes comes next
+struct node *html_read_whole(const char *text, size_t length);  // another page, for a script that looks something up in there. Returns a DOCUMENT
+struct input *html_stop(struct reader *r, struct input *stop);  // where the script writes: NULL before each one, and later what it was before
+struct node *html_look_ahead(struct reader *r);      // the next <script> or <link> that isn't on the page yet, or NULL
 char *html_clean(const uint8_t *data, size_t size, size_t *length);  // any page as UTF-8, with room for a 0 at its end
 
-struct node *node_new(int kind);
+// nodes.c
+extern uint32_t page_version;    // another number whenever something in a tree has changed
+struct node *node_new(int kind);                                             // for everything that's read
+struct node *node_make(int kind);                                            // for scripts. It goes as soon as nobody needs it
 void node_put(struct node *parent, struct node *before, struct node *node);  // `before` is NULL to put it at the end
 void node_take_out(struct node *node);
 struct node *node_next(const struct node *node, const struct node *top);     // in the order of the page, as long as it's in `top`
+struct node *node_behind(const struct node *node, const struct node *top);   // the next one that isn't in this one
+struct node *node_next_seen(const struct node *node, const struct node *top);  // like node_next(), without what scripts don't see: what's in a
+                                                                             // <template>, and copies in drawings
+struct node *node_first(const struct node *node);                            // the first one in it that they see
 const char *node_value(const struct node *node, word name);                  // of an attribute, or NULL
 int node_has(const struct node *node, word name);
-struct node *node_copy(const struct node *node);                             // with all that's in it
+const struct attribute *node_attribute(const struct node *node, word name);  // the whole thing, or NULL
+struct node *node_copy(const struct node *node, int is_deep);                // for scripts. If it's deep, with all that's in it
+struct node *node_root(const struct node *node);
+int node_contains(const struct node *around, const struct node *node);       // or whether it's the same one
 struct node *node_by_id(const struct node *near, const char *id, size_t length);  // on the same page, or NULL
 void node_set(struct node *node, word name, const char *value, size_t length);  // NULL takes the attribute away
+void node_names(struct node *node);                                          // finds its id and its classes, once it's read
 int node_is(const struct node *node, word name);                             // an HTML element with this name
 size_t node_text(const struct node *node, char *to, size_t room);            // all texts in it, one after the other
+size_t node_text_length(const struct node *node);
+void node_write(struct node *node, const char *text, size_t length);         // a new text for a TEXT or a REMARK
+typedef LIST(char) chars;
+void node_html(const struct node *node, int only_inside, chars *to);       // writes it down as HTML
+const char *node_proper_name(const struct node *in, word name);              // SVG has names with capitals, like viewBox
+void node_drop(struct node *top);                                            // this tree isn't needed any more
+void nodes_clean(void);                                                      // and now nobody looks at such trees any more
+void nodes_forget(void);                                                     // the page is gone with all of them
+
+// objects.c. Scripts hold on to parts of the page through their objects.
+void object_joins(struct node *node);                                        // it has one, and is in another part now
+void object_left(struct node *node, struct node *parent);                    // or not in that one any more
+
+// forms.c
+struct node *form_of(const struct node *field);                              // or NULL
 
 // edit.c
 size_t count_letters(const char *text, size_t length);
@@ -85,3 +140,7 @@ int field_is(const struct node *n);                                          // 
 int field_is_off(const struct node *n);
 int field_is_empty(struct node *n);                                          // or nothing is chosen
 void field_reset(struct node *n);                                            // what's in it is what the page says again
+void field_write(struct node *n, const char *text, size_t length);           // a script puts this in it
+void field_forget(struct node *n);                                           // nobody has typed in it, so it's what the page says
+void field_check(struct node *n, int is_on);                                 // or chooses an option. Others that belong to it can go off then
+void choice_settle(struct node *select);                                     // for lists where only one can be on, after they've changed

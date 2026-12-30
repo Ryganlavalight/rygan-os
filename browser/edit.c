@@ -36,14 +36,18 @@ void edit_put(struct edit *e, const char *text, size_t length) {
         while ((text[--length] & 0xc0) == 0x80)
             ;
     if (kept + length >= e->room) {
-        char *more = pool_take(&page_pool, e->room = (kept + length + 1) * 2);
+        const size_t room = (kept + length + 1) * 2;
+        char *more = heap_take(room);
         memcpy(more, e->text, e->length + 1);
+        heap_drop(e->text, e->room);
         e->text = more;
+        e->room = room;
     }
     memmove(e->text + from + length, e->text + to, e->length + 1 - to);
     for (size_t i = 0; i < length; i++)
         e->text[from + i] = (uint8_t)text[i] < ' ' && !(e->has_lines && text[i] == '\n') ? ' ' : text[i];
     e->length = kept + length;
+    e->is_new = 1;
     edit_move(e, from + length, 0);
 }
 

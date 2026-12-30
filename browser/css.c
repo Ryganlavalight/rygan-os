@@ -55,7 +55,7 @@ static const char *read_name(const char *at, const char *end, struct text *name)
     const char *stop = at;
     while (stop < end && (in_name(*stop) || *stop == '\\'))
         stop += *stop == '\\' && stop + 1 < end ? 2 : 1;
-    char *copy = pool_take(&page_pool, (stop - start) * 3 + 8);
+    char *copy = pool_take(read_pool(), (stop - start) * 3 + 8);
     size_t length = 0;
     for (at = start; at < end && (in_name(*at) || (*at == '\\' && at + 1 < end && at[1] != '\n'));) {
         if (*at == '\\')
@@ -78,7 +78,7 @@ static const char *read_string(const char *at, const char *end, struct text *str
     *string = (struct text){ start, at - start };
     const char *after = at + (at < end && *at == quote);
     if (escapes) {
-        char *copy = pool_take(&page_pool, (at - start) * 3 + 8);
+        char *copy = pool_take(read_pool(), (at - start) * 3 + 8);
         size_t length = 0;
         for (const char *from = start; from < at;) {
             if (*from != '\\')
@@ -186,7 +186,7 @@ struct tokens css_tokens(const char *at, size_t length) {
             }
         }
     }
-    struct token *copy = pool_take(&page_pool, (list.count + 1) * sizeof *copy);
+    struct token *copy = pool_take(read_pool(), (list.count + 1) * sizeof *copy);
     if (list.count)
         memcpy(copy, list.items, list.count * sizeof *copy);
     struct tokens tokens = { copy, copy + list.count };
@@ -347,9 +347,9 @@ static int read_state(struct tokens *t, struct test *test, struct selector *sele
     test->name = name->name;
     test->kind = STATE;
     if (name->kind == NAME) {
-        static const word known[] = { W_active, W_any_link, W_autofill, W_checked, W_default, W_disabled, W_empty, W_enabled, W_first_child,
+        static const word known[] = { W_active, W_any_link, W_autofill, W_checked, W_default, W_defined, W_disabled, W_empty, W_enabled, W_first_child,
             W_first_of_type, W_focus, W_focus_visible, W_focus_within, W_hover, W_in_range, W_indeterminate, W_invalid, W_last_child,
-            W_last_of_type, W_link, W_only_child, W_only_of_type, W_open, W_optional, W_placeholder_shown, W_popover_open, W_read_only,
+            W_last_of_type, W_link, W_modal, W_only_child, W_only_of_type, W_open, W_optional, W_placeholder_shown, W_popover_open, W_read_only,
             W_read_write, W_required, W_root, W_scope, W_target, W_valid, W_visited, W__webkit_autofill, W__internal_old, W_host, 0 };
         for (const word *k = known; *k; k++)
             if (*k == name->name) {
@@ -480,7 +480,7 @@ static int read_compound(struct tokens *t, struct compound *c, struct selector *
             ADD(&tests) = test;
     }
     c->count = tests.count;
-    c->tests = pool_take(&page_pool, tests.count * sizeof *c->tests + 1);
+    c->tests = pool_take(read_pool(), tests.count * sizeof *c->tests + 1);
     if (tests.count)
         memcpy(c->tests, tests.items, tests.count * sizeof *c->tests);
     free(tests.items);
@@ -492,13 +492,13 @@ static uint32_t name_hash(int kind, word name) {
 }
 
 static struct selector *read_selector(struct tokens t, const struct reading *how) {
-    struct selector *selector = pool_take(&page_pool, sizeof *selector);
+    struct selector *selector = pool_take(read_pool(), sizeof *selector);
     LIST(struct compound) list = { 0 };
     int good = t.at < t.end, joint = 0, uses_parent = 0;
     for (const struct token *a = t.at; a < t.end; a++)
         uses_parent |= is_mark(a, t.end, '&');
     if (how->relative || (how->parent_count && !uses_parent && !how->inner)) {  // it's in the part that it belongs to
-        struct test *test = pool_take(&page_pool, sizeof *test);
+        struct test *test = pool_take(read_pool(), sizeof *test);
         *test = how->relative ? (struct test){ .kind = STATE, .name = W_scope }
                               : (struct test){ .kind = LIST_, .name = W_is, .list = how->parents, .count = how->parent_count };
         ADD(&list) = (struct compound){ 0, 1, test };
@@ -521,7 +521,7 @@ static struct selector *read_selector(struct tokens t, const struct reading *how
     }
     if (good && list.count) {
         selector->count = list.count;
-        selector->compounds = pool_take(&page_pool, list.count * sizeof *selector->compounds);
+        selector->compounds = pool_take(read_pool(), list.count * sizeof *selector->compounds);
         for (size_t i = 0; i < list.count; i++)
             selector->compounds[i] = list.items[list.count - 1 - i];
         int around = 0, up = 0;
@@ -552,7 +552,7 @@ static struct selector **read_selectors(struct tokens t, int *count, const struc
     depth--;
     struct selector **result = NULL;
     if (good && (list.count || how->inner)) {
-        result = pool_take(&page_pool, list.count * sizeof *result + 1);
+        result = pool_take(read_pool(), list.count * sizeof *result + 1);
         if (list.count)
             memcpy(result, list.items, list.count * sizeof *result);
     }
@@ -651,7 +651,9 @@ static int is_feature(word name, word value) {
         return value == W_hover;
     case W_pointer: case W_any_pointer:
         return value == W_fine;
-    case W_scripting: case W_forced_colors: case W_inverted_colors:
+    case W_scripting:
+        return value == (screen.no_scripts ? W_none : W_enabled);
+    case W_forced_colors: case W_inverted_colors:
         return value == W_none;
     case W_update:
         return value == W_fast;
@@ -816,7 +818,7 @@ static uint64_t order_of(const struct place *place, uint32_t weight) {
 }
 
 static void add_rule(struct selector *selector, const struct body *body, const struct place *place) {
-    struct rule *rule = pool_take(&page_pool, sizeof *rule), **list = &rules.others;
+    struct rule *rule = pool_take(read_pool(), sizeof *rule), **list = &rules.others;
     const struct compound *last = &selector->compounds[0];
     const struct test *best = NULL;
     for (int i = 0; i < last->count; i++) {
@@ -836,7 +838,7 @@ static struct declaration *read_declaration(struct tokens t) {
     const struct token *name = t.at;
     if (name >= t.end || name->kind != NAME || !is_mark(name + 1, t.end, ':'))
         return NULL;
-    struct declaration *d = pool_take(&page_pool, sizeof *d);
+    struct declaration *d = pool_take(read_pool(), sizeof *d);
     d->property = name->name;
     d->value = (struct tokens){ name + 2, t.end };
     for (const struct token *a = d->value.at; a < d->value.end; a++) {
@@ -853,8 +855,8 @@ static void read_rules(struct tokens t, const struct place *place, void *list);
 typedef LIST(struct declaration) declarations;
 
 static struct body *keep_body(declarations *list) {
-    struct body *body = pool_take(&page_pool, sizeof *body);
-    body->items = pool_take(&page_pool, list->count * sizeof *body->items + 1);
+    struct body *body = pool_take(read_pool(), sizeof *body);
+    body->items = pool_take(read_pool(), list->count * sizeof *body->items + 1);
     body->count = list->count;
     for (size_t i = 0; i < list->count; i++) {
         const struct declaration *d = &list->items[i];
@@ -880,7 +882,7 @@ const struct body *css_body(const char *text, size_t length) {
 }
 
 static void read_font(struct tokens t) {
-    struct face *face = pool_take(&page_pool, sizeof *face);
+    struct face *face = pool_take(read_pool(), sizeof *face);
     face->weight = 400;
     while (t.at < t.end) {
         const struct declaration *d = read_declaration(css_split(&t, ';'));
@@ -906,7 +908,7 @@ static void read_font(struct tokens t) {
 }
 
 static void read_frames(struct tokens prelude, struct tokens t) {
-    struct frames *f = pool_take(&page_pool, sizeof *f);
+    struct frames *f = pool_take(read_pool(), sizeof *f);
     f->name = prelude.at < prelude.end ? prelude.at->kind == STRING ? word_small(prelude.at->text, prelude.at->length) : prelude.at->name : 0;
     while (t.at < t.end) {
         const struct token *open = t.at;
@@ -950,7 +952,7 @@ static void read_property(struct tokens prelude, struct tokens t) {
         const struct declaration *d = read_declaration(css_split(&t, ';'));
         if (!d || d->property != W_initial_value)
             continue;
-        struct custom *c = pool_take(&page_pool, sizeof *c);
+        struct custom *c = pool_take(read_pool(), sizeof *c);
         *c = (struct custom){ prelude.at->name, d->value, rules.customs };
         rules.customs = c;
     }
@@ -970,6 +972,8 @@ static void read_import(struct tokens t) {
 static int supports(struct tokens t) {
     return css_can(t);
 }
+
+int css_supports(struct tokens t) { return condition(t, supports); }
 
 static void at_rule(word name, struct tokens prelude, struct tokens body, int has_body, const struct place *place, void *list) {
     struct place inner = *place;
@@ -1241,6 +1245,10 @@ static int has_state(const struct test *t, struct node *n) {
         return 1;
     case W_checked:
         return n->state & CHECKED;
+    case W_modal: case W_popover_open:
+        return n->state & IS_ABOVE && (t->name == W_modal) == node_is(n, W_dialog);
+    case W_defined:
+        return n->space != HTML || n->state & IS_CUSTOM || !strchr(word_text(n->name), '-');
     case W_disabled:
         return is_off;
     case W_enabled:
@@ -1280,11 +1288,11 @@ static int has_state(const struct test *t, struct node *n) {
 }
 
 // :has(...) looks the other way: whether something in this part, or after it, matches.
-static struct node *has_scope;
+struct node *css_scope;
 static int has_match(const struct test *t, struct node *n) {
-    struct node *before = has_scope;
+    struct node *before = css_scope;
     int found = 0;
-    has_scope = n;
+    css_scope = n;
     for (int i = 0; !found && i < t->count; i++) {
         const struct selector *s = t->list[i];
         const int beside = s->count > 1 && (s->compounds[s->count - 2].joint == '+' || s->compounds[s->count - 2].joint == '~');
@@ -1294,7 +1302,7 @@ static int has_match(const struct test *t, struct node *n) {
             found = o->kind == ELEMENT && css_matches(s, o);
         }
     }
-    has_scope = before;
+    css_scope = before;
     return found;
 }
 
@@ -1314,7 +1322,7 @@ static int passes(const struct test *t, struct node *n) {
                 return has_text(n->attributes[i].value, n->attributes[i].length, t);
         return 0;
     case STATE:
-        return t->name == W_scope && has_scope ? n == has_scope : has_state(t, n);
+        return t->name == W_scope && css_scope ? n == css_scope : has_state(t, n);
     case NTH:
         return is_nth(t, n);
     case LIST_:

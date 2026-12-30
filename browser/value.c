@@ -83,7 +83,7 @@ static float angle_of(word unit) {
 // calc(). Most of them come down to a fixed size and a percentage. Only min(), max() and so on may have to wait until it's
 // known how big the percentage is.
 struct sum {
-    enum { NUMBER_, SIZE_, PLUS, TIMES, LEAST, MOST, BETWEEN, ROUND_ } kind;
+    enum { JUST_NUMBER, SIZE_, PLUS, TIMES, LEAST, MOST, BETWEEN, ROUND_ } kind;
     float number, part;
     const struct sum *items[4];
     const struct sum *next;      // more of them
@@ -99,7 +99,7 @@ static const struct sum *new_sum(struct sum sum) {
 static float worth(const struct sum *s, float whole) {
     float a, b;
     switch (s->kind) {
-    case NUMBER_:
+    case JUST_NUMBER:
         return s->number;
     case SIZE_:
         return s->number + (s->part ? s->part * whole : 0);
@@ -138,14 +138,14 @@ static int has_part(const struct sum *s) {
 }
 
 static int is_size(const struct sum *s) {  // or else it's a plain number
-    return s->kind == SIZE_ || (s->kind != NUMBER_ && ((s->items[0] && is_size(s->items[0])) || (s->kind == BETWEEN && is_size(s->items[1]))));
+    return s->kind == SIZE_ || (s->kind != JUST_NUMBER && ((s->items[0] && is_size(s->items[0])) || (s->kind == BETWEEN && is_size(s->items[1]))));
 }
 
 static const struct sum *simpler(struct sum s) {
     const struct sum *kept = new_sum(s);
     if (has_part(kept))
         return kept;
-    return new_sum((struct sum){ .kind = is_size(kept) ? SIZE_ : NUMBER_, .number = worth(kept, 0) });
+    return new_sum((struct sum){ .kind = is_size(kept) ? SIZE_ : JUST_NUMBER, .number = worth(kept, 0) });
 }
 
 static const struct sum *read_sum(struct tokens *t, const struct context *c);
@@ -186,12 +186,12 @@ static const struct sum *read_function(struct tokens *t, const struct context *c
             if (!read_mark(&in, ',') || !(first = read_sum(&in, c)))
                 return NULL;
         }
-        second = read_mark(&in, ',') ? read_sum(&in, c) : new_sum((struct sum){ .kind = NUMBER_, .number = 1 });
+        second = read_mark(&in, ',') ? read_sum(&in, c) : new_sum((struct sum){ .kind = JUST_NUMBER, .number = 1 });
         if (!first || !second)
             return NULL;
         if (name == W_round)
             return simpler((struct sum){ .kind = ROUND_, .number = add, .items = { first, second } });
-        return new_sum((struct sum){ .kind = is_size(first) ? SIZE_ : NUMBER_, .number = fmodf(worth(first, 0), worth(second, 0)) });
+        return new_sum((struct sum){ .kind = is_size(first) ? SIZE_ : JUST_NUMBER, .number = fmodf(worth(first, 0), worth(second, 0)) });
     }
     case W_env:  // how much of the window's edges is covered by a phone's camera and so on: nothing
         if (in.at < in.end && in.at->kind == NAME && !strncmp(word_text(in.at->name), "safe-area", 9))
@@ -207,7 +207,7 @@ static const struct sum *read_function(struct tokens *t, const struct context *c
         const float result = name == W_abs ? fabsf(a) : name == W_sign ? (a > 0) - (a < 0) : name == W_sqrt ? sqrtf(a) : name == W_sin ? sinf(a)
                              : name == W_cos ? cosf(a) : name == W_pow ? powf(a, b) : hypotf(a, b);
         const int size = is_size(first) && (name == W_abs || name == W_hypot);
-        return new_sum((struct sum){ .kind = size ? SIZE_ : NUMBER_, .number = isfinite(result) ? result : 0 });
+        return new_sum((struct sum){ .kind = size ? SIZE_ : JUST_NUMBER, .number = isfinite(result) ? result : 0 });
     }
     default:
         return NULL;
@@ -227,7 +227,7 @@ static const struct sum *read_item(struct tokens *t, const struct context *c) {
     }
     t->at++;
     if (a->kind == NUMBER)
-        return new_sum((struct sum){ .kind = NUMBER_, .number = a->number });
+        return new_sum((struct sum){ .kind = JUST_NUMBER, .number = a->number });
     if (a->kind == PERCENT)
         return new_sum((struct sum){ .kind = SIZE_, .part = a->number / 100 });
     if (a->kind == SIZED) {
@@ -235,18 +235,18 @@ static const struct sum *read_item(struct tokens *t, const struct context *c) {
         if (unit != NOTHING)
             return new_sum((struct sum){ .kind = SIZE_, .number = a->number * unit });
         if (angle != NOTHING)
-            return new_sum((struct sum){ .kind = NUMBER_, .number = a->number * angle });
+            return new_sum((struct sum){ .kind = JUST_NUMBER, .number = a->number * angle });
         if (a->name == W_s || a->name == W_ms)
-            return new_sum((struct sum){ .kind = NUMBER_, .number = a->number });
+            return new_sum((struct sum){ .kind = JUST_NUMBER, .number = a->number });
     }
     if (a->kind == NAME && (a->name == W_infinity || a->name == W_pi || a->name == W_e || a->name == W__infinity))
-        return new_sum((struct sum){ .kind = NUMBER_, .number = a->name == W_pi ? (float)M_PI : a->name == W_e ? (float)M_E : a->name == W_infinity ? MOST_DOTS : -MOST_DOTS });
+        return new_sum((struct sum){ .kind = JUST_NUMBER, .number = a->name == W_pi ? (float)M_PI : a->name == W_e ? (float)M_E : a->name == W_infinity ? MOST_DOTS : -MOST_DOTS });
     t->at--;
     return NULL;
 }
 
 static const struct sum *times(const struct sum *s, float number) {
-    if (s->kind == NUMBER_ || s->kind == SIZE_)
+    if (s->kind == JUST_NUMBER || s->kind == SIZE_)
         return new_sum((struct sum){ .kind = s->kind, .number = s->number * number, .part = s->part * number });
     return new_sum((struct sum){ .kind = TIMES, .number = number, .items = { s } });
 }
@@ -260,7 +260,7 @@ static const struct sum *read_product(struct tokens *t, const struct context *c)
             return NULL;
         if (by) {
             const float d = worth(b, 0);
-            a = is_size(b) && is_size(a) ? new_sum((struct sum){ .kind = NUMBER_, .number = d ? worth(a, 0) / d : 0 }) : times(a, d ? 1 / d : 0);
+            a = is_size(b) && is_size(a) ? new_sum((struct sum){ .kind = JUST_NUMBER, .number = d ? worth(a, 0) / d : 0 }) : times(a, d ? 1 / d : 0);
         } else {
             a = is_size(b) ? times(b, worth(a, 0)) : times(a, worth(b, 0));
         }
@@ -281,8 +281,8 @@ static const struct sum *read_sum(struct tokens *t, const struct context *c) {
             a = NULL;
         else if (is_size(a) != is_size(b))
             a = NULL;
-        else if ((a->kind == NUMBER_ || a->kind == SIZE_) && (b->kind == NUMBER_ || b->kind == SIZE_))
-            a = new_sum((struct sum){ .kind = a->kind == SIZE_ || b->kind == SIZE_ ? SIZE_ : NUMBER_, .number = a->number + sign * b->number,
+        else if ((a->kind == JUST_NUMBER || a->kind == SIZE_) && (b->kind == JUST_NUMBER || b->kind == SIZE_))
+            a = new_sum((struct sum){ .kind = a->kind == SIZE_ || b->kind == SIZE_ ? SIZE_ : JUST_NUMBER, .number = a->number + sign * b->number,
                                       .part = a->part + sign * b->part });
         else
             a = simpler((struct sum){ .kind = PLUS, .number = sign, .items = { a, b } });
@@ -309,6 +309,25 @@ float length_of(struct length l, float whole) {
     if (l.kind == SUM)
         return whole == NOTHING && has_part(l.sum) ? NOTHING : worth(l.sum, whole == NOTHING ? 0 : whole);
     return NOTHING;
+}
+
+// Adds up what a sum is made of. Returns 0 if there's more in it, like min().
+static int add_parts(const struct sum *s, float by, float *px, float *part) {
+    if (s->kind == SIZE_) {
+        *px += by * s->number, *part += by * s->part;
+        return 1;
+    }
+    if (s->kind == PLUS)
+        return add_parts(s->items[0], by, px, part) && add_parts(s->items[1], by * s->number, px, part);
+    return s->kind == TIMES && add_parts(s->items[0], by * s->number, px, part);
+}
+
+int length_parts(struct length l, float *px, float *part) {
+    *px = l.px, *part = l.part;
+    if (l.kind != SUM)
+        return l.kind == FIXED;
+    *px = *part = 0;
+    return add_parts(l.sum, 1, px, part);
 }
 
 int length_has_part(struct length l) {
@@ -342,7 +361,7 @@ int read_length(struct tokens *t, const struct context *c, int can, struct lengt
             t->at = a;
             return 0;
         }
-        if (s->kind == SIZE_ || s->kind == NUMBER_)
+        if (s->kind == SIZE_ || s->kind == JUST_NUMBER)
             l = (struct length){ .px = s->number, .part = s->part };
         else
             l = (struct length){ .kind = SUM, .sum = s };
@@ -424,7 +443,7 @@ int read_number(struct tokens *t, const struct context *c, float *number) {
         return 0;
     const struct token *start = t->at;
     const struct sum *s = read_function(t, c);
-    if (!s || s->kind != NUMBER_) {
+    if (!s || s->kind != JUST_NUMBER) {
         t->at = start;
         return 0;
     }

@@ -431,28 +431,77 @@ void paint_field(const struct box *b, struct area a) {
     }
 }
 
-// What's in it, checked or chosen is what the page says again.
-void field_reset(struct node *n) {
+// Of those that want to be chosen, the last one is. If there's none, it's the first one, because that kind of list always shows one.
+void choice_settle(struct node *select) {
     struct node *first = NULL, *chosen = NULL;
-    if (node_is(n, W_option))    // its <select> does that
-        return;
-    n->edit = NULL;
-    n->scroll_x = n->scroll_y = 0;
-    n->state &= ~CHECKED;
-    if (node_is(n, W_input) && node_has(n, W_checked))
-        n->state |= CHECKED;
-    for (struct node *o = node_is(n, W_select) ? n->first : NULL; o; o = node_next(o, n)) {
+    for (struct node *o = select->first; o; o = node_next(o, select)) {
         if (!node_is(o, W_option))
             continue;
-        o->state &= ~CHECKED;
         first = first || field_is_off(o) ? first : o;
-        if (!node_has(o, W_selected))
+        if (!(o->state & CHECKED))
             continue;
-        if (chosen && !node_has(n, W_multiple))
+        if (chosen && !node_has(select, W_multiple))
             chosen->state &= ~CHECKED;
         chosen = o;
-        o->state |= CHECKED;
     }
-    if (!chosen && first && field_kind(n) == CHOICE_FIELD)
+    if (!chosen && first && field_kind(select) == CHOICE_FIELD)
         first->state |= CHECKED;
+}
+
+static void set_checked(struct node *n, int is_on) { n->state = is_on ? n->state | CHECKED : n->state & ~CHECKED; }
+
+void field_forget(struct node *n) {
+    if (n->edit) {
+        heap_drop(n->edit->text, n->edit->room);
+        heap_drop(n->edit, sizeof *n->edit);
+    }
+    n->edit = NULL;
+    n->scroll_x = n->scroll_y = 0;
+}
+
+void field_write(struct node *n, const char *text, size_t length) {
+    struct edit *e = field_edit(n);
+    const size_t most = e->most;
+    e->most = 0;                 // that's only for people who type
+    e->mark = 0;
+    e->cursor = e->length;
+    edit_put(e, text, length);
+    e->most = most;
+}
+
+// Radio buttons with the same name belong together, and only one of them can be on.
+int is_same_group(const struct node *a, const struct node *b) {
+    const char *name = field_kind(a) == RADIO_FIELD ? node_value(a, W_name) : NULL, *other = node_value(b, W_name);
+    return a == b || (name && *name && other && field_kind(b) == RADIO_FIELD && !strcmp(name, other) && form_of(a) == form_of(b));
+}
+
+static struct node *select_of(const struct node *option) {
+    struct node *around = node_is(option->parent, W_optgroup) ? option->parent->parent : option->parent;
+    return node_is(around, W_select) ? around : NULL;
+}
+
+void field_check(struct node *n, int is_on) {
+    struct node *select = node_is(n, W_option) ? select_of(n) : NULL;
+    const int is_radio = field_kind(n) == RADIO_FIELD && is_on, is_only = select && is_on && !node_has(select, W_multiple);
+    for (struct node *other = is_radio ? node_root(n) : is_only ? select->first : NULL; other; other = node_next(other, is_only ? select : NULL))
+        if (other != n && (is_only ? node_is(other, W_option) : is_same_group(other, n)))
+            other->state &= ~CHECKED;
+    set_checked(n, is_on);
+    n->state |= TOUCHED;
+    if (select && !is_on)
+        choice_settle(select);
+}
+
+// What's in it, checked or chosen is what the page says again.
+void field_reset(struct node *n) {
+    if (node_is(n, W_option))    // its <select> does that
+        return;
+    field_forget(n);
+    n->state &= ~TOUCHED;
+    set_checked(n, node_is(n, W_input) && node_has(n, W_checked));
+    for (struct node *o = node_is(n, W_select) ? n->first : NULL; o; o = node_next(o, n))
+        if (node_is(o, W_option))
+            set_checked(o, node_has(o, W_selected));
+    if (node_is(n, W_select))
+        choice_settle(n);
 }

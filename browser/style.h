@@ -157,6 +157,23 @@ struct style {
     int animation_stays;
 };
 
+// A property that only needs a word, a size, a color or a number.
+struct field {
+    word name;
+    uint16_t offset, size;       // where it is in a style
+    enum { WORDS_ONLY, LENGTH_, COLOR_, NUMBER_, WIDTH_, PIXELS_ } kind : 8;
+    int can;                     // for sizes
+    const word *choices;
+};
+const struct field *style_field(word property);          // NULL for all others
+const word *style_parts(word property);                  // of one that stands for several, like margin. NULL if it's only one
+word style_name(word property);
+int style_knows(word property);                          // whether it's one at all
+void style_prepare(void);                                // so that all of these work, even if the page has no styles yet
+struct tokens style_variable(const struct style *s, word name);  // like --color
+int style_try(word property, struct tokens value, struct style *style);  // returns 0 if the value makes no sense
+int length_parts(struct length length, float *px, float *part);  // for writing it down. Returns 0 if it isn't just a sum of both
+
 static inline uint32_t real_color(uint32_t color, const struct style *s) { return color == CURRENT ? s->color : color; }
 
 void style_start(void);                                  // the colors' names and the browser's own rules
@@ -170,6 +187,8 @@ float letters_up(const struct style *style);
 float letters_down(const struct style *style);
 void style_again(struct node *top);                     // the same with a new state, like when the mouse is on it
 void style_rescue(void);                                // after a page has failed
+void style_forget(struct node *node);                   // it isn't on the page any more
+void style_attributes_changed(struct node *node);       // so what they say about its look has to be read again
 const struct node *picture_sizes(const struct node *n);  // in picture.c: the part of the page that says how big this picture is
 int style_differs(const struct style *a, const struct style *b);  // 0 if not, 1 if it only has other colors, 2 if its place changes
 extern float root_font_size;

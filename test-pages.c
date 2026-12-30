@@ -1,13 +1,27 @@
 // Lays out pages without RYGAN, and compares that with what Chromium does. For page.html, the lines of page.txt say where it puts
 // things: the number of a part of the page, how far it is from the left and from the top, and how wide and high it is. Number 0 is
 // all that you can scroll to.
-#include "browser/paint.h"
+#include "browser/script.h"
 #include <stdio.h>
 
 _Noreturn void page_failed(const char *why) {
     printf("FAILED: %s\n", why);
     exit(1);
 }
+
+// Scripts can't leave this page.
+void window_go(const char *address, int stays) { (void)address, (void)stays; }
+void window_visit(const char *address, const char *state, int is_new) { (void)address, (void)state, (void)is_new; }
+void window_back(int by) { (void)by; }
+void window_show(const char *address) { (void)address; }
+void window_restores(int wants) { (void)wants; }
+void window_scrolled(void) {}
+void window_leave(int result) { (void)result; }
+const char *window_address(void) { return now.address; }
+const char *window_state(void) { return NULL; }
+const char *window_from(void) { return ""; }
+int window_visits(void) { return 1; }
+int window_ask(int kind, const char *text, struct edit *answer) { (void)kind, (void)text, (void)answer; return 0; }
 
 static struct area place_of(const struct box *b) {
     if (!b)
@@ -33,10 +47,13 @@ static int check(const char *name) {
         page_failed(name);
     page_open((uint8_t *)text, fread(text, 1, sizeof text, page), "http://test/");
     fclose(page);
-    layout_page();
+    while (scripts_go_on())
+        ;
+    page_settle();
     for (struct file *f; (f = page_wants(0, INFINITY));)  // none of the pictures is there
         page_take(f, NULL, 0);
-    layout_page();
+    news |= PLACES;
+    page_settle();
 
     int wanted, number = -1, wrong = 0;
     float x, y, w, h;

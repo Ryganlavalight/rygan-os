@@ -14,7 +14,7 @@
     X(symbol) X(table) X(tbody) X(td) X(template) X(text) X(textarea) X(tfoot) X(th) X(thead) X(time) X(title) X(tr) X(track) \
     X(tspan) X(tt) X(u) X(ul) X(use) X(var) X(video) X(wbr) X(xmp) \
     /* attributes */ \
-    X(action) X(autofocus) X(enctype) X(formaction) X(formenctype) X(formmethod) X(tabindex) X(align) X(alink) X(alt) X(background) X(bgcolor) X(border) X(cellpadding) X(cellspacing) X(charset) X(checked) \
+    X(action) X(async) X(autofocus) X(defer) X(language) X(nomodule) X(sandbox) X(enctype) X(formaction) X(formenctype) X(formmethod) X(tabindex) X(align) X(alink) X(alt) X(background) X(bgcolor) X(border) X(cellpadding) X(cellspacing) X(charset) X(checked) \
     X(class) X(clear) X(color) X(cols) X(colspan) X(content) X(controls) X(cx) X(cy) X(d) X(data_src) X(data_srcset) \
     X(definitionurl) X(disabled) X(dx) X(dy) X(encoding) X(face) X(for) X(fx) X(fy) X(gradienttransform) X(gradientunits) \
     X(height) X(hidden) X(href) X(hspace) X(http_equiv) X(id) X(lang) X(loading) X(maxlength) X(media) X(method) X(multiple) X(name) \
@@ -134,6 +134,6 @@
     X(paused) X(reverse) X(step_end) X(step_start) X(textfield) X(searchfield) X(menulist) X(menulist_button) \
     X(margin_start) X(margin_end) X(padding_start) X(inline_start) X(inline_end) X(padding_box) X(flow_start) X(flow_end) \
     X(_internal_center) X(_internal_old) X(_webkit_link) X(captiontext) X(infobackground) X(infotext) X(marktext) X(menutext) \
-    X(threeddarkshadow) X(threedface) X(threedhighlight) X(threedlightshadow) X(threedshadow) X(window) X(windowtext) X(_webkit_flex) X(_webkit_inline_flex) \
+    X(defined) X(modal) X(threeddarkshadow) X(threedface) X(threedhighlight) X(threedlightshadow) X(threedshadow) X(window) X(windowtext) X(_webkit_flex) X(_webkit_inline_flex) \
     X(close_quote) X(open_quote) \
     X(patterncontentunits) X(textlength) X(dominant_baseline) X(mask_type) X(clippathunits) X(maskcontentunits) X(requiredextensions) X(low) X(high) X(optimum)

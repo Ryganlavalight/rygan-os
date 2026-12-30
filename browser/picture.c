@@ -146,7 +146,7 @@ static const char *source_of(struct node *n, size_t *length) {
     }
     for (const word *name = names; *name; name++) {
         const char *link = node_value(n, n->name == W_object ? W_data : *name);
-        if (link && *link) {
+        if (link && *link && (*name == W_src || screen.no_scripts)) {  // the others are for scripts that load them later
             *length = strlen(link);
             return link;
         }

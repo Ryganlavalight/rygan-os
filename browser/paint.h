@@ -19,6 +19,9 @@ void paint_text_of(const struct box *b);        // only what's written in it
 extern struct dots paint_view;                  // the part of the window for the page
 struct area inside_window(const struct box *b);  // where what's in a box goes
 struct area outside_window(const struct box *b);  // where the box itself is
+struct area look_inside(const struct box *b);   // without its border
+struct area turned_window(const struct box *b, struct area area);  // the same for any part of it, if "transform" turns it or makes it bigger, too. The
+                                                // area is on the page, and what comes back is the rectangle around it
 void paint_bars(const struct box *b);           // that show where something was scrolled to
 #define SELECTED 0x803399ff                     // the color behind text that's selected
 

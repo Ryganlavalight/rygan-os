@@ -1,5 +1,6 @@
 // Memory, names and growing lists.
 #include "base.h"
+#include <stddef.h>
 
 #define BLOCK      (64 << 10)
 #define MOST       (100u << 20)  // of memory for one page
@@ -13,15 +14,18 @@ struct block {
 struct pool page_pool, style_pool, old_styles, drawing_pool, layout_pool;
 static size_t taken, steps;
 
+static int is_there(size_t room) { return room < MOST && taken + room < MOST; }
+
 void *pool_take(struct pool *pool, size_t size) {
     size = (size + 15) & ~(size_t)15;
     if (size > pool->left) {
-        size_t room = size > BLOCK / 4 ? size : BLOCK;
-        struct block *block = taken + room < MOST ? calloc(1, sizeof *block + room) : NULL;
+        const size_t step = pool->step ? pool->step : BLOCK, room = size > step / 4 ? size : step;
+        struct block *block = is_there(room) ? calloc(1, sizeof *block + room) : NULL;
         if (!block)
             page_failed("This page is too big for RYGAN.");
         block->size = room;
         taken += room;
+        pool->size += room;
         if (room == size && pool->blocks) {  // the newest one still has room for more
             block->next = pool->blocks->next;
             pool->blocks->next = block;
@@ -48,8 +52,167 @@ void pool_empty(struct pool *pool) {
         free(pool->blocks);
         pool->blocks = next;
     }
-    pool->left = 0;
+    pool->left = pool->size = 0;
     steps = 0;
+}
+
+static struct chunk *chunks, *unused_chunks;
+
+static void put_chunk(struct chunk **list, struct chunk *c) {
+    c->before = NULL;
+    c->next = *list;
+    if (*list)
+        (*list)->before = c;
+    *list = c;
+}
+
+struct chunk *chunk_new(size_t size) {
+    struct chunk *c = calloc(1, sizeof *c);
+    if (!c)
+        page_failed("There isn't enough memory for that.");
+    c->pool.step = size < 256 ? 256 : size > BLOCK ? BLOCK : size;
+    c->users = 1;
+    put_chunk(&chunks, c);
+    return c;
+}
+
+void chunk_leave(struct chunk *c) {
+    if (!c || --c->users)
+        return;
+    *(c->before ? &c->before->next : &chunks) = c->next;
+    if (c->next)
+        c->next->before = c->before;
+    put_chunk(&unused_chunks, c);
+}
+
+void chunk_drop(struct chunk *c) {
+    chunk_leave(c);
+    unused_chunks = c->next;
+    if (c->next)
+        c->next->before = NULL;
+    const size_t before = steps;
+    pool_empty(&c->pool);
+    steps = before;
+    free(c);
+}
+
+static void empty_list(struct chunk **list) {
+    for (struct chunk *c = *list, *next; c; c = next) {
+        next = c->next;
+        pool_empty(&c->pool);
+        free(c);
+    }
+    *list = NULL;
+}
+
+static FLEETING struct chunk *reads_into;
+
+struct chunk *read_into(struct chunk *chunk) {
+    struct chunk *before = reads_into;
+    reads_into = chunk;
+    return before;
+}
+
+struct chunk *read_chunk(void) { return reads_into; }
+struct pool *read_pool(void) { return reads_into ? &reads_into->pool : &page_pool; }
+
+void chunks_clean(void) { empty_list(&unused_chunks); }
+
+void chunks_empty(void) {
+    empty_list(&unused_chunks);
+    empty_list(&chunks);
+}
+
+// Small pieces of the heap come from lists, one for each size, and big ones from malloc().
+#define SMALL 1024
+static struct free_piece { struct free_piece *next; } *free_pieces[SMALL / 16 + 1];
+static struct large { struct large *before, *next; size_t size; _Alignas(16) char data[]; } *larges;
+static struct pool heap_pool;
+
+static struct large *large_of(const void *memory) { return (struct large *)((char *)memory - offsetof(struct large, data)); }
+
+static void *keep_large(struct large *l, size_t size) {  // puts it onto the list, or back
+    l->size = size;
+    l->before = NULL;
+    l->next = larges;
+    if (larges)
+        larges->before = l;
+    larges = l;
+    taken += size;
+    return l->data;
+}
+
+static struct large *let_go(void *memory) {
+    struct large *l = large_of(memory);
+    *(l->before ? &l->before->next : &larges) = l->next;
+    if (l->next)
+        l->next->before = l->before;
+    taken -= l->size;
+    return l;
+}
+
+void *large_take(size_t size) {
+    struct large *l = is_there(size) ? malloc(sizeof *l + size) : NULL;
+    return l ? keep_large(l, size) : NULL;
+}
+
+void *large_change(void *memory, size_t size) {
+    const size_t before = large_size(memory);
+    struct large *l = let_go(memory), *new = is_there(size) ? realloc(l, sizeof *l + size) : NULL;
+    if (new)
+        return keep_large(new, size);
+    keep_large(l, before);
+    return NULL;
+}
+
+void large_give_back(void *memory) { free(let_go(memory)); }
+
+size_t large_size(const void *memory) { return large_of(memory)->size; }
+
+void *heap_take(size_t size) {
+    struct free_piece **list = &free_pieces[(size + 15) / 16 <= SMALL / 16 ? (size + 15) / 16 : 0], *piece = *list;
+    if (size > SMALL) {
+        void *memory = large_take(size);
+        if (!memory)
+            page_failed("This page is too big for RYGAN.");
+        return memset(memory, 0, size);
+    }
+    if (!piece)
+        return pool_take(&heap_pool, size ? size : 1);
+    *list = piece->next;
+    return memset(piece, 0, (size + 15) / 16 * 16);
+}
+
+void heap_give_back(void *memory, size_t size) {
+    struct free_piece *piece = memory, **list = &free_pieces[size > SMALL ? 0 : (size + 15) / 16];
+    if (size > SMALL && memory)
+        large_give_back(memory);
+    if (size > SMALL || !memory || !size)
+        return;
+    piece->next = *list;
+    *list = piece;
+}
+
+static LIST(struct { void *memory; size_t size; }) dropped;
+
+void heap_drop(const void *memory, size_t size) {
+    if (memory && size)
+        ADD(&dropped) = (typeof(*dropped.items)){ (void *)memory, size };
+}
+
+void heap_clean(void) {
+    steps = 0;                   // nothing is being worked out now
+    for (size_t i = 0; i < dropped.count; i++)
+        heap_give_back(dropped.items[i].memory, dropped.items[i].size);
+    dropped.count = 0;
+}
+
+void heap_empty(void) {
+    dropped.count = 0;
+    while (larges)
+        large_give_back(larges->data);
+    memset(free_pieces, 0, sizeof free_pieces);
+    pool_empty(&heap_pool);
 }
 
 void page_steps(size_t count) {
@@ -99,14 +262,28 @@ static void place_all(uint32_t count) {
     }
 }
 
+// Returns its number, or W_NONE and the free place that it could have.
+static word find_word(const char *text, size_t length, uint32_t hash, uint32_t *at) {
+    word w;
+    for (*at = hash; (w = places[*at & (place_count - 1)]); ++*at)
+        if (words[w].hash == hash && words[w].length == length && !memcmp(words[w].text, text, length))
+            break;
+    return w;
+}
+
+word word_known(const char *text, size_t length) {
+    uint32_t at;
+    return length ? find_word(text, length, hash_of(text, length), &at) : W_NONE;
+}
+
 word word_of(const char *text, size_t length) {
     if (!length)
         return W_NONE;
     const uint32_t hash = hash_of(text, length);
-    uint32_t at = hash;
-    for (word w; (w = places[at & (place_count - 1)]); at++)
-        if (words[w].hash == hash && words[w].length == length && !memcmp(words[w].text, text, length))
-            return w;
+    uint32_t at;
+    const word known = find_word(text, length, hash, &at);
+    if (known)
+        return known;
     if (word_count >= word_room) {
         word_room = word_room ? word_room * 2 : 4096;
         void *more = realloc(words, word_room * sizeof *words);
@@ -118,9 +295,8 @@ word word_of(const char *text, size_t length) {
     words[word_count].length = length;
     words[word_count].hash = hash;
     places[at & (place_count - 1)] = word_count++;
-    if (word_count * 2 > place_count) {
+    if (word_count * 2 > place_count)
         place_all(place_count * 2);
-    }
     return word_count - 1;
 }
 

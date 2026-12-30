@@ -1,5 +1,5 @@
 // The browser's window: the address at the top, the page below it, and what happens when you type, click or scroll.
-#include "paint.h"
+#include "script.h"
 #include "../programs/ask.h"
 #include <ctype.h>
 #include <setjmp.h>
@@ -15,6 +15,7 @@
 #define PATIENCE (3 * TICKS_PER_SECOND)  // so long a new page waits for its style sheets
 #define PAUSE    (TICKS_PER_SECOND / 4)  // pictures change where things are, but not more often than this
 #define BLINK    (TICKS_PER_SECOND / 2)  // so long the cursor is there, and then it's gone just as long
+#define STATE_ROOM (1 << 20)  // for what scripts want to remember about each visit
 #define SEARCH   "https://html.duckduckgo.com/html/?q="  // made for browsers without JavaScript
 
 #define SHADE    0xff222222
@@ -27,13 +28,19 @@
 extern const uint8_t start_page[], start_page_end[];  // start.html
 
 static struct visit {        // a page that you've been to
-    char address[ADDRESS_ROOM];
+    char address[ADDRESS_ROOM];  // with what's behind the #
     float scroll;
+    int is_manual;           // the page itself takes care of where it's scrolled to when you come back
+    int page;                // visits with the same number are the same page, but maybe another part of it
+    char *state;             // what the page's scripts want to know when you come back, or NULL
 } visits[VISITS];
 static int visit, last_visit;  // the current one, and the newest. The first one is the start page
-static char coming[ADDRESS_ROOM], part[256];  // where the next page comes from, and which part of it you want to see
+static int pages, open_page;  // how many there were, and the number of the one that's open
+static char coming[ADDRESS_ROOM], coming_from[ADDRESS_ROOM], came_from[ADDRESS_ROOM];  // the next page, and which page led there, and to this one
+static char part[256];       // which part of it you want to see
 static int is_loading, goes_to = -1;  // the visit that it goes back to
-static int is_answer, shows_answer;  // the next page is what a website says to a form, and so is the one that's open
+static int is_answer;        // the next page is what a website says to a form
+static int goes_back;        // so far a script wants to go back or forward, once it's done
 static float wanted_scroll = -1;  // how far down you were there
 static struct file *orders[FETCHES];  // what RYGAN is getting for this page. The first order is always for a page
 static struct fetched fetched;
@@ -48,15 +55,13 @@ static uint64_t typed_at;    // when someone pressed a key or clicked for the la
 
 static struct layer window = { .fade = 1 };
 static struct style letters = { .font_size = 14 };  // for the row at the top
-static float scroll_x, scroll_y;
-static struct node *on;      // the part of the page that the mouse is on
-static const char *link;     // where it leads to, or NULL
+static char link[ADDRESS_ROOM];  // where the part that the mouse is on leads to
 static int mouse_x, mouse_y;
 static enum { NOT_DOWN, SELECTING, MOVING_BAR, IN_FIELD, IN_ADDRESS } holds;  // what the button does while it's down
 static float grabbed;        // where someone got hold of the bar, from its top
-static int news;             // what isn't up to date: PAINT, PLACES, STYLES_TOO or FIELD, see page.h
 static int is_shown;         // whether you can see this page already. Until then, the old one stays in the window
-static uint64_t shown_by, next_places;  // when to stop waiting
+static int is_new;           // the page isn't completely read yet
+static uint64_t opened_at, next_places, next_frame;  // when the page came, when things get their next new places, and when scripts can move something again
 
 static jmp_buf gave_up;
 static const char *problem;
@@ -73,22 +78,10 @@ static struct dots view(void) { return (struct dots){ 0, BAR, window.at.wide, wi
 // Orders something from the web. `from` is the page that wants it, or nothing if it was you.
 static void order(int number, const char *address, const char *from) {
     static struct wanted wanted;
-    snprintf(wanted.address, sizeof wanted.address, "%s", address);
+    snprintf(wanted.address, sizeof wanted.address, "%.*s", (int)strcspn(address, "#"), address);
     snprintf(wanted.from, sizeof wanted.from, "%s", from);
     wanted.is_page = !number;
     ask(ASK_FETCH, number, (uint64_t)&wanted, 0, 0);
-}
-
-static void scroll_to(float x, float y) {
-    if (!page_box)
-        return;
-    const struct dots v = view();
-    x = roundf(max2(0, min2(x, page_box->reach_right - v.wide)));
-    y = roundf(max2(0, min2(y, page_box->reach_bottom - v.high)));
-    if (x != scroll_x || y != scroll_y)
-        news |= PAINT;
-    scroll_x = x, scroll_y = y;
-    paint_scrolled(v, x, y);
 }
 
 static void set_name(void) {
@@ -135,17 +128,14 @@ static void show_page(const uint8_t *data, size_t size, const char *address) {
         ask(ASK_FETCH, i, 0, 0, 0);
         orders[i] = NULL;
     }
-    on = NULL;
-    link = NULL;
+    *link = 0;
     holds = NOT_DOWN;
     select_nothing();
-    scroll_x = scroll_y = 0;
     is_shown = 0;
-    shown_by = now_is() + PATIENCE;
-    news = PLACES;
+    is_new = 1;
+    goes_on_at = 0;
+    opened_at = now_is();
     page_open(data, size, address);
-    look_where_it_goes_on();
-    set_name();
 }
 
 // A page of the browser's own. The arguments may have anything in them.
@@ -159,7 +149,9 @@ static void show_text(const char *format, const char *a, const char *b) {
         clean[i][length] = 0;
     }
     const int length = snprintf(text, sizeof text, format, clean[0], clean[1]);
-    show_page((const uint8_t *)text, length, visits[visit].address);
+    char address[ADDRESS_ROOM];
+    snprintf(address, sizeof address, "%.*s", (int)strcspn(visits[visit].address, "#"), visits[visit].address);
+    show_page((const uint8_t *)text, length, address);
 }
 
 // From now on, nobody types an address or waits for another page any more.
@@ -171,9 +163,10 @@ static void stop(void) {
 }
 
 // Remembers which part of the page someone wants to see: what's behind the # in an address, where %20 is a space.
-static void set_part(const char *anchor) {
+static void set_part(const char *address) {
     size_t length = 0;
-    for (; *anchor && length < sizeof part - 1; anchor++) {
+    const char *anchor = address + strcspn(address, "#");
+    for (anchor += *anchor == '#'; *anchor && length < sizeof part - 1; anchor++) {
         unsigned code;
         if (*anchor == '%' && sscanf(anchor + 1, "%2x", &code) == 1 && code && anchor[1] && anchor[2])
             anchor += 2;
@@ -193,15 +186,18 @@ static void show_part(void) {
     while (n && !n->box)
         n = n->parent;
     if (n)
-        scroll_to(scroll_x, n->box->page_y);
+        page_scroll_to(now.scroll_x, n->box->page_y);
 }
 
 // Starts loading a page. The old one stays until the new one is here.
-static void go(const char *address, const char *from, const char *anchor, int to) {
-    snprintf(coming, sizeof coming, "%s", address);
+static void go(const char *address, const char *from, int to) {
+    char copy[ADDRESS_ROOM];
+    snprintf(copy, sizeof copy, "%s", address);
+    memcpy(coming, copy, sizeof coming);
+    snprintf(coming_from, sizeof coming_from, "%s", from);
     stop();
     goes_to = to;
-    set_part(anchor);
+    set_part(coming);
     is_loading = 1;
     order(0, coming, from);
 }
@@ -210,27 +206,58 @@ static void go(const char *address, const char *from, const char *anchor, int to
 static void send(const struct wanted *form) {
     stop();
     snprintf(coming, sizeof coming, "%s", form->address);
+    snprintf(coming_from, sizeof coming_from, "%s", form->from);
     *part = 0;
     is_loading = is_answer = 1;
     ask(ASK_FETCH, 0, (uint64_t)form, 0, 0);
 }
 
+// It's still the same page, but its address is another one now.
+static void set_address(const char *address) {
+    snprintf(now.address, sizeof now.address, "%.*s", (int)strcspn(address, "#"), address);
+    memcpy(now.base, now.address, sizeof now.base);
+    if (now.page.base)
+        follow_link(now.base, now.page.base);
+}
+
+// Tells the page's scripts that someone is at another part of it.
+static void tell_moved(const char *from) {
+    if (scripts)
+        script_hook(HOOK_moved, 3, (JSValue[]){ JS_NewString(scripts, from), JS_NewString(scripts, visits[visit].address),
+                                                visits[visit].state ? JS_NewString(scripts, visits[visit].state) : JS_NULL });
+}
+
 // Back to a page that you've been to, or forward again.
 static void go_to_visit(int to) {
-    if (to < 0 || to > last_visit)
+    if (to < 0 || to > last_visit || to == visit)
         return;
-    visits[visit].scroll = scroll_y;
-    if (to && (shows_answer || !now.address[0] || strcmp(visits[to].address, now.address))) {
-        go(visits[to].address, "", "", to);
+    visits[visit].scroll = now.scroll_y;
+    if (to && visits[to].page != open_page) {
+        go(visits[to].address, "", to);
         return;
     }
     stop();
+    const int before = visit;
     visit = to;
     *part = 0;
-    if (to)  // that was just another part of the same page
-        scroll_to(0, visits[to].scroll);
-    else
+    if (!to) {
+        open_page = visits[0].page;
         show_page(start_page, start_page_end - start_page, "");
+        return;
+    }
+    set_address(visits[to].address);
+    if (!visits[to].is_manual)
+        page_scroll_to(0, wanted_scroll = visits[to].scroll);
+    tell_moved(visits[before].address);
+}
+
+// Puts what's behind the # in a link back to an address that doesn't have it any more.
+static const char *add_part(char address[ADDRESS_ROOM], const char *link) {
+    const char *anchor = strchr(link, '#');
+    const size_t length = strlen(address);
+    if (anchor)
+        snprintf(address + length, ADDRESS_ROOM - length, "%s", anchor);
+    return address;
 }
 
 // Goes where someone typed. Without a dot or a colon it isn't an address, but something to look up.
@@ -255,31 +282,56 @@ static void go_typed(void) {
         for (; *from; from++)
             length += sprintf(address + length, isalnum((unsigned char)*from) ? "%c" : "%%%02X", (unsigned char)*from);
     }
-    const char *anchor = strchr(address, '#');
     if (follow_link(clean, address))
-        go(clean, "", anchor ? anchor + 1 : "", -1);
+        go(add_part(clean, address), "", -1);
 }
 
-// Makes this the address of the current page. If it's still the same, that's a page that got loaded once more, unless it's new:
-// a jump to another part of it, or the answer to a form.
-static void arrive(const char *address, int is_new) {
+static void add_visit(void) {   // behind the current one. Those that were there are gone
+    visits[visit].scroll = now.scroll_y;
+    while (last_visit > visit)
+        free(visits[last_visit--].state);
+    if (goes_to > visit)
+        goes_to = -1;
+    if (visit == VISITS - 1) {
+        free(visits[1].state);
+        memmove(visits + 1, visits + 2, (VISITS - 2) * sizeof *visits);
+        goes_to -= goes_to > 0;
+    } else {
+        visit++;
+    }
+    last_visit = visit;
+    visits[visit] = (struct visit){ .is_manual = visits[visit - 1].is_manual };
+}
+
+// Makes this the address of the page that has just come. If it's still the same, that's one that got loaded once more.
+static void arrive(const char *from) {
+    char address[ADDRESS_ROOM];
+    snprintf(address, sizeof address, "%s", from);
     wanted_scroll = -1;
-    shows_answer = is_answer;
+    if (!strchr(address, '#'))
+        add_part(address, coming);
     if (goes_to >= 0) {
         visit = goes_to;
-        wanted_scroll = visits[visit].scroll;
-    } else if (is_new || strcmp(address, visits[visit].address)) {
-        visits[visit].scroll = scroll_y;
-        if (visit == VISITS - 1)
-            memmove(visits + 1, visits + 2, (VISITS - 2) * sizeof *visits);
-        else
-            visit++;
-        last_visit = visit;
-        visits[visit].scroll = 0;
+        wanted_scroll = visits[visit].scroll > 0 && !visits[visit].is_manual ? visits[visit].scroll : -1;
+    } else {
+        if (is_answer || !visit || strcmp(address, visits[visit].address))
+            add_visit();
+        free(visits[visit].state);
+        visits[visit] = (struct visit){ .page = ++pages };
     }
     snprintf(visits[visit].address, sizeof visits[visit].address, "%s", address);
+    open_page = visits[visit].page;
+    memcpy(came_from, coming_from, sizeof came_from);
     is_loading = is_answer = 0;
     goes_to = -1;
+}
+
+static void show_other_part(void) {  // or the start of the page
+    page_settle();
+    if (*part && strcasecmp(part, "top"))
+        show_part();
+    else
+        page_scroll_to(0, 0);
 }
 
 static void follow(const char *to) {
@@ -287,19 +339,64 @@ static void follow(const char *to) {
     memcpy(address, now.base, sizeof address);
     if (!follow_link(address, to))
         return;
-    const char *anchor = strchr(to, '#');
-    if (!anchor || strcmp(address, now.address)) {
-        go(address, now.address, anchor ? anchor + 1 : "", -1);
+    const int is_same = strchr(to, '#') && !strcmp(address, now.address);
+    add_part(address, to);
+    if (!is_same) {
+        go(address, now.address, -1);
         return;
     }
-    set_part(anchor + 1);
+    char before[ADDRESS_ROOM];
+    memcpy(before, visits[visit].address, sizeof before);
     stop();
-    arrive(address, 1);
-    if (*part)
-        show_part();
-    else
-        scroll_to(0, 0);
+    window_visit(address, NULL, strcmp(address, before) != 0);
+    set_part(address);
+    show_other_part();
+    if (strcmp(address, before))
+        tell_moved(before);
 }
+
+// What scripts want from the window, see script.h.
+void window_go(const char *address, int stays) {
+    if (stays && address) {      // it takes the place of this page
+        visits[visit].scroll = 0;
+        visits[visit].page = ++pages;
+        free(visits[visit].state);
+        visits[visit].state = NULL;
+    }
+    if (visit || address)
+        go(address ? address : visits[visit].address, address ? now.address : came_from, stays || !address ? visit : -1);
+}
+
+void window_visit(const char *address, const char *state, int is_new) {
+    if (is_new)
+        add_visit();
+    struct visit *v = &visits[visit];
+    snprintf(v->address, sizeof v->address, "%s", address);
+    free(v->state);
+    v->state = state && strlen(state) < STATE_ROOM ? strdup(state) : NULL;
+    v->page = open_page;
+    set_address(v->address);
+    news |= PAINT;
+}
+
+void window_back(int by) { goes_back = by; }
+
+void window_show(const char *address) {
+    set_part(address);
+    show_other_part();
+}
+
+void window_restores(int wants) {
+    visits[visit].is_manual = !wants;
+    wanted_scroll = wants ? wanted_scroll : -1;
+}
+
+void window_scrolled(void) { wanted_scroll = -1, *part = 0; }
+void window_copy(const char *text, size_t length) { ask(ASK_COPY, (uint64_t)text, length, 0, 0); }
+const char *window_address(void) { return visits[visit].address; }
+const char *window_state(void) { return visits[visit].state; }
+const char *window_from(void) { return came_from; }
+int window_visits(void) { return last_visit + 1; }
 
 // Finds the value of a line in the header of an answer.
 static const char *header_line(const char *header, const char *name) {
@@ -344,7 +441,7 @@ static void drop_page_data(void) {
 
 static void take_page(void) {
     uint8_t *data = page_data = take(0);
-    arrive(fetched.address, is_answer);
+    arrive(fetched.address);
     if (!data || *fetched.problem) {
         *part = 0;
         ask(ASK_FETCH, 0, 0, 0, 0);
@@ -367,12 +464,14 @@ static void take_page(void) {
                   "style='display:block;margin:auto;max-width:100%%;color:#eee'>", fetched.address, fetched.address);
     } else if (starts(type, "text/") || starts(type, "application/json") || starts(type, "application/xml")) {
         show_page((const uint8_t *)"<body>", 6, fetched.address);
+        while (scripts_go_on())
+            ;
         struct node *pre = node_new(ELEMENT), *text = node_new(TEXT);
         pre->name = W_pre;
         text->text = html_clean(data + fetched.body, size, &text->length);
         node_put(pre, NULL, text);
         node_put(now.page.body, NULL, pre);
-        page_restyle();
+        news |= STYLES_TOO | PLACES;
     } else {
         show_text("<title>A file</title>" LOOK "<h1>This is a file, not a page</h1><p>To download it, type this in the terminal:<pre>get %s</pre>",
                   fetched.address, "");
@@ -395,18 +494,18 @@ static void take_file(int order) {
         memmove(data, data + fetched.body, fetched.size + 1);
     }
     page_take(f, data, fetched.size);
-    news |= f->kind == STYLES ? STYLES_TOO : PLACES;
+    news |= f->kind == STYLES ? STYLES_TOO : f->kind == SCRIPTS ? PAINT : PLACES;  // the bar at the top shows how many there are
 }
 
 static void look_after_orders(void) {
     if (is_loading && ask(ASK_FETCHED, 0, (uint64_t)&fetched, 0, 0))
         take_page();
     if (goes_on_at && !is_loading && now_is() >= goes_on_at)
-        go(goes_on_to, now.address, "", goes_on_soon ? visit : -1);
+        go(goes_on_to, now.address, goes_on_soon ? visit : -1);
     for (int i = 1; i < FETCHES; i++) {
         if (orders[i] && ask(ASK_FETCHED, i, (uint64_t)&fetched, 0, 0))
             take_file(i);
-        if (orders[i] || !(orders[i] = page_wants(scroll_y, scroll_y + view().high)))
+        if (orders[i] || !(orders[i] = page_wants(now.scroll_y, now.scroll_y + view().high)))
             continue;
         orders[i]->state = ORDERED;
         order(i, orders[i]->address, now.address);
@@ -426,7 +525,7 @@ static struct area bar_of_page(void) {
     if (!page_box || page_box->reach_bottom <= v.high)
         return (struct area){ 0 };
     const float high = max2(24, v.high * (float)v.high / page_box->reach_bottom);
-    return (struct area){ v.wide - 7, v.y + scroll_y / (page_box->reach_bottom - v.high) * (v.high - high), 5, high };
+    return (struct area){ v.wide - 7, v.y + now.scroll_y / (page_box->reach_bottom - v.high) * (v.high - high), 5, high };
 }
 
 static struct area field(void) { return (struct area){ 3 * BUTTON + 4, 4, window.at.wide - 3 * BUTTON - 12, BAR - 8 }; }
@@ -470,11 +569,11 @@ static void paint(int only_field) {
             const struct area a = outside_window(now.focused->box);
             window.clip = dots_both(view(), dots_of((struct area){ a.x - 4, a.y - 4, a.wide + 8, a.high + 8 }));
         }
-        paint_page(view(), scroll_x, scroll_y);
+        paint_page(view(), now.scroll_x, now.scroll_y);
         paint_open_list();
         if (bar.high)
             draw_round(bar, (float[8]){ 2, 2, 2, 2, 2, 2, 2, 2 }, &(struct paint){ .color = 0x80808080, .alpha = 1 });
-        if (link) {  // where a click would lead to
+        if (*link) {  // where a click would lead to
             const float wide = min2(window.at.wide * 0.7f, width_of(link) + 16), y = window.at.high - 22;
             const struct area at = { 0, y, wide, 22 };
             draw_box(at, SHADE);
@@ -488,57 +587,35 @@ static void paint(int only_field) {
     ask(ASK_DRAW, (uint64_t)window.dots, window.at.wide, window.at.high, 0);
 }
 
-// Some pages are empty until their scripts have made what you see.
-static int needs_scripts(void) {
-    int has_script = 0;
-    for (const struct node *n = now.page.root; n; n = node_next(n, NULL))
-        has_script |= node_is(n, W_script);
-    for (const struct file *f = now.files; f; f = f->next)
-        has_script &= f->kind == STYLES;
-    return has_script && !page_texts.count;
-}
-
-// Gives everything on the page its place. What's in the middle of the window stays there, even if pictures above it get bigger.
+// Gives everything on the page its place, and shows it.
 static void find_places(void) {
-    const struct dots v = view();
-    const int is_first = !is_shown;
-    struct node *middle = is_shown && scroll_y > 0 ? paint_find(v, scroll_x, scroll_y, v.wide / 2, v.y + v.high / 2) : NULL;
-    while (middle && !middle->box)
-        middle = middle->parent;
-    for (const struct box *b = middle ? middle->box : NULL; b; b = b->parent)
-        if (b->style->position == W_fixed || b->style->position == W_sticky)
-            middle = NULL;
-    const float before = middle ? middle->box->page_y : 0;
-    const int gets_keys = is_first && page_start_focus();
-    layout_page();
-    paint_prepare();
+    const int is_first = !is_shown, gets_keys = is_first && page_start_focus();
+    page_settle();
     if (now.list.select && !now.list.select->box)  // the page doesn't show it any more
         now.list.select = NULL;
     is_shown = 1;
-    paint_scrolled(v, scroll_x, scroll_y);
     if (wanted_scroll >= 0)
-        scroll_to(0, wanted_scroll);
+        page_scroll_to(0, wanted_scroll);
     else if (*part)
         show_part();
-    else
-        scroll_to(scroll_x, scroll_y + (gets_keys ? page_bring(now.focused) : middle && middle->box ? middle->box->page_y - before : 0));
+    else if (gets_keys)
+        page_scroll_to(now.scroll_x, now.scroll_y + page_bring(now.focused));
     next_places = now_is() + PAUSE;
-    news = (news & ~PLACES) | PAINT;
-    if (is_first && needs_scripts() && !goes_on_at)
-        show_text("<title>It needs JavaScript</title>" LOOK "<h1>This page needs JavaScript</h1><p>Its scripts make everything that you'd see here, and RYGAN's browser "
-                  "can't run scripts yet.", "", "");
+    news = (news & ~MOVED) | PAINT;
 }
 
 // What the mouse is on changes when it moves, and also when the page does. If that changes the look of something, everything
 // gets a new place right away, because the old places go by the old look.
 static void look_under_mouse(void) {
-    const char *before = link;
-    on = is_shown && mouse_y >= BAR ? paint_find(view(), scroll_x, scroll_y, mouse_x, mouse_y) : NULL;
-    if (page_hover(on) & PLACES)
+    struct node *on = is_shown && mouse_y >= BAR ? paint_find(view(), now.scroll_x, now.scroll_y, mouse_x, mouse_y) : NULL;
+    if (page_hover(on) & PLACES) {
+        news |= PLACES;
         find_places();
-    link = page_link(on);
-    if (link != before)
+    }
+    const char *to = page_link(now.hovered) ? page_link(now.hovered) : "";
+    if (strncmp(link, to, sizeof link - 1))
         news |= PAINT;
+    snprintf(link, sizeof link, "%s", to);
 }
 
 static int is_busy(void) {   // whether RYGAN is still getting something for this page
@@ -548,15 +625,28 @@ static int is_busy(void) {   // whether RYGAN is still getting something for thi
     return 0;
 }
 
+// Whether it's time to show a new page, even if something of it is still missing.
+static int can_be_seen(uint64_t time) {
+    if (time >= opened_at + PATIENCE)
+        return 1;
+    if (page_waits() || (scripts_are_reading() && !(now.page.body && time >= opened_at + TICKS_PER_SECOND / 2)))
+        return 0;
+    if (news & STYLES_TOO) {     // the style sheets that are here can need others
+        page_restyle();
+        news = (news & ~STYLES_TOO) | PLACES;
+    }
+    return !page_waits();
+}
+
 // Does everything that has to be done before the window is up to date. Returns 0 if that was nothing.
 static int catch_up(void) {
     const uint64_t time = now_is();
-    if (news & (PLACES | STYLES_TOO) && (is_shown ? time >= next_places || !is_busy() : !page_waits() || time >= shown_by)) {
-        if (news & STYLES_TOO)
-            page_restyle();
-        news &= ~STYLES_TOO;
-        if (is_shown || !page_waits() || time >= shown_by)  // a style sheet can ask for others
-            find_places();
+    if (news & TITLE)
+        set_name();
+    news &= ~TITLE;
+    if (is_shown ? news & (PLACES | STYLES_TOO | LOOKS | MOVED) && (time >= next_places || !is_busy()) : can_be_seen(time)) {
+        find_places();
+        look_under_mouse();
     }
     if (!(news & (PAINT | FIELD)))
         return 0;
@@ -566,15 +656,19 @@ static int catch_up(void) {
     return 1;
 }
 
-// Does what's left to do after a click or a key on the page. Returns 0 if that wasn't for the page.
-static int act(int result) {
-    if (result & PLACES)
-        find_places();
-    news |= result & (PAINT | FIELD);
+void window_leave(int result) {
     if (result & LEAVES && now.form)
         send(now.form);
     else if (result & LEAVES)
         follow(now.link);
+}
+
+// Does what's left to do after a click or a key on the page. Returns 0 if that wasn't for the page.
+static int act(int result) {
+    news |= result & (PAINT | FIELD | PLACES);
+    if (result & PLACES)
+        find_places();
+    window_leave(result);
     return result & USED;
 }
 
@@ -588,7 +682,7 @@ static void blink(void) {
 
 static void load_again(void) {
     if (visit)
-        go(visits[visit].address, "", "", visit);
+        go(visits[visit].address, came_from, visit);
 }
 
 static void follow_cursor(void) {  // in the address
@@ -649,10 +743,10 @@ static void press_button(void) {
     if (bar.high && mouse_x >= window.at.wide - EDGE) {
         holds = MOVING_BAR;
         grabbed = mouse_y >= bar.y && mouse_y < bar.y + bar.high ? mouse_y - bar.y : bar.high / 2;
-    } else if (!act(page_click(on, mouse_x, mouse_y))) {
+    } else if (!act(page_click(now.hovered, mouse_x, mouse_y))) {
         holds = SELECTING;
-        select_start(on, mouse_x, mouse_y);
-    } else if (page_typing() && on == now.focused) {
+        select_start(now.hovered, mouse_x, mouse_y);
+    } else if (page_typing() && now.hovered == now.focused) {
         holds = IN_FIELD;
     }
 }
@@ -663,10 +757,10 @@ static void drag(void) {
     if (holds == MOVING_BAR && bar.high) {
         wanted_scroll = -1;
         *part = 0;
-        scroll_to(scroll_x, (mouse_y - grabbed - v.y) / max2(1, v.high - bar.high) * (page_box->reach_bottom - v.high));
+        page_scroll_to(now.scroll_x, (mouse_y - grabbed - v.y) / max2(1, v.high - bar.high) * (page_box->reach_bottom - v.high));
     }
     if (holds == SELECTING) {
-        select_go_on(paint_find(v, scroll_x, scroll_y, mouse_x, max2(mouse_y, BAR)), mouse_x, mouse_y);
+        select_go_on(paint_find(v, now.scroll_x, now.scroll_y, mouse_x, max2(mouse_y, BAR)), mouse_x, mouse_y);
         news |= PAINT;
     }
     if (holds == IN_FIELD)
@@ -681,10 +775,10 @@ static void drag(void) {
 static void scroll(float right, float down) {
     wanted_scroll = -1;
     *part = 0;
-    if (page_scroll(on, right, down))
+    if (page_scroll(now.hovered, right, down))
         news |= PAINT;
     else
-        scroll_to(scroll_x + right, scroll_y + down);
+        page_scroll_to(now.scroll_x + right, now.scroll_y + down);
     look_under_mouse();
 }
 
@@ -722,7 +816,7 @@ static void press_tab(int back) {
     if (!act(page_tab(back)))    // after the last part of the page comes the address, and then the first one
         start_typing(1);
     else
-        scroll_to(scroll_x, scroll_y + page_bring(now.focused));
+        page_scroll_to(now.scroll_x, now.scroll_y + page_bring(now.focused));
 }
 
 // Keys that the page doesn't need for itself.
@@ -740,7 +834,7 @@ static void press_window(uint32_t key) {
     } else if (key == KEY_HOME || key == KEY_END) {
         wanted_scroll = -1;
         *part = 0;
-        scroll_to(scroll_x, key == KEY_HOME ? 0 : INFINITY);
+        page_scroll_to(now.scroll_x, key == KEY_HOME ? 0 : INFINITY);
     } else if (key == '\b' && !(now.focused && field_is(now.focused))) {  // someone who fills in a form doesn't want to lose that
         go_to_visit(visit - 1);
     } else if (key > ' ' && key < 127) {
@@ -774,9 +868,90 @@ static void press_key(uint32_t key) {
     } else if (is_typing && edit_key(&typed, key)) {
         follow_cursor();
     } else if (!is_typing && act(page_key(key))) {
-        scroll_to(scroll_x, scroll_y + (now.focused ? page_bring(now.focused) : 0));
+        page_scroll_to(now.scroll_x, now.scroll_y + (now.focused ? page_bring(now.focused) : 0));
     } else {
         press_window(key & KEY_SHIFT ? key & ~KEY_SHIFT : key);
+    }
+}
+
+// A question that a script asks. The page waits until someone has answered it.
+#define DIALOG 420               // how wide it is
+static float write_lines(const char *text, struct area a) {  // returns where the next line goes
+    float y = a.y;
+    for (const char *line = text; *line && y < a.y + a.high; y += 20) {
+        const char *end = line, *fits = line;  // as many words as there's room for
+        while (*end && *end != '\n') {
+            end += *end == ' ';
+            end += strcspn(end, " \n");
+            if (fits > line && text_width(&letters, line, end - line) > a.wide)
+                break;
+            fits = end;
+        }
+        if (layer)
+            paint_letters(&letters, line, fits - line, a.x, y + 15, LIGHT);
+        line = fits + (*fits == '\n' || *fits == ' ');
+    }
+    return y;
+}
+
+static struct area dialog_button(struct area d, int number) {
+    return (struct area){ d.x + d.wide - 100 * (number + 1), d.y + d.high - 42, 88, 28 };
+}
+
+static struct area paint_dialog(int kind, const char *text, struct edit *answer) {
+    const float corners[8] = { 6, 6, 6, 6, 6, 6, 6, 6 }, most = max2(40, window.at.high - BAR - 160);
+    const float wide = min2(DIALOG, window.at.wide), x = roundf((window.at.wide - wide) / 2), y = BAR + 20;
+    layer = NULL;                // only to find out how high the text is
+    const float high = min2(most, write_lines(text, (struct area){ 0, 0, wide - 40, most }));
+    const struct area d = { x, y, wide, high + 80 + (kind == ASK_TEXT ? 40 : 0) };
+    layer = &window;
+    window.clip = window.at;
+    draw_round((struct area){ d.x - 1, d.y - 1, d.wide + 2, d.high + 2 }, corners, &(struct paint){ .color = FAINT, .alpha = 1 });
+    draw_round(d, corners, &(struct paint){ .color = SHADE, .alpha = 1 });
+    write_lines(text, (struct area){ d.x + 20, d.y + 18, d.wide - 40, high });
+    if (kind == ASK_TEXT) {
+        const struct area f = { d.x + 20, d.y + 24 + high, d.wide - 40, 26 };
+        const float at = text_width(&letters, answer->text, answer->cursor), moved = max2(0, at - f.wide + 20);
+        draw_box(f, DARK);
+        const struct clip before = clip_to(f, NULL);
+        const float from = text_width(&letters, answer->text, edit_from(answer)), to = text_width(&letters, answer->text, edit_to(answer));
+        draw_box((struct area){ f.x + 8 + from - moved, f.y + 4, to - from, 18 }, 0xff335588);
+        write(answer->text, f.x + 8 - moved, f.y + 18, LIGHT);
+        draw_box((struct area){ f.x + 8 + at - moved, f.y + 4, 2, 18 }, GREEN);
+        clip_back(before);
+    }
+    for (int i = kind == SAY; i < 2; i++) {
+        const struct area b = dialog_button(d, kind == SAY ? 0 : i);
+        const char *name = i ? "OK" : "Cancel";
+        draw_round(b, corners, &(struct paint){ .color = i ? 0xff1967d2 : 0xff444444, .alpha = 1 });
+        write(name, b.x + (b.wide - width_of(name)) / 2, b.y + 19, LIGHT);
+    }
+    ask(ASK_DRAW, (uint64_t)window.dots, window.at.wide, window.at.high, 0);
+    return d;
+}
+
+static int is_in(struct area a, float x, float y) { return x >= a.x && x < a.x + a.wide && y >= a.y && y < a.y + a.high; }
+
+int window_ask(int kind, const char *text, struct edit *answer) {
+    news |= PAINT;
+    paint(0);
+    for (;;) {
+        const struct area d = paint_dialog(kind, text, answer);
+        uint32_t key;
+        while (!(key = ask(ASK_KEY, 0, 0, 0, 0)))
+            ask(ASK_SLEEP, 1, 0, 0, 0);
+        if (key == '\n' || key == KEY_ESCAPE)
+            return key == '\n';
+        if ((key & 0xff) == KEY_CLICK && is_in(dialog_button(d, 0), key >> 8 & 0xfff, key >> 20))
+            return kind == SAY;
+        if ((key & 0xff) == KEY_CLICK && kind != SAY && is_in(dialog_button(d, 1), key >> 8 & 0xfff, key >> 20))
+            return 1;
+        if (kind == ASK_TEXT && key == KEY_PASTE) {
+            static char pasted[4096];
+            edit_put(answer, pasted, ask(ASK_PASTE, (uint64_t)pasted, sizeof pasted, 0, 0));
+        } else if (kind == ASK_TEXT) {
+            edit_key(answer, key);
+        }
     }
 }
 
@@ -803,6 +978,23 @@ static void press(uint32_t key) {
         scroll(0, kind == KEY_WHEEL_UP ? -STEP : STEP);
 }
 
+// Reads the page on and runs its scripts, but not so long that nobody can do anything meanwhile. Returns 0 if there was nothing.
+static int run_scripts(void) {
+    const uint64_t start = now_is();
+    int has_run = 0;
+    while (now_is() - start < TICKS_PER_SECOND / 20 && (scripts_go_on() || scripts_tick()))
+        has_run = 1;
+    if (now_is() >= next_frame && scripts_frame()) {
+        next_frame = now_is() + TICKS_PER_SECOND / 50;
+        has_run = 1;
+    }
+    if (is_new && !scripts_are_reading()) {
+        is_new = 0;
+        look_where_it_goes_on();
+    }
+    return has_run;
+}
+
 // Someone may have made the window bigger or smaller.
 static void look_at_size(void) {
     const int wide = ask(ASK_COLUMNS, 0, 0, 0, 0) * 8, high = ask(ASK_ROWS, 0, 0, 0, 0) * 16;
@@ -814,8 +1006,10 @@ static void look_at_size(void) {
     if (!window.dots)
         exit(1);
     screen.wide = wide, screen.high = high - BAR;
+    paint_view = view();
     now.list.select = NULL;
     news |= STYLES_TOO | PLACES;
+    scripts_resized();
 }
 
 int main(int count, char **words) {
@@ -843,8 +1037,15 @@ int main(int count, char **words) {
         for (uint32_t key; (key = ask(ASK_KEY, 0, 0, 0, 0));)
             press(key);
         look_after_orders();
+        const int has_run = run_scripts();
+        if (goes_back) {
+            const int to = visit + goes_back;
+            goes_back = 0;
+            go_to_visit(to);
+        }
         blink();
-        if (!catch_up())
+        if (!catch_up() && !has_run)
             ask(ASK_SLEEP, 1, 0, 0, 0);
+        scripts_rest();
     }
 }

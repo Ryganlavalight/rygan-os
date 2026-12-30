@@ -1,0 +1,102 @@
+// Scripts: when they run, what they see of the page, and what happens when they change it.
+#pragma once
+#include "paint.h"
+#include "engine.h"
+
+// script.c: when scripts run
+extern JSContext *scripts;       // the engine of this page, or NULL as long as it doesn't need one
+extern int scripts_are_wanted;   // tests turn that off, to look at a page alone
+JSContext *scripts_start(void);  // starts it if there's none yet
+void scripts_stop(void);         // forgets it. All its memory has to go right after that
+void scripts_read(char *text, size_t length);  // a new page, whose scripts run as soon as it's their turn. The text has to stay
+int scripts_go_on(void);         // reads that page on and runs what can run now. Returns 0 if there was nothing to do
+int scripts_are_reading(void);   // whether something of the page is still missing
+int scripts_tick(void);          // runs what has waited long enough
+int scripts_frame(void);         // and what wants to run before the page is painted again
+void scripts_resized(void);      // the window has another size
+int scripts_are_busy(void);      // whether something has to run right now
+void scripts_waited(void);       // for someone who had to answer something, so that doesn't count
+void script_found(struct node *script, int by_page);  // it's on the page now, so it has to run some time
+struct node *script_now(void);   // the one that's running, or NULL
+void scripts_rest(void);         // nothing runs now, so what nobody needs any more can go
+void script_write(const char *text, size_t length);  // document.write()
+
+// Functions in js/end.js that the browser calls.
+#define HOOKS(X) X(error) X(make_error) X(fire) X(tick) X(frame) X(look) X(resolve) X(changed) X(custom) X(moved) X(sheet)
+enum hook {
+#define X(name) HOOK_##name,
+    HOOKS(X)
+#undef X
+    HOOK_COUNT
+};
+JSValue script_hook(enum hook hook, int count, JSValue *args);  // calls one, and then everything that waits for its turn. Frees the arguments
+void script_tell(enum hook hook, int count, JSValue *args);     // the same without the rest, for hooks that only remember something
+JSValue script_error(JSContext *ctx, const char *name, const char *message);  // throws a DOMException
+char *script_sheet(struct node *n, size_t *length);  // the rules that scripts have made of it. NULL is for those that don't belong to a part
+void script_failed(void);        // nobody caught the error that just happened, so the page gets to know
+
+// main.c: what scripts want from the window. Tests have their own. All addresses can have a part of the page behind a #.
+void window_go(const char *address, int stays);  // loads a page. If it stays, that takes the place of this one. NULL loads this one again
+void window_visit(const char *address, const char *state, int is_new);  // it's still the same page, but at another address
+void window_back(int by);        // or forward, once no script is running
+void window_show(const char *address);  // the part of the page that's behind the #
+void window_restores(int wants);  // whether the window goes back to where it was scrolled to when someone comes back
+void window_scrolled(void);      // a script says where it is, so it doesn't go anywhere by itself any more
+void window_copy(const char *text, size_t length);  // to the clipboard
+void window_leave(int result);   // what form_send() says
+const char *window_address(void);
+const char *window_state(void);  // what a script wanted to remember for this visit, or NULL
+const char *window_from(void);   // the page that led here, or nothing
+int window_visits(void);         // how many there were
+int window_ask(int kind, const char *text, struct edit *answer);  // SAY, ASK_YES or ASK_TEXT. Returns whether someone agrees
+enum { SAY, ASK_YES, ASK_TEXT };
+
+// modules.c: scripts that need others
+struct module;
+struct module *module_of(const char *address);  // the one that's there. It gets loaded
+struct module *module_inline(const char *text, size_t length);
+int module_state(struct module *m);  // 1 if it's here with all that it needs, 0 if not yet, or -1 if something is missing or broken
+void module_run(struct module *m);
+void modules_stop(void);
+
+// loads.c: scripts get to know when a picture or a style sheet is here, or missing
+void load_watch(struct node *n);  // if it's one of these
+void loads_look(struct node *top);  // and all that are in this one
+int loads_tell(void);            // returns 0 if there's nothing new
+void loads_forget(void);
+
+// Functions in C that objects of a certain kind have. The name says which: the ones that websites know, like "Node Element".
+struct functions { const char *for_what; const JSCFunctionListEntry *items; int count; };
+#define FUNCTIONS(for_what, ...) { for_what, (const JSCFunctionListEntry[]){ __VA_ARGS__ }, \
+                                   sizeof (const JSCFunctionListEntry[]){ __VA_ARGS__ } / sizeof(JSCFunctionListEntry) }
+extern const struct functions script_functions[], object_functions[], live_functions[], value_functions[], place_functions[], look_functions[], window_functions[],
+                              load_functions[], event_functions[];  // the last one in each is empty
+
+// objects.c: an object for each part of the page
+void objects_start(JSContext *ctx);
+void objects_stop(void);
+void objects_rest(void);         // no script is running now, so objects that were only kept for one can go
+JSValue object_of(JSContext *ctx, struct node *node);        // null for NULL
+struct node *node_of(JSValueConst value);                    // NULL if it isn't an object like that
+struct node *node_this(JSContext *ctx, JSValueConst value);  // the same with an exception
+JSValue new_text(JSContext *ctx, const char *text, size_t length);
+
+// live.c: lists that change with the page
+enum { LIST_NODES, LIST_PARTS, LIST_TAGS, LIST_CLASSES, LIST_NAMES, LIST_FIELDS, LIST_OPTIONS, LIST_CHOSEN, LIST_ROWS, LIST_CELLS, LIST_BODIES,
+       LIST_LINKS, LIST_FIXED, LIST_WORDS, LIST_DATA, LIST_RADIOS, LIST_KINDS };
+void lists_start(JSContext *ctx);
+JSValue list_fixed(JSContext *ctx, struct node **nodes, size_t count);  // one that never changes
+JSValue list_field(JSContext *ctx, JSValueConst owner, JSAtom name);  // of a form or a <select>, by its number or its name. undefined if there's none
+int has_name(const struct node *n, word name);               // or its id is that
+
+// changes.c: everything that scripts do to a page goes through here
+extern int is_watched;           // someone wants to know about every change
+void change_put(struct node *parent, struct node *before, struct node *node);  // a FRAGMENT puts everything that's in it there
+void change_take_out(struct node *node);
+void change_place(struct node *old, struct node *new);       // puts one where the other one is, and takes that out
+void change_inside(struct node *node, struct node *inside);  // everything in it goes, and this comes. NULL is nothing
+void change_attribute(struct node *node, word name, const char *value, size_t length);  // NULL takes it away
+void change_text(struct node *node, const char *text, size_t length);
+void change_define(word name);    // from now on, the page has a class of its own for parts with this name
+void change_give_classes(struct node *top);  // everything in it that should have one of those gets it
+void changes_forget(void);       // the page is gone

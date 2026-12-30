@@ -275,6 +275,26 @@ static struct look look_at(const struct box *b, struct move m) {
 
 struct area inside_window(const struct box *b) { return look_at(b, move_of(b)).content; }
 struct area outside_window(const struct box *b) { return look_at(b, move_of(b)).outer; }
+struct area look_inside(const struct box *b) { return look_at(b, move_of(b)).inner; }
+
+struct area turned_window(const struct box *b, struct area a) {
+    struct edges e = { a.x, a.y, a.x + a.wide, a.y + a.high };
+    for (const struct box *f = b;; f = f->frame) {
+        struct matrix matrix;
+        if (f != b && box_clips(f) && can_scroll(f))
+            e = moved_ink(e, -f->node->scroll_x, -f->node->scroll_y);
+        if (box_turns(f, &matrix))
+            e = turned_edges(e, matrix);
+        const struct move m = f->is_pinned ? (struct move){ paint_view.x, paint_view.y } : f->frame ? (struct move){ 0, 0 } : page_move;
+        if (f->style->position == W_sticky) {
+            const struct move around = f->is_pinned ? m : f->frame ? move_inside(f->frame) : page_move, stuck = sticks(f, around);
+            e = moved_ink(e, stuck.x - around.x, stuck.y - around.y);
+        }
+        e = moved_ink(e, m.x, m.y);
+        if (f->is_pinned || !f->frame)
+            return (struct area){ e.left, e.top, e.right - e.left, e.bottom - e.top };
+    }
+}
 
 static struct clip clip_inside(const struct box *b, struct move m) {
     struct look look = look_at(b, m);

@@ -1,0 +1,845 @@
+// The styles of a page, for scripts: what they write into the attribute "style", and what a part looks like in the end.
+#include "script.h"
+#include <stdio.h>
+#include <strings.h>
+
+#define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+
+static void add(chars *to, const char *text) {
+    while (*text)
+        ADD(to) = *text++;
+}
+
+static JSValue text_from(JSContext *ctx, chars *text) {
+    const JSValue value = new_text(ctx, text->items ? text->items : "", text->count);
+    free(text->items);
+    *text = (chars){ 0 };
+    return value;
+}
+
+static void add_number(chars *to, float number, const char *unit) {
+    char text[60];
+    snprintf(text, sizeof text, fabsf(number) >= 1e6f ? "%.0f" : "%.6g", number ? (double)number : 0.0);
+    if (strchr(text, 'e'))
+        snprintf(text, sizeof text, "%.7f", number);
+    add(to, text);
+    add(to, unit);
+}
+
+static void add_color(chars *to, uint32_t c) {
+    char text[60];
+    const int alpha = c >> 24, r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+    const float short_one = roundf(alpha / 2.55f) / 100;
+    snprintf(text, sizeof text, alpha == 255 ? "rgb(%d, %d, %d)" : "rgba(%d, %d, %d, ", r, g, b);
+    add(to, text);
+    if (alpha != 255)
+        add_number(to, (int)roundf(short_one * 255) == alpha ? short_one : roundf(alpha / 0.255f) / 1000, ")");
+}
+
+static void add_text(chars *to, const char *text, size_t length) {  // in quotes
+    ADD(to) = '"';
+    for (size_t i = 0; i < length; i++) {
+        if (text[i] == '"' || text[i] == '\\')
+            ADD(to) = '\\';
+        ADD(to) = text[i];
+    }
+    ADD(to) = '"';
+}
+
+// Values the way browsers write them: "0" is "0px" where it's a size, and #fff is rgb(255, 255, 255).
+static int needs_unit(word property) {
+    static const word others[] = { W_font_size, W_border_top_left_radius, W_border_top_right_radius, W_border_bottom_left_radius, W_border_bottom_right_radius,
+        W_border_radius, W_margin, W_padding, W_inset, W_border_width, W_gap, W_transform_origin, W_background_position, W_background_size, W_box_shadow,
+        W_text_shadow, W_border_spacing, W_translate, W_border, W_border_top, W_border_right, W_border_bottom, W_border_left, W_outline, W_object_position,
+        W_background_position_x, W_background_position_y, W_vertical_align, W_perspective, 0 };
+    const struct field *f = style_field(property);
+    if (f)
+        return f->kind == LENGTH_ || f->kind == WIDTH_ || f->kind == PIXELS_;
+    for (const word *w = others; *w; w++)
+        if (*w == property)
+            return 1;
+    return 0;
+}
+
+static void write_tokens(struct tokens t, word property, chars *to) {
+    const int is_size = needs_unit(property), is_own = !property;  // own: the value of a name like --color stays the way it is
+    const struct token *start = t.at, *colors = NULL;
+    int depth = 0, in_move = 0;
+    for (const struct token *a = t.at; a < t.end; a++) {
+        const int is_comma = a->kind == MARK && a->name == ',', after_open = a > start && (a[-1].kind == FUNCTION || (a[-1].kind == OPEN_ && a[-1].name == '('));
+        const int after_comma = a > start && a[-1].kind == MARK && a[-1].name == ',', is_slash = a->kind == MARK && a->name == '/';
+        if (a > start && !after_open && !(a->kind == CLOSE && a->name == ')') && !is_comma && (a->space || (!is_own && (after_comma || is_slash || (a[-1].kind == MARK && a[-1].name == '/')))))
+            ADD(to) = ' ';
+        if (a->kind == FUNCTION && !is_own && a >= colors) {
+            uint32_t color;
+            struct tokens rest = { a, t.end };
+            const struct context c = { 0 };
+            if ((a->name == W_rgb || a->name == W_rgba || a->name == W_hsl || a->name == W_hsla) && read_color(&rest, &c, &color)) {
+                add_color(to, color);
+                a = rest.at - 1;
+                continue;
+            }
+        }
+        switch (a->kind) {
+        case NAME: case FUNCTION:
+            if (a->name < WORD_COUNT && !is_own && property != W_font_family)
+                add(to, word_text(a->name));
+            else
+                for (uint32_t i = 0; a->kind == NAME ? i < a->length : i < word_length(a->name); i++)
+                    ADD(to) = a->kind == NAME ? a->text[i] : word_text(a->name)[i];
+            if (a->kind == FUNCTION) {
+                ADD(to) = '(';
+                depth++;
+                in_move = !strncmp(word_text(a->name), "translate", 9) ? depth : in_move;
+            }
+            break;
+        case HASH: {
+            uint32_t color;
+            struct tokens rest = { a, a + 1 };
+            const struct context c = { 0 };
+            if (!is_own && read_color(&rest, &c, &color)) {
+                add_color(to, color);
+                break;
+            }
+            ADD(to) = '#';
+            for (uint32_t i = 0; i < a->length; i++)
+                ADD(to) = a->text[i];
+            break;
+        }
+        case STRING:
+            add_text(to, a->text, a->length);
+            break;
+        case ADDRESS:
+            add(to, "url(");
+            add_text(to, a->text, a->length);
+            add(to, ")");
+            break;
+        case NUMBER:
+            add_number(to, a->number, !a->number && !is_own && ((is_size && !depth) || in_move) ? "px" : "");
+            break;
+        case PERCENT:
+            add_number(to, a->number, "%");
+            break;
+        case SIZED:
+            add_number(to, a->number, word_text(a->name));
+            break;
+        case AT:
+            ADD(to) = '@';
+            add(to, word_text(a->name));
+            break;
+        default:
+            ADD(to) = a->name;
+            if (a->kind == OPEN_ && a->name == '(')
+                depth++;
+            if (a->kind == CLOSE && a->name == ')')
+                in_move = in_move == depth-- ? 0 : in_move;
+        }
+    }
+}
+
+// Reads something for a moment. Its memory goes right after that.
+#define FOR_A_MOMENT(text, length, ...) do { \
+        struct chunk *moment = chunk_new((length) * 4 + 200), *before_that = read_into(moment); \
+        const int links_stayed = css_links_stay; \
+        css_links_stay = 1; \
+        const char *now_read = pool_copy(&moment->pool, text, length); \
+        __VA_ARGS__ \
+        css_links_stay = links_stayed; \
+        read_into(before_that); \
+        chunk_drop(moment); \
+    } while (0)
+
+static int is_custom(const char *name) { return name[0] == '-' && name[1] == '-'; }
+
+static int has_var(struct tokens t) {
+    for (; t.at < t.end; t.at++)
+        if (t.at->kind == FUNCTION && t.at->name == W_var)
+            return 1;
+    return 0;
+}
+
+static int makes_sense(word property, struct tokens value) {
+    struct style style;
+    for (const struct token *a = value.at; a < value.end; a++)
+        if (a->kind == MARK && (a->name == '!' || a->name == ';'))
+            return 0;
+    return value.at < value.end && (has_var(value) || style_try(property, value, &style));
+}
+
+FUNCTION(clean_value) {          // the property and a value for it. Returns how a browser writes that, or nothing if it makes no sense
+    (void)this, (void)argc;
+    size_t length;
+    const char *name = JS_ToCString(ctx, argv[0]), *text = JS_ToCStringLen(ctx, &length, argv[1]);
+    JSValue result = JS_UNDEFINED;
+    if (name && text && is_custom(name)) {
+        while (length && is_blank(*text))
+            text++, length--;
+        while (length && is_blank(text[length - 1]))
+            length--;
+        result = new_text(ctx, text, length);
+    } else if (name && text) {
+        const word property = word_of(name, strlen(name));
+        chars clean = { 0 };
+        FOR_A_MOMENT(text, length, {
+            const struct tokens value = css_tokens(now_read, length);
+            if (makes_sense(property, value))
+                write_tokens(value, property, &clean);
+        });
+        if (clean.count)
+            result = text_from(ctx, &clean);
+    }
+    JS_FreeCString(ctx, name);
+    return result;
+}
+
+FUNCTION(read_declarations) {    // of a style attribute: [name, value, is important, name, ...], without what makes no sense
+    (void)this, (void)argc;
+    size_t length;
+    uint32_t count = 0;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (!text)
+        return JS_EXCEPTION;
+    const JSValue list = JS_NewArray(ctx);
+    FOR_A_MOMENT(text, length, {
+        const struct body *body = css_body(now_read, length);
+        for (int i = 0; body && i < body->count; i++) {
+            const struct declaration *d = &body->items[i];
+            const int is_own = is_custom(word_text(d->property));
+            chars value = { 0 };
+            if (!is_own && !makes_sense(d->property, d->value))
+                continue;
+            write_tokens(d->value, is_own ? W_NONE : d->property, &value);
+            JS_DefinePropertyValueUint32(ctx, list, count++, JS_NewString(ctx, word_text(d->property)), JS_PROP_C_W_E);
+            JS_DefinePropertyValueUint32(ctx, list, count++, text_from(ctx, &value), JS_PROP_C_W_E);
+            JS_DefinePropertyValueUint32(ctx, list, count++, JS_NewBool(ctx, d->important), JS_PROP_C_W_E);
+        }
+    });
+    JS_FreeCString(ctx, text);
+    return list;
+}
+
+// The look of a part in the end.
+static void write_length(struct length l, chars *to) {
+    static const char *const names[] = { [AUTO] = "auto", [NONE] = "none", [MIN_CONTENT] = "min-content", [MAX_CONTENT] = "max-content", [FIT_CONTENT] = "fit-content", [STRETCH] = "stretch" };
+    float px, part;
+    if (l.kind != FIXED && l.kind != SUM) {
+        add(to, names[l.kind]);
+        return;
+    }
+    if (!length_parts(l, &px, &part))  // shortcut: min() and max() only come out right if there are no percents in them
+        px = length_of(l, 0), part = 0;
+    if (!part) {
+        add_number(to, px, "px");
+        return;
+    }
+    if (px)
+        add(to, "calc(");
+    add_number(to, part * 100, "%");
+    if (px) {
+        add(to, px < 0 ? " - " : " + ");
+        add_number(to, fabsf(px), "px)");
+    }
+}
+
+static void write_shadows(const struct shadow *s, int has_spread, chars *to) {
+    if (!s)
+        add(to, "none");
+    for (; s; s = s->next) {
+        add_color(to, s->color);
+        const float sizes[] = { s->x, s->y, s->blur, s->spread };
+        for (int i = 0; i < 3 + has_spread; i++)
+            ADD(to) = ' ', add_number(to, sizes[i], "px");
+        add(to, s->inside ? " inset" : "");
+        add(to, s->next ? ", " : "");
+    }
+}
+
+static void write_image(const struct image *i, chars *to) {
+    if (i->kind == FROM_ADDRESS) {
+        add(to, "url(");
+        add_text(to, i->address, i->length);
+        add(to, ")");
+    } else {
+        add(to, i->kind == FROM_GRADIENT ? "linear-gradient()" : "none");  // shortcut: without its colors, until a page needs those
+    }
+}
+
+static void write_size(struct length l, float whole, int is_there, chars *to) {  // in dots if everything has its place
+    if (is_there && (l.kind == FIXED || l.kind == SUM))
+        add_number(to, length_of(l, whole), "px");
+    else
+        write_length(l, to);
+}
+
+static float moved(const struct box *b, int side) {  // top, right, bottom and left of something that has its own place
+    const struct box *a = b->parent;
+    while (a && !(a->style->position != W_static || a->style->turn_count))
+        a = a->parent;
+    const float left = a ? a->page_x + a->border[LEFT] : 0, top = a ? a->page_y + a->border[TOP] : 0;
+    const float right = a ? a->page_x + a->w - a->border[RIGHT] : screen.wide, bottom = a ? a->page_y + a->h - a->border[BOTTOM] : screen.high;
+    return side == TOP ? b->page_y - b->margin[TOP] - top : side == LEFT ? b->page_x - b->margin[LEFT] - left
+           : side == RIGHT ? right - b->page_x - b->w - b->margin[RIGHT] : bottom - b->page_y - b->h - b->margin[BOTTOM];
+}
+
+static int write_from_box(const struct box *b, const struct style *s, word property, chars *to) {  // what's only known from its place
+    const int has_size = b->kind != INLINE_BOX, is_whole = s->box_sizing == W_border_box;
+    switch (property) {
+    case W_width:
+        return has_size ? add_number(to, max2(0, b->w - (is_whole ? 0 : across(b))), "px"), 1 : 0;
+    case W_height:
+        return has_size ? add_number(to, max2(0, b->h - (is_whole ? 0 : upright(b))), "px"), 1 : 0;
+    case W_margin_top: case W_margin_right: case W_margin_bottom: case W_margin_left:
+        add_number(to, b->margin[property == W_margin_top ? TOP : property == W_margin_right ? RIGHT : property == W_margin_bottom ? BOTTOM : LEFT], "px");
+        return 1;
+    case W_padding_top: case W_padding_right: case W_padding_bottom: case W_padding_left:
+        add_number(to, b->padding[property == W_padding_top ? TOP : property == W_padding_right ? RIGHT : property == W_padding_bottom ? BOTTOM : LEFT], "px");
+        return 1;
+    case W_top: case W_right: case W_bottom: case W_left: {
+        const int side = property == W_top ? TOP : property == W_right ? RIGHT : property == W_bottom ? BOTTOM : LEFT;
+        if (s->position == W_relative)
+            return add_number(to, side == TOP ? b->move_y : side == BOTTOM ? -b->move_y : side == LEFT ? b->move_x : -b->move_x, "px"), 1;
+        return is_out(b) ? add_number(to, moved(b, side), "px"), 1 : 0;
+    }
+    default:
+        return 0;
+    }
+}
+
+static void write_position(struct position p, float w, float h, int is_there, chars *to) {
+    write_size(p.x, w, is_there, to);
+    ADD(to) = ' ';
+    write_size(p.y, h, is_there, to);
+}
+
+static void write_grid_line(struct grid_line l, chars *to) {
+    if (l.span)
+        add(to, "span ");
+    if (l.number || l.span > 1)
+        add_number(to, l.span ? l.span : l.number, "");
+    else
+        add(to, l.name ? word_text(l.name) : "auto");
+}
+
+static void write_look(const struct style *s, const struct box *b, word property, chars *to);
+
+static void write_group(const struct style *s, const struct box *b, const word *parts, chars *to) {
+    chars values[8] = { 0 };
+    int count = 0;
+    for (; parts[count] && count < 8; count++)
+        write_look(s, b, parts[count], &values[count]);
+    #define SAME(a, b) (values[a].count == values[b].count && !memcmp(values[a].items, values[b].items, values[a].count))
+    int shown = count;
+    const word name = parts[0];
+    const int is_side = name == W_margin_top || name == W_padding_top || name == W_top || name == W_border_top_width || name == W_border_top_style
+                        || name == W_border_top_color || name == W_border_top_left_radius || name == W_overflow_x || name == W_row_gap;
+    if (is_side && count == 4)
+        shown = !SAME(1, 3) ? 4 : !SAME(0, 2) ? 3 : !SAME(0, 1) ? 2 : 1;
+    if (is_side && count == 2)
+        shown = SAME(0, 1) ? 1 : 2;
+    for (int i = 0; i < count; i++) {
+        if (i < shown && i)
+            ADD(to) = ' ';
+        for (size_t c = 0; i < shown && c < values[i].count; c++)
+            ADD(to) = values[i].items[c];
+        free(values[i].items);
+    }
+}
+
+static void write_look(const struct style *s, const struct box *b, word property, chars *to) {
+    const struct field *f = style_field(property);
+    const void *value = f ? (const char *)s + f->offset : NULL;
+    if (b && write_from_box(b, s, property, to))
+        return;
+    if (f) {
+        const float number = f->kind == WORDS_ONLY || f->kind == LENGTH_ || f->kind == COLOR_ ? 0 : *(const float *)value;
+        if (f->kind == WORDS_ONLY)
+            add(to, word_text(*(const word *)value));
+        else if (f->kind == LENGTH_ && ((struct length *)value)->kind == AUTO && (f->can & CAN_NORMAL))
+            add(to, "normal");
+        else if (f->kind == LENGTH_)
+            write_length(*(const struct length *)value, to);
+        else if (f->kind == COLOR_)
+            add_color(to, real_color(*(const uint32_t *)value, s));
+        else if (f->kind == NUMBER_)
+            add_number(to, number, "");
+        else if (property == W_letter_spacing && !number)
+            add(to, "normal");
+        else
+            add_number(to, number, "px");
+        return;
+    }
+    const float w = b ? b->w : 0, h = b ? b->h : 0;
+    switch (property) {
+    case W_color:
+        add_color(to, s->color);
+        return;
+    case W_display:
+        add(to, word_text(s->display));
+        return;
+    case W_font_size:
+        add_number(to, s->font_size, "px");
+        return;
+    case W_font_weight:
+        add_number(to, s->weight, "");
+        return;
+    case W_font_style:
+        add(to, s->italic ? "italic" : "normal");
+        return;
+    case W_font_family:
+        for (const word *family = s->families; family && *family; family++) {
+            const char *name = word_text(*family);
+            add(to, family != s->families ? ", " : "");
+            if (strchr(name, ' '))
+                add_text(to, name, strlen(name));
+            else
+                add(to, name);
+        }
+        return;
+    case W_font_variant:
+        add(to, s->small_caps ? "small-caps" : "normal");
+        return;
+    case W_line_height:
+        if (s->line_height == NOTHING && s->line_factor == NOTHING)
+            add(to, "normal");
+        else
+            add_number(to, line_height_of(s), "px");
+        return;
+    case W_white_space:
+        add(to, s->white_space == W_collapse ? s->text_wrap == W_nowrap ? "nowrap" : "normal" : s->white_space == W_preserve ? s->text_wrap == W_nowrap ? "pre" : "pre-wrap"
+                : s->white_space == W_preserve_breaks ? "pre-line" : "break-spaces");
+        return;
+    case W_text_wrap:
+        add(to, s->text_wrap == W_nowrap ? "nowrap" : s->balances ? "balance" : "wrap");
+        return;
+    case W_cursor:
+        add(to, s->cursor ? word_text(s->cursor) : "auto");
+        return;
+    case W_list_style_type:
+        if (s->list_type == W_text)
+            add_text(to, s->list_mark, s->list_mark_length);
+        else
+            add(to, word_text(s->list_type));
+        return;
+    case W_list_style_image:
+        write_image(&s->list_image, to);
+        return;
+    case W_background_image: case W_mask_image: {
+        const struct image *images = property == W_background_image ? s->images : s->mask;
+        const int count = property == W_background_image ? s->image_count : s->mask != NULL;
+        for (int i = 0; i < count; i++)
+            add(to, i ? ", " : ""), write_image(&images[i], to);
+        add(to, count ? "" : "none");
+        return;
+    }
+    case W_background_position:
+        for (int i = 0; i < s->position_count; i++)
+            add(to, i ? ", " : ""), write_length(s->positions[i].x, to), add(to, " "), write_length(s->positions[i].y, to);
+        add(to, s->position_count ? "" : "0% 0%");
+        return;
+    case W_background_size:
+        for (int i = 0; i < s->size_count; i++) {
+            const struct picture_size *p = &s->sizes[i];
+            add(to, i ? ", " : "");
+            if (p->fit) {
+                add(to, word_text(p->fit));
+                continue;
+            }
+            write_length(p->wide, to);
+            if (p->high.kind != AUTO)
+                add(to, " "), write_length(p->high, to);
+        }
+        add(to, s->size_count ? "" : "auto");
+        return;
+    case W_background_repeat:
+        for (int i = 0; i < s->repeat_count; i++) {
+            const struct repeats r = s->image_repeats[i];
+            add(to, i ? ", " : "");
+            add(to, r.x == r.y ? word_text(r.x) : r.x == W_repeat && r.y == W_no_repeat ? "repeat-x" : r.x == W_no_repeat && r.y == W_repeat ? "repeat-y" : word_text(r.x));
+        }
+        add(to, s->repeat_count ? "" : "repeat");
+        return;
+    case W_background_attachment:
+        add(to, s->attachment_count ? word_text(s->attachments[0]) : "scroll");
+        return;
+    case W_background_clip: case W_background_origin: {
+        const int is_clip = property == W_background_clip;
+        add(to, (is_clip ? s->clip_count : s->origin_count) ? word_text(is_clip ? s->clips[0] : s->origins[0]) : is_clip ? "border-box" : "padding-box");
+        return;
+    }
+    case W_box_shadow: case W_text_shadow:
+        write_shadows(property == W_box_shadow ? s->shadow : s->text_shadow, property == W_box_shadow, to);
+        return;
+    case W_transform: {
+        if (!s->turn_count) {
+            add(to, "none");
+            return;
+        }
+        struct style own = *s;
+        own.own_translate = own.own_rotate = own.own_scale = NULL;
+        own.turn_origin = (struct position){ 0 };
+        const struct matrix m = turns_of(&own, (struct area){ 0, 0, w, h });
+        const float parts[] = { m.a, m.b, m.c, m.d, m.e, m.f };
+        add(to, "matrix(");
+        for (int i = 0; i < 6; i++)
+            add_number(to, roundf(parts[i] * 1e6f) / 1e6f, i < 5 ? ", " : ")");
+        return;
+    }
+    case W_translate: case W_rotate: case W_scale: {
+        const struct turn *t = property == W_translate ? s->own_translate : property == W_rotate ? s->own_rotate : s->own_scale;
+        if (!t)
+            add(to, "none");
+        else if (property == W_translate)
+            write_length(t->x, to), add(to, " "), write_length(t->y, to);
+        else
+            add_number(to, property == W_rotate ? t->a * 180 / (float)M_PI : t->a, property == W_rotate ? "deg" : "");
+        return;
+    }
+    case W_transform_origin:
+        write_position(s->turn_origin, w, h, b != NULL, to);
+        return;
+    case W_object_position:
+        write_position(s->object_position, 0, 0, 0, to);
+        return;
+    case W_filter:
+        add(to, s->filter_count ? word_text(s->filters[0].kind) : "none");
+        if (s->filter_count && !s->filters[0].shadow)
+            add(to, "("), add_number(to, s->filters[0].amount, s->filters[0].kind == W_blur ? "px)" : ")");
+        return;
+    case W_vertical_align:
+        if (s->vertical_align == W_length)
+            write_length(s->vertical, to);
+        else
+            add(to, word_text(s->vertical_align));
+        return;
+    case W_text_decoration_line:
+        add(to, s->line ? word_text(s->line) : "none");
+        return;
+    case W_text_decoration:
+        add(to, s->line ? word_text(s->line) : "none");
+        return;
+    case W_z_index:
+        if (s->has_z)
+            add_number(to, s->z, "");
+        else
+            add(to, "auto");
+        return;
+    case W_order:
+        add_number(to, s->order, "");
+        return;
+    case W_content:
+        if (s->has_content > 0)
+            write_tokens(s->content, W_content, to);
+        else
+            add(to, s->has_content ? "none" : "normal");
+        return;
+    case W_border_top_left_radius: case W_border_top_right_radius: case W_border_bottom_right_radius: case W_border_bottom_left_radius: {
+        const int corner = property == W_border_top_left_radius ? 0 : property == W_border_top_right_radius ? 1 : property == W_border_bottom_right_radius ? 2 : 3;
+        chars two[2] = { 0 };
+        write_length(s->radius[2 * corner], &two[0]), write_length(s->radius[2 * corner + 1], &two[1]);
+        const int is_same = two[0].count == two[1].count && !memcmp(two[0].items, two[1].items, two[0].count);
+        for (int i = 0; i < 2 - is_same; i++) {
+            add(to, i ? " " : "");
+            for (size_t c = 0; c < two[i].count; c++)
+                ADD(to) = two[i].items[c];
+        }
+        free(two[0].items), free(two[1].items);
+        return;
+    }
+    case W_border_spacing:
+        add_number(to, s->spacing[0], "px");
+        if (s->spacing[1] != s->spacing[0])
+            add(to, " "), add_number(to, s->spacing[1], "px");
+        return;
+    case W_grid_template_columns: case W_grid_template_rows: case W_grid_auto_columns: case W_grid_auto_rows: {  // shortcut: without the real sizes
+        const struct tracks *t = property == W_grid_template_columns ? s->grid_columns : property == W_grid_template_rows ? s->grid_rows
+                                 : property == W_grid_auto_columns ? s->auto_columns : s->auto_rows;
+        for (int i = 0; t && i < t->count; i++) {
+            add(to, i ? " " : "");
+            if (t->items[i].share)
+                add_number(to, t->items[i].share, "fr");
+            else
+                write_length(t->items[i].most, to);
+        }
+        if (!t || !t->count)
+            add(to, property == W_grid_template_columns || property == W_grid_template_rows ? "none" : "auto");
+        return;
+    }
+    case W_grid_auto_flow:
+        add(to, s->auto_flow ? word_text(s->auto_flow) : "row");
+        add(to, s->dense ? " dense" : "");
+        return;
+    case W_grid_column_start: case W_grid_column_end:
+        write_grid_line(s->column[property == W_grid_column_end], to);
+        return;
+    case W_grid_row_start: case W_grid_row_end:
+        write_grid_line(s->row[property == W_grid_row_end], to);
+        return;
+    case W_column_count:
+        if (s->columns)
+            add_number(to, s->columns, "");
+        else
+            add(to, "auto");
+        return;
+    case W_line_clamp:
+        if (s->line_clamp)
+            add_number(to, s->line_clamp, "");
+        else
+            add(to, "none");
+        return;
+    case W_aspect_ratio:
+        if (s->ratio)
+            add(to, s->ratio_auto ? "auto " : ""), add_number(to, s->ratio, " / 1");
+        else
+            add(to, "auto");
+        return;
+    case W_appearance:
+        add(to, s->appearance ? word_text(s->appearance) : "none");
+        return;
+    case W_color_scheme:
+        add(to, s->dark ? "dark" : "normal");
+        return;
+    case W_fill: case W_stroke: {
+        const struct ink *i = property == W_fill ? &s->fill : &s->stroke;
+        if (i->kind == NO_INK)
+            add(to, "none");
+        else
+            add_color(to, i->kind == INK_CURRENT ? s->color : i->color);
+        return;
+    }
+    case W_tab_size:
+        add_number(to, s->tab_size, "");
+        return;
+    case W_animation_name:
+        add(to, s->animation ? word_text(s->animation) : "none");
+        return;
+    // What never happens here, or doesn't matter:
+    case W_transition:
+        add(to, "all 0s ease 0s");
+        return;
+    case W_will_change: case W_touch_action: case W_user_select: case W_scrollbar_gutter: case W_scrollbar_width: case W_scrollbar_color: case W_caret_color: case W_accent_color:
+        add(to, "auto");
+        return;
+    case W_clip_path: case W_perspective: case W_resize: case W_contain: case W_quotes: case W_counter_reset: case W_counter_increment: case W_grid_template_areas: case W_mask:
+        add(to, "none");
+        return;
+    case W_mix_blend_mode: case W_font_stretch: case W_font_feature_settings: case W_font_kerning:
+        add(to, "normal");
+        return;
+    case W_zoom:
+        add(to, "1");
+        return;
+    }
+    if (style_parts(property))
+        write_group(s, b, style_parts(property), to);
+}
+
+FUNCTION(get_look) {             // a part, "" or "::before" and the like, and a property
+    (void)this, (void)argc;
+    struct node *n = node_of(argv[0]);
+    const char *pseudo = JS_ToCString(ctx, argv[1]), *name = JS_ToCString(ctx, argv[2]);
+    chars text = { 0 };
+    page_settle();
+    const struct style *s = !n || n->kind != ELEMENT || node_root(n) != now.page.root ? NULL : !*pseudo ? n->style
+                            : strstr(pseudo, "before") ? n->before_style : strstr(pseudo, "after") ? n->after_style : n->style;
+    if (s && is_custom(name)) {
+        const word w = word_known(name, strlen(name));
+        write_tokens(w ? style_variable(s, w) : (struct tokens){ 0 }, W_NONE, &text);
+    } else if (s) {
+        write_look(s, *pseudo ? NULL : n->box, style_name(word_of(name, strlen(name))), &text);
+    }
+    if (n && !s && *pseudo && !strcmp(name, "content"))
+        add(&text, "none");
+    JS_FreeCString(ctx, pseudo);
+    JS_FreeCString(ctx, name);
+    return text_from(ctx, &text);
+}
+
+static void add_parts(JSContext *ctx, JSValue list, uint32_t *count, word property) {
+    const word *parts = style_parts(property);
+    if (!parts)
+        JS_DefinePropertyValueUint32(ctx, list, (*count)++, JS_NewString(ctx, word_text(property)), JS_PROP_C_W_E);
+    for (; parts && *parts; parts++)
+        add_parts(ctx, list, count, *parts);
+}
+
+FUNCTION(get_parts) {            // of a property like margin. Of all others, only its real name, or nothing if the browser doesn't know it
+    (void)this, (void)argc;
+    const char *name = JS_ToCString(ctx, argv[0]);
+    if (!name)
+        return JS_EXCEPTION;
+    const word property = style_name(word_of(name, strlen(name)));
+    uint32_t count = 0;
+    JS_FreeCString(ctx, name);
+    if (!property)
+        return JS_UNDEFINED;
+    const JSValue list = JS_NewArray(ctx);
+    add_parts(ctx, list, &count, property);
+    return list;
+}
+
+FUNCTION(get_part_value) {       // what "border: 1px solid" says about border-top-width, for example
+    (void)this, (void)argc;
+    size_t length;
+    const char *group = JS_ToCString(ctx, argv[0]), *part = JS_ToCString(ctx, argv[2]), *text = JS_ToCStringLen(ctx, &length, argv[1]);
+    chars value = { 0 };
+    if (group && part && text)
+        FOR_A_MOMENT(text, length, {
+            struct style style;
+            if (style_try(word_of(group, strlen(group)), css_tokens(now_read, length), &style))
+                write_look(&style, NULL, word_of(part, strlen(part)), &value);
+        });
+    JS_FreeCString(ctx, group);
+    JS_FreeCString(ctx, part);
+    JS_FreeCString(ctx, text);
+    return text_from(ctx, &value);
+}
+
+FUNCTION(fits_screen) {          // whether this media query is true
+    (void)this, (void)argc;
+    size_t length;
+    int is_true = 0;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (text)
+        FOR_A_MOMENT(text, length, is_true = css_media(css_tokens(now_read, length)););
+    JS_FreeCString(ctx, text);
+    return JS_NewBool(ctx, is_true);
+}
+
+FUNCTION(is_supported) {         // whether this condition, like for @supports, is true
+    (void)this, (void)argc;
+    size_t length;
+    int is_true = 0;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (text)
+        FOR_A_MOMENT(text, length, is_true = css_supports(css_tokens(now_read, length)););
+    JS_FreeCString(ctx, text);
+    return JS_NewBool(ctx, is_true);
+}
+
+FUNCTION(get_properties) {       // the names of all that this browser knows
+    (void)this, (void)argc, (void)argv;
+    const JSValue list = JS_NewArray(ctx);
+    uint32_t count = 0;
+    char old[100];
+    for (word w = 1; w < WORD_COUNT; w++) {
+        if (!style_knows(w))
+            continue;
+        JS_DefinePropertyValueUint32(ctx, list, count++, JS_NewString(ctx, word_text(w)), JS_PROP_C_W_E);
+        const int length = snprintf(old, sizeof old, "-webkit-%s", word_text(w));
+        if (style_name(word_of(old, length)) != W_NONE && word_of(old, length) >= WORD_COUNT)
+            JS_DefinePropertyValueUint32(ctx, list, count++, JS_NewStringLen(ctx, old, length), JS_PROP_C_W_E);
+    }
+    return list;
+}
+
+// Style sheets. Scripts get their texts, and take care of what they change in there themselves.
+static int is_foreign(const char *address) {  // from another website, so what's in it is none of this page's business
+    const char *path = path_in(address), *here = path_in(now.address);
+    return path - address != here - now.address || strncasecmp(address, now.address, path - address);
+}
+
+FUNCTION(get_sheet) {            // of a <style> or a <link>: [text, address or null, whether it's from another website]. Nothing if there's none yet
+    (void)this, (void)argc;
+    struct node *n = node_of(argv[0]);
+    if (!n || (node_is(n, W_link) && (!page_sheet(n) || page_sheet(n)->state != HERE)))
+        return JS_UNDEFINED;
+    const JSValue result = JS_NewArray(ctx);
+    if (node_is(n, W_link)) {
+        const struct file *f = page_sheet(n);
+        const int foreign = !same(f->address, 5, "data:") && is_foreign(f->address);
+        JS_DefinePropertyValueUint32(ctx, result, 0, new_text(ctx, foreign ? "" : (const char *)f->data, foreign ? 0 : f->size), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, result, 1, JS_NewString(ctx, f->address), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, result, 2, JS_NewBool(ctx, foreign), JS_PROP_C_W_E);
+        return result;
+    }
+    const size_t length = node_text_length(n);
+    char *text = heap_take(length + 1);
+    node_text(n, text, length + 1);
+    JS_DefinePropertyValueUint32(ctx, result, 0, new_text(ctx, text, length), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, result, 1, JS_NULL, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, result, 2, JS_FALSE, JS_PROP_C_W_E);
+    heap_give_back(text, length + 1);
+    return result;
+}
+
+FUNCTION(change_sheet) {         // null stands for those that don't belong to a part of the page
+    (void)ctx, (void)this, (void)argc;
+    struct node *n = node_of(argv[0]);
+    if (n)
+        n->state |= OWN_RULES;
+    else
+        now.has_more_rules = 1;
+    news |= STYLES_TOO;
+    return JS_UNDEFINED;
+}
+
+static size_t skip(const char *text, size_t at, size_t length) {  // a letter, or all of a string, a comment or a pair of brackets
+    const char c = text[at++];
+    if (c == '\\')
+        return at < length ? at + 1 : length;
+    if (c == '"' || c == '\'') {
+        while (at < length && text[at] != c && text[at] != '\n')
+            at += text[at] == '\\' ? 2 : 1;
+        return at < length ? at + 1 : length;
+    }
+    if (c == '/' && at < length && text[at] == '*') {
+        for (at++; at + 1 < length && !(text[at] == '*' && text[at + 1] == '/'); at++)
+            ;
+        return at + 1 < length ? at + 2 : length;
+    }
+    if (c == '(' || c == '[' || c == '{') {      // shortcut: any closing one ends it, count each kind alone if a page has a stray one
+        while (at < length && !strchr(")]}", text[at]))
+            at = skip(text, at, length);
+        return at < length ? at + 1 : length;
+    }
+    return at;
+}
+
+static JSValue clean_text(JSContext *ctx, const char *text, size_t length) {  // without comments, and with one blank instead of many
+    chars clean = { 0 };
+    for (size_t i = 0, next; i < length; i = next) {
+        next = skip(text, i, length);
+        const int is_comment = text[i] == '/' && next > i + 1, is_gap = is_comment || is_blank(text[i]);
+        if (is_gap && clean.count && clean.items[clean.count - 1] != ' ')
+            ADD(&clean) = ' ';
+        for (size_t k = i; !is_gap && k < next; k++)
+            ADD(&clean) = text[k];
+    }
+    clean.count -= clean.count && clean.items[clean.count - 1] == ' ';
+    return text_from(ctx, &clean);
+}
+
+FUNCTION(split_rules) {          // [selector or @name and the rest, what's inside or nothing, the next one, ...]
+    (void)this, (void)argc;
+    size_t length;
+    uint32_t count = 0;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (!text)
+        return JS_EXCEPTION;
+    const JSValue list = JS_NewArray(ctx);
+    for (size_t at = 0; at < length;) {
+        if (is_blank(text[at]) || text[at] == ';' || text[at] == '}' || (text[at] == '/' && at + 1 < length && text[at + 1] == '*')) {
+            at = skip(text, at, length);
+            continue;
+        }
+        const size_t from = at;
+        while (at < length && text[at] != '{' && text[at] != ';')
+            at = skip(text, at, length);
+        const JSValue start = clean_text(ctx, text + from, at - from);
+        const size_t end = at < length ? skip(text, at, length) : length;
+        const int has_body = at < length && text[at] == '{', is_closed = has_body && end > at + 1 && text[end - 1] == '}';
+        JS_DefinePropertyValueUint32(ctx, list, count++, start, JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, list, count++, has_body ? new_text(ctx, text + at + 1, end - at - 1 - is_closed) : JS_UNDEFINED, JS_PROP_C_W_E);
+        at = end;
+    }
+    JS_FreeCString(ctx, text);
+    return list;
+}
+
+const struct functions look_functions[] = {
+    FUNCTIONS("native", JS_CFUNC_DEF("cleanStyle", 2, clean_value), JS_CFUNC_DEF("declarations", 1, read_declarations), JS_CFUNC_DEF("look", 3, get_look),
+              JS_CFUNC_DEF("styleParts", 1, get_parts), JS_CFUNC_DEF("partValue", 3, get_part_value), JS_CFUNC_DEF("fitsScreen", 1, fits_screen),
+              JS_CFUNC_DEF("supports", 1, is_supported), JS_CFUNC_DEF("properties", 0, get_properties), JS_CFUNC_DEF("sheet", 1, get_sheet),
+              JS_CFUNC_DEF("sheetChanged", 1, change_sheet), JS_CFUNC_DEF("rules", 1, split_rules)),
+    { 0 }
+};

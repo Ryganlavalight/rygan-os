@@ -955,7 +955,9 @@ void layout_forget(void) {
 void layout_page(void) {
     static struct box window;
     layout_forget();
-    page_box = boxes_make(now.page.html);
+    page_box = now.page.html ? boxes_make(now.page.html) : NULL;
+    if (!page_box)
+        return;
     const struct around all = { 0, 0, screen.wide, screen.high };
     window = (struct box){ .kind = FLOW_BOX, .style = page_box->style, .w = screen.wide, .h = screen.high, .is_anonymous = 1 };
     layout(page_box, screen.wide, screen.high, 1, screen.wide, screen.high);

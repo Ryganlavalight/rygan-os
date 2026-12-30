@@ -88,7 +88,6 @@ static struct tokens keep_tokens(token_list *list) {
 }
 
 // The properties that only need a word, a size, a color or a number.
-enum { WORDS_ONLY, LENGTH_, COLOR_, NUMBER_, WIDTH_, PIXELS_ };
 #define OFFSET(member) offsetof(struct style, member)
 #define CHOICES(...) (const word[]){ __VA_ARGS__, 0 }
 static const word outline_styles[] = { W_auto, W_none, W_hidden, W_solid, W_dashed, W_dotted, W_double, W_groove, W_ridge, W_inset, W_outset, 0 };
@@ -98,13 +97,7 @@ static const word contents[] = { W_normal, W_flex_start, W_flex_end, W_flow_star
                                  W_stretch, W_left, W_right, W_baseline, 0 };
 static const word aligns[] = { W_auto, W_normal, W_flex_start, W_flex_end, W_flow_start, W_flow_end, W_start, W_end, W_center, W_stretch, W_baseline, W_left, W_right,
                                W_self_start, W_self_end, 0 };
-static const struct field {
-    word name;
-    uint16_t offset, size;
-    uint8_t kind;
-    int can;                     // for sizes
-    const word *choices;
-} fields[] = {
+static const struct field fields[] = {
 #define WORD(name, member, ...) { name, OFFSET(member), sizeof(word), WORDS_ONLY, 0, CHOICES(__VA_ARGS__) }
 #define LIST_OF(name, member, list) { name, OFFSET(member), sizeof(word), WORDS_ONLY, 0, list }
 #define SIZE(name, member, can) { name, OFFSET(member), sizeof(struct length), LENGTH_, can, NULL }
@@ -271,6 +264,14 @@ static const struct { word name, same; } other_names[] = {
 };
 static word same_as[WORD_COUNT];
 static uint8_t group_of[WORD_COUNT];
+
+const struct field *style_field(word property) { return property < WORD_COUNT && field_of[property] ? &fields[field_of[property] - 1] : NULL; }
+const word *style_parts(word property) { return property < WORD_COUNT && group_of[property] ? groups[group_of[property] - 1].parts : NULL; }
+
+struct tokens style_variable(const struct style *s, word name) {
+    const struct variable *v = find_variable(s->variables, name);
+    return v && v->known ? v->value : (struct tokens){ 0 };
+}
 
 static int is_inherited(size_t offset) {
     return offset < OFFSET(own);
@@ -1889,8 +1890,8 @@ static int read_property(struct making *m, word property, struct tokens *t) {
     }
 }
 
-// Applies one declaration. Returns 0 if the value makes no sense for it, and then nothing changes.
-static int apply(struct making *m, word property, struct tokens value) {
+// The name that the browser uses for a property, or W_NONE if it doesn't know that.
+word style_name(word property) {
     if (property >= WORD_COUNT) {  // like -webkit-mask, which is an old name for mask
         const char *name = word_text(property);
         static const char *const old[] = { "-webkit-", "-moz-", "-ms-" };
@@ -1908,11 +1909,15 @@ static int apply(struct making *m, word property, struct tokens value) {
         while (*n && *n != property)
             n++;
         if (!*n)
-            return 0;
+            return W_NONE;
     }
-    if (same_as[property])
-        property = same_as[property];
-    if (value.at >= value.end)
+    return same_as[property] ? same_as[property] : property;
+}
+
+// Applies one declaration. Returns 0 if the value makes no sense for it, and then nothing changes.
+static int apply(struct making *m, word property, struct tokens value) {
+    property = style_name(property);
+    if (!property || value.at >= value.end)
         return 0;
     if (value.at + 1 == value.end && value.at->kind == NAME)
         switch (value.at->name) {
@@ -1945,19 +1950,25 @@ static int apply(struct making *m, word property, struct tokens value) {
     return 0;
 }
 
+// Tries a value for a property on a part that has nothing else. The style is what comes out of it.
+int style_try(word property, struct tokens value, struct style *style) {
+    *style = usual_style;
+    struct making m = { .style = style, .parent = &usual_style, .usual = &usual_style, .context = { style, &usual_style, 0 } };
+    if (!style->font)
+        set_font(style);
+    return apply(&m, property, value);
+}
+
 int css_can(struct tokens t) {
+    struct style style;
     if (t.at + 2 >= t.end || t.at->kind != NAME)
         return 0;
     if (t.at->name >= WORD_COUNT && t.at->text[0] == '-' && t.at->text[1] == '-')
         return 1;
-    struct style style = usual_style;
-    struct making m = { .style = &style, .parent = &usual_style, .usual = &usual_style, .context = { &style, &usual_style, 0 } };
-    if (!style.font)
-        set_font(&style);
     for (const struct token *a = t.at; a < t.end; a++)
         if (a->kind == FUNCTION && a->name == W_var)
             return 1;
-    return apply(&m, t.at->name, (struct tokens){ t.at + 2, t.end });
+    return style_try(t.at->name, (struct tokens){ t.at + 2, t.end }, &style);
 }
 
 static void use(struct making *m, const struct declaration *d) {
@@ -2258,6 +2269,22 @@ static void hint_font(letters *text, const struct node *n) {
     }
 }
 
+// Where the rules from its own attributes go: into the memory that the part is in, unless a script has changed them.
+static struct chunk *looks_of(struct node *n) {
+    if (!n->looks && n->state & (IS_OWN | OWN_LOOKS))
+        n->looks = chunk_new(256);
+    return n->looks ? n->looks : n->chunk;
+}
+
+void style_attributes_changed(struct node *n) {
+    chunk_leave(n->looks);
+    n->looks = NULL;
+    n->hints = n->own_style = NULL;
+    n->state |= OWN_LOOKS;
+    for (struct node *c = n->name == W_table ? n->first : NULL; c; c = node_next(c, n))
+        c->hints = c->name == W_td || c->name == W_th ? NULL : c->hints;  // these also go by their table
+}
+
 static const struct body *hints_of(struct node *n) {
     letters text = { 0 };
     static const struct body none;
@@ -2321,7 +2348,10 @@ static const struct body *hints_of(struct node *n) {
         if (says(n, W_dir, "rtl") || says(n, W_dir, "ltr"))
             hint(&text, "direction", node_value(n, W_dir), "");
     }
-    const struct body *body = text.count ? css_body(pool_copy(&page_pool, text.items, text.count), text.count) : &none;
+    struct chunk *before = text.count ? read_into(looks_of(n)) : NULL;
+    const struct body *body = text.count ? css_body(pool_copy(read_pool(), text.items, text.count), text.count) : &none;
+    if (text.count)
+        read_into(before);
     free(text.items);
     return body;
 }
@@ -2441,8 +2471,11 @@ static struct style *make_style(struct node *n, const struct style *around, word
     for (; i < count; i++)
         sources[sources_count++] = (struct source){ matches[i].rule->body, FROM_PAGE };
     const char *own = pseudo ? NULL : node_value(n, W_style);
-    if (own && !n->own_style)
+    if (own && !n->own_style) {
+        struct chunk *before = read_into(looks_of(n));
         n->own_style = css_body(own, strlen(own));
+        read_into(before);
+    }
     if (own)
         sources[sources_count++] = (struct source){ n->own_style, FROM_PAGE };
     set_variables(&m, sources, sources_count);
@@ -2464,7 +2497,7 @@ static struct style *make_style(struct node *n, const struct style *around, word
     return share_style(s);
 }
 
-static void forget_styles(struct node *n) {
+void style_forget(struct node *n) {
     n->style = n->before_style = n->after_style = n->marker_style = n->placeholder_style = n->letter_style = NULL;
 }
 
@@ -2481,7 +2514,7 @@ static const struct style *inner_style(const struct node *n) {
 struct style *style_part(struct node *top, const struct style *around) {
     static int FLEETING depth;
     top->state &= ~ALL_MATTER;
-    forget_styles(top);
+    style_forget(top);
     struct style *s = top->style = make_style(top, around, 0);
     if (top->parent && top->parent->kind == DOCUMENT)
         root_font_size = s->font_size;
@@ -2521,7 +2554,7 @@ void style_again(struct node *top) {
 
 void style_page(struct page *page) {
     for (struct node *n = page->root; n; n = node_next(n, NULL))
-        forget_styles(n);
+        style_forget(n);
     if (!old_styles.blocks) {
         old_styles = style_pool;
         style_pool = (struct pool){ 0 };
@@ -2534,7 +2567,8 @@ void style_page(struct page *page) {
         set_font(&usual_style);
     usual_style.dark = screen.dark;
     usual_style.color = 0xff000000;
-    style_part(page->html, &usual_style);
+    if (page->html)
+        style_part(page->html, &usual_style);
 }
 
 // The page's own rules and styles wait while a drawing gets its own.
@@ -2567,7 +2601,7 @@ void style_drawing(struct node *svg) {
             length += t->length;
         if (!length)
             continue;
-        char *text = pool_take(&page_pool, length + 1);
+        char *text = pool_take(read_pool(), length + 1);
         node_text(n, text, length + 1);
         css_add(text, length, FROM_PAGE);
     }
@@ -2580,9 +2614,23 @@ void style_drawing(struct node *svg) {
 
 extern const char browser_css[], browser_css_end[];
 
-void style_start(void) {
+int style_knows(word property) {
+    static const word others[] = { W_mask, W_mask_position, W_mask_size, W_mask_repeat, W_background_position_x, W_background_position_y, 0 };
+    const struct token nonsense = { .kind = NAME, .text = "x", .length = 1 };
+    struct style style;
+    if (field_of[property] || group_of[property] || same_as[property])
+        return 1;
+    for (size_t i = 0; i < sizeof more_fields / sizeof *more_fields; i++)
+        if (more_fields[i].name == property)
+            return 1;
+    for (const word *w = others; *w; w++)
+        if (*w == property)
+            return 1;
+    return style_try(property, (struct tokens){ &nonsense, &nonsense + 1 }, &style);  // those that don't matter here take anything
+}
+
+void style_prepare(void) {
     colors_start();
-    css_start();
     memset(field_of, 0, sizeof field_of);
     for (size_t i = 0; i < sizeof fields / sizeof *fields; i++)
         field_of[fields[i].name] = i + 1;
@@ -2625,6 +2673,11 @@ void style_start(void) {
         s->border_style[side] = W_none;
         s->border_color[side] = CURRENT;
     }
+}
+
+void style_start(void) {
+    style_prepare();
+    css_start();
     css_add(browser_css, browser_css_end - browser_css, FROM_BROWSER);
 }
 

@@ -33,4 +33,14 @@ start_page:
     .incbin "start.html"
 start_page_end:
 
+.global prelude_js, prelude_js_end
+prelude_js:
+    .incbin "js/start.js"
+    .incbin "js/events.js"
+    .incbin "js/dom.js"
+    .incbin "js/window.js"
+    .incbin "js/end.js"
+prelude_js_end:
+    .byte 0
+
 .section .note.GNU-stack, "", @progbits

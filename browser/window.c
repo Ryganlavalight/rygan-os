@@ -1,0 +1,254 @@
+// What scripts can do with the window, and texts as bytes.
+#include "script.h"
+#include <stdio.h>
+
+#define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+#define UNUSED (void)ctx, (void)this, (void)argc, (void)argv
+
+static JSValue text_or_null(JSContext *ctx, const char *text) { return text ? JS_NewString(ctx, text) : JS_NULL; }
+
+FUNCTION(get_address) {
+    UNUSED;
+    return JS_NewString(ctx, window_address());
+}
+
+FUNCTION(get_from) {
+    UNUSED;
+    return JS_NewString(ctx, window_from());
+}
+
+FUNCTION(go_to) {                // an address, or null for the same one again, and whether it takes the place of this page
+    UNUSED;
+    const char *address = JS_IsNull(argv[0]) ? NULL : JS_ToCString(ctx, argv[0]);
+    window_go(address, JS_ToBool(ctx, argv[1]));
+    JS_FreeCString(ctx, address);
+    return JS_UNDEFINED;
+}
+
+FUNCTION(go_back) {
+    UNUSED;
+    int32_t by;
+    if (!JS_ToInt32(ctx, &by, argv[0]))
+        window_back(by);
+    return JS_UNDEFINED;
+}
+
+FUNCTION(set_visit) {            // an address, history.state as a text or null, and whether it's another visit
+    UNUSED;
+    const char *address = JS_ToCString(ctx, argv[0]), *state = JS_IsNull(argv[1]) ? NULL : JS_ToCString(ctx, argv[1]);
+    if (address)
+        window_visit(address, state, JS_ToBool(ctx, argv[2]));
+    JS_FreeCString(ctx, address);
+    JS_FreeCString(ctx, state);
+    return JS_UNDEFINED;
+}
+
+FUNCTION(count_visits) {
+    UNUSED;
+    return JS_NewInt32(ctx, window_visits());
+}
+
+FUNCTION(get_visit_state) {
+    UNUSED;
+    return text_or_null(ctx, window_state());
+}
+
+FUNCTION(show_anchor) {          // an address with a # in it
+    UNUSED;
+    const char *address = JS_ToCString(ctx, argv[0]);
+    if (address)
+        window_show(address);
+    JS_FreeCString(ctx, address);
+    return JS_UNDEFINED;
+}
+
+FUNCTION(set_restores) {
+    UNUSED;
+    window_restores(JS_ToBool(ctx, argv[0]));
+    return JS_UNDEFINED;
+}
+
+FUNCTION(send_form) {            // a form, and the button that did that, or null
+    UNUSED;
+    struct node *form = node_of(argv[0]);
+    if (form)
+        window_leave(form_send(form, node_of(argv[1]), 0, 0));
+    return JS_UNDEFINED;
+}
+
+FUNCTION(ask_someone) {          // the kind, a text, and the answer that's there already. Returns the answer, or false
+    UNUSED;
+    int32_t kind;
+    size_t length = 0;
+    const char *text = JS_ToCString(ctx, argv[1]), *usual = JS_ToCStringLen(ctx, &length, argv[2]);
+    struct edit answer = { .text = heap_take(1000), .room = 1000 };
+    int is_yes = 0;
+    if (text && usual && !JS_ToInt32(ctx, &kind, argv[0])) {
+        edit_put(&answer, usual, length);
+        answer.mark = 0;
+        is_yes = window_ask(kind, text, &answer);
+        scripts_waited();
+    }
+    const JSValue result = is_yes ? kind == ASK_TEXT ? new_text(ctx, answer.text, answer.length) : JS_TRUE : JS_FALSE;
+    heap_give_back(answer.text, answer.room);
+    JS_FreeCString(ctx, text);
+    JS_FreeCString(ctx, usual);
+    return result;
+}
+
+FUNCTION(get_selected) {         // what someone has marked with the mouse
+    UNUSED;
+    const size_t room = 1 << 20;
+    char *text = heap_take(room);
+    const JSValue result = new_text(ctx, text, select_copy(text, room));
+    heap_give_back(text, room);
+    return result;
+}
+
+FUNCTION(copy_text) {
+    UNUSED;
+    size_t length;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (text)
+        window_copy(text, length);
+    JS_FreeCString(ctx, text);
+    return JS_UNDEFINED;
+}
+
+// Texts as bytes. Half a character, like the first part of an emoji alone, is a \ufffd there.
+static JSValue bytes_of(JSContext *ctx, const uint8_t *bytes, size_t size) {
+    const JSValue buffer = JS_NewArrayBufferCopy(ctx, bytes, size);
+    const JSValue array = JS_IsException(buffer) ? JS_EXCEPTION : JS_NewTypedArray(ctx, 1, (JSValueConst *)&buffer, JS_TYPED_ARRAY_UINT8);
+    JS_FreeValue(ctx, buffer);
+    return array;
+}
+
+FUNCTION(get_bytes) {
+    UNUSED;
+    size_t length;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (!text)
+        return JS_EXCEPTION;
+    char *copy = NULL;
+    for (size_t i = 0; i + 2 < length; i++)
+        if ((uint8_t)text[i] == 0xed && (uint8_t)text[i + 1] >= 0xa0) {
+            if (!copy)
+                copy = memcpy(heap_take(length), text, length);
+            memcpy(copy + i, "\xef\xbf\xbd", 3);
+        }
+    const JSValue bytes = bytes_of(ctx, (const uint8_t *)(copy ? copy : text), length);
+    heap_give_back(copy, length);
+    JS_FreeCString(ctx, text);
+    return bytes;
+}
+
+static const uint8_t *bytes_in(JSContext *ctx, JSValueConst value, size_t *size) {  // of an ArrayBuffer, or anything that looks into one
+    size_t offset = 0, length = 0, whole = 0;
+    if (JS_IsArrayBuffer(value))
+        return JS_GetArrayBuffer(ctx, size, value);
+    const JSValue buffer = JS_GetTypedArrayBuffer(ctx, value, &offset, &length, NULL);
+    if (JS_IsException(buffer))
+        return NULL;
+    const uint8_t *bytes = JS_GetArrayBuffer(ctx, &whole, buffer);
+    JS_FreeValue(ctx, buffer);
+    *size = length;
+    return bytes ? bytes + offset : NULL;
+}
+
+// Reads the next character of a UTF-8 text. Whatever makes no sense is \ufffd, and as long as browsers say.
+static int is_whole_letter(const uint8_t *at, size_t left, size_t *length) {
+    const uint8_t c = *at;
+    const int more = c < 0x80 ? 0 : c >= 0xc2 && c <= 0xdf ? 1 : (c & 0xf0) == 0xe0 ? 2 : c >= 0xf0 && c <= 0xf4 ? 3 : -1;
+    *length = 1;
+    if (more < 0)
+        return 0;
+    for (int i = 1; i <= more; i++, ++*length) {
+        const uint8_t least = i > 1 ? 0x80 : c == 0xe0 ? 0xa0 : c == 0xf0 ? 0x90 : 0x80, most = i > 1 ? 0xbf : c == 0xed ? 0x9f : c == 0xf4 ? 0x8f : 0xbf;
+        if (i >= (int)left || at[i] < least || at[i] > most)
+            return i >= (int)left ? -1 : 0;  // -1: it could go on in the next bytes
+    }
+    return 1;
+}
+
+static JSValue text_of(JSContext *ctx, const uint8_t *bytes, size_t size, int is_strict, size_t *left) {  // left: at the end, if that isn't a whole letter
+    chars text = { 0 };
+    size_t wrong = 0, length;
+    if (left)
+        *left = 0;
+    for (size_t i = 0; i < size; i += length) {
+        if (bytes[i] < 0x80) {
+            length = 1;
+            if (wrong)
+                ADD(&text) = bytes[i];
+            continue;
+        }
+        const int is_good = is_whole_letter(bytes + i, size - i, &length);
+        if (is_good < 0 && left) {
+            *left = size - i;
+            size = i;
+            break;
+        }
+        if (is_good <= 0 && !wrong++)    // until now, all of it could have stayed where it is
+            for (size_t k = 0; k < i; k++)
+                ADD(&text) = bytes[k];
+        for (size_t k = 0; wrong && k < (is_good > 0 ? length : 3); k++)
+            ADD(&text) = is_good > 0 ? bytes[i + k] : (uint8_t)"\xef\xbf\xbd"[k];
+    }
+    const JSValue result = wrong && is_strict ? JS_UNDEFINED : wrong ? new_text(ctx, text.items, text.count) : new_text(ctx, (const char *)bytes, size);
+    free(text.items);
+    return result;
+}
+
+FUNCTION(keep_file) {            // an address like blob:https://example.com/1234, and the bytes that are there from now on. Without them, it's gone
+    UNUSED;
+    size_t size = 0;
+    const char *address = JS_ToCString(ctx, argv[0]);
+    const uint8_t *bytes = argc > 1 ? bytes_in(ctx, argv[1], &size) : NULL;
+    if (address)
+        page_keep(address, bytes, size, argc > 1);
+    JS_FreeCString(ctx, address);
+    return JS_UNDEFINED;
+}
+
+FUNCTION(read_bytes) {           // UTF-8, whether mistakes matter, and whether more is coming. Returns the text and how many bytes of the end are missing
+    UNUSED;
+    size_t size = 0, left = 0;
+    const uint8_t *bytes = bytes_in(ctx, argv[0], &size);
+    if (!bytes && size)
+        return JS_EXCEPTION;
+    const JSValue text = text_of(ctx, bytes, size, JS_ToBool(ctx, argv[1]), JS_ToBool(ctx, argv[2]) ? &left : NULL), both = JS_NewArray(ctx);
+    JS_DefinePropertyValueUint32(ctx, both, 0, text, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, both, 1, JS_NewInt64(ctx, left), JS_PROP_C_W_E);
+    return both;
+}
+
+FUNCTION(read_percent) {         // %41 is an A
+    UNUSED;
+    size_t length, size = 0;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (!text)
+        return JS_EXCEPTION;
+    uint8_t *bytes = heap_take(length + 1);
+    for (size_t i = 0; i < length; i++) {
+        unsigned code;
+        const int is_code = text[i] == '%' && i + 2 < length && strspn(text + i + 1, "0123456789abcdefABCDEF") >= 2;
+        if (is_code && sscanf(text + i + 1, "%2x", &code) == 1)
+            bytes[size++] = code, i += 2;
+        else
+            bytes[size++] = text[i];
+    }
+    const JSValue result = text_of(ctx, bytes, size, 0, NULL);
+    heap_give_back(bytes, length + 1);
+    JS_FreeCString(ctx, text);
+    return result;
+}
+
+const struct functions window_functions[] = {
+    FUNCTIONS("native", JS_CFUNC_DEF("address", 0, get_address), JS_CFUNC_DEF("from", 0, get_from), JS_CFUNC_DEF("go", 2, go_to), JS_CFUNC_DEF("back", 1, go_back),
+              JS_CFUNC_DEF("visit", 3, set_visit), JS_CFUNC_DEF("visits", 0, count_visits), JS_CFUNC_DEF("visitState", 0, get_visit_state),
+              JS_CFUNC_DEF("showAnchor", 1, show_anchor), JS_CFUNC_DEF("restores", 1, set_restores), JS_CFUNC_DEF("send", 2, send_form),
+              JS_CFUNC_DEF("ask", 3, ask_someone), JS_CFUNC_DEF("bytes", 1, get_bytes), JS_CFUNC_DEF("fromBytes", 3, read_bytes),
+              JS_CFUNC_DEF("unescape", 1, read_percent), JS_CFUNC_DEF("selected", 0, get_selected), JS_CFUNC_DEF("copy", 1, copy_text),
+              JS_CFUNC_DEF("keepFile", 1, keep_file)),
+    { 0 }
+};

@@ -75,7 +75,7 @@ struct node *form_of(const struct node *field) {
     for (struct node *n = field->parent; n; n = n->parent)
         if (node_is(n, W_form))
             return n;
-    return field->form;
+    return field->form && node_root(field->form) == node_root(field) ? field->form : NULL;
 }
 
 // The next field of a form, or the first one after NULL.

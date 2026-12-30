@@ -679,6 +679,11 @@ void svg_copy(struct node *use) {
     for (const struct node *a = use; a && from; a = a->parent)
         if (a == from)
             return;
-    if (from && from->space == SVG)
-        node_put(use, NULL, node_copy(from));
+    if (from && from->space == SVG) {
+        const uint32_t version = page_version;  // nobody finds the copy, so everything that was found is still right
+        struct node *copy = node_copy(from, 1);
+        copy->state |= IS_COPY;
+        node_put(use, NULL, copy);
+        page_version = version;
+    }
 }

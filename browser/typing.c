@@ -36,8 +36,8 @@ struct edit *field_edit(struct node *n) {
     size_t length = value ? strlen(value) : 0;
     for (const struct node *t = is_area ? n->first : NULL; t; t = t->after)
         length += t->length;
-    struct edit *e = pool_take(&page_pool, sizeof *e);
-    *e = (struct edit){ .text = pool_take(&page_pool, length + 100), .length = length, .room = length + 100, .has_lines = is_area };
+    struct edit *e = heap_take(sizeof *e);
+    *e = (struct edit){ .text = heap_take(length + 100), .length = length, .room = length + 100, .has_lines = is_area };
     if (is_area)
         node_text(n, e->text, e->room);
     else if (value)

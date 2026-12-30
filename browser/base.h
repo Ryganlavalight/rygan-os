@@ -11,10 +11,37 @@
 struct pool {
     struct block *blocks;
     size_t left;                 // in the newest block
+    size_t size;                 // of all blocks
+    size_t step;                 // how big they usually are, or 0 if that doesn't matter
 };
 void *pool_take(struct pool *pool, size_t size);  // full of zeros. If there's none, it gives up through page_failed()
 char *pool_copy(struct pool *pool, const char *text, size_t length);  // with a 0 at its end
 void pool_empty(struct pool *pool);
+
+// Some things go long before the page does, like a style sheet that changes, or a bit of HTML that a script puts there for a
+// second. They get memory of their own. Old styles and places can still point into it, so it stays until chunks_clean().
+struct chunk { struct pool pool; struct chunk *before, *next; int users; };
+struct chunk *chunk_new(size_t size);             // with one user. It can get bigger than that
+void chunk_leave(struct chunk *chunk);            // one user less. NULL is fine, too
+void chunk_drop(struct chunk *chunk);             // the only user knows that nothing points into it, so it goes right now
+void chunks_clean(void);                          // now nothing points into those without users any more
+void chunks_empty(void);                          // or into any of them
+struct chunk *read_into(struct chunk *chunk);     // where everything that's read goes from now on. NULL is the page's memory, which is
+                                                  // as old as the page. Returns what it was before, for putting that back
+struct chunk *read_chunk(void);
+struct pool *read_pool(void);
+
+// And this is for what comes and goes one by one, like the texts that scripts write. All of it goes with the page, too.
+void *heap_take(size_t size);                     // full of zeros
+void heap_give_back(void *memory, size_t size);   // the same size as before. NULL is fine, too
+void heap_drop(const void *memory, size_t size);  // the same, but only with the next heap_clean(), as someone may still look at it
+void heap_clean(void);
+void heap_empty(void);
+void *large_take(size_t size);                    // for the JavaScript engine. NULL if there's none, and not full of zeros
+void *large_change(void *memory, size_t size);
+void large_give_back(void *memory);
+size_t large_size(const void *memory);
+
 _Noreturn void page_failed(const char *why);      // this page can't be shown. main.c or the test says what happens then
 void page_steps(size_t count);                    // counts how much work the page was, and gives up when it never ends
 
@@ -44,6 +71,7 @@ enum {
 void words_start(void);          // forgets all names that aren't in words.h
 word word_of(const char *text, size_t length);
 word word_small(const char *text, size_t length);  // the same, in small letters
+word word_known(const char *text, size_t length);  // or W_NONE if nobody has used that name yet
 const char *word_text(word w);
 size_t word_length(word w);
 

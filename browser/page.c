@@ -1,20 +1,31 @@
 // Keeps track of what a page needs from the web, and puts its style sheets into the right order.
-#include "paint.h"
+#include "script.h"
 
 struct page_state now;
+int news;
 
 // Makes the address of something on the page whole. What's in a style sheet goes by the address of that.
-const char *css_address(const char *link, size_t *length) {
-    char address[ADDRESS_ROOM], copy[ADDRESS_ROOM];
+static const char *whole_address(const char *link, size_t *length, char address[ADDRESS_ROOM]) {
+    char copy[ADDRESS_ROOM];
     if (*length >= sizeof copy || !*length || *link == '#' || (*length > 5 && same(link, 5, "data:")))
         return link;
     memcpy(copy, link, *length);
     copy[*length] = 0;
-    memcpy(address, now.base, sizeof address);
+    memcpy(address, now.base, ADDRESS_ROOM);
     if (!follow_link(address, copy))
         return link;
     *length = strlen(address);
-    return pool_copy(&page_pool, address, *length);
+    return address;
+}
+
+int css_links_stay;
+
+const char *css_address(const char *link, size_t *length) {
+    if (css_links_stay)
+        return link;
+    char address[ADDRESS_ROOM];
+    const char *whole = whole_address(link, length, address);
+    return whole == address ? pool_copy(read_pool(), address, *length) : link;
 }
 
 static int digit_of(char c) {
@@ -56,11 +67,43 @@ static void read_data(struct file *f, const char *link, size_t length) {
     page_take(f, data, size);
 }
 
+// Files that scripts have made.
+static struct made { struct made *next; char *address; uint8_t *data; size_t size; } *made;
+
+void page_keep(const char *address, const uint8_t *data, size_t size, int is_there) {
+    for (struct made **at = &made, *m; (m = *at); at = &m->next)
+        if (!strcmp(m->address, address)) {
+            *at = m->next;
+            heap_give_back(m->address, strlen(address) + 1);
+            heap_give_back(m->data, m->size + 1);
+            heap_give_back(m, sizeof *m);
+            break;
+        }
+    if (!is_there)
+        return;
+    struct made *new = heap_take(sizeof *new);
+    *new = (struct made){ made, heap_take(strlen(address) + 1), heap_take(size + 1), size };
+    strcpy(new->address, address);
+    memcpy(new->data, data ? data : (const uint8_t *)"", size);
+    made = new;
+}
+
+static void read_made(struct file *f) {
+    const struct made *m = made;
+    while (m && strcmp(m->address, f->address))
+        m = m->next;
+    uint8_t *data = m ? malloc(m->size + 1) : NULL;
+    if (data)
+        memcpy(data, m->data, m->size + 1);
+    page_take(f, data, data ? m->size : 0);
+}
+
 struct file *page_file(const char *link, size_t length, int kind) {
+    char address[ADDRESS_ROOM];
     uint32_t place = kind;
     while (length && is_blank(*link))
         link++, length--;
-    link = css_address(link, &length);
+    link = whole_address(link, &length, address);
     if (!length)
         return NULL;
     for (size_t i = 0; i < length; i++)
@@ -68,8 +111,8 @@ struct file *page_file(const char *link, size_t length, int kind) {
     for (struct file *f = now.by_address[place % 256]; f; f = f->same_place)
         if (f->kind == (typeof(f->kind))kind && !strncmp(f->address, link, length) && !f->address[length])
             return f;
-    const int is_data = length > 5 && same(link, 5, "data:");
-    if (!is_data && !scheme_of(link))
+    const int is_data = length > 5 && same(link, 5, "data:"), is_made = length > 5 && same(link, 5, "blob:");
+    if (!is_data && !is_made && !scheme_of(link))
         return NULL;
     struct file *file = pool_take(&page_pool, sizeof *file);
     file->address = pool_copy(&page_pool, link, length);
@@ -80,6 +123,8 @@ struct file *page_file(const char *link, size_t length, int kind) {
     now.last = &file->next;
     if (is_data)
         read_data(file, link, length);
+    if (is_made)
+        read_made(file);
     return file;
 }
 
@@ -87,7 +132,7 @@ struct file *page_wants(float top, float bottom) {
     struct file *best = NULL;
     float shortest = INFINITY;
     for (struct file *f = now.files; f; f = f->next) {
-        if (f->state == WANTED && f->kind == STYLES)
+        if (f->state == WANTED && (f->kind == STYLES || f->kind == SCRIPTS))
             return f;
         const float distance = f->y ? max2(0, max2(top - f->y, f->y - bottom)) : 0;
         if (f->state == WANTED && distance < shortest && !(f->can_wait && distance > 2 * (bottom - top)))
@@ -103,6 +148,13 @@ int page_waits(void) {
     return 0;
 }
 
+int page_is_loading(void) {
+    for (struct file *f = now.files; f; f = f->next)
+        if (f->state == ORDERED || (f->state == WANTED && !f->can_wait))
+            return 1;
+    return 0;
+}
+
 void page_take(struct file *file, uint8_t *data, size_t size) {
     file->data = data;
     file->size = size;
@@ -110,14 +162,20 @@ void page_take(struct file *file, uint8_t *data, size_t size) {
 }
 
 static void close_page(void) {
+    scripts_stop();
     pictures_close();
     for (struct file *f = now.files; f; f = f->next)
         free(f->data);
     now = (struct page_state){ 0 };
     now.last = &now.files;
+    scrolled.count = 0;
+    made = NULL;
     layout_forget();
     pool_empty(&style_pool);
     pool_empty(&drawing_pool);
+    nodes_forget();
+    chunks_empty();
+    heap_empty();
     pool_empty(&page_pool);
 }
 
@@ -159,33 +217,109 @@ static void add_sheet(const char *text, size_t length, const char *address, int 
     memcpy(now.base, base, sizeof base);
 }
 
+struct file *page_sheet(const struct node *n) {
+    const char *href = node_value(n, W_href), *rel = node_value(n, W_rel);
+    if (!href || n->space != HTML || !has_word(rel, "stylesheet") || has_word(rel, "alternate") || node_has(n, W_disabled) || !for_this_screen(n))
+        return NULL;
+    return page_file(href, strlen(href), STYLES);
+}
+
+void page_look_for_sheets(void) {
+    for (const struct node *n = now.page.root; n; n = node_next(n, NULL))
+        if (n->kind == ELEMENT && n->name == W_link)
+            page_sheet(n);
+}
+
 static void add_sheets(void) {
+    size_t size;
     for (struct node *n = now.page.root; n; n = node_next(n, NULL)) {
-        if (n->kind != ELEMENT || (n->name != W_style && n->name != W_link))
+        const int is_link = n->kind == ELEMENT && n->name == W_link;
+        if (n->state & OWN_RULES && scripts) {
+            const char *text = !is_link || page_sheet(n) ? script_sheet(n, &size) : "";
+            if (*text && for_this_screen(n))
+                add_sheet(text, size, is_link ? page_sheet(n)->address : NULL, 0);
             continue;
-        const char *href = node_value(n, W_href), *rel = node_value(n, W_rel);
-        if (n->name == W_style && n->first && for_this_screen(n)) {
-            size_t length = 0;
-            for (const struct node *t = n->first; t; t = t->after)
-                length += t->length;
-            char *text = pool_take(&page_pool, length + 1);
+        }
+        if (n->kind == ELEMENT && n->name == W_style && n->first && for_this_screen(n)) {
+            const size_t length = node_text_length(n);
+            char *text = pool_take(read_pool(), length + 1);
             node_text(n, text, length + 1);
             add_sheet(text, length, NULL, 0);
         }
-        if (n->name == W_link && href && n->space == HTML && has_word(rel, "stylesheet") && !has_word(rel, "alternate") && !node_has(n, W_disabled)
-            && for_this_screen(n)) {
-            struct file *f = page_file(href, strlen(href), STYLES);
-            if (f && f->state == HERE)
-                add_sheet((const char *)f->data, f->size, f->address, 0);
-        }
+        const struct file *f = is_link ? page_sheet(n) : NULL;
+        if (f && f->state == HERE)
+            add_sheet((const char *)f->data, f->size, f->address, 0);
+    }
+    if (now.has_more_rules && scripts) {
+        const char *text = script_sheet(NULL, &size);
+        add_sheet(text, size, NULL, 0);
     }
 }
 
 // Puts all rules together again. What's still missing gets onto the list of files.
 void page_restyle(void) {
+    struct chunk *old = now.rules, *before = read_into(now.rules = chunk_new(64 << 10));
     style_start();
     add_sheets();
+    read_into(before);
     style_page(&now.page);
+    chunk_leave(old);            // it stays until nothing looks like that any more
+}
+
+typeof(scrolled) scrolled;
+uint32_t page_moves;
+
+void page_scrolled(struct node *n) {
+    page_moves++;
+    for (size_t i = 0; i < scrolled.count; i++)
+        if (scrolled.items[i] == n)
+            return;
+    if (scripts)
+        ADD(&scrolled) = n;
+}
+
+int page_scroll_to(float x, float y) {
+    if (!page_box)
+        return 0;
+    x = roundf(max2(0, min2(x, page_box->reach_right - paint_view.wide)));
+    y = roundf(max2(0, min2(y, page_box->reach_bottom - paint_view.high)));
+    const int moves = x != now.scroll_x || y != now.scroll_y;
+    now.scroll_x = x, now.scroll_y = y;
+    paint_scrolled(paint_view, x, y);
+    if (moves) {
+        news |= PAINT;
+        page_scrolled(NULL);
+    }
+    return moves;
+}
+
+// What's in the middle of the window, if it moves with the page.
+static struct node *middle_of_window(void) {
+    const struct dots v = paint_view;
+    struct node *middle = page_box && now.scroll_y > 0 ? paint_find(v, now.scroll_x, now.scroll_y, v.wide / 2, v.y + v.high / 2) : NULL;
+    while (middle && !middle->box)
+        middle = middle->parent;
+    for (const struct box *b = middle ? middle->box : NULL; b; b = b->parent)
+        if (b->style->position == W_fixed || b->style->position == W_sticky)
+            return NULL;
+    return middle;
+}
+
+// That stays where it is, even if pictures above it get bigger.
+void page_settle(void) {
+    if (!(news & (STYLES_TOO | LOOKS | PLACES)))
+        return;
+    struct node *middle = middle_of_window();
+    const float before = middle ? middle->box->page_y : 0;
+    if (news & STYLES_TOO)
+        page_restyle();
+    else if (news & LOOKS)
+        style_page(&now.page);
+    layout_page();
+    paint_prepare();
+    page_moves++;
+    news = (news & ~(STYLES_TOO | LOOKS | PLACES)) | MOVED | PAINT;
+    page_scroll_to(now.scroll_x, now.scroll_y + (middle && middle->box ? middle->box->page_y - before : 0));
 }
 
 void page_open(const uint8_t *data, size_t size, const char *address) {
@@ -195,10 +329,8 @@ void page_open(const uint8_t *data, size_t size, const char *address) {
     memcpy(now.base, address, strlen(address) + 1);
     size_t length;
     char *text = html_clean(data, size, &length);
-    now.page = html_read(text, length, 0);
-    if (now.page.base)
-        follow_link(now.base, now.page.base);
-    page_restyle();
+    news = STYLES_TOO | PLACES | TITLE;
+    scripts_read(text, length);
 }
 
 void page_rescue(void) {
@@ -229,8 +361,10 @@ int page_scroll(struct node *on, float right, float down) {
         field_measure(n);
         scroll_room(n->box, &most_right, &most_down);
         if ((right && (s->overflow_x == W_auto || s->overflow_x == W_scroll) && moves(&n->scroll_x, right, most_right))
-            || (down && (s->overflow_y == W_auto || s->overflow_y == W_scroll) && moves(&n->scroll_y, down, most_down)))
+            || (down && (s->overflow_y == W_auto || s->overflow_y == W_scroll) && moves(&n->scroll_y, down, most_down))) {
+            page_scrolled(n);
             return 1;
+        }
     }
     return 0;
 }

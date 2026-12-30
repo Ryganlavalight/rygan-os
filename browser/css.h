@@ -55,7 +55,7 @@ struct frames { word name; const struct body *last; struct frames *next; };     
 struct custom { word name; struct tokens value; struct custom *next; };          // what @property says
 struct face { word family; int weight, italic; const char *address; size_t length; struct face *next; };  // a font to download
 
-struct screen { float wide, high; int dark; };  // the window that the page gets
+struct screen { float wide, high; int dark, no_scripts; };  // the window that the page gets
 extern struct screen screen;
 
 void css_start(void);            // forgets all rules
@@ -71,13 +71,16 @@ const struct frames *css_frames(word name);
 const struct custom *css_custom(word name);
 extern struct face *css_faces;
 int css_media(struct tokens query);                          // whether it's true for this screen
+int css_supports(struct tokens condition);                   // or for this browser
 struct selector **css_selectors(struct tokens tokens, int *count);  // NULL if they don't make sense
 
 struct match { const struct rule *rule; };
 size_t css_find(struct node *node, word pseudo, struct match **matches);  // all rules for it, from the weakest to the strongest
 int css_matches(const struct selector *selector, struct node *node);
+extern struct node *css_scope;             // what :scope means while a script looks for something
 void css_enter(const struct node *node);  // the parts in this one come next, and css_find() needs to know what's around them
 void css_leave(const struct node *node);
 const char *css_address(const char *link, size_t *length);  // in page.c: the whole address of something that a style sheet needs
+extern int css_links_stay;                // in page.c, too: 1 if they stay the way they are written
 extern int page_age;                      // in style.c, too
 int css_can(struct tokens declaration);   // in style.c: whether the browser understands this
