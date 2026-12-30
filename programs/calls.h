@@ -8,7 +8,7 @@
 enum {  // keys that aren't characters. No typed character has these numbers
     KEY_UP = 1, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_MOVE, KEY_WHEEL_UP, KEY_WHEEL_DOWN,
     KEY_ALL = 14, KEY_COPY, KEY_CUT, KEY_PASTE, KEY_UNDO, KEY_HOME, KEY_END, KEY_DELETE, KEY_PAGE_UP, KEY_PAGE_DOWN,
-    KEY_CLICK, KEY_DRAG, KEY_LINE, KEY_ESCAPE = 27, KEY_F5,  // KEY_LINE is Ctrl+L, for a new line to type in
+    KEY_CLICK, KEY_DRAG, KEY_LINE, KEY_ESCAPE = 27, KEY_F5, KEY_LET_GO,  // KEY_LINE is Ctrl+L, for a new line to type in
     KEY_SHIFT = 0x80  // this is added to Tab and the keys that move the cursor while Shift is down, and to 1 to 9 and x while Alt is
 };
 
@@ -45,8 +45,8 @@ struct wanted {                  // what ASK_FETCH orders
 
 // For the browser and for apps, ASK_KEY also returns what the mouse does: KEY_CLICK when the button goes down, KEY_DRAG for
 // every new place until it goes up, and KEY_WHEEL_UP or KEY_WHEEL_DOWN for every step of the wheel. The place in the window is
-// in the bits from 8 and 20 on, counted in dots. Only the browser also gets KEY_MOVE, for new places without the button. When
-// the mouse leaves its window, that's the place NOWHERE, NOWHERE.
+// in the bits from 8 and 20 on, counted in dots. Only the browser also gets KEY_LET_GO when the button goes up, and KEY_MOVE for
+// new places without the button. When the mouse leaves its window, that's the place NOWHERE, NOWHERE.
 #define NOWHERE 4095
 struct fetched {
     uint64_t body, size;         // where the page starts in the answer, and where it ends. It may be a gzip file

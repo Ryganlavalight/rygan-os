@@ -450,12 +450,15 @@ const insertInto = (parent, list, index, name) => {
         fail('IndexSizeError', 'The index is outside of the table.');
     return parent.insertBefore(document.createElement(name), list[index] || null);
 };
-const html = {};
+const html = {}, withLinks = [];  // the second one is for url.js
 for (const name in htmlKinds) {
     const [tags, reflected = {}, more = {}] = htmlKinds[name];
     const made = html[name] = { [name]: class extends HTMLElement {} }[name];
     for (const kind in reflected)
-        native.reflect(made.prototype, kind, reflected[kind]);
+        if (kind === 'link')
+            withLinks.push([made.prototype, reflected[kind]]);
+        else
+            native.reflect(made.prototype, kind, reflected[kind]);
     show(made.prototype, more);
     for (const tag of tags.split(' '))
         native.looks('html', tag, made.prototype);

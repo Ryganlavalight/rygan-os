@@ -648,6 +648,8 @@ static void work(void) {
                 drag();
             if (selecting)
                 select();
+            if (selecting && !button && open[count - 1] >= APPS)
+                point(open[count - 1], KEY_LET_GO);
             dragging &= button;
             selecting &= button;
             if (button && !before)

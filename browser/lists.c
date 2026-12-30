@@ -1,5 +1,5 @@
 // The list that opens when someone clicks on a <select>. It lies above the page.
-#include "paint.h"
+#include "script.h"
 #include "../programs/calls.h"
 
 #define EDGE     1
@@ -79,10 +79,15 @@ void paint_open_list(void) {
 }
 
 static int choose(struct node *select, struct node *option) {
+    const int was_chosen = chosen_option(select) == option;
     for (struct node *o = select->first; o; o = node_next(o, select))
         o->state &= node_is(o, W_option) ? ~CHECKED : ~0;
     option->state |= CHECKED;
-    return USED | PAINT | page_text_changed(select);
+    const int result = USED | PAINT | page_text_changed(select);
+    news |= result & (PAINT | PLACES);
+    if (!was_chosen)
+        scripts_hear("chosen", select, 0, 0, 0);
+    return result;
 }
 
 static int can_choose(const struct node *option) { return node_is(option, W_option) && !field_is_off(option); }

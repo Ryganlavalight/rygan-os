@@ -22,7 +22,7 @@ void scripts_rest(void);         // nothing runs now, so what nobody needs any m
 void script_write(const char *text, size_t length);  // document.write()
 
 // Functions in js/end.js that the browser calls.
-#define HOOKS(X) X(error) X(make_error) X(fire) X(tick) X(frame) X(look) X(resolve) X(changed) X(custom) X(moved) X(sheet)
+#define HOOKS(X) X(error) X(make_error) X(fire) X(tick) X(frame) X(look) X(resolve) X(changed) X(custom) X(moved) X(sheet) X(input)
 enum hook {
 #define X(name) HOOK_##name,
     HOOKS(X)
@@ -58,6 +58,13 @@ struct module *module_inline(const char *text, size_t length);
 int module_state(struct module *m);  // 1 if it's here with all that it needs, 0 if not yet, or -1 if something is missing or broken
 void module_run(struct module *m);
 void modules_stop(void);
+
+// events.c: scripts get to know what someone does. Returns 0 if one of them doesn't want the browser to do what it usually does then.
+int scripts_hear(const char *what, struct node *n, float a, float b, float c);
+int scripts_hear_both(const char *what, struct node *n, struct node *other);
+int scripts_hear_text(const char *what, struct node *n, const char *kind, const char *text, size_t length);
+float look_width(const char *font, const char *text, size_t length);  // looks.c: with a font like "bold 12px Arial"
+JSValue bytes_new(JSContext *ctx, const uint8_t *bytes, size_t size);  // window.c: as a Uint8Array
 
 // loads.c: scripts get to know when a picture or a style sheet is here, or missing
 void load_watch(struct node *n);  // if it's one of these

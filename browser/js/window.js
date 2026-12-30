@@ -46,7 +46,12 @@ class Document extends Node {
     get pictureInPictureElement() { return null; }
     hasFocus() { return true; }
     getElementsByTagNameNS(space, name) { return this.getElementsByTagName(name); }
-    importNode(node, deep = false) { return node.cloneNode(deep); }
+    importNode(node, deep = false) {
+        const copy = node.cloneNode(deep);
+        if (definitions.size)    // in a <template>, they were only names
+            customElements.upgrade(copy);
+        return copy;
+    }
     adoptNode(node) {
         node.remove?.();
         return node;
@@ -69,9 +74,6 @@ class Document extends Node {
         return this;
     }
     close() {}
-    execCommand() { return false; }
-    queryCommandSupported() { return false; }
-    queryCommandEnabled() { return false; }
     queryCommandState() { return false; }
     exitFullscreen() { return Promise.reject(new TypeError('Not in fullscreen mode')); }
     exitPointerLock() {}

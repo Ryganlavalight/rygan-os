@@ -425,7 +425,7 @@ void program_key(int number, char key) {
 
 void program_point(int number, int key, uint32_t x, uint32_t y) {
     struct program *p = &programs[number];
-    if (!p->is_browser && (!p->is_app || key == KEY_MOVE))
+    if (!p->is_browser && (!p->is_app || key == KEY_MOVE || key == KEY_LET_GO))
         return;
     uint64_t flags = interrupts_off();
     if ((key == KEY_MOVE || key == KEY_DRAG) && p->added != p->taken && (uint8_t)p->keys[(p->added - 1) % PROGRAM_KEYS] == key)

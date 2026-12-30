@@ -383,6 +383,17 @@ show(URL.prototype, addressParts(URL_read, URL_write));
 share({ URL, URLSearchParams });
 defineProperty(window, 'webkitURL', { value: URL, writable: true, configurable: true });
 
+// Attributes that are links. What a script gets is a whole address.
+const linkOf = (element, name) => {
+    const text = getAttribute(element, name), url = text === null ? null : readURL(text, readURL(document.baseURI));
+    return url ? writeURL(url) : text ?? '';
+};
+for (const [proto, names] of withLinks)
+    for (const pair of names.split(' ')) {
+        const [name, attribute = name] = pair.split('=');
+        defineProperty(proto, name, { get() { return linkOf(this, attribute); }, set(value) { setAttribute(this, attribute, value); }, enumerable: true, configurable: true });
+    }
+
 // Links have the same parts.
 const urlOfLink = link => hasAttribute(link, 'href') ? readURL(getAttribute(link, 'href'), readURL(document.baseURI)) : null;
 for (const kind of [html.HTMLAnchorElement, html.HTMLAreaElement])

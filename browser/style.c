@@ -1959,6 +1959,12 @@ int style_try(word property, struct tokens value, struct style *style) {
     return apply(&m, property, value);
 }
 
+int style_with_font(struct tokens value, struct style *style) {
+    const int makes_sense = style_try(W_font, value, style);
+    set_font(style);
+    return makes_sense;
+}
+
 int css_can(struct tokens t) {
     struct style style;
     if (t.at + 2 >= t.end || t.at->kind != NAME)

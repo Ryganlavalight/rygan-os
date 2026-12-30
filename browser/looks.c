@@ -149,6 +149,16 @@ static void write_tokens(struct tokens t, word property, chars *to) {
         chunk_drop(moment); \
     } while (0)
 
+float look_width(const char *font, const char *text, size_t length) {
+    struct style style;
+    float wide = 0;
+    FOR_A_MOMENT(font, strlen(font), {
+        style_with_font(css_tokens(now_read, strlen(font)), &style);
+        wide = text_width(&style, text, length);
+    });
+    return wide;
+}
+
 static int is_custom(const char *name) { return name[0] == '-' && name[1] == '-'; }
 
 static int has_var(struct tokens t) {

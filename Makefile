@@ -158,16 +158,25 @@ $(DEJAVU):
 	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-dejavu/fonts-dejavu-core_2.37-8_all.deb
 	echo "$(DEJAVU_SHA256)  $@" | sha256sum -c -
 
+# What runs the scripts of web pages: QuickJS, with what the browser needs from inside of it.
+build/engine/engine.a: Makefile $(QUICKJS) browser/engine.c browser/engine.h
+	rm -rf build/engine
+	mkdir -p build/engine/objects
+	tar -xzf $(QUICKJS) --strip-components=1 -C build/engine
+	cd build/engine/objects && ls ../../../browser/engine.c ../libregexp.c ../libunicode.c ../cutils.c ../dtoa.c ../intl/*.c ../temporal/*.c | \
+		xargs -P 4 -n 1 musl-gcc -O2 -w -D_GNU_SOURCE '-DCONFIG_VERSION="$(QUICKJS_VERSION)"' -DCONFIG_TEMPORAL_INTL -isystem .. -c
+	ar rcs $@ build/engine/objects/*.o
+
 # The browser is a standard program, too: RYGAN keeps it away from everything else, as nobody knows what's in a web page.
-build/browser/cd/browser: Makefile $(wildcard browser/*) $(wildcard programs/*.h) $(STB) build/webp/webp.a $(LIBERATION) $(DEJAVU)
+build/browser/cd/browser: Makefile $(wildcard browser/* browser/js/*) $(wildcard programs/*.h) $(STB) build/webp/webp.a build/engine/engine.a $(LIBERATION) $(DEJAVU)
 	rm -rf build/browser build/fonts
 	mkdir -p build/browser/cd build/browser/objects
 	dpkg-deb -x $(LIBERATION) build/fonts
 	dpkg-deb -x $(DEJAVU) build/fonts
-	cd build/browser/objects && printf '%s\n' $(addprefix ../../../,$(wildcard browser/*.c) browser/files.S) | xargs -P 4 -n 1 \
-		musl-gcc -O2 -Wall -Wextra -isystem ../.. -isystem ../../webp/src -Wa,-I../../../browser \
+	cd build/browser/objects && printf '%s\n' $(addprefix ../../../,$(filter-out browser/engine.c,$(wildcard browser/*.c)) browser/files.S) | xargs -P 4 -n 1 \
+		musl-gcc -O2 -Wall -Wextra -isystem ../.. -isystem ../../webp/src -isystem ../../engine -Wa,-I../../../browser \
 		-Wa,-I../../../$(FONTS)/liberation -Wa,-I../../../$(FONTS)/dejavu -c
-	musl-gcc -static -no-pie -s -o $@ build/browser/objects/*.o build/webp/webp.a -lm
+	musl-gcc -static -no-pie -s -o $@ build/browser/objects/*.o build/webp/webp.a build/engine/engine.a -lm
 
 $(TCC):
 	mkdir -p build
@@ -217,7 +226,7 @@ rygan.iso: Makefile $(wildcard bootloader/*) kernel/limine.h build/rygan $(PROGR
 		-o build/bootloader/cd/floppy.img bootloader/boot.S bootloader/main.c
 	truncate -s 1440K build/bootloader/cd/floppy.img
 	cp build/bearssl/LICENSE.txt build/bootloader/cd/bearssl-license.txt
-	cat browser/licenses.txt build/webp/COPYING build/fonts/usr/share/doc/*/copyright > build/bootloader/cd/browser-licenses.txt
+	cat browser/licenses.txt build/engine/LICENSE build/webp/COPYING build/fonts/usr/share/doc/*/copyright > build/bootloader/cd/browser-licenses.txt
 	cat compiler/licenses.txt build/tcc/COPYING > build/bootloader/cd/compiler-licenses.txt
 	cp build/files.img build/bootloader/cd/files.img
 	xorriso -as mkisofs -r -J -b floppy.img build/bootloader/cd -o $@

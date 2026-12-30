@@ -1,5 +1,5 @@
 // Which part of the page the mouse is on, which one gets the keys, and what a click or a key does there.
-#include "paint.h"
+#include "script.h"
 #include "../programs/calls.h"
 #include <limits.h>
 #include <strings.h>
@@ -53,7 +53,12 @@ static int can_have_keys(const struct node *n) {
     return (kind != NO_FIELD && kind != BAR_FIELD) || node_is(n, W_button) || is_link(n) || is_summary(n) || node_has(n, W_tabindex);
 }
 
-int page_focus(struct node *n, int is_seen) {
+int page_can_focus(struct node *n) {
+    page_settle();
+    return can_have_keys(n) && n->box && node_root(n) == now.page.root;
+}
+
+static int move_keys(struct node *n, int is_seen) {
     struct node *before = now.focused;
     const uint32_t new = n ? FOCUSED | (is_seen ? FOCUS_SEEN : 0) : 0;
     if (n == before && (!n || (n->state & (FOCUSED | FOCUS_SEEN)) == new))
@@ -74,6 +79,22 @@ int page_focus(struct node *n, int is_seen) {
     return result | move_state(before, n, FOCUS_IN, FOCUS_IN_MATTERS);
 }
 
+// Scripts get to know both sides of that. Any of them can send the keys somewhere else.
+int page_focus(struct node *n, int is_seen) {
+    struct node *before = now.focused;
+    if (!scripts || n == before)
+        return move_keys(n, is_seen);
+    int result = before ? move_keys(NULL, 0) : 0;
+    news |= result & (PAINT | PLACES);
+    scripts_hear_both("blur", before, n);
+    if (n && !now.focused && node_root(n) == now.page.root) {
+        result |= move_keys(n, is_seen);
+        news |= result & (PAINT | PLACES);
+        scripts_hear_both("focus", n, before);
+    }
+    return result;
+}
+
 int page_start_focus(void) {
     for (struct node *n = now.page.root; n; n = node_next(n, NULL))
         if (n->kind == ELEMENT && node_has(n, W_autofocus) && can_have_keys(n))
@@ -90,6 +111,8 @@ static int check(struct node *n) {
     return USED | PLACES;
 }
 
+static int use(struct node *n, float x, float y);
+
 static int check_next(struct node *n, int back) {
     struct node *next = NULL, *edge = NULL;  // after the last one comes the first one
     int is_behind = 0;
@@ -103,7 +126,7 @@ static int check_next(struct node *n, int back) {
             edge = edge && !back ? edge : o;
     }
     next = next ? next : edge;
-    return next ? page_focus(next, 1) | check(next) : USED;
+    return next ? page_focus(next, 1) | use(next, 0, 0) : USED;
 }
 
 // When it's the turn of this part, or -1 if Tab leaves it out. Most have no number, and come last.
@@ -174,18 +197,35 @@ int page_text_changed(struct node *field) {
     return field->state & TEXT_MATTERS && was_empty != is_empty ? restyle(field->parent) : 0;
 }
 
+static int has_typed(struct node *n, const char *change, const char *text, size_t length) {  // the change is NULL if only the cursor has moved
+    field_follow(n);
+    const int result = USED | FIELD | page_text_changed(n);
+    news |= result & (FIELD | PLACES);
+    if (change)
+        scripts_hear_text("input", n, change, text, length);
+    return result;
+}
+
 static int type(struct node *n, uint32_t key) {
     struct edit *e = field_edit(n);
     const uint32_t kind = key & ~KEY_SHIFT;
+    const char *change = key >= ' ' && key < 127 ? "insertText" : key == '\n' ? "insertLineBreak" : key == '\b' ? "deleteContentBackward"
+        : key == KEY_DELETE ? "deleteContentForward" : NULL;
     const char *type = node_value(n, W_type);
     const int is_letter = key >= ' ' && key < 127, is_edge = kind == KEY_HOME || kind == KEY_END;
     const int is_up_or_down = kind == KEY_UP || kind == KEY_DOWN, is_page = kind == KEY_PAGE_UP || kind == KEY_PAGE_DOWN;
     if (key == '\n' && !e->has_lines)
-        return USED | form_enter(n);
+        return scripts ? scripts_hear("enter", n, 0, 0, 0), USED : USED | form_enter(n);
     if ((is_letter || key == '\n' || key == '\b' || key == KEY_DELETE) && node_has(n, W_readonly))
         return USED;
     if (is_letter && type && !strcasecmp(type, "number") && !strchr("0123456789.,-+eE", key))
         return USED;
+    if (change && !scripts_hear_text("beforeinput", n, change, &(char){ key }, 1))
+        return USED;
+    if (!n->box)                 // a script has taken the field away
+        return USED;
+    e = field_edit(n);
+    const size_t before = e->length;
     if (key == '\n')
         edit_put(e, "\n", 1);
     else if (e->has_lines && (is_up_or_down || is_edge || is_page))
@@ -194,17 +234,17 @@ static int type(struct node *n, uint32_t key) {
         edit_move(e, kind == KEY_UP ? 0 : e->length, key & KEY_SHIFT);
     else if (!edit_key(e, key))
         return 0;
-    field_follow(n);
-    return USED | FIELD | page_text_changed(n);
+    return has_typed(n, is_letter || e->length != before ? change : NULL, &(char){ key }, 1);
 }
 
 int page_paste(const char *text, size_t length) {
-    struct edit *e = page_typing();
-    if (!e || node_has(now.focused, W_readonly))
+    struct node *n = now.focused;
+    if (!page_typing() || node_has(n, W_readonly))
         return 0;
-    edit_put(e, text, length);
-    field_follow(now.focused);
-    return USED | FIELD | page_text_changed(now.focused);
+    if (!scripts_hear_text("beforeinput", n, "insertFromPaste", text, length) || !n->box)
+        return USED;
+    edit_put(field_edit(n), text, length);
+    return has_typed(n, "insertFromPaste", text, length);
 }
 
 // A click on a line in a list that's always open.
@@ -218,11 +258,17 @@ static int pick(struct node *select, float y) {
     for (struct node *o = node_has(select, W_multiple) ? NULL : select->first; o; o = node_next(o, select))
         o->state &= o != option && node_is(o, W_option) ? ~CHECKED : ~0;
     option->state = node_has(select, W_multiple) ? option->state ^ CHECKED : option->state | CHECKED;
+    news |= PAINT;
+    scripts_hear("chosen", select, 0, 0, 0);
     return USED | PAINT | page_text_changed(select);
 }
 
 // Does what a part is there for, after a click on it or the Enter key.
 static int use(struct node *n, float x, float y) {
+    if (scripts && field_kind(n) != CHOICE_FIELD) {
+        scripts_hear("click", n, x - paint_view.x, y - paint_view.y, 0);
+        return USED;
+    }
     if (is_link(n)) {
         now.link = node_value(n, W_href);
         now.form = NULL;
@@ -278,6 +324,30 @@ int page_click(struct node *on, float x, float y) {
         return result | use(target, x, y);
     }
     return page_focus(NULL, 0);
+}
+
+// For pages with scripts. What a click does comes when the button goes up again, see js/input.js.
+int page_press(struct node *on, float x, float y) {
+    if (!scripts_hear("down", on, x - paint_view.x, y - paint_view.y, 0))
+        return USED;
+    struct node *n = now.hovered;
+    while (n && !can_have_keys(n) && !field_is_off(n))
+        n = n->parent;
+    if (n && !can_have_keys(n))
+        return USED;
+    const int result = page_focus(n, n && is_typed(n));
+    if (!n || !n->box || now.focused != n)
+        return result;
+    if (is_typed(n)) {
+        edit_move(field_edit(n), field_letter(n, x, y), 0);
+        field_follow(n);
+        return result | USED | FIELD;
+    }
+    if (field_kind(n) == CHOICE_FIELD)
+        list_open(n);
+    if (field_kind(n) == LIST_FIELD)
+        return result | pick(n, y);
+    return result | PAINT | (field_is(n) || is_link(n) ? USED : 0);
 }
 
 int page_drag(float x, float y) {

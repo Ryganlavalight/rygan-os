@@ -2,7 +2,7 @@
 #define _GNU_SOURCE
 #include "css.h"
 
-struct screen screen = { 1280, 720, 0 };
+struct screen screen = { .wide = 1280, .high = 720 };
 struct face *css_faces;
 typeof(css_imports) css_imports;
 #define PLACES 4096

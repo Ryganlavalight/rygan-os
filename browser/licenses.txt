@@ -27,6 +27,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-Google's libwebp reads pictures for it, and its letters are from the fonts Liberation and DejaVu. What follows are the
-licenses of these three.
+QuickJS by Fabrice Bellard and Charlie Gordon runs the scripts of web pages, https://bellard.org/quickjs. Google's libwebp reads
+pictures, and the letters are from the fonts Liberation and DejaVu. What follows are the licenses of these four.
 

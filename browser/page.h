@@ -75,7 +75,9 @@ int page_hover(struct node *on);           // the mouse is on this part now
 int page_focus(struct node *n, int is_seen);  // it gets the keys from now on. If it's seen, there's a line around it. NULL is fine, too
 int page_start_focus(void);                // some pages want a field to have it when they open
 int page_tab(int back);                    // it goes on to the next part, or back. 0 after the last one
+int page_can_focus(struct node *n);
 int page_click(struct node *on, float x, float y);  // all places are in the window
+int page_press(struct node *on, float x, float y);  // for pages with scripts, where the click only comes when the button goes up again
 int page_drag(float x, float y);           // selects text in a field, after a click there
 int page_key(uint32_t key);
 int page_paste(const char *text, size_t length);

@@ -172,6 +172,7 @@ int style_knows(word property);                          // whether it's one at 
 void style_prepare(void);                                // so that all of these work, even if the page has no styles yet
 struct tokens style_variable(const struct style *s, word name);  // like --color
 int style_try(word property, struct tokens value, struct style *style);  // returns 0 if the value makes no sense
+int style_with_font(struct tokens value, struct style *style);           // the same for one like "bold 12px Arial", with its letters
 int length_parts(struct length length, float *px, float *part);  // for writing it down. Returns 0 if it isn't just a sum of both
 
 static inline uint32_t real_color(uint32_t color, const struct style *s) { return color == CURRENT ? s->color : color; }

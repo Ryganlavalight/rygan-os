@@ -39,6 +39,16 @@ prelude_js:
     .incbin "js/events.js"
     .incbin "js/dom.js"
     .incbin "js/window.js"
+    .incbin "js/fields.js"
+    .incbin "js/url.js"
+    .incbin "js/style.js"
+    .incbin "js/view.js"
+    .incbin "js/watch.js"
+    .incbin "js/trees.js"
+    .incbin "js/data.js"
+    .incbin "js/parts.js"
+    .incbin "js/input.js"
+    .incbin "js/more.js"
     .incbin "js/end.js"
 prelude_js_end:
     .byte 0

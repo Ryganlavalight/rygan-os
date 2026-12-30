@@ -59,6 +59,8 @@ static char link[ADDRESS_ROOM];  // where the part that the mouse is on leads to
 static int mouse_x, mouse_y;
 static enum { NOT_DOWN, SELECTING, MOVING_BAR, IN_FIELD, IN_ADDRESS } holds;  // what the button does while it's down
 static float grabbed;        // where someone got hold of the bar, from its top
+static int is_down;          // the button, on a page with scripts
+static float wheeled;        // how far the wheel wants to go
 static int is_shown;         // whether you can see this page already. Until then, the old one stays in the window
 static int is_new;           // the page isn't completely read yet
 static uint64_t opened_at, next_places, next_frame;  // when the page came, when things get their next new places, and when scripts can move something again
@@ -604,14 +606,20 @@ static void find_places(void) {
     news = (news & ~MOVED) | PAINT;
 }
 
+static int tell_mouse(const char *what) {
+    return scripts_hear(what, now.hovered ? now.hovered : now.page.html, mouse_x, mouse_y - BAR, !strcmp(what, "wheel") ? wheeled : is_down);
+}
+
 // What the mouse is on changes when it moves, and also when the page does. If that changes the look of something, everything
 // gets a new place right away, because the old places go by the old look.
 static void look_under_mouse(void) {
-    struct node *on = is_shown && mouse_y >= BAR ? paint_find(view(), now.scroll_x, now.scroll_y, mouse_x, mouse_y) : NULL;
+    struct node *on = is_shown && mouse_y >= BAR ? paint_find(view(), now.scroll_x, now.scroll_y, mouse_x, mouse_y) : NULL, *before = now.hovered;
     if (page_hover(on) & PLACES) {
         news |= PLACES;
         find_places();
     }
+    if (on != before)
+        tell_mouse("look");
     const char *to = page_link(now.hovered) ? page_link(now.hovered) : "";
     if (strncmp(link, to, sizeof link - 1))
         news |= PAINT;
@@ -743,7 +751,7 @@ static void press_button(void) {
     if (bar.high && mouse_x >= window.at.wide - EDGE) {
         holds = MOVING_BAR;
         grabbed = mouse_y >= bar.y && mouse_y < bar.y + bar.high ? mouse_y - bar.y : bar.high / 2;
-    } else if (!act(page_click(now.hovered, mouse_x, mouse_y))) {
+    } else if (!act(scripts ? page_press(now.hovered, mouse_x, mouse_y) : page_click(now.hovered, mouse_x, mouse_y))) {
         holds = SELECTING;
         select_start(now.hovered, mouse_x, mouse_y);
     } else if (page_typing() && now.hovered == now.focused) {
@@ -753,6 +761,10 @@ static void press_button(void) {
 
 static void drag(void) {
     const struct dots v = view();
+    if (is_down) {
+        look_under_mouse();
+        tell_mouse("move");
+    }
     const struct area bar = bar_of_page();
     if (holds == MOVING_BAR && bar.high) {
         wanted_scroll = -1;
@@ -784,7 +796,11 @@ static void scroll(float right, float down) {
 
 static char text[64 << 10];  // on its way to the clipboard, or from there
 
+static struct node *key_target(void) { return now.focused ? now.focused : now.page.body ? now.page.body : now.page.html; }
+
 static void copy(int cuts) {
+    if (!is_typing && !scripts_hear_text("clipboard", key_target(), cuts ? "cut" : "copy", "", 0))
+        return;
     struct edit *e = is_typing ? &typed : page_typing();
     const int is_marked = e && e->cursor != e->mark;
     size_t length = is_marked ? e->is_secret ? 0 : edit_to(e) - edit_from(e) : is_typing ? typed.length : select_copy(text, sizeof text);
@@ -802,7 +818,9 @@ static void paste(void) {
     for (size_t i = 0; i < size; i++)  // lines from Windows end with two characters
         if (text[i] != '\r')
             text[length++] = text[i];
-    if (!is_typing && act(page_paste(text, length)))
+    if (!is_typing && (!scripts_hear_text("clipboard", key_target(), "paste", text, length) || act(page_paste(text, length))))
+        return;
+    if (!is_typing && scripts)
         return;
     if (!is_typing)
         start_typing(0);
@@ -844,14 +862,16 @@ static void press_window(uint32_t key) {
     }
 }
 
-static void press_key(uint32_t key) {
-    typed_at = page_time;
+static void use_key(uint32_t key) {
     if (now.list.select && !is_typing) {
         act(page_key(key));
     } else if (key == KEY_ESCAPE) {
         stop();
         select_nothing();
-        act(page_focus(NULL, 0));
+        if (scripts)             // it may close a dialog, and a field keeps the cursor then
+            scripts_hear("escape", now.page.html, 0, 0, 0);
+        else
+            act(page_focus(NULL, 0));
     } else if (key == KEY_F5) {
         load_again();
     } else if (key == KEY_COPY || key == KEY_CUT) {
@@ -872,6 +892,15 @@ static void press_key(uint32_t key) {
     } else {
         press_window(key & KEY_SHIFT ? key & ~KEY_SHIFT : key);
     }
+}
+
+static void press_key(uint32_t key) {
+    const int is_for_page = !is_typing && !now.list.select && key != KEY_F5 && key != KEY_LINE;
+    typed_at = page_time;
+    if (!is_for_page || scripts_hear("keydown", key_target(), key, 0, 0))
+        use_key(key);
+    if (is_for_page && !is_typing)
+        scripts_hear("keyup", key_target(), key, 0, 0);
 }
 
 // A question that a script asks. The page waits until someone has answered it.
@@ -957,25 +986,41 @@ int window_ask(int kind, const char *text, struct edit *answer) {
 
 static void press(uint32_t key) {
     const uint32_t kind = key & 0xff;
-    if (kind != KEY_CLICK && kind != KEY_DRAG && kind != KEY_MOVE && kind != KEY_WHEEL_UP && kind != KEY_WHEEL_DOWN) {
+    if (kind != KEY_CLICK && kind != KEY_DRAG && kind != KEY_LET_GO && kind != KEY_MOVE && kind != KEY_WHEEL_UP && kind != KEY_WHEEL_DOWN) {
         press_key(key);
         return;
     }
+    const int has_moved = mouse_x != (int)(key >> 8 & 0xfff) || mouse_y != (int)(key >> 20);
     mouse_x = key >> 8 & 0xfff, mouse_y = key >> 20;
+    if (kind == KEY_DRAG && !has_moved)
+        return;
     if (kind == KEY_DRAG) {
         drag();
+        return;
+    }
+    if (kind == KEY_LET_GO) {
+        holds = NOT_DOWN;
+        look_under_mouse();
+        if (is_down) {
+            is_down = 0;
+            tell_mouse("up");
+        }
         return;
     }
     holds = NOT_DOWN;
     if (now.list.select && act(list_mouse(kind, mouse_x, mouse_y)) && mouse_y >= BAR)
         return;
     look_under_mouse();
+    if (kind == KEY_MOVE)
+        tell_mouse("move");
     if (kind == KEY_CLICK) {
         typed_at = page_time;
+        is_down = scripts && mouse_y >= BAR;
         press_button();
     }
-    if (kind == KEY_WHEEL_UP || kind == KEY_WHEEL_DOWN)
-        scroll(0, kind == KEY_WHEEL_UP ? -STEP : STEP);
+    wheeled = kind == KEY_WHEEL_UP ? -STEP : STEP;
+    if ((kind == KEY_WHEEL_UP || kind == KEY_WHEEL_DOWN) && tell_mouse("wheel"))
+        scroll(0, wheeled);
 }
 
 // Reads the page on and runs its scripts, but not so long that nobody can do anything meanwhile. Returns 0 if there was nothing.

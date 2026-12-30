@@ -21,6 +21,7 @@ const char *window_address(void) { return now.address; }
 const char *window_state(void) { return NULL; }
 const char *window_from(void) { return ""; }
 int window_visits(void) { return 1; }
+void window_copy(const char *text, size_t length) { (void)text, (void)length; }
 int window_ask(int kind, const char *text, struct edit *answer) { (void)kind, (void)text, (void)answer; return 0; }
 
 static struct area place_of(const struct box *b) {

@@ -152,9 +152,6 @@ show(Element.prototype, {
         native.showPart(this, scrollWays[wants.block ?? 'start'] ?? 0, scrollWays[wants.inline ?? 'nearest'] ?? 3);
     },
     scrollIntoViewIfNeeded(isCentered = true) { native.showPart(this, isCentered ? 1 : 3, 3); },
-    setPointerCapture() {},
-    releasePointerCapture() {},
-    hasPointerCapture() { return false; },
     requestFullscreen() { return Promise.reject(new TypeError('Fullscreen request denied')); },
     requestPointerLock() {},
 });

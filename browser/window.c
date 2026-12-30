@@ -116,7 +116,7 @@ FUNCTION(copy_text) {
 }
 
 // Texts as bytes. Half a character, like the first part of an emoji alone, is a \ufffd there.
-static JSValue bytes_of(JSContext *ctx, const uint8_t *bytes, size_t size) {
+JSValue bytes_new(JSContext *ctx, const uint8_t *bytes, size_t size) {
     const JSValue buffer = JS_NewArrayBufferCopy(ctx, bytes, size);
     const JSValue array = JS_IsException(buffer) ? JS_EXCEPTION : JS_NewTypedArray(ctx, 1, (JSValueConst *)&buffer, JS_TYPED_ARRAY_UINT8);
     JS_FreeValue(ctx, buffer);
@@ -136,7 +136,7 @@ FUNCTION(get_bytes) {
                 copy = memcpy(heap_take(length), text, length);
             memcpy(copy + i, "\xef\xbf\xbd", 3);
         }
-    const JSValue bytes = bytes_of(ctx, (const uint8_t *)(copy ? copy : text), length);
+    const JSValue bytes = bytes_new(ctx, (const uint8_t *)(copy ? copy : text), length);
     heap_give_back(copy, length);
     JS_FreeCString(ctx, text);
     return bytes;
