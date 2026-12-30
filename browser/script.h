@@ -22,7 +22,7 @@ void scripts_rest(void);         // nothing runs now, so what nobody needs any m
 void script_write(const char *text, size_t length);  // document.write()
 
 // Functions in js/end.js that the browser calls.
-#define HOOKS(X) X(error) X(make_error) X(fire) X(tick) X(frame) X(look) X(resolve) X(changed) X(custom) X(moved) X(sheet) X(input)
+#define HOOKS(X) X(error) X(make_error) X(fire) X(tick) X(frame) X(look) X(resolve) X(changed) X(custom) X(moved) X(sheet) X(input) X(details)
 enum hook {
 #define X(name) HOOK_##name,
     HOOKS(X)

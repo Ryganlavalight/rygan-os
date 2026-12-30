@@ -60,11 +60,15 @@ audio[controls] { display: inline-block; width: 300px; height: 54px; background:
 object, embed { width: 300px; height: 150px }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size }
 dialog:not([open]) { display: none }
-dialog { position: absolute; inset-inline: 0; width: fit-content; margin: auto; border: solid; padding: 1em; background: white; color: black }
+dialog { position: absolute; inset-inline: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 1em; background: white; color: black }
+dialog:modal { position: fixed; inset-block: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); overflow: auto }
+dialog::backdrop { background: rgba(0, 0, 0, .1) }
 details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside; counter-increment: list-item 0 }
 details[open] > summary:first-of-type { list-style-type: disclosure-open }
 details:not([open]) > :not(summary:first-of-type) { display: none }
 [popover]:not(:popover-open):not(dialog[open]) { display: none }
+[popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: black; background: white }
+[inert] { pointer-events: none; user-select: none }
 slot { display: contents }
 marquee { display: inline-block; overflow: hidden; text-align: start; width: 100% }
 frameset, frame { display: block }

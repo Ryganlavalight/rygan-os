@@ -154,7 +154,9 @@ class EventTarget {
         for (let i = 0; i < list.length; i++)
             if (list[i].callback === callback && list[i].isCapture === isCapture && !list[i].handler)
                 return;
-        list[list.length] = { callback, isCapture, isOnce: !!wants.once, isPassive: !!wants.passive, isGone: false, handler: false };
+        // Scrolling doesn't wait for those that listen to everything, unless they say so.
+        const isPassive = wants.passive ?? (/^(wheel|mousewheel|touchstart|touchmove)$/.test(type) && (target === window || target === document || isBody(target)));
+        list[list.length] = { callback, isCapture, isOnce: !!wants.once, isPassive: !!isPassive, isGone: false, handler: false };
         if (signal)
             signal.addEventListener('abort', () => dropListener(target, `${type}`, callback, isCapture), { once: true });
     }

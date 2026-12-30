@@ -287,9 +287,12 @@ static void write_size(struct length l, float whole, int is_there, chars *to) { 
 }
 
 static float moved(const struct box *b, int side) {  // top, right, bottom and left of something that has its own place
-    const struct box *a = b->parent;
-    while (a && !(a->style->position != W_static || a->style->turn_count))
+    const struct box *a = box_is_above(b) ? NULL : b->parent;
+    while (a && !(holds_away(a->style) || (a->style->position != W_static && b->style->position != W_fixed)))
         a = a->parent;
+    if (b->style->inset[side].kind != AUTO)
+        return length_of(b->style->inset[side], side == TOP || side == BOTTOM ? a ? a->h - a->border[TOP] - a->border[BOTTOM] : screen.high
+                                                                               : a ? a->w - a->border[LEFT] - a->border[RIGHT] : screen.wide);
     const float left = a ? a->page_x + a->border[LEFT] : 0, top = a ? a->page_y + a->border[TOP] : 0;
     const float right = a ? a->page_x + a->w - a->border[RIGHT] : screen.wide, bottom = a ? a->page_y + a->h - a->border[BOTTOM] : screen.high;
     return side == TOP ? b->page_y - b->margin[TOP] - top : side == LEFT ? b->page_x - b->margin[LEFT] - left

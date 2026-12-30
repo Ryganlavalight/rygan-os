@@ -46,11 +46,28 @@ static int is_typed(const struct node *n) {
 static int is_link(const struct node *n) { return node_is(n, W_a) && node_has(n, W_href); }
 static int is_summary(const struct node *n) { return node_is(n, W_summary) && node_is(n->parent, W_details); }
 
-static int can_have_keys(const struct node *n) {
-    if (n->kind != ELEMENT || field_is_off(n))
-        return 0;
+static int does_something(const struct node *n) {
     const int kind = field_kind(n);
-    return (kind != NO_FIELD && kind != BAR_FIELD) || node_is(n, W_button) || is_link(n) || is_summary(n) || node_has(n, W_tabindex);
+    return (kind != NO_FIELD && kind != BAR_FIELD) || node_is(n, W_button) || is_link(n) || is_summary(n);
+}
+
+// With an open dialog, only what's in it can be used, and what's above that.
+static int is_reachable(const struct node *n) {
+    size_t first = page_above.count;
+    while (first && !node_is(page_above.items[first - 1], W_dialog))
+        first--;
+    int is_in = !first;
+    for (; n; n = n->parent) {
+        if (n->kind == ELEMENT && node_has(n, W_inert))
+            return 0;
+        for (size_t i = first - 1; !is_in && i < page_above.count; i++)
+            is_in = n == page_above.items[i];
+    }
+    return is_in;
+}
+
+static int can_have_keys(const struct node *n) {
+    return n->kind == ELEMENT && !field_is_off(n) && (does_something(n) || node_has(n, W_tabindex) || node_is(n, W_dialog)) && is_reachable(n);
 }
 
 int page_can_focus(struct node *n) {
@@ -132,7 +149,7 @@ static int check_next(struct node *n, int back) {
 // When it's the turn of this part, or -1 if Tab leaves it out. Most have no number, and come last.
 static int turn_of(const struct node *n) {
     const char *index = node_value(n, W_tabindex);
-    const int number = index ? atoi(index) : 0;
+    const int number = index ? atoi(index) : node_is(n, W_dialog) ? -1 : 0;
     return number > 0 ? number : number < 0 ? -1 : INT_MAX;
 }
 
@@ -153,7 +170,7 @@ int page_tab(int back) {
     int best_turn = 0, is_behind = 0;
     for (struct node *n = now.page.root; n; n = node_next(n, NULL)) {
         is_behind |= n == from;
-        if (n == from || !has_turn(n))
+        if (n == from || (from && is_same_group(from, n)) || !has_turn(n))
             continue;
         const int t = turn_of(n), is_wanted = t == turn ? is_behind != back : (t > turn) != back;
         if (is_wanted && (!best || (back ? t >= best_turn : t < best_turn)))
@@ -208,14 +225,16 @@ static int has_typed(struct node *n, const char *change, const char *text, size_
 
 static int type(struct node *n, uint32_t key) {
     struct edit *e = field_edit(n);
+    const int cuts = key == KEY_CUT;
+    key = cuts ? KEY_DELETE : key;
     const uint32_t kind = key & ~KEY_SHIFT;
     const char *change = key >= ' ' && key < 127 ? "insertText" : key == '\n' ? "insertLineBreak" : key == '\b' ? "deleteContentBackward"
-        : key == KEY_DELETE ? "deleteContentForward" : NULL;
+        : cuts ? "deleteByCut" : key == KEY_DELETE ? "deleteContentForward" : NULL;
     const char *type = node_value(n, W_type);
     const int is_letter = key >= ' ' && key < 127, is_edge = kind == KEY_HOME || kind == KEY_END;
     const int is_up_or_down = kind == KEY_UP || kind == KEY_DOWN, is_page = kind == KEY_PAGE_UP || kind == KEY_PAGE_DOWN;
-    if (key == '\n' && !e->has_lines)
-        return scripts ? scripts_hear("enter", n, 0, 0, 0), USED : USED | form_enter(n);
+    if (key == '\n' && !e->has_lines && !scripts)
+        return USED | form_enter(n);
     if ((is_letter || key == '\n' || key == '\b' || key == KEY_DELETE) && node_has(n, W_readonly))
         return USED;
     if (is_letter && type && !strcasecmp(type, "number") && !strchr("0123456789.,-+eE", key))
@@ -224,6 +243,10 @@ static int type(struct node *n, uint32_t key) {
         return USED;
     if (!n->box)                 // a script has taken the field away
         return USED;
+    if (key == '\n' && !e->has_lines) {
+        scripts_hear("enter", n, 0, 0, 0);
+        return USED;
+    }
     e = field_edit(n);
     const size_t before = e->length;
     if (key == '\n')
@@ -359,6 +382,13 @@ int page_drag(float x, float y) {
     return USED | FIELD;
 }
 
+// A button that's pressed with this key only does something once the key goes up again.
+int page_is_pressed(uint32_t key) {
+    const struct node *n = now.focused;
+    const int kind = n ? field_kind(n) : NO_FIELD;
+    return key == ' ' && n && does_something(n) && !is_link(n) && !is_typed(n) && kind != LIST_FIELD && kind != CHOICE_FIELD;
+}
+
 int page_key(uint32_t key) {
     struct node *n = now.focused;
     if (now.list.select)
@@ -371,11 +401,10 @@ int page_key(uint32_t key) {
     if (kind == RADIO_FIELD && (is_back || key == KEY_DOWN || key == KEY_RIGHT))
         return check_next(n, is_back);
     if ((kind == CHECK_FIELD || kind == RADIO_FIELD) && key == '\n')
-        return USED | form_enter(n);
+        return scripts ? scripts_hear("enter", n, 0, 0, 0), USED : USED | form_enter(n);
     if (kind == LIST_FIELD || (kind == CHOICE_FIELD && key != '\n' && key != ' '))
         return list_look_for(n, key);
-    if (key != '\n' && (key != ' ' || is_link(n)))
+    if (!does_something(n) || (key != '\n' && (key != ' ' || is_link(n))))
         return 0;
-    const struct area a = outside_window(n->box);
-    return use(n, a.x + a.wide / 2, a.y + a.high / 2);
+    return use(n, paint_view.x, paint_view.y);  // websites know from this place that it was a key
 }

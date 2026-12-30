@@ -772,13 +772,13 @@ static void lay_away(struct box *b, const struct box *parent, struct around a) {
     const int fills_x = fills && left != NOTHING && right != NOTHING
                         && (s->justify_self == W_auto || s->justify_self == W_normal || s->justify_self == W_stretch);
     const int fills_y = fills && top != NOTHING && bottom != NOTHING
-                        && (s->align_self == W_auto || s->align_self == W_normal || s->align_self == W_stretch);
+                        && (s->align_self == W_auto || s->align_self == W_normal || s->align_self == W_stretch) && s->height.kind == AUTO;
     float w, h = NOTHING;
     if (b->kind == REPLACED_BOX) {
         replaced_size(b, a.w, a.h, &w, &h);
         if (fills_x && s->width.kind == AUTO)
             w = limited_width(b, max2(room, across(b)), a.w);
-        if (fills_y && s->height.kind == AUTO)
+        if (fills_y)
             h = limited_height(b, max2(a.h - top - bottom - ends, upright(b)), a.h);
     } else {
         h = chosen_height(b, s->height, a.h);
@@ -802,11 +802,15 @@ static void lay_away(struct box *b, const struct box *parent, struct around a) {
     const float rest_x = a.w - left - right - b->w - side_margins(b), rest_y = a.h - top - bottom - b->h - ends;
     if (left != NOTHING && right != NOTHING) {
         const int auto_left = s->margin[LEFT].kind == AUTO, auto_right = s->margin[RIGHT].kind == AUTO;
-        x += auto_left ? auto_right ? max2(rest_x, 0) / 2 : rest_x : auto_right ? 0 : by_side(s->justify_self, rest_x);
+        b->margin[LEFT] += !auto_left ? 0 : auto_right ? max2(rest_x, 0) / 2 : rest_x;
+        b->margin[RIGHT] += !auto_right ? 0 : auto_left ? rest_x - max2(rest_x, 0) / 2 : rest_x;
+        x += auto_left || auto_right ? 0 : by_side(s->justify_self, rest_x);
     }
     if (top != NOTHING && bottom != NOTHING) {
         const int auto_top = s->margin[TOP].kind == AUTO, auto_bottom = s->margin[BOTTOM].kind == AUTO;
-        y += auto_top ? auto_bottom ? rest_y / 2 : rest_y : auto_bottom ? 0 : by_side(s->align_self, rest_y);
+        b->margin[TOP] += !auto_top ? 0 : auto_bottom ? rest_y / 2 : rest_y;
+        b->margin[BOTTOM] += !auto_bottom ? 0 : auto_top ? rest_y / 2 : rest_y;
+        y += auto_top || auto_bottom ? 0 : by_side(s->align_self, rest_y);
     }
     // In a flex box, the free place is where it would be as the only item.
     if (parent->kind == FLEX_BOX && (free_x || free_y)) {
@@ -833,7 +837,7 @@ static void set_move(struct box *b, float w, float h) {  // position: relative
     b->move_y = top != NOTHING ? top : bottom != NOTHING ? -bottom : 0;
 }
 
-static int holds_away(const struct style *s) {  // even without a position
+int holds_away(const struct style *s) {  // even without a position
     return s->turn_count || s->own_translate || s->own_rotate || s->own_scale || s->filter_count;
 }
 
@@ -901,11 +905,15 @@ static void settle_lines(struct box *b, float w, float h) {
     }
 }
 
+int box_is_above(const struct box *b) { return b->node && !b->part && b->node->state & IS_ABOVE; }
+
 static void settle(struct box *b, struct box *parent, struct around away, struct around fixed) {
     const struct style *s = b->style;
     static int FLEETING depth;
     if (depth > 700)
         return;
+    if (box_is_above(b))
+        away = fixed = (struct around){ 0, 0, screen.wide, screen.high };
     if (is_out(b))
         lay_away(b, parent, s->position == W_fixed ? fixed : away);
     else
@@ -932,7 +940,7 @@ static void settle(struct box *b, struct box *parent, struct around away, struct
         b->node->scroll_y = max2(0, min2(b->node->scroll_y, down));
     }
     // How far everything in the one around it reaches.
-    if (s->position != W_fixed) {
+    if (s->position != W_fixed && !box_is_above(b)) {
         const float right = scrolls(b) ? b->w : b->reach_right, down = scrolls(b) ? b->h : b->reach_bottom;
         struct edges all = { b->page_x, b->page_y, b->page_x + right, b->page_y + down };
         struct matrix matrix;

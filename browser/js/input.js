@@ -7,7 +7,7 @@ const mouseInit = (x, y, buttons, more) => ({ bubbles: true, cancelable: true, c
 
 // The mouse leaves one part and comes to another. Everything around them only gets to know if it isn't around both.
 function tellCrossing(prefix, kind, from, to, init) {
-    const edge = { ...init, bubbles: false, cancelable: false };
+    const edge = { ...init, bubbles: false, cancelable: false, composed: false };
     if (from) {
         fire(from, `${prefix}out`, { ...init, relatedTarget: to }, kind);
         for (let node = from; nodeKind(node) === 1 && !(to && node.contains(to)); node = parentOf(node))
@@ -26,9 +26,9 @@ function moveMouse(target, x, y, buttons, isReal) {  // it isn't real if only th
     const to = mouse.captured ?? target, from = mouse.on, init = mouseInit(x, y, buttons);
     mouse.on = to;
     mouse.x = x, mouse.y = y;
-    for (const [prefix, kind, button] of [['pointer', PointerEvent, isReal ? -1 : 0], ['mouse', MouseEvent, 0]]) {
+    for (const [prefix, kind, button] of [['pointer', PointerEvent, -1], ['mouse', MouseEvent, 0]]) {
         if (from !== to)
-            tellCrossing(prefix, kind, from, to, init);
+            tellCrossing(prefix, kind, from, to, { ...init, button });
         if (isReal && to && !(mouse.isQuiet && prefix === 'mouse'))
             fire(to, `${prefix}move`, { ...init, button }, kind);
     }
@@ -90,7 +90,6 @@ const inputs = {
     down(target, x, y) {
         const now = native.clock(), isAgain = now - mouse.clickedAt < 500 && Math.abs(x - mouse.downX) < 4 && Math.abs(y - mouse.downY) < 4;
         assign(mouse, { clicks: isAgain ? mouse.clicks + 1 : 1, clickedAt: now, downX: x, downY: y, x, y, pressed: target });
-        closePopovers(target);
         const init = mouseInit(x, y, 1);
         mouse.isQuiet = !fire(target, 'pointerdown', init, PointerEvent);
         return mouse.isQuiet || native.isOff(target) || fire(target, 'mousedown', { ...init, detail: mouse.clicks }, MouseEvent);
@@ -100,6 +99,8 @@ const inputs = {
         assign(mouse, { x, y, pressed: null, isQuiet: false });
         if (to)
             fire(to, 'pointerup', init, PointerEvent);
+        if (target)
+            clickOutside(target, x, y);
         const isOff = !to || native.isOff(to);
         if (!isQuiet && !isOff)
             fire(to, 'mouseup', { ...init, detail: clicks }, MouseEvent);
@@ -117,10 +118,13 @@ const inputs = {
     click(target, x, y) { click(target, { clientX: x, clientY: y, screenX: x, screenY: y }); },  // with a key
     keydown(target, number) {
         const init = keyInit(number), isTyped = (number >= 32 && number < 127) || number === 10;
-        return fire(target, 'keydown', init, KeyboardEvent)
+        const goesOn = fire(target, 'keydown', init, KeyboardEvent)
             && (!isTyped || fire(target, 'keypress', { ...init, charCode: number === 10 ? 13 : number, keyCode: number === 10 ? 13 : number }, KeyboardEvent));
+        // A letter that isn't for a field starts an address in the window, but not if the page wants to know about keys.
+        return goesOn && !(isTyped && number > 32 && !/^(input|textarea|select)$/.test(target.localName)
+                           && pathOf(target).some(node => ['keydown', 'keypress', 'keyup'].some(type => listenersOf(node, type).length)));
     },
-    keyup(target, number) { fire(target, 'keyup', keyInit(number), KeyboardEvent); },
+    keyup(target, number) { return fire(target, 'keyup', keyInit(number), KeyboardEvent); },
     beforeinput(field, inputType, data) {
         if (typedIn?.field !== field)
             typedIn = { field, before: field.value };
@@ -158,7 +162,7 @@ const inputs = {
     },
     clipboard(target, kind, text) {  // copy, cut or paste
         const clipboardData = new DataTransfer();
-        if (kind === 'paste')
+        if (kind === 'paste' && text)
             clipboardData.setData('text/plain', text);
         const goesOn = fire(target, kind, { bubbles: true, cancelable: true, composed: true, clipboardData }, ClipboardEvent);
         if (!goesOn && kind !== 'paste')

@@ -809,7 +809,7 @@ static void copy(int cuts) {
     if (length && is_marked && cuts && is_typing)
         edit_put(e, "", 0), follow_cursor();
     else if (length && is_marked && cuts)
-        act(page_key(KEY_DELETE));
+        act(page_key(KEY_CUT));
 }
 
 static void paste(void) {
@@ -897,10 +897,12 @@ static void use_key(uint32_t key) {
 static void press_key(uint32_t key) {
     const int is_for_page = !is_typing && !now.list.select && key != KEY_F5 && key != KEY_LINE;
     typed_at = page_time;
-    if (!is_for_page || scripts_hear("keydown", key_target(), key, 0, 0))
+    const int is_wanted = !is_for_page || scripts_hear("keydown", key_target(), key, 0, 0);
+    const int waits = is_wanted && is_for_page && page_is_pressed(key);
+    if (is_wanted && !waits)
         use_key(key);
-    if (is_for_page && !is_typing)
-        scripts_hear("keyup", key_target(), key, 0, 0);
+    if ((!is_for_page || is_typing || scripts_hear("keyup", key_target(), key, 0, 0)) && waits)
+        use_key(key);
 }
 
 // A question that a script asks. The page waits until someone has answered it.
@@ -992,12 +994,10 @@ static void press(uint32_t key) {
     }
     const int has_moved = mouse_x != (int)(key >> 8 & 0xfff) || mouse_y != (int)(key >> 20);
     mouse_x = key >> 8 & 0xfff, mouse_y = key >> 20;
-    if (kind == KEY_DRAG && !has_moved)
-        return;
-    if (kind == KEY_DRAG) {
+    if (has_moved && (kind == KEY_DRAG || (kind == KEY_LET_GO && is_down)))
         drag();
+    if (kind == KEY_DRAG)
         return;
-    }
     if (kind == KEY_LET_GO) {
         holds = NOT_DOWN;
         look_under_mouse();

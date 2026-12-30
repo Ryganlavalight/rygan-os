@@ -2499,6 +2499,8 @@ static struct style *make_style(struct node *n, const struct style *around, word
     const struct frames *f = s->animation && s->animation_stays ? css_frames(s->animation) : NULL;
     if (f && f->last)
         use_all(&m, &(struct source){ f->last, FROM_PAGE }, 1, 0);
+    if (n->state & IS_ABOVE && !pseudo && s->position != W_fixed)
+        s->position = W_absolute;
     finish(&m, n->parent && n->parent->kind == DOCUMENT && !pseudo);
     return share_style(s);
 }
@@ -2534,6 +2536,8 @@ struct style *style_part(struct node *top, const struct style *around) {
         top->marker_style = make_style(top, s, W_marker);
     if (node_has(top, W_placeholder))
         top->placeholder_style = make_style(top, s, W_placeholder);
+    if (top->state & IS_ABOVE)
+        top->placeholder_style = make_style(top, s, W_backdrop);
     top->letter_style = make_style(top, s, W_first_letter);
     if (top->space == SVG && top->name == W_use)
         svg_copy(top);

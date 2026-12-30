@@ -323,7 +323,7 @@ class ElementInternals {
     reportValidity() { return true; }
 }
 share({ HTMLElement, HTMLUnknownElement, ElementInternals });
-native.reflect(HTMLElement.prototype, 'string', 'title lang dir accessKey=accesskey nonce popover inputMode=inputmode enterKeyHint=enterkeyhint autocapitalize');
+native.reflect(HTMLElement.prototype, 'string', 'title lang dir accessKey=accesskey nonce inputMode=inputmode enterKeyHint=enterkeyhint autocapitalize');
 native.reflect(HTMLElement.prototype, 'switch', 'autofocus inert');
 giveHandlers(HTMLElement.prototype, handlerNames);
 native.looks('html', '', HTMLUnknownElement.prototype);

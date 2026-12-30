@@ -8,7 +8,7 @@ function activeAround(target) {  // the closest part that does something when it
             continue;
         const tag = node.localName, type = tag === 'button' || tag === 'input' ? node.type : '';
         if (((tag === 'a' || tag === 'area') && hasAttribute(node, 'href')) || tag === 'label' || (tag === 'summary' && parentOf(node) instanceof HTMLDetailsElement)
-            || type === 'checkbox' || type === 'radio' || (/^(submit|image|reset)$/.test(type) && node.form) || (type && hasAttribute(node, 'popovertarget')))
+            || type === 'checkbox' || type === 'radio' || (/^(submit|image|reset)$/.test(type) && node.form) || (type && (hasAttribute(node, 'popovertarget') || hasAttribute(node, 'commandfor'))))
             return node;
         if (tag === 'input' && type !== 'button')
             return null;
@@ -51,15 +51,12 @@ function activate(node, event, type, hasChanged) {
             return;
         if (event.isTrusted)
             native.focus(control, false);
-        const { clientX, clientY, detail } = event;
-        dispatch(control, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: window, clientX, clientY, detail }), event.isTrusted);
+        const { clientX, clientY, screenX, screenY, detail, pointerId, pointerType } = event;
+        dispatch(control, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: window, clientX, clientY, screenX, screenY, detail, pointerId, pointerType }), event.isTrusted);
     } else if (tag === 'summary') {
         parentOf(node).toggleAttribute('open');
-        toldToggle(parentOf(node));
-    } else if (hasAttribute(node, 'popovertarget')) {
-        const popover = document.getElementById(getAttribute(node, 'popovertarget')), action = getAttribute(node, 'popovertargetaction');
-        if (popover && !(action === 'show' && isOpen(popover)) && !(action === 'hide' && !isOpen(popover)))
-            popover.togglePopover();
+    } else if (hasAttribute(node, 'popovertarget') || hasAttribute(node, 'commandfor')) {
+        useButton(node);
     } else if (hasChanged) {
         fire(node, 'input', { bubbles: true, composed: true });
         fire(node, 'change', { bubbles: true });
@@ -69,8 +66,17 @@ function activate(node, event, type, hasChanged) {
         node.form.reset();
     }
 }
-const toldToggle = (node, isOpened = hasAttribute(node, 'open')) => later(() =>
-    fire(node, 'toggle', { oldState: isOpened ? 'closed' : 'open', newState: isOpened ? 'open' : 'closed' }, window.ToggleEvent));
+function toldToggle(node, isOpened = hasAttribute(node, 'open')) {  // if it changes again before anyone knows, there's only one event
+    const data = store(node), init = { oldState: data.toggle?.oldState ?? (isOpened ? 'closed' : 'open'), newState: isOpened ? 'open' : 'closed' };
+    data.toggle = init;
+    later(() => {
+        if (data.toggle !== init)
+            return;
+        data.toggle = null;
+        fire(node, 'toggle', init, window.ToggleEvent);
+    });
+}
+const tellToggle = (node, isOpened) => fire(node, 'beforetoggle', { cancelable: isOpened, oldState: isOpened ? 'closed' : 'open', newState: isOpened ? 'open' : 'closed' }, window.ToggleEvent);
 
 for (const kind of [HTMLElement, SVGElement])
     show(kind.prototype, {
@@ -86,86 +92,175 @@ for (const kind of [HTMLElement, SVGElement])
 
 // Windows inside of the page, like a question. Whatever is above the rest of the page has a state for that, so that style sheets know it.
 const isOpen = node => native.isAbove(node);
+function focusFirst(around, isDialog) {
+    const can = one => !native.isOff(one) && one.tabIndex >= 0;
+    const first = hasAttribute(around, 'autofocus') ? around : around.querySelector('[autofocus]')
+        ?? (isDialog ? Array.prototype.find.call(around.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]'), can) : null);
+    if (first || isDialog)
+        native.focus(first ?? around, true) || (isDialog && native.focus(null, false));
+}
+function goBackTo(around, before, isAlways) {  // the part that had the keys before gets them again
+    const now = native.focused();
+    if (before && (isAlways || (now && around.contains(now))))
+        before.focus({ preventScroll: true });
+}
+function openDialog(dialog, isModal) {
+    const name = isModal ? 'showModal' : 'show', fails = why => fail('InvalidStateError', `Failed to execute '${name}' on 'HTMLDialogElement': ${why}`);
+    if (hasAttribute(dialog, 'open'))
+        return isOpen(dialog) === isModal ? undefined : fails(isModal ? "The element already has an 'open' attribute, and therefore cannot be opened modally." : 'The dialog is already open as modal, and therefore cannot be opened as non-modal.');
+    if (isModal && !dialog.isConnected)
+        fails('The element is not in a Document.');
+    if (!tellToggle(dialog, true) || hasAttribute(dialog, 'open'))
+        return;
+    toldToggle(dialog, true);
+    setAttribute(dialog, 'open', '');
+    if (isModal) {
+        closePopovers(dialog);
+        native.isAbove(dialog, true);
+    }
+    store(dialog).before = native.focused();
+    focusFirst(dialog, true);
+}
 show(HTMLDialogElement.prototype, {
     get returnValue() { return store(this).returnValue ?? ''; },
     set returnValue(value) { store(this).returnValue = `${value}`; },
-    show() { setAttribute(this, 'open', ''); },
-    showModal() {
-        if (hasAttribute(this, 'open') && !isOpen(this))
-            fail('InvalidStateError', "Failed to execute 'showModal' on 'HTMLDialogElement': The element already has an 'open' attribute, and therefore cannot be opened modally.");
-        if (!this.isConnected)
-            fail('InvalidStateError', "Failed to execute 'showModal' on 'HTMLDialogElement': The element is not in a Document.");
-        setAttribute(this, 'open', '');
-        native.isAbove(this, true);
-        store(this).before = native.focused();
-        const first = this.querySelector('[autofocus]') ?? Array.prototype.find.call(this.querySelectorAll('a[href], button, input, select, textarea, [tabindex]'), one => !native.isOff(one) && one.tabIndex >= 0);
-        (first ?? this).focus({ preventScroll: true });
-    },
+    show() { openDialog(this, false); },
+    showModal() { openDialog(this, true); },
     close(value) {
         if (!hasAttribute(this, 'open'))
             return;
+        tellToggle(this, false);
+        if (!hasAttribute(this, 'open'))
+            return;
+        later(() => fire(this, 'close'));
+        toldToggle(this, false);
+        const wasModal = isOpen(this), { before } = store(this);
         removeAttribute(this, 'open');
         native.isAbove(this, false);
         if (value !== undefined)
             this.returnValue = value;
-        store(this).before?.focus({ preventScroll: true });
+        if (native.focused() && this.contains(native.focused()) && !before)
+            native.focus(null, false);
+        goBackTo(this, before, wasModal);
         store(this).before = null;
-        later(() => fire(this, 'close'));
     },
     requestClose(value) {
-        if (fire(this, 'cancel', { cancelable: true }))
+        if (hasAttribute(this, 'open') && fire(this, 'cancel', { cancelable: true }))
             this.close(value);
     },
 });
-const popovers = [];             // the open ones that go when someone clicks somewhere else
+const popovers = [];             // the open ones that go when someone clicks somewhere else, each with the button that it came from
+const openPopovers = () => popovers.filter(one => isOpen(one.node)).reverse();
+const belongsTo = (popover, node) => node && (popover.contains(node) || openPopovers().some(one => one.node !== popover && one.node.contains(node) && one.button && popover.contains(one.button)));
 show(HTMLElement.prototype, {
-    showPopover() {
+    get popover() {
+        const kind = getAttribute(this, 'popover')?.toLowerCase();
+        return kind === undefined ? null : kind === '' || kind === 'auto' ? 'auto' : kind === 'hint' ? 'hint' : 'manual';
+    },
+    set popover(kind) {
+        if (kind === null || kind === undefined)
+            removeAttribute(this, 'popover');
+        else
+            setAttribute(this, 'popover', kind);
+    },
+    showPopover({ source = null } = {}) {
         if (!hasAttribute(this, 'popover'))
             fail('NotSupportedError', "Failed to execute 'showPopover' on 'HTMLElement': Not supported on elements that do not have a valid value for the 'popover' attribute.");
-        if (isOpen(this) || !fire(this, 'beforetoggle', { cancelable: true, oldState: 'closed', newState: 'open' }, window.ToggleEvent))
+        if (!this.isConnected)
+            fail('InvalidStateError', "Failed to execute 'showPopover' on 'HTMLElement': Invalid on disconnected popover elements.");
+        if (isOpen(this) || !tellToggle(this, true) || isOpen(this) || !this.isConnected)
             return;
-        if (getAttribute(this, 'popover') !== 'manual') {
-            for (const other of popovers.slice().reverse())
-                if (!other.contains(this))
-                    other.hidePopover();
-            popovers.push(this);
+        const isAuto = this.popover === 'auto';
+        if (isAuto) {
+            for (const { node } of openPopovers())
+                if (!belongsTo(node, this) && !belongsTo(node, source))
+                    node.hidePopover();
+            popovers.push({ node: this, button: source });
         }
+        store(this).before = isAuto ? native.focused() : null;
         native.isAbove(this, true);
-        this.querySelector('[autofocus]')?.focus();
+        focusFirst(this, false);
         toldToggle(this, true);
     },
     hidePopover() {
         if (!isOpen(this))
             return;
-        fire(this, 'beforetoggle', { oldState: 'open', newState: 'closed' }, window.ToggleEvent);
-        if (popovers.includes(this))
-            popovers.splice(popovers.indexOf(this), 1);
+        for (const { node, button } of openPopovers())  // those that came from this one go, too
+            if (node !== this && button && this.contains(button))
+                node.hidePopover();
+        tellToggle(this, false);
+        const at = popovers.findIndex(one => one.node === this);
+        if (at >= 0)
+            popovers.splice(at, 1);
+        if (!isOpen(this))
+            return;
         native.isAbove(this, false);
+        goBackTo(this, store(this).before, false);
         toldToggle(this, false);
     },
-    togglePopover(force) {
-        const { force: wants = force } = typeof force === 'object' && force !== null ? force : {};
-        if (isOpen(this) && wants !== true)
+    togglePopover(options) {
+        const { force, source } = typeof options === 'object' && options !== null ? options : { force: options };
+        if (isOpen(this) && force !== true)
             this.hidePopover();
-        else if (!isOpen(this) && wants !== false)
-            this.showPopover();
+        else if (!isOpen(this) && force !== false)
+            this.showPopover({ source });
         return isOpen(this);
     },
 });
-function closePopovers(target) { // someone clicked there, or pressed Esc if that's null
-    const button = target && activeAround(target), own = button && hasAttribute(button, 'popovertarget') ? document.getElementById(getAttribute(button, 'popovertarget')) : null;
-    for (const popover of popovers.slice().reverse())
-        if (!target || !(popover.contains(target) || popover === own))
-            popover.hidePopover();
+// What a button does with another part. New pages say it with "command", and others with "popovertarget".
+function useButton(button) {
+    const target = name => button.getRootNode().getElementById?.(getAttribute(button, name)) ?? null;
+    if (hasAttribute(button, 'commandfor')) {
+        const node = target('commandfor'), command = getAttribute(button, 'command') ?? '';
+        if (!node || !fire(node, 'command', { cancelable: true, source: button, command }, CommandEvent))
+            return;
+        if (node.localName === 'dialog' && /^(show-modal|close|request-close)$/.test(command))
+            command === 'show-modal' ? hasAttribute(node, 'open') || node.showModal() : command === 'close' ? node.close(button.value || undefined) : node.requestClose(button.value || undefined);
+        if (hasAttribute(node, 'popover') && /^(show|hide|toggle)-popover$/.test(command))
+            node.togglePopover({ source: button, force: command === 'toggle-popover' ? undefined : command === 'show-popover' });
+        return;
+    }
+    const popover = target('popovertarget'), action = getAttribute(button, 'popovertargetaction');
+    if (popover && hasAttribute(popover, 'popover'))
+        popover.togglePopover({ source: button, force: action === 'show' ? true : action === 'hide' ? false : undefined });
+}
+const CommandEvent = eventKind('CommandEvent', Event, { source: null, command: '' });
+share({ CommandEvent });
+function closePopovers(target) { // someone clicked there
+    let button = target;
+    while (nodeKind(button) === 1 && !hasAttribute(button, 'popovertarget') && !hasAttribute(button, 'commandfor'))
+        button = parentOf(button);
+    for (const { node } of openPopovers())
+        if (!belongsTo(node, target) && !(nodeKind(button) === 1 && [getAttribute(button, 'popovertarget'), getAttribute(button, 'commandfor')].includes(node.id)))
+            node.hidePopover();
+}
+const openDialogs = () => Array.prototype.filter.call(document.querySelectorAll('dialog[open]'), isOpen);
+function clickOutside(target, x, y) {
+    closePopovers(target);
+    const dialog = openDialogs().pop();
+    if (!dialog || target !== dialog || getAttribute(dialog, 'closedby')?.toLowerCase() !== 'any')
+        return;
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    if (x < left || x >= right || y < top || y >= bottom)
+        dialog.requestClose('');
 }
 function closeDialog() {         // the newest one, with Esc. Returns whether there was one
-    if (popovers.length) {
-        popovers[popovers.length - 1].hidePopover();
-        return true;
-    }
-    const open = Array.prototype.filter.call(document.querySelectorAll('dialog[open]'), isOpen).pop();
-    open?.requestClose();
-    return !!open;
+    const [popover] = openPopovers(), dialog = openDialogs().pop();
+    if (popover)
+        popover.node.hidePopover();
+    else if (dialog && getAttribute(dialog, 'closedby') !== 'none')
+        dialog.requestClose('');
+    return !!(popover || dialog);
+}
+
+// A <details> has opened or closed. Only one of those with the same name can be open.
+function tellDetails(node) {
+    toldToggle(node);
+    const name = getAttribute(node, 'name');
+    if (name && hasAttribute(node, 'open'))
+        for (const other of node.getRootNode().querySelectorAll('details[name][open]'))
+            if (other !== node && getAttribute(other, 'name') === name)
+                removeAttribute(other, 'open');
 }
 
 // Animations. shortcut: they're over at once, show what's in between when RYGAN can paint that fast enough.

@@ -480,6 +480,13 @@ static struct node *select_of(const struct node *option) {
     return node_is(around, W_select) ? around : NULL;
 }
 
+// The page has one more option. A list that only shows one always has one that's chosen.
+void option_joins(struct node *option) {
+    struct node *select = select_of(option);
+    if (select && (option->state & CHECKED || (field_kind(select) == CHOICE_FIELD && !chosen_option(select))))
+        choice_settle(select);
+}
+
 void field_check(struct node *n, int is_on) {
     struct node *select = node_is(n, W_option) ? select_of(n) : NULL;
     const int is_radio = field_kind(n) == RADIO_FIELD && is_on, is_only = select && is_on && !node_has(select, W_multiple);

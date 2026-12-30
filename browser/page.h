@@ -32,6 +32,8 @@ struct page_state {
     const struct wanted *form;   // ... or what a form sends
 };
 extern struct page_state now;    // the page that's open
+extern LIST(struct node *) page_above;  // dialogs and menus that lie above all of it, from the lowest to the highest
+void page_raise(struct node *n, int is_above);  // puts it there, or takes it away from there
 extern uint64_t page_time;       // in ticks, for everything that depends on how fast someone types
 
 // What isn't up to date, as bits:
@@ -80,6 +82,7 @@ int page_click(struct node *on, float x, float y);  // all places are in the win
 int page_press(struct node *on, float x, float y);  // for pages with scripts, where the click only comes when the button goes up again
 int page_drag(float x, float y);           // selects text in a field, after a click there
 int page_key(uint32_t key);
+int page_is_pressed(uint32_t key);           // whether what the key does has to wait until it goes up again
 int page_paste(const char *text, size_t length);
 struct edit *page_typing(void);            // the field that someone types in, or NULL
 int page_text_changed(struct node *field);

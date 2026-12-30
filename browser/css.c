@@ -321,6 +321,7 @@ static uint32_t heaviest(struct selector *const *list, int count) {
 static word plain_element(word name) {  // some names have another one, too
     switch (name) {
     case W_before: case W_after: case W_marker: case W_placeholder: case W_first_letter: case W_selection: case W_first_line:
+    case W_backdrop:
         return name;
     case W__webkit_input_placeholder: case W__moz_placeholder: case W__ms_input_placeholder:
         return W_placeholder;

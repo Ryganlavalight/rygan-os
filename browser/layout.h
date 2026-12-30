@@ -121,6 +121,8 @@ int only_sizes(void);                                 // whether that's going on
 void set_sides(struct box *b, float around);          // margins, borders and paddings
 float across(const struct box *b);                    // left and right border and padding
 float upright(const struct box *b);                   // top and bottom
+int holds_away(const struct style *s);                // whether everything in a box like that goes by it, even without a position
+int box_is_above(const struct box *b);                // whether it's a dialog or the like, which goes by the window and lies above everything else
 void scroll_room(const struct box *b, float *right, float *down);  // how far it can be scrolled
 float inside_width(struct box *b, int most);          // with its border: how wide what's in it has to be, or would like to be
 float content_width(struct box *b, int most);         // the same, if it doesn't say itself how wide it is

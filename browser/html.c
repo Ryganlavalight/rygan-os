@@ -484,6 +484,8 @@ static struct node *add_element(struct reader *r, const struct token *t, int spa
         n->form->state |= HAS_FIELDS;
     put_new(r, n, top(r));
     push(r, n);
+    if (node_is(n, W_option))
+        option_joins(n);
     return n;
 }
 

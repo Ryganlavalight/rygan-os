@@ -33,7 +33,8 @@ struct node {
     uint32_t state;              // see below
     char *text;                  // of a text
     size_t length, room;         // room is 0 if it doesn't have its own memory, like all that came with the page
-    struct style *style, *before_style, *after_style, *marker_style, *placeholder_style, *letter_style;
+    struct style *style, *before_style, *after_style, *marker_style, *letter_style;
+    struct style *placeholder_style;  // or of what's behind a dialog
     const struct body *hints, *own_style;  // styles from attributes like width, and from the attribute style
     struct box *box;             // the first one that shows it
     struct file *file;           // the picture that it shows
@@ -143,4 +144,5 @@ void field_reset(struct node *n);                                            // 
 void field_write(struct node *n, const char *text, size_t length);           // a script puts this in it
 void field_forget(struct node *n);                                           // nobody has typed in it, so it's what the page says
 void field_check(struct node *n, int is_on);                                 // or chooses an option. Others that belong to it can go off then
+void option_joins(struct node *option);
 void choice_settle(struct node *select);                                     // for lists where only one can be on, after they've changed

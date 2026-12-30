@@ -115,7 +115,7 @@
     X(display_p3) X(srgb_linear) X(at) X(checkbox) X(radio) X(submit) X(reset) X(email) X(password) X(number) X(tel) \
     X(date) X(range) X(file) X(stylesheet) X(alternate) X(refresh) X(icon) X(viewport) X(description) X(text_html) X(application_xhtml_xml) \
     X(ms_accelerator) X(child) X(_infinity) X(infinity) X(nan) X(e) X(pi) X(scrollbar_width) X(scrollbar_gutter) \
-    X(scrollbar_color) X(backdrop_filter) X(perspective_origin) X(transition) X(touch_action) X(font_feature_settings) X(caret_color) \
+    X(scrollbar_color) X(backdrop_filter) X(backdrop) X(inert) X(perspective_origin) X(transition) X(touch_action) X(font_feature_settings) X(caret_color) \
     X(mask_mode) X(mask_composite) X(mask_clip) X(mask_origin) X(font_kerning) X(font_display) X(unicode_range) X(syntax) X(inherits) \
     X(initial_value) X(selectedcontent) X(details_content) X(text_emphasis) X(field_sizing) X(font_smooth) X(text_rendering) \
     X(canvastext) X(linktext) X(visitedtext) X(activetext) X(buttonface) X(buttontext) X(buttonborder) X(field) X(fieldtext) \

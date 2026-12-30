@@ -138,6 +138,8 @@ static void prepare(struct box *b, struct around in);
 static void prepare_inside(struct box *b, struct around in, struct edges *all) {
     struct matrix matrix;
     prepare(b, in);
+    if (box_is_above(b))
+        return;
     // A box that's only moved doesn't have that in its own ink, because painting it moves it anyway.
     const int is_moved = box_turns(b, &matrix) && only_moves(matrix);
     add_ink(all, is_moved ? moved_ink(b->ink, matrix.e, matrix.f) : b->ink);
@@ -151,6 +153,8 @@ static void prepare(struct box *b, struct around in) {
         return;
     depth++;
     b->over = b->last_over = NULL;
+    if (box_is_above(b))         // what's around it has nothing to do with it
+        in = (struct around){ 0 };
     const int is_inline = b->kind == INLINE_BOX, is_turned = box_turns(b, &matrix), holds = !is_inline && (is_turned || s->filter_count);
     b->frame = s->position == W_fixed ? in.fixed : s->position == W_absolute ? in.away : in.flow;
     b->is_pinned = s->position == W_fixed && !in.is_held;
@@ -951,6 +955,25 @@ static void paint_canvas(void) {
     canvas = from;
 }
 
+// Dialogs and the like, from this one on. What's behind them covers the whole window.
+static void paint_above(size_t first) {
+    const struct move before = moved;
+    for (size_t i = first; i < page_above.count; i++) {
+        struct box *b = page_above.items[i]->box;
+        const struct style *behind = page_above.items[i]->placeholder_style;
+        if (!b || !box_is_above(b))
+            continue;
+        if (behind && behind->display != W_none && !finding) {
+            struct box all = { .kind = FLOW_BOX, .style = behind, .w = paint_view.wide, .h = paint_view.high, .is_pinned = 1, .ink = { -1e9f, -1e9f, 1e9f, 1e9f } };
+            moved = move_of(&all);
+            paint_box(&all);
+        }
+        moved = move_of(b);
+        paint_box(b);
+    }
+    moved = before;
+}
+
 void paint_text_of(const struct box *b) {
     if (b->kind == INLINE_BOX)       // its text is in the lines of the block around it
         while (b->kind == INLINE_BOX)
@@ -969,6 +992,7 @@ void paint_page(struct dots view, float x, float y) {
         return;
     paint_canvas();
     paint_box(page_box);
+    paint_above(0);
 }
 
 struct node *paint_find(struct dots view, float x, float y, int at_x, int at_y) {
@@ -980,7 +1004,14 @@ struct node *paint_find(struct dots view, float x, float y, int at_x, int at_y) 
         return NULL;
     layer = &one;
     finding = 1;
-    paint_box(page_box);
+    size_t first = page_above.count;  // nothing behind an open dialog can be reached
+    while (first && !(node_is(page_above.items[first - 1], W_dialog) && page_above.items[first - 1]->box))
+        first--;
+    if (first)
+        found = page_above.items[first - 1];
+    else
+        paint_box(page_box);
+    paint_above(first ? first - 1 : 0);
     finding = 0;
     layer = before;
     return found ? found : now.page.html;

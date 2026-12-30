@@ -47,10 +47,8 @@ FUNCTION(follow_link_of) {
 FUNCTION(is_above_page) {        // like a dialog. With a value, that changes it
     UNUSED;
     struct node *n = node_of(argv[0]);
-    if (n && argc > 1) {
-        n->state = JS_ToBool(ctx, argv[1]) ? n->state | IS_ABOVE : n->state & ~IS_ABOVE;
-        news |= LOOKS;
-    }
+    if (n && argc > 1)
+        page_raise(n, JS_ToBool(ctx, argv[1]));
     return JS_NewBool(ctx, n && n->state & IS_ABOVE);
 }
 

@@ -169,6 +169,7 @@ static void close_page(void) {
     now = (struct page_state){ 0 };
     now.last = &now.files;
     scrolled.count = 0;
+    page_above.count = 0;
     made = NULL;
     layout_forget();
     pool_empty(&style_pool);
@@ -267,6 +268,7 @@ void page_restyle(void) {
 }
 
 typeof(scrolled) scrolled;
+typeof(page_above) page_above;
 uint32_t page_moves;
 
 void page_scrolled(struct node *n) {
@@ -276,6 +278,20 @@ void page_scrolled(struct node *n) {
             return;
     if (scripts)
         ADD(&scrolled) = n;
+}
+
+void page_raise(struct node *n, int is_above) {
+    size_t kept = 0;
+    for (size_t i = 0; i < page_above.count; i++)
+        if (page_above.items[i] != n)
+            page_above.items[kept++] = page_above.items[i];
+    page_above.count = kept;
+    n->state &= ~IS_ABOVE;
+    news |= LOOKS;
+    if (!is_above)
+        return;
+    n->state |= IS_ABOVE;
+    ADD(&page_above) = n;
 }
 
 int page_scroll_to(float x, float y) {

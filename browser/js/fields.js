@@ -106,7 +106,6 @@ const setMark = (field, from, to, way) => {
         fail('InvalidStateError', `The input element's type ('${field.type}') does not support selection.`);
     from = Math.min(from >>> 0, to >>> 0);
     native.mark(field, from, to >>> 0, way === 'backward');
-    store(field).way = way === 'backward' || way === 'forward' ? way : 'none';
     later(() => fire(field, 'selectionchange', { bubbles: true }));
 };
 for (const kind of [HTMLInputElement, HTMLTextAreaElement])
@@ -115,7 +114,7 @@ for (const kind of [HTMLInputElement, HTMLTextAreaElement])
         set selectionStart(value) { setMark(this, value, Math.max(value, native.marked(this)[1]), this.selectionDirection); },
         get selectionEnd() { return canMark(this) ? native.marked(this)[1] : null; },
         set selectionEnd(value) { setMark(this, native.marked(this)[0], value, this.selectionDirection); },
-        get selectionDirection() { return canMark(this) ? native.marked(this)[2] ? 'backward' : store(this).way || 'none' : null; },
+        get selectionDirection() { return canMark(this) ? native.marked(this)[2] ? 'backward' : 'forward' : null; },
         set selectionDirection(value) { setMark(this, native.marked(this)[0], native.marked(this)[1], value); },
         setSelectionRange(from, to, way) { setMark(this, from, to, way); },
         setRangeText(text, from, to, mode = 'preserve') {
@@ -346,7 +345,11 @@ function submit(form, button, isTrusted) {
     const isChecked = !form.noValidate && !(button && button.formNoValidate);
     if (isChecked && !HTMLFormElement.prototype.reportValidity.call(form))
         return;
-    if (dispatch(form, new window.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: button }), isTrusted))
+    if (!dispatch(form, new window.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: button }), isTrusted))
+        return;
+    if ((button && hasAttribute(button, 'formmethod') ? button.formMethod : form.method) === 'dialog')
+        form.closest('dialog')?.close(button ? button.value : undefined);
+    else
         native.send(form, button);
 }
 

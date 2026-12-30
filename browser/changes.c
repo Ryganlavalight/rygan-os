@@ -80,6 +80,8 @@ static void leave(struct node *top) {
         react(n, "disconnectedCallback");
         n->state &= ~(HOVERED | FOCUSED | FOCUS_SEEN | FOCUS_IN);
         n->box = NULL;
+        if (n->state & IS_ABOVE)
+            page_raise(n, 0);
         style_forget(n);
     }
 }
@@ -177,6 +179,8 @@ static void look_at_attribute(struct node *n, word name, const char *value) {
     }
     if (name == W_value && n->edit && !n->edit->is_new)
         field_forget(n);
+    if (name == W_open && node_is(n, W_details))
+        script_tell(HOOK_details, 1, (JSValue[]){ object_of(scripts, n) });
     if (name == W_src || name == W_srcset || name == W_sizes || name == W_href || name == W_rel) {
         n->file = NULL;
         n->state &= ~LOADS;
