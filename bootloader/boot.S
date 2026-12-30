@@ -1,101 +1,18 @@
-// Our own bootloader. When a PC with a classic BIOS starts from a disk, the BIOS only loads its first 512 bytes, to address
-// 0x7c00, and runs them in the 16-bit mode from 1981. Ours load the rest of the bootloader.
+// The second part of our own bootloader. The first 512 bytes of the CD (cd.S) or of RYGAN's disk (disk.S) have loaded all of
+// it, together with RYGAN and its programs. Those 512 bytes may be from another version, so nothing in here uses them.
 #define WIDTH  1280    // the screen, in dots
 #define HEIGHT 800
 #define TABLES 0x1000  // six page tables go here, below the stack
+#define STACK  0x7c00  // that grows down from here
 
-    .section .start, "ax"
+    .section .next, "ax"
     .code16
-    .globl _start
-_start:
-    xor %ax, %ax
-    mov %ax, %ds
-    mov %ax, %es
-    mov %ax, %ss
-    mov $_start, %sp     // the stack grows down from here
-    cld
-
-    mov $hello, %si
-    call print
-
-    mov $0x0200 + 17, %ax  // read 17 sectors of 512 bytes, the rest of a floppy disk's first track
-    mov $next, %bx         // to the place right behind these 512 bytes
-    mov $2, %cx            // from sector 2 on. The BIOS counts them from 1
-    mov $0, %dh            // on the first side of the disk. Its number is in dl, where the BIOS left it
-    int $0x13
-    jnc next
-failed:
-    mov $unreadable, %si
-    call print
-
-stop:
-    hlt
-    jmp stop
-
-// Shows the text at si.
-print:
-    lodsb
-    test %al, %al
-    jz 1f
-    call print_char
-    jmp print
-1:  ret
-
-// Shows the character in al.
-print_char:
-    mov $0x0e, %ah
-    mov $7, %bx  // in light grey
-    int $0x10
-    ret
-
-hello:
-    .asciz "\r\nHello from the first 512 bytes of RYGAN's own bootloader.\r\n"
-unreadable:
-    .asciz "The next part can't be read from the disk.\r\n"
-
-    .org 510
-    .word 0xaa55  // the BIOS only starts disks that have this here
-
+    .globl next
 next:
-    mov $loaded, %si
-    call print
-
-    // RYGAN and its programs are on the disk behind the bootloader. We load them sector by sector, to the place behind it.
-    // shortcut: trusts what the BIOS says about the disk. That's fine for CDs, floppy disks and hard disks, but it can be
-    // wrong for USB sticks, so use int 0x13 with ah = 0x42 for those if RYGAN ever has to start from one
-    push %dx               // the disk's number
-    mov $8, %ah            // how many sectors does a track have, and how many sides are there?
-    int $0x13
-    jc failed
-    and $0x3f, %cl
-    mov %cl, last_sector
-    mov %dh, last_side
-    pop %dx
-    mov $0, %dh            // the first side
-    mov $1 + 18, %cx       // of the first track. Its first 18 sectors are here already
-    mov $(0x7c00 + 18 * 512) / 16, %ax
-    mov %ax, %es           // the BIOS writes to es * 16 + bx, so that it gets beyond the first 64 KB
-    mov $0, %bx
-    mov $sectors, %bp      // boot.ld counts them
-1:  cmp last_sector, %cl
-    jbe 2f
-    mov $1, %cl            // go on with the other side of this track
-    inc %dh
-    cmp last_side, %dh
-    jbe 2f
-    mov $0, %dh            // go on with the next track
-    inc %ch
-2:  mov $0x0201, %ax       // read one sector
-    int $0x13
-    jc failed
-    mov %es, %ax
-    add $512 / 16, %ax
+    mov %di, chosen        // for main.c
+    mov $0, %ax
     mov %ax, %es
-    inc %cl
-    dec %bp
-    jnz 1b
-    mov %bp, %es           // 0 again
-    mov $rygan_loaded, %si
+    mov $loaded, %si
     call print
     mov $sectors, %eax
     shr %eax
@@ -128,10 +45,14 @@ next:
     mov %ebp, %eax
     shr $10, %eax
     call print_number
-    mov $wait, %si
+    mov $enough, %si
     call print
 
-    // The BIOS's clock wakes the processor about 18 times a second, and a key wakes it too.
+    // disk.S has waited already. The BIOS's clock wakes the processor about 18 times a second, and a key wakes it too.
+    cmpw $0, chosen
+    jne picture
+    mov $wait, %si
+    call print
     sti
     mov $3 * 18, %cx
 1:  hlt
@@ -140,6 +61,7 @@ next:
     loopz 1b
 
     // The graphics card has a list of modes. We want the one with the right size and 32 bits for each dot.
+picture:
     mov $0x4f00, %ax
     mov $modes, %di
     int $0x10
@@ -179,7 +101,7 @@ climb:
     mov %ax, %ds
     mov %ax, %es
     mov %ax, %ss
-    mov $_start, %esp
+    mov $STACK, %esp
 
     // 64-bit mode only works with page tables, which say where in the memory every address is. Ours cover the first 4 GB in
     // pages of 2 MB, and every address is just where it says: one table of level 4, one of level 3 and four of level 2.
@@ -236,14 +158,16 @@ print_number:
     add $'0', %al
     jmp print_char
 
+#include "print.S"
+
 loaded:
-    .asciz "They loaded the next part from the disk, and this line comes from there.\r\n"
-rygan_loaded:
-    .asciz "RYGAN and its programs are in memory now, too. They have "
+    .asciz "The rest of the bootloader, RYGAN and its programs are in memory now: "
 memory:
     .asciz " KB.\r\nThe BIOS says that this PC has "
+enough:
+    .asciz " MB of memory.\r\n"
 wait:
-    .asciz " MB of memory.\r\nRYGAN starts in 3 seconds, or when you press a key.\r\n"
+    .asciz "RYGAN starts in 3 seconds, or when you press a key.\r\n"
 no_mode:
     .asciz "The graphics card can't show 1280 x 800 dots.\r\n"
 
@@ -259,11 +183,9 @@ segments:
 
 // The BIOS's answers.
     .data
-last_sector:
-    .byte 0  // of a track
-last_side:
-    .byte 0  // of the disk
-    .globl pieces, mode
+    .globl chosen, pieces, mode
+chosen:
+    .word 0  // where disk.S has the entry of this version in its list, or 0 if this comes from the CD
 pieces:
     .skip 20 * 50  // of memory. Proxmox's BIOS has 2 or 3 that are free to use
 pieces_end:

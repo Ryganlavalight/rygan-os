@@ -37,6 +37,7 @@ void kmain(void) {
     memory_print();
     print(" Self-test passed.\n");
     files_start();
+    files_update();
     clock_start();
     line_start();
     editor_start();

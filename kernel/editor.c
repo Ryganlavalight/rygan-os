@@ -263,6 +263,10 @@ void editor_key(char key) {
         clipboard_set(text + from, to - from);
     int edits_text = key == KEY_CUT || key == KEY_PASTE || key == '\b' || key == KEY_DELETE || key == '\n' || key == '\t'
         || key >= ' ';
+    if ((edits_text || key == KEY_UNDO) && begins(name, OWN)) {  // nobody could save that, or open another file afterwards
+        set_note(0, NOT_YOURS);
+        return;
+    }
     if (edits_text && (from != to || key == KEY_PASTE || after_break))
         remember();
     if (key == KEY_F5) {

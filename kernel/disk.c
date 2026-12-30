@@ -8,8 +8,8 @@
 #define DRIVE    6     // two drives can share a cable, and this picks one of them
 #define COMMAND  7     // reading it gives the status instead
 
-#define READ     0x20
-#define WRITE    0x30
+#define READ     0xc8
+#define WRITE    0xca
 #define FLUSH    0xe7
 #define IDENTIFY 0xec
 #define IDENTIFY_CD 0xa1
@@ -26,6 +26,27 @@ struct drive {
 static struct drive disk, cd;
 uint32_t disk_sectors;
 
+// The controller that the drives are on moves whole blocks between a disk and the memory by itself. For a VM, that's a lot
+// quicker than one word after the other. These are its registers for one of the cables, counted from the first port.
+#define MOVE     0     // starts it
+#define START    1
+#define FROM_DISK 8    // into the memory. Without this, it's the other way round
+#define STATE    2     // writing DONE and WRONG here sets them back
+#define WRONG    2
+#define DONE     4
+#define PLACE    4     // where the list of pieces is
+
+#define IDE      0x0101  // how the controller introduces itself on the PCI bus
+#define PCI_KIND 8
+#define PCI_MOVES 32   // the register with the first port for all this
+#define MOST     128   // sectors at a time
+static struct {
+    uint32_t place;
+    uint16_t size, last;  // 0x8000 for the last piece
+} *pieces;                // of `block`. A piece can't go across a border of 64 KB in the memory, so each one is just a page
+static uint8_t *block;
+static uint16_t moves;    // the first port
+
 // Waits until the drive is ready. Returns 1 if it then expects what we do: to pass on DATA, or nothing more.
 static int ready(struct drive d, uint8_t expected) {
     uint64_t end = ticks + 30 * TICKS_PER_SECOND;
@@ -36,13 +57,17 @@ static int ready(struct drive d, uint8_t expected) {
     return (status & (FAILED | DATA)) == expected;
 }
 
-static int command(struct drive d, uint8_t what, uint32_t sector, uint8_t expected) {
+static void ask(struct drive d, uint8_t what, uint32_t sector, uint8_t count) {
     outb(d.port + DRIVE, d.number | sector >> 24);
-    outb(d.port + COUNT, 1);
+    outb(d.port + COUNT, count);
     outb(d.port + NUMBER, sector);
     outb(d.port + NUMBER + 1, sector >> 8);
     outb(d.port + NUMBER + 2, sector >> 16);
     outb(d.port + COMMAND, what);
+}
+
+static int command(struct drive d, uint8_t what, uint32_t sector, uint8_t expected) {
+    ask(d, what, sector, 1);
     return ready(d, expected);
 }
 
@@ -51,48 +76,78 @@ static void take_in(struct drive d, void *to, size_t bytes) {
     asm volatile("rep insw" : "+D"(to), "+c"(words) : "d"(d.port) : "memory");
 }
 
-static int read(struct drive d, uint8_t what, uint32_t sector, void *to) {
-    if (!command(d, what, sector, DATA))
-        return 0;
-    take_in(d, to, SECTOR);
-    return 1;
-}
-
 // Finds the first drive that answers this question. Hard disks and CD drives have different ones.
 static struct drive find(uint8_t question, uint16_t facts[SECTOR / 2]) {
     for (int place = 0; place < 4; place++) {  // two cables with two drives each
         struct drive d = { place < 2 ? 0x1f0 : 0x170, 0xe0 | place % 2 << 4 };
         outb(d.port + DRIVE, d.number);
-        if (inb(d.port + COMMAND) != 0xff && read(d, question, 0, facts))  // 0xff means that nothing is there
+        if (inb(d.port + COMMAND) != 0xff && command(d, question, 0, DATA)) {  // 0xff means that nothing is there
+            take_in(d, facts, SECTOR);
             return d;
+        }
     }
     return (struct drive){ 0 };
 }
 
-// shortcut: IDE only, one sector at a time and 128 GB at most, switch to virtio when that's too slow or too small
+// shortcut: IDE only and 128 GB at most, switch to virtio when that's too small
 int disk_start(void) {
     uint16_t facts[SECTOR / 2];
+    uint32_t device = 0;
     disk = find(IDENTIFY, facts);
-    if (disk.port)
-        disk_sectors = facts[60] | (uint32_t)facts[61] << 16;
-    return disk.port != 0;
+    while (disk.port && device < PCI_DEVICES && pci(device, PCI_KIND) >> 16 != IDE)
+        device++;
+    block = memory_take(MOST * SECTOR);
+    pieces = memory_take(PAGE);
+    if (!disk.port || device == PCI_DEVICES || !block || !pieces)
+        return 0;
+    disk_sectors = facts[60] | (uint32_t)facts[61] << 16;
+    moves = (pci(device, PCI_MOVES) & ~3u) + (disk.port == 0x1f0 ? 0 : 8);
+    const uint32_t may = pci(device, PCI_COMMAND) & 0xffff;
+    outl(0xcfc, may | PCI_PORTS | PCI_MASTER);
+    for (int i = 0; i < MOST * SECTOR / PAGE; i++) {
+        pieces[i].place = block - memory_window + i * PAGE;
+        pieces[i].size = PAGE;
+        pieces[i].last = i == MOST * SECTOR / PAGE - 1 ? 0x8000 : 0;
+    }
+    return 1;
+}
+
+// Moves so many sectors between the disk and `block`.
+static int move(uint8_t what, uint32_t sector, uint32_t count) {
+    const uint8_t way = what == READ ? FROM_DISK : 0;
+    const uint64_t end = ticks + 30 * TICKS_PER_SECOND;
+    outl(moves + PLACE, (uint8_t *)pieces - memory_window);
+    outb(moves + MOVE, way);
+    outb(moves + STATE, DONE | WRONG);
+    ask(disk, what, sector, count);
+    outb(moves + MOVE, way | START);
+    while (!(inb(moves + STATE) & DONE))
+        if (ticks > end)
+            return 0;
+    outb(moves + MOVE, way);
+    return ready(disk, 0) && !(inb(moves + STATE) & WRONG);
 }
 
 int disk_read(uint32_t sector, void *to, uint32_t count) {
-    for (uint32_t i = 0; i < count; i++)
-        if (!read(disk, READ, sector + i, (uint8_t *)to + i * SECTOR))
+    for (uint32_t some; count; count -= some) {
+        some = count < MOST ? count : MOST;
+        if (!move(READ, sector, some))
             return 0;
+        memcpy(to, block, some * SECTOR);
+        sector += some;
+        to = (uint8_t *)to + some * SECTOR;
+    }
     return 1;
 }
 
 int disk_write(uint32_t sector, const void *from, uint32_t count) {
-    for (; count; count--) {
-        size_t words = SECTOR / 2;
-        if (!command(disk, WRITE, sector++, DATA))
+    for (uint32_t some; count; count -= some) {
+        some = count < MOST ? count : MOST;
+        memcpy(block, from, some * SECTOR);
+        if (!move(WRITE, sector, some))
             return 0;
-        asm volatile("rep outsw" : "+S"(from), "+c"(words) : "d"(disk.port) : "memory");  // also moves `from` forward
-        if (!ready(disk, 0))
-            return 0;
+        sector += some;
+        from = (const uint8_t *)from + some * SECTOR;
     }
     return command(disk, FLUSH, 0, 0);  // the disk may have kept some of it in its own memory until now
 }

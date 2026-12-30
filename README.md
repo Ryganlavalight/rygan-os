@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 2.8.1, on its way to 3.0, which builds itself. It starts with its own bootloader and shows its desktop. It's on the network: it has a web browser of its own that shows websites the way they're meant to look and logs in to them, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, shows your programs and below them the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
+**Where we are:** RYGAN 2.9, on its way to 3.0, which builds itself. It starts from its own disk with its own bootloader, and shows its desktop. It's on the network: it has a web browser of its own that shows websites the way they're meant to look and logs in to them, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, shows your programs and below them the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -55,9 +55,13 @@ RYGAN also runs programs that weren't made for it, as long as they only need a C
 
 If your VM doesn't have a disk yet, type `shutdown` in RYGAN's terminal. Then open the VM's **Hardware**, choose **Add** and **Hard Disk** and use the settings from the Disks row. RYGAN sets up a new, empty disk on its own the next time it starts, and never touches a disk with something else on it.
 
+The first time that RYGAN starts, it copies itself from the CD to its disk, and doesn't need the CD after that. To take it out, open the VM's **Hardware**, then **CD/DVD Drive**, and pick **Do not use any media**. In the VM's **Options**, the **Boot Order** needs a check mark for the disk, `ide0`, and it should be the first in the list.
+
 If your VM doesn't have a network card yet, type `shutdown` in RYGAN's terminal. Then open the VM's **Hardware**, choose **Add** and **Network Device**, and pick the model **Intel E1000**.
 
-After each new build, upload `rygan.iso` again (it replaces the old one), type `shutdown` in RYGAN's terminal and start the VM again. `reboot` isn't enough, because the VM only opens the new file properly when it starts. If RYGAN doesn't answer, use **Stop** in Proxmox, not **Shutdown**: RYGAN can't hear that button yet.
+After each new build, upload `rygan.iso` again (it replaces the old one), pick it in the **CD/DVD Drive** if you've taken it out, type `shutdown` in RYGAN's terminal and start the VM again. RYGAN copies the new version to its disk and restarts by itself. `reboot` isn't enough, because the VM only opens the new file properly when it starts. If RYGAN doesn't answer, use **Stop** in Proxmox, not **Shutdown**: RYGAN can't hear that button yet.
+
+The version before stays on the disk, too. If a new one doesn't start, start the VM again and press **2** in its console within 3 seconds. That starts the one before. **3** goes on with the CD.
 
 ## Use the terminal
 
@@ -87,6 +91,7 @@ In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all
 - RYGAN's font is the one from the first PCs. It has letters like é, and characters like ½ and →, but not all that there are. The others look like a `?`, and stay in the file as they are.
 - In the terminal and in the browser, drag over text and press Ctrl+C to copy it. In the terminal, Ctrl+V pastes one line.
 - A name can have about 100 characters, together with the folders it's in. There can be 4096 files and folders. What you delete is gone for good.
+- RYGAN itself is in the folder `rygan`, with a folder for each version. You can look at everything in there and copy it, but only an update changes it.
 - To make room for that many, RYGAN 2.2 changes the list of files on disks from before. Older versions then say that something else is on the disk and leave it alone.
 
 ## Run programs
@@ -131,7 +136,7 @@ RYGAN can turn C code into programs. C is the language that RYGAN itself is writ
 - A program can use the standard C library, except for folders, threads and starting other programs. It only gets at the files that you name behind it when you run it, like all programs.
 - `run hello.c` in the terminal does the same as F5. `run hello` starts the program again as it was the last time.
 - F5 only takes the file that's in the editor. If your code is in several files, name them all in the terminal, like `compile game.c map.c`. The program is named after the first one, so `run game` starts it.
-- The compiler is Tiny C, a program by others, and `compiler/licenses.txt` says by whom. The first F5 after an update copies it from the CD into the folder `compiler`. If something in there breaks, delete the folder in the Files app, and the next F5 gets it again. So don't keep your own files in it.
+- The compiler is Tiny C, a program by others, and `compiler/licenses.txt` says by whom. On RYGAN, it's in the folder of the version that runs, like `rygan/2.9/compiler`.
 
 ## Make an app
 
@@ -158,7 +163,7 @@ int main(void) {
 - `window` takes a name, and how many characters fit next to each other and below each other.
 - `button` takes its place, its size, its text, a key and a color. A click on it is the same as pressing that key. The place at the top left is `0, 0`.
 - After a click anywhere else, `wait_key()` returns `KEY_CLICK`, and `mouse_column` and `mouse_row` say where it was. While someone drags the mouse, it returns `KEY_DRAG`.
-- The file `compiler/include/rygan.h` on RYGAN has the rest. If you use other `#include` lines, that one has to be the last.
+- The file `rygan.h` has the rest. On RYGAN, it's in the compiler's folder, like `rygan/2.9/compiler/include/rygan.h`. If you use other `#include` lines, that one has to be the last.
 - [A calculator](compiler/calculator.c) is a bigger example. `programs/` has the games from the store. They work without the C library, so they are much smaller.
 - To take an app out of the menu, delete its program in the Files app.
 
@@ -175,7 +180,7 @@ int main(void) {
 - Websites use cookies to know that it's still you. RYGAN keeps those that should last in the file `settings/cookies`, and a website only gets its own. `delete settings/cookies` logs you out everywhere.
 - It can't run scripts yet, so videos and web apps don't work, and neither do the parts of a website that need them. If a page is empty without its scripts, the browser says so.
 
-The browser is a program of its own. RYGAN keeps it away from your files and from everything else, because nobody knows what's in a web page. It's on the CD, so that has to be in the drive when you open the first window. What reads the pictures and the fonts themselves come from others, `browser/licenses.txt` says from whom.
+The browser is a program of its own. RYGAN keeps it away from your files and from everything else, because nobody knows what's in a web page. What reads the pictures and the fonts themselves come from others, `browser/licenses.txt` says from whom.
 
 `test-pages.sh` compares where the browser puts things with what Chromium does, for the pages in `test-pages/`. To add a page there, run `test-pages.js` with it.
 
@@ -193,6 +198,8 @@ The encryption is the one part of the kernel that isn't ours: it's [BearSSL](htt
 
 ## How RYGAN starts
 
-RYGAN has its own bootloader, in `bootloader/`. When the VM starts, its BIOS loads the first 512 bytes from the CD, and they load the rest of the bootloader, RYGAN and the programs. The bootloader asks the BIOS how much memory there is and waits for 3 seconds, or until you press a key. Then it switches on the graphics and takes the processor from its 16-bit mode up to 32-bit and then 64-bit mode. In the end, it puts RYGAN in its place in the memory and starts it.
+RYGAN has its own bootloader, in `bootloader/`. When the VM starts, its BIOS only loads the first 512 bytes from the disk. They show which versions of RYGAN are there, and load the one that you pick, together with the rest of the bootloader. If nobody presses a key for 3 seconds, that's the newest one. The rest of the bootloader asks the BIOS how much memory there is, switches on the graphics and takes the processor from its 16-bit mode up to 32-bit and then 64-bit mode. In the end, it puts RYGAN in its place in the memory and starts it. The CD has 512 bytes of its own at its start, and otherwise the same bootloader.
+
+RYGAN itself is a folder with the file `start` (the bootloader, the kernel and two programs), the browser and the compiler. When there's another CD in the drive than the last time, RYGAN copies that folder from the CD to its disk. The first 512 bytes of the disk only change after everything else is in its place. So if the power goes off in the middle of that, the version before still starts, and RYGAN tries again.
 
 This needs a classic BIOS, like the one that Proxmox gives its VMs unless you pick UEFI.

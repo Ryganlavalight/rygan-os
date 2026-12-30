@@ -3,9 +3,6 @@
 #include "kernel.h"
 
 #define INTEL_E1000   0x100e8086  // how the card introduces itself on the PCI bus
-#define PCI_COMMAND   4
-#define PCI_MEMORY    2           // it may answer at its place in memory,
-#define PCI_MASTER    4           // and use the VM's memory by itself
 #define PCI_PLACE     16
 
 // The card's registers, counted in bytes from its place in memory.
@@ -43,11 +40,6 @@ static volatile uint8_t *card;
 static volatile struct place *receiving, *sending;
 static uint8_t *received, *sent;  // the packets themselves
 
-static uint32_t pci(uint32_t device, uint32_t what) {
-    outl(0xcf8, 0x80000000 | device << 11 | what);
-    return inl(0xcfc);
-}
-
 static volatile uint32_t *reg(uint32_t which) {
     return (volatile uint32_t *)(card + which);
 }
@@ -68,9 +60,9 @@ static volatile struct place *ring_start(uint32_t which, uint8_t *packets) {
 
 int card_start(uint8_t mac[6]) {
     uint32_t device = 0;
-    while (device < 1 << 13 && pci(device, 0) != INTEL_E1000)
-        device++;
-    if (device == 1 << 13)
+    while (device < PCI_DEVICES && pci(device, 0) != INTEL_E1000)
+        device += 8;
+    if (device == PCI_DEVICES)
         return 0;
     uint32_t command = pci(device, PCI_COMMAND);
     outl(0xcfc, (command & 0xffff) | PCI_MEMORY | PCI_MASTER);

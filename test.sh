@@ -85,27 +85,3 @@ if ! saw 1 "^Disk: 8 MB, but something else is on it" || ! cmp "$log.disk" "$log
     exit 1
 fi
 echo "RYGAN boots to its desktop, opens its apps, obeys its commands, does several things at once and keeps its files."
-
-# From a CD, the BIOS loads a bit more than the first 512 bytes. So the bootloader has to start RYGAN from a hard disk, too.
-# Its text says how much memory there is, and the BIOS keeps a bit of the 512 MB. The BIOS's text screen has a byte with the
-# colour, 7, behind every character.
-text_is_right() {
-    tr -d '\007' < "$log.9" | grep -q "this line comes from there.* has 511 MB of memory.*press a key"
-}
-: > "$log"
-: > "$log.9"
-{
-    for i in $(seq 150); do
-        text_is_right && break
-        echo "pmemsave 0xb8000 4000 \\\"$log.9\\\"" && sleep 0.2
-    done
-    saw 1 "^Memory: 511 MB, [45][0-9][0-9] MB free. Self-test passed.$" && saw 1 "^Type help" && sleep 1 && picture 2
-    echo quit
-} | vm -drive file=build/bootloader/cd/floppy.img,format=raw,snapshot=on,if=none,id=boot \
-    -device ide-hd,drive=boot,bus=ide.0,unit=1,bootindex=1
-if ! text_is_right || ! same 1 2; then
-    echo "FAILED. The bootloader doesn't start RYGAN from a hard disk. The log:"
-    cat "$log"
-    exit 1
-fi
-echo "The bootloader also starts RYGAN from a hard disk."
