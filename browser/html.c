@@ -1995,6 +1995,8 @@ char *html_from_xml(char *text, size_t *length) {
                 ADD(&out) = '>';
             is_raw = !is_closed && (!strcmp(search, " style ") || !strcmp(search, " script "));
             at = stop;
+            if (at < end && *at == '\n' && (!strcmp(search, " pre ") || !strcmp(search, " textarea ") || !strcmp(search, " listing ")))
+                ADD(&out) = '\n';  // the first one in there isn't left out like in other pages
         } else {
             ADD(&out) = *at++;
         }

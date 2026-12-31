@@ -79,6 +79,13 @@ static const char *read_escape(const char *at, const char *end, char *to, size_t
     return at;
 }
 
+static const char *skip_escape(const char *at, const char *end) {
+    int digits = 0;
+    for (at++; at < end && digits < 6 && (is_digit(*at) || (is_letter(*at) && (*at | 32) <= 'f')); digits++)
+        at++;
+    return at + (at < end && (!digits || is_blank(*at)));
+}
+
 struct text { const char *at; size_t length; };
 static const char *read_name(const char *at, const char *end, struct text *name) {
     const char *start = at;
@@ -102,34 +109,32 @@ static const char *read_name(const char *at, const char *end, struct text *name)
     return at;
 }
 
+static struct text without_escapes(const char *from, const char *end) {
+    struct text text = { from, end - from };
+    if (from == end || !memchr(from, '\\', end - from))
+        return text;
+    char *copy = pool_take(read_pool(), (end - from) * 3 + 8);
+    text = (struct text){ copy, 0 };
+    while (from < end) {
+        if (*from != '\\')
+            copy[text.length++] = *from++;
+        else if (from + 1 < end && from[1] == '\n')
+            from += 2;
+        else
+            from = read_escape(from + 1, end, copy, &text.length);
+    }
+    return text;
+}
+
 static const char *read_string(const char *at, const char *end, struct text *string) {
     const char quote = *at++, *start = at;
-    int escapes = 0;
-    for (; at < end && *at != quote && *at != '\n'; at++)
-        if (*at == '\\' && at + 1 < end) {
-            escapes = 1;
-            at++;
-        }
-    *string = (struct text){ start, at - start };
-    if (at < end && *at == '\n') {
-        *string = (struct text){ 0 };
+    while (at < end && *at != quote && *at != '\n')
+        at = *at == '\\' ? skip_escape(at, end) : at + 1;
+    *string = (struct text){ 0 };
+    if (at < end && *at == '\n')
         return at;
-    }
-    const char *after = at + (at < end);
-    if (escapes) {
-        char *copy = pool_take(read_pool(), (at - start) * 3 + 8);
-        size_t length = 0;
-        for (const char *from = start; from < at;) {
-            if (*from != '\\')
-                copy[length++] = *from++;
-            else if (from[1] == '\n')
-                from += 2;
-            else
-                from = read_escape(from + 1, at, copy, &length);
-        }
-        *string = (struct text){ copy, length };
-    }
-    return after;
+    *string = without_escapes(start, at);
+    return at + (at < end);
 }
 
 static const char *read_address(const char *at, const char *end, struct text *address) {
@@ -139,14 +144,14 @@ static const char *read_address(const char *at, const char *end, struct text *ad
     int is_bad = 0;
     while (at < end && *at != ')' && !is_blank(*at)) {
         is_bad |= *at == '"' || *at == '\'' || *at == '(' || (*at == '\\' && at + 1 < end && at[1] == '\n');
-        at += *at == '\\' && at + 1 < end ? 2 : 1;
+        at = *at == '\\' ? skip_escape(at, end) : at + 1;
     }
     for (stop = at; at < end && is_blank(*at);)
         at++;
     is_bad |= at < end && *at != ')';
     while (at < end && *at != ')')
         at += *at == '\\' && at + 1 < end ? 2 : 1;
-    *address = is_bad ? (struct text){ 0 } : (struct text){ start, stop - start };
+    *address = is_bad ? (struct text){ 0 } : without_escapes(start, stop);
     return at + (at < end);
 }
 
@@ -250,23 +255,12 @@ void css_match(struct tokens *tokens) {
     for (struct token *t = start; t < end; t++) {
         if (t->kind == FUNCTION || t->kind == OPEN_) {
             ADD(&open) = t;
-        } else if (t->kind == CLOSE) {
-            size_t i = open.count;
-            while (i) {
-                const struct token *o = open.items[--i];
-                const char closes = o->kind == FUNCTION || o->name == '(' ? ')' : o->name == '[' ? ']' : '}';
-                if (closes == (char)t->name)
-                    break;
-                if (o->kind == OPEN_ && o->name == '{')  // only a } ends a rule
-                    i = 0;
-            }
-            if (open.count && i < open.count) {
-                const struct token *o = open.items[i];
-                const char closes = o->kind == FUNCTION || o->name == '(' ? ')' : o->name == '[' ? ']' : '}';
-                if (closes != (char)t->name)
-                    continue;
-                for (; open.count > i; open.count--)
-                    open.items[open.count - 1]->length = t - open.items[open.count - 1] - 1;
+        } else if (t->kind == CLOSE && open.count) {  // one that doesn't belong to the last bracket closes nothing
+            struct token *o = open.items[open.count - 1];
+            const char closes = o->kind == FUNCTION || o->name == '(' ? ')' : o->name == '[' ? ']' : '}';
+            if (closes == (char)t->name) {
+                o->length = t - o - 1;
+                open.count--;
             }
         }
     }

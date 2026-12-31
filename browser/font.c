@@ -128,7 +128,7 @@ static float top_of(const struct font *f, char letter) {
 // How far letters reach up and down. It's in there up to three times, and not every font has all of them.
 static void read_heights(struct font *f, uint32_t hhea, uint32_t os2) {
     f->ascent = s16(f, hhea + 4);
-    f->descent = -s16(f, hhea + 6);
+    f->descent = abs(s16(f, hhea + 6));  // some fonts have the wrong sign
     f->gap = s16(f, hhea + 8);
     if (os2 && (u16(f, os2 + 62) & 128 || (!f->ascent && !f->descent))) {  // it would rather have these numbers
         f->ascent = s16(f, os2 + 68);

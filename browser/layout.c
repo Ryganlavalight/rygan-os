@@ -548,7 +548,7 @@ static void lay_block(struct box *b, struct flow *f, float x, float y, float aro
     const float inside = lay_inside(b, f, x, y, inner_h, !b->border[TOP] && !b->padding[TOP], &under);
     const int is_empty = b->style->apart & APART_HEIGHT;
     const int is_closed = h != NOTHING || b->border[BOTTOM] || b->padding[BOTTOM] || is_empty || shaped != NOTHING;
-    float natural = (is_empty ? empty_height(b) : inside + (is_closed && shaped == NOTHING ? sum(under) : 0)) + upright(b);
+    float natural = (is_empty ? empty_height(b) : max2(inside + (is_closed && shaped == NOTHING ? sum(under) : 0), 0)) + upright(b);
     if (shaped != NOTHING)
         natural = b->style->min_height.kind == AUTO ? max2(shaped, natural) : shaped;
     b->h = snap(h != NOTHING ? h : limited_height(b, natural, around_h));
@@ -567,7 +567,9 @@ static float lay_beside(struct box *b, const struct style *around, struct flow *
             const int fits = !takes_all(b) && b->style->width.kind == AUTO && (b->kind == TABLE_BOX || !is_like_picture(b));
             const float wide = is_free ? block_width(b, w, around_h) : takes_all(b) ? limited_width(b, max2(to - from, across(b)), w)
                                : fits ? limited_width(b, fitting_width(b, to - from), w) : block_width(b, w, around_h);
-            const float next = is_free || wide <= right - left + 0.02f ? NOTHING : flow_next(f, y);
+            // Its margin at the end doesn't count then, and the one at the start only if there's a float at its end.
+            const float room = around->direction == W_rtl ? (left > x ? to : right) - left : right - (right < x + w ? from : left);
+            const float next = is_free || (wide <= room + 0.02f && room >= 0) ? NOTHING : flow_next(f, y);
             if (next != NOTHING) {
                 y = next;
                 break;
@@ -577,7 +579,7 @@ static float lay_beside(struct box *b, const struct style *around, struct flow *
             flow_room(f, y, max2(b->h, high), &left, &right);  // maybe there are more further down
             if ((left == old_left && right == old_right) || again > 4) {
                 b->x = is_free ? block_x(b, around, w) : block_way(b) != W_normal ? left - x + block_x(b, around, right - left)
-                       : max2(left - x, around->direction == W_rtl ? to - x - b->w : block_x(b, around, right - x));
+                       : around->direction == W_rtl ? to - x - b->w : max2(left - x, block_x(b, around, right - x));
                 if (!is_free && b->style->margin[LEFT].kind == AUTO)
                     b->x = from - x + max2(to - from - b->w, 0) / (b->style->margin[RIGHT].kind == AUTO ? 2 : 1);
                 return y;
@@ -843,7 +845,7 @@ void layout(struct box *b, float w, float h, int h_counts, float around_w, float
             break;
         }
         inside = lay_inside(b, &f, 0, 0, inner_h, 0, &under);
-        inside = max2(inside + sum(under), flow_bottom(&f, W_both) - b->border[TOP] - b->padding[TOP]);
+        inside = max2(max2(inside + sum(under), 0), flow_bottom(&f, W_both) - b->border[TOP] - b->padding[TOP]);
         floats.count = f.first;
     }
     }
@@ -1013,10 +1015,11 @@ static void lay_away(struct box *b, const struct box *parent, struct around a) {
         y = a.h - bottom - b->h - ends;
     const float rest_x = a.w - left - right - b->w - side_margins(b), rest_y = a.h - top - bottom - b->h - ends;
     if (left != NOTHING && right != NOTHING) {
-        const int auto_left = s->margin[LEFT].kind == AUTO, auto_right = s->margin[RIGHT].kind == AUTO;
-        b->margin[LEFT] += !auto_left ? 0 : auto_right ? max2(rest_x, 0) / 2 : rest_x;
-        b->margin[RIGHT] += !auto_right ? 0 : auto_left ? rest_x - max2(rest_x, 0) / 2 : rest_x;
-        const int is_back = parent->style->direction == W_rtl && (s->justify_self == W_auto || s->justify_self == W_normal || s->justify_self == W_stretch);
+        const int auto_left = s->margin[LEFT].kind == AUTO, auto_right = s->margin[RIGHT].kind == AUTO, is_rtl = parent->style->direction == W_rtl;
+        const float half = rest_x > 0 ? rest_x / 2 : is_rtl ? rest_x : 0;
+        b->margin[LEFT] += !auto_left ? 0 : auto_right ? half : rest_x;
+        b->margin[RIGHT] += !auto_right ? 0 : auto_left ? rest_x - half : rest_x;
+        const int is_back = is_rtl && (s->justify_self == W_auto || s->justify_self == W_normal || s->justify_self == W_stretch);
         x += auto_left || auto_right ? 0 : is_back ? rest_x : by_side(s->justify_self, rest_x);
     }
     if (top != NOTHING && bottom != NOTHING) {

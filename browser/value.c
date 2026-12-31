@@ -36,7 +36,7 @@ static float unit_of(word unit, const struct context *c) {
     const struct style *s = c->style && c->style->fonts ? c->style : NULL;
     const struct font *f = s ? s->fonts->first : NULL;
     if (s && (unit == W_ex || unit == W_ch || unit == W_ic || unit == W_cap || unit == W_lh))
-        fonts_measure(s->fonts);
+        fonts_want(s->fonts), ((struct fonts *)s->fonts)->is_measured = 1;
     switch (unit) {
     case W_px:
         return 1;

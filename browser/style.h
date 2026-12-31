@@ -134,6 +134,7 @@ struct style {
     int safe;                    // alignments that don't let anything stand over the start: a bit for each, see SAFE_CONTENT
     word table_layout, object_fit, appearance, break_inside, isolation, column_rule_style, content_visibility, box_orient;
     int dense, is_flex_item;
+    int by_text;                 // which of its colors were given as `currentcolor`, a bit for each one in own_colors[] (style.c)
     int no_bar[2];               // to the right, and down: the page doesn't want to show how far something was scrolled
     int was_inline;              // before it got a place of its own
     int own_look;                // the page says how a button or a field looks
@@ -281,6 +282,7 @@ struct fonts {                   // what that comes to
     struct wish wish;
     struct choice *choices;
     int count;
+    int is_wanted;               // something goes by it, so the first font has been ordered
     int is_measured;             // a length goes by it, like 2ex
     int no_joins, no_kerning;    // letters never become one, like "fi", and are never closer together, like "AV"
     struct sign signs[256];      // the last ones that someone asked for
@@ -295,7 +297,7 @@ enum face_state face_state(const struct face *face, int is_needed);  // if it's 
 const struct face *face_make(const char *text, size_t length);  // a font that a script brings, written like @font-face. NULL if that makes no sense
 void face_use(const struct face *face, int is_used);  // whether the page has it
 int face_is_known(const struct face *face);
-void fonts_measure(const struct fonts *f);        // for a size that goes by its letters
+void fonts_want(const struct fonts *fonts);       // they are needed, even without letters
 int fonts_need(const struct fonts *fonts, const char *text, size_t length, const struct face **needed, int most);  // the page's own fonts for that text
 void filters_forget(void);
 void fonts_forget(void);

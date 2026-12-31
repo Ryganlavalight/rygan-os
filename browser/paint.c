@@ -92,9 +92,11 @@ static int can_scroll(const struct box *b) {
 static int is_clipped(const struct style *s) { return s->has_clip && (s->position == W_absolute || s->position == W_fixed); }
 
 // Parts with a look that's for all of them together, like being see-through, are painted as a whole.
+static int is_root(const struct box *b) { return b->node && b->node == now.page.html && !b->part; }
+
 static int is_whole(const struct box *b) {
     const struct style *s = b->style;
-    return s->position == W_fixed || s->position == W_sticky || (s->has_z && (s->position != W_static || s->is_flex_item)) || s->opacity < 1
+    return is_root(b) || s->position == W_fixed || s->position == W_sticky || (s->has_z && (s->position != W_static || s->is_flex_item)) || s->opacity < 1
            || turns(s) || s->filter_count || s->mask || s->clip_path.at != s->clip_path.end || s->isolation == W_isolate || s->mix_blend_mode != W_normal || s->apart & IS_WHOLE
            || is_clipped(s);  // that's not in the rules, but it also cuts off what lies above it
 }
@@ -180,7 +182,7 @@ static struct inks prepare(struct box *b, struct around in) {
     b->is_over = !is_inline && (s->position != W_static || is_whole(b));
     if (b->is_over && in.all) {
         add_over(in.all, b);
-        in.all->has_blends |= s->mix_blend_mode != W_normal && in.all != page_box;
+        in.all->has_blends |= s->mix_blend_mode != W_normal && in.all != page_box && !is_root(in.all);
     }
     struct box *inner = !is_inline && (box_clips(b) || b->is_pinned || s->position == W_sticky || (is_turned && only_moves(matrix))) ? b : b->frame;
     in.flow = inner;
@@ -543,6 +545,23 @@ static void paint_around(const struct look *look, const struct box *b) {
         paint_background(look, dots_both(gap, dots_of(look->outer)));
 }
 
+// What's behind a row or a column only shows in its cells, not in the gaps between them.
+static void paint_in_cells(const struct look *look, const struct box *b) {
+    const struct box *in = b->parent;
+    while (in->kind != TABLE_BOX && in->parent)
+        in = in->parent;
+    const struct table *t = in->table;
+    for (int i = 0; t && i < t->cell_count; i++) {
+        const struct cell *c = &t->cells[i];
+        if (t->rows[c->row].box != b && t->rows[c->row].group != b && t->columns[c->column].box != b && t->columns[c->column].group != b)
+            continue;
+        const struct clip before = clip_to((struct area){ c->box->page_x + moved.x, c->box->page_y + moved.y, c->box->w, c->box->h }, NULL);
+        if (layer->clip.wide && layer->clip.high)
+            paint_background(look, dots_of(look->outer));
+        clip_back(before);
+    }
+}
+
 static void paint_back(const struct box *b) {
     const int count = b->part_count > 1 ? b->part_count : 1;
     if (b->style->visibility != W_visible || (b->kind == FLOW_BOX && b->is_anonymous && !b->part) || b->is_missing || paint_text_as)
@@ -581,6 +600,10 @@ static void paint_back(const struct box *b) {
             scroll_room(b, &right, &down);
             look.reach = (struct area){ look.inner.x - b->node->scroll_x, look.inner.y - b->node->scroll_y, look.inner.wide + max2(0, right), look.inner.high + max2(0, down) };
         }
+        const int is_behind = b->kind == ROW_BOX || b->kind == ROWS_BOX || b->kind == COLUMN_BOX || b->kind == COLUMNS_BOX;
+        if (is_behind && (b->style->background_color >> 24 || b->style->back.image_count))
+            paint_in_cells(&look, b);
+        look.has_no_background |= is_behind;
         if (b->legend)
             paint_around(&look, b);
         else
@@ -595,7 +618,7 @@ static void paint_edges(const struct box *b) {
     const struct table *t = b->table;
     if (!t || !t->beside || finding || b->style->visibility != W_visible)
         return;
-    const float top = b->page_y + moved.y + t->top, left = b->page_x + moved.x;
+    const float top = b->page_y + moved.y, left = b->page_x + moved.x;
     for (int row = 0; row <= t->row_count; row++) {
         const float y = top + (row < t->row_count ? t->rows[row].y : row ? t->rows[row - 1].y + t->rows[row - 1].h : 0);
         for (int column = 0; column <= t->column_count; column++) {
@@ -603,13 +626,13 @@ static void paint_edges(const struct box *b) {
             const struct edge *up = row < t->row_count ? &t->beside[row * (t->column_count + 1) + column] : NULL;
             const struct edge *across = column < t->column_count ? &t->above[row * t->column_count + column] : NULL;
             if (up && up->w > 0) {
-                const float more = table_corner(t, row, column, 1);
-                paint_edge((struct area){ x - up->w / 2, y - more, up->w, t->rows[row].h + more + table_corner(t, row + 1, column, 1) },
+                const float more = table_corner(t, row, column, up);
+                paint_edge((struct area){ x - up->w / 2, y - more, up->w, t->rows[row].h + more + table_corner(t, row + 1, column, up) },
                            LEFT, shared_style(up->style), up->color);
             }
             if (across && across->w > 0) {
-                const float more = table_corner(t, row, column, 0);
-                paint_edge((struct area){ x - more, y - across->w / 2, t->columns[column].w + more + table_corner(t, row, column + 1, 0), across->w },
+                const float more = table_corner(t, row, column, across);
+                paint_edge((struct area){ x - more, y - across->w / 2, t->columns[column].w + more + table_corner(t, row, column + 1, across), across->w },
                            TOP, shared_style(across->style), across->color);
             }
         }

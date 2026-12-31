@@ -357,6 +357,10 @@ struct tokens style_variable(const struct style *s, word name) {
     return v && v->state == KNOWN ? v->value : c ? c->value : (struct tokens){ 0 };
 }
 
+static const uint16_t own_colors[] = { OFFSET(border_color[0]), OFFSET(border_color[1]), OFFSET(border_color[2]), OFFSET(border_color[3]), OFFSET(background_color),
+    OFFSET(outline_color), OFFSET(column_rule_color), OFFSET(stop_color), OFFSET(line_color) };
+#define OWN_COLORS (sizeof own_colors / sizeof *own_colors)
+
 static int is_inherited(size_t offset) {
     return offset < OFFSET(own);
 }
@@ -405,6 +409,9 @@ static void reset(struct making *m, word property, word how) {
         const size_t offset = f ? f->offset : more_fields[i].offset, size = f ? f->size : more_fields[i].size;
         const struct style *from = is_back ? &made : how == W_inherit || (how == W_unset && is_inherited(offset)) ? m->parent : m->usual;
         memcpy((char *)m->style + offset, (const char *)from + offset, size);
+        for (size_t k = 0; from == m->parent && k < OWN_COLORS; k++)
+            if (from->by_text >> k & 1 && own_colors[k] >= offset && own_colors[k] < offset + size)
+                *(uint32_t *)((char *)m->style + own_colors[k]) = CURRENT;
     }
 }
 
@@ -737,7 +744,10 @@ static int read_font(struct tokens *t, struct making *m) {
                                                                              && !(families.at[-1].kind == MARK && families.at[-1].name == '/'))))
         families.at++;
     struct tokens probe = families;
-    if (!read_families(&probe, m) || !read_font_size(t, m) || (read_mark(t, '/') && !read_line_height(t, m)) || t->at != families.at) {
+    const int is_fine = read_families(&probe, m) && read_font_size(t, m);
+    if (m->late)
+        s->font_size = before.font_size;  // letters that are all as wide are smaller, and that's known by now
+    if (!is_fine || (read_mark(t, '/') && !read_line_height(t, m)) || t->at != families.at) {
         *s = before;
         return 0;
     }
@@ -1880,6 +1890,16 @@ static int read_dashes(struct tokens *t, struct making *m) {
     return count > 0;
 }
 
+static int is_counter(const struct token *f) {  // counter(name, type) or counters(name, "between", type)
+    struct tokens in = { f + 1, f + 1 + f->length }, name = css_split(&in, ',');
+    if (name.end - name.at != 1 || name.at->kind != NAME || name.at->name == W_none)
+        return 0;
+    const struct tokens between = f->name == W_counters ? css_split(&in, ',') : name;
+    if (between.end - between.at != 1 || (f->name == W_counters && between.at->kind != STRING))
+        return 0;
+    return in.at >= in.end || (in.end - in.at == 1 && in.at->kind == NAME) || in.at->kind == FUNCTION;
+}
+
 static int read_property(struct making *m, word property, struct tokens *t) {
     struct style *s = m->style;
     const struct context *c = &m->context;
@@ -2137,6 +2157,9 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         return 1;
     case W_content:
         s->has_content = t->at < t->end && t->at->kind == NAME && (t->at->name == W_none || t->at->name == W_normal) ? -1 : 1;
+        for (const struct token *a = t->at; a < t->end; a += a->kind == FUNCTION || a->kind == OPEN_ ? a->length + 2 : 1)
+            if (a->kind == FUNCTION && (a->name == W_counter || a->name == W_counters) && !is_counter(a))
+                return 0;
         s->content = *t;
         t->at = t->end;
         return 1;
@@ -2896,17 +2919,17 @@ static void finish(struct making *m, int is_root) {
         s->overflow_y = s->overflow_y == W_visible ? W_auto : s->overflow_y == W_clip ? W_hidden : s->overflow_y;
     }
     for (int side = 0; side < 4; side++) {
-        s->border_color[side] = real_color(s->border_color[side], s);
         if (s->border_style[side] == W_none || s->border_style[side] == W_hidden)
             s->border[side] = 0;
     }
     if (s->column_rule_style == W_none || s->column_rule_style == W_hidden)
         s->column_rule_width = 0;
-    s->background_color = real_color(s->background_color, s);
-    s->outline_color = real_color(s->outline_color, s);
-    s->column_rule_color = real_color(s->column_rule_color, s);
-    s->stop_color = real_color(s->stop_color, s);
-    s->line_color = real_color(s->line_color, s);
+    s->by_text = 0;
+    for (size_t i = 0; i < OWN_COLORS; i++) {
+        uint32_t *color = (uint32_t *)((char *)s + own_colors[i]);
+        s->by_text |= (*color == CURRENT) << i;
+        *color = real_color(*color, s);
+    }
     s->shadow = with_colors(s->shadow, s);
     s->text_shadow = with_colors(s->text_shadow, s);
     s->apart = how_far_apart(s);

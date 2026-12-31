@@ -154,7 +154,7 @@ static struct builder *place_for(struct builder *b, int kind) {
         box->own_flow = 1;
         box->on_line = missing == TABLE_BOX && b->open;
         if (box->on_line)
-            append(b->inner, box);
+            append(line_place(b), box);
         else
             put_block(b, box);
         b->between = pool_take(&layout_pool, sizeof *b->between);
@@ -433,7 +433,7 @@ static struct box *image_box(struct node *n, const struct style *s, struct file 
         b->natural_w = number_in(n, W_width, 300);
         b->natural_h = number_in(n, W_height, 150);
         b->ratio = b->natural_w / b->natural_h;
-    } else if (part || (n->name != W_video && n->name != W_iframe)) {  // these have the usual size, even with "height: auto"
+    } else if (part || (n->name != W_video && n->name != W_iframe && n->name != W_object && n->name != W_embed)) {  // these have the usual size
         b->natural_w = b->natural_h = 0;
     }
     return b;
@@ -467,7 +467,7 @@ static void add_content(struct builder *b, struct node *n, const struct style *s
         else if ((a->kind == ADDRESS || a->kind == FUNCTION) && read_image(&copy, &(struct context){ s, s, 0 }, &image) && image.kind == FROM_ADDRESS) {
             add_made_text(b, &text, s, n, part);
             first_letter.style = NULL;
-            append(line_place(b), image_box(n, style_anonymous(s, W_inline), page_file(image.address, image.length, PICTURES), part));
+            append(line_place(place_for(b, REPLACED_BOX)), image_box(n, style_anonymous(s, W_inline), page_file(image.address, image.length, PICTURES), part));
         }
     }
     add_made_text(b, &text, s, n, part);

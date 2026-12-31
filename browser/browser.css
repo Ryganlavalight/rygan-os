@@ -59,7 +59,6 @@ video { object-fit: contain }
 video:not([poster]):not([width]):not([style]) { background: black }
 audio { display: none }
 audio[controls] { display: inline-block; width: 300px; height: 54px; background: #f1f3f4; border-radius: 27px }
-object, embed { width: 300px; height: 150px }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size }
 dialog:not([open]) { display: none }
 dialog { position: absolute; inset-inline: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 1em; background: white; color: black }

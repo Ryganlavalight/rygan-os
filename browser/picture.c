@@ -174,8 +174,10 @@ int is_picture(struct node *n) {
         const char *alt = node_value(n, W_alt);
         return f ? f->state != MISSING && (f->state != HERE || picture_size(n->file, &w, &h, &ratio)) : !alt || !*alt;
     }
-    case W_object:
-        return !n->first || picture_size(picture_file(n), &w, &h, &ratio);
+    case W_object: {
+        const struct file *f = picture_file(n);
+        return f ? f->state != MISSING && (f->state != HERE || picture_size(n->file, &w, &h, &ratio)) : !n->first;
+    }
     default:
         return 0;
     }

@@ -208,8 +208,11 @@ static void collect_text(struct collector *c, struct box *t) {
                 c->last = letter;
                 continue;
             }
-            if (letter == '\r' || (!keeps && c->after_blank))
+            if (letter == '\r' || (!keeps && c->after_blank)) {
+                if (wraps && c->solid && c->l->bits[c->solid - 1].kind == BLANKS)
+                    c->l->bits[c->solid - 1].can_end = 1;  // it isn't there, but the line can still end here
                 continue;
+            }
             if (letter == '\t' && keeps) {
                 const size_t tab = add_bit(c, TAB, t);
                 add_letter(c, tab, ' ');
@@ -726,6 +729,7 @@ static struct piece *add_piece(struct maker *m, struct box *box, float x) {
 
 // The height of an empty line with this font. Even an empty inline box makes its line that high.
 static void give_height(struct level *level, const struct style *s) {
+    fonts_want(s->fonts);
     const float up = letters_up(s), down = letters_down(s), more = line_height_of(s) - up - down, above = floorf(more / 2);
     if (level->has_height)
         return;
@@ -908,6 +912,7 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
         case AWAY: {
             struct piece *p = add_piece(m, b, blanks && more_comes(l, i, stop) ? x + blanks : x);
             p->group = 0;
+            p->start = is_solid;
             text = NULL;
             break;
         }
@@ -919,7 +924,7 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
             open_level(m, b, x, !b->cut_left);
             b->first_piece = l->piece_count - 1;
             x += b->cut_left ? 0 : b->border[LEFT] + b->padding[LEFT];
-            is_solid |= !b->cut_left && b->margin[LEFT] + b->border[LEFT] + b->padding[LEFT] != 0;
+            is_solid |= !b->cut_left && (b->margin[LEFT] || b->border[LEFT] || b->padding[LEFT]);
             text = NULL;
             break;
         case ENDS:
@@ -929,7 +934,7 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
             x += b->cut_right ? 0 : b->border[RIGHT] + b->padding[RIGHT];
             close_level(m, x, !b->cut_right);
             x += b->cut_right ? 0 : b->margin[RIGHT];
-            is_solid |= !b->cut_right && b->margin[RIGHT] + b->border[RIGHT] + b->padding[RIGHT] != 0;
+            is_solid |= !b->cut_right && (b->margin[RIGHT] || b->border[RIGHT] || b->padding[RIGHT]);
             text = NULL;
             break;
         case NEW_LINE:
@@ -1062,9 +1067,9 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
         p->box->y = p->y + (is_out(p->box) ? 0 : p->box->margin[TOP]);
         if (is_out(p->box)) {
             p->box->y = line_y;
-            if (!p->box->style->was_inline) {  // a block would come below this line
+            if (!p->box->style->was_inline) {  // a block would come below this line, if there's something in front of it
                 p->box->x = m->b->border[LEFT] + m->b->padding[LEFT];
-                p->box->y += is_solid ? up + down : 0;
+                p->box->y += p->start ? up + down : 0;
             }
         }
     }

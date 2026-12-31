@@ -1,4 +1,5 @@
 // Tables: how wide the columns and how high the rows are, and the borders that cells share.
+#include <limits.h>
 #include "layout.h"
 
 #define MOST_COLUMNS 1000
@@ -77,15 +78,15 @@ static int strength(word style) {
     return 0;
 }
 
-static void offer(struct edge *e, const struct box *b, int side) {
+static void offer(struct edge *e, const struct box *b, int side, int order) {
     const struct style *s = b ? b->style : NULL;
     if (!s || e->style == W_hidden)
         return;
     const word style = s->border_style[side];
     if (style == W_hidden)
-        *e = (struct edge){ 0, W_hidden, 0 };
+        *e = (struct edge){ 0, W_hidden, 0, order };
     else if (strength(style) && (s->border[side] > e->w || (s->border[side] == e->w && strength(style) > strength(e->style))))
-        *e = (struct edge){ s->border[side], style, s->border_color[side] };
+        *e = (struct edge){ s->border[side], style, s->border_color[side], order };
 }
 
 static void find_edges(struct box *b) {
@@ -100,36 +101,45 @@ static void find_edges(struct box *b) {
     for (int i = 0; i < t->cell_count; i++) {
         const struct cell *c = &t->cells[i];
         for (int r = c->row; r < c->row + c->rows; r++) {
-            offer(BESIDE(r, c->column), c->box, LEFT);
-            offer(BESIDE(r, c->column + c->columns), c->box, RIGHT);
+            offer(BESIDE(r, c->column), c->box, LEFT, i);
+            offer(BESIDE(r, c->column + c->columns), c->box, RIGHT, i);
         }
         for (int k = c->column; k < c->column + c->columns; k++) {
-            offer(ABOVE(c->row, k), c->box, TOP);
-            offer(ABOVE(c->row + c->rows, k), c->box, BOTTOM);
+            offer(ABOVE(c->row, k), c->box, TOP, i);
+            offer(ABOVE(c->row + c->rows, k), c->box, BOTTOM, i);
         }
     }
+    int order = t->cell_count, group_order = order;
     for (int r = 0; r < rows; r++) {
         const struct table_row *row = &t->rows[r];
         const int is_first = !r || row->group != row[-1].group, is_last = r == rows - 1 || row->group != row[1].group;
-        offer(BESIDE(r, 0), row->box, LEFT), offer(BESIDE(r, columns), row->box, RIGHT);
-        offer(BESIDE(r, 0), row->group, LEFT), offer(BESIDE(r, columns), row->group, RIGHT);
+        group_order = is_first ? order + rows : group_order;
+        offer(BESIDE(r, 0), row->box, LEFT, order), offer(BESIDE(r, columns), row->box, RIGHT, order);
+        offer(BESIDE(r, 0), row->group, LEFT, group_order), offer(BESIDE(r, columns), row->group, RIGHT, group_order);
         for (int k = 0; k < columns; k++) {
-            offer(ABOVE(r, k), row->box, TOP), offer(ABOVE(r + 1, k), row->box, BOTTOM);
-            if (is_first)
-                offer(ABOVE(r, k), row->group, TOP);
-            if (is_last)
-                offer(ABOVE(r + 1, k), row->group, BOTTOM);
+            offer(ABOVE(r, k), row->box, TOP, order), offer(ABOVE(r + 1, k), row->box, BOTTOM, order);
+            offer(ABOVE(r, k), is_first ? row->group : NULL, TOP, group_order);
+            offer(ABOVE(r + 1, k), is_last ? row->group : NULL, BOTTOM, group_order);
         }
+        order++;
     }
+    order += rows;
     for (int k = 0; k < columns; k++) {
         const struct column *c = &t->columns[k];
-        for (int r = 0; r < rows; r++)
-            offer(BESIDE(r, k), c->box, LEFT), offer(BESIDE(r, k + 1), c->box, RIGHT);
-        offer(ABOVE(0, k), c->box, TOP), offer(ABOVE(rows, k), c->box, BOTTOM);
-        offer(ABOVE(0, k), b, TOP), offer(ABOVE(rows, k), b, BOTTOM);
+        const struct box *own = c->box != c->group ? c->box : NULL;
+        const int is_first = !k || c->group != c[-1].group, is_last = k == columns - 1 || c->group != c[1].group;
+        group_order = is_first ? order + columns : group_order;
+        for (int r = 0; r < rows; r++) {
+            offer(BESIDE(r, k), own, LEFT, order), offer(BESIDE(r, k + 1), own, RIGHT, order);
+            offer(BESIDE(r, k), is_first ? c->group : NULL, LEFT, group_order), offer(BESIDE(r, k + 1), is_last ? c->group : NULL, RIGHT, group_order);
+        }
+        offer(ABOVE(0, k), own, TOP, order), offer(ABOVE(rows, k), own, BOTTOM, order);
+        offer(ABOVE(0, k), c->group, TOP, group_order), offer(ABOVE(rows, k), c->group, BOTTOM, group_order);
+        offer(ABOVE(0, k), b, TOP, INT_MAX), offer(ABOVE(rows, k), b, BOTTOM, INT_MAX);
+        order++;
     }
     for (int r = 0; r < rows; r++)
-        offer(BESIDE(r, 0), b, LEFT), offer(BESIDE(r, columns), b, RIGHT);
+        offer(BESIDE(r, 0), b, LEFT, INT_MAX), offer(BESIDE(r, columns), b, RIGHT, INT_MAX);
 
     for (int i = 0; i < t->cell_count; i++) {  // the borders of rows and columns don't go through a cell
         const struct cell *c = &t->cells[i];
@@ -229,17 +239,17 @@ static void add_to_column(struct column *c, float least, float most, float part,
 
 // How strong an edge is where some meet: the widest one goes on through the corner.
 static int is_stronger(const struct edge *a, const struct edge *b) {
-    return a && (!b || a->w > b->w || (a->w == b->w && strength(a->style) >= strength(b->style)));
+    return a && (!b || a->w > b->w || (a->w == b->w && a->order <= b->order));
 }
 
 // Where the edges at the start of a row and a column meet: how far an edge goes into that corner, or how far it stays away from it.
-float table_corner(const struct table *t, int row, int column, int is_upright) {
+float table_corner(const struct table *t, int row, int column, const struct edge *own) {
     const int columns = t->column_count;
     const struct edge *up = row ? &t->beside[(row - 1) * (columns + 1) + column] : NULL, *down = row < t->row_count ? &t->beside[row * (columns + 1) + column] : NULL;
     const struct edge *left = column ? &t->above[row * columns + column - 1] : NULL, *right = column < columns ? &t->above[row * columns + column] : NULL;
-    const struct edge *high = is_stronger(up, down) ? up : down, *flat = is_stronger(left, right) ? left : right, *other = is_upright ? flat : high;
-    const int wins = is_upright ? !is_stronger(flat, high) : is_stronger(flat, high);
-    return other ? (wins ? 0.5f : -0.5f) * other->w : 0;
+    const struct edge *high = is_stronger(up, down) ? up : down, *flat = is_stronger(left, right) ? left : right, *best = is_stronger(flat, high) ? flat : high;
+    const struct edge *other = own == up || own == down ? flat : high;
+    return other ? (own == best ? 0.5f : -0.5f) * other->w : 0;
 }
 
 static float width_part(const struct style *s) {  // like 0.2 for 20%
@@ -367,10 +377,11 @@ static int can_spread(const struct box *b) {
 float table_width(struct box *b, int most) {
     struct table *t = b->table;
     float least = 0, all = 0, parts = 0, rest = 0, by_part = 0, captions = 0;
+    const int is_fixed = is_fixed_table(b);
     measure_columns(b);
     for (int i = 0; i < t->column_count; i++) {
         const struct column *c = &t->columns[i];
-        least += c->least;
+        least += !is_fixed ? c->least : c->is_fixed ? c->most : 0;
         all += c->most;
         parts += c->part;
         if (c->part)
@@ -387,7 +398,7 @@ float table_width(struct box *b, int most) {
             captions = max2(captions, content_width(c, 0) + c->margin[LEFT] + c->margin[RIGHT] - across(b));
         }
     const float gaps = t->column_count ? spacing(b, 0) * (t->column_count + 1) : 0;
-    return max2(most ? max2(all, min2(by_part, 1e6f)) + gaps : (is_fixed_table(b) ? 0 : least) + gaps, captions);
+    return max2(most ? max2(all, min2(by_part, 1e6f)) + gaps : least + gaps, captions);
 }
 
 // Gives the columns their widths, so that together they are as wide as the target. Percentages go by `all`.
@@ -491,6 +502,11 @@ static word cell_align(const struct box *c) {
     return way == W_top || way == W_middle || way == W_bottom ? way : W_baseline;
 }
 
+// An empty cell doesn't stand on anything.
+static int has_base(const struct box *c) { return c->base != NOTHING || c->natural.inside > upright(c); }
+
+static int is_gone(const struct table_row *r) { return r->box->style->visibility == W_collapse; }
+
 float layout_table(struct box *b, float w, float h, float least) {
     struct table *t = b->table;
     const float gap_x = spacing(b, 0), gap_y = spacing(b, 1);
@@ -525,19 +541,21 @@ float layout_table(struct box *b, float w, float h, float least) {
         for (int i = 0; i < t->cell_count; i++) {
             const struct cell *c = &t->cells[i];
             struct table_row *r = &t->rows[c->row];
-            if ((c->rows > 1) != pass)
+            if (pass && c->rows == 1)
                 continue;
             page_steps(10);
             set_sides(c->box, all_wide);
             const float wide = cell_width(t, c, gap_x);
             float high = natural_height(c->box, wide, all_wide, NOTHING);
             high = max2(high, c->box->natural.inside);  // its height is only the least that it gets
-            if (c->rows == 1 && cell_align(c->box) == W_baseline) {
+            if (!pass && cell_align(c->box) == W_baseline && has_base(c->box)) {
                 const float base = c->box->base == NOTHING ? c->box->natural.inside - c->box->border[BOTTOM] - c->box->padding[BOTTOM] : c->box->base;
                 r->base = max2(r->base, base);
-                r->down = max2(r->down, c->box->natural.inside - base);
+                r->down = max2(r->down, c->rows == 1 ? c->box->natural.inside - base : 0);
                 r->h = max2(r->h, r->base + r->down);
             }
+            if (!pass && c->rows > 1)
+                continue;
             if (c->rows == 1) {
                 r->is_fixed |= chosen_height(c->box, c->box->style->height, NOTHING) != NOTHING;
                 r->h = max2(r->h, high);
@@ -549,8 +567,10 @@ float layout_table(struct box *b, float w, float h, float least) {
             raise_rows(r, c->rows, high - all, 1);
         }
     float all = rows && columns ? gap_y * (rows + 1) : 0;
-    for (int i = 0; i < rows; i++)
+    for (int i = 0; i < rows; i++) {
+        t->rows[i].h = is_gone(&t->rows[i]) ? -gap_y : t->rows[i].h;
         all += t->rows[i].h;
+    }
     if (max2(h, least) > all) {
         int first = 0, last = rows;  // the rows of the body get it, if there are some
         while (first < rows && t->rows[first].group && t->rows[first].group->style->display == W_table_header_group)
@@ -566,16 +586,16 @@ float layout_table(struct box *b, float w, float h, float least) {
     const float inside = lay_captions(b, t->top + t->h, 1) - upright(b);
     float y = t->top + b->border[TOP] + b->padding[TOP] + (columns ? gap_y : 0);
     for (int i = 0; i < rows; i++) {
-        t->rows[i].h = snap(t->rows[i].h);
+        t->rows[i].h = is_gone(&t->rows[i]) ? 0 : snap(t->rows[i].h);
         t->rows[i].y = y;
-        y += t->rows[i].h + gap_y;
+        y += is_gone(&t->rows[i]) ? 0 : t->rows[i].h + gap_y;
     }
     if (rows) {
         const struct table_row *r = &t->rows[0];
         float end = r->h;        // without a cell that stands on the line of the row, that line is below what's in them
         for (int i = 0; i < t->cell_count; i++) {
             const struct box *c = t->cells[i].box;
-            if (t->cells[i].row == 0 && t->cells[i].rows == 1 && cell_align(c) == W_baseline)
+            if (t->cells[i].row == 0 && cell_align(c) == W_baseline && has_base(c))
                 b->base = r->y + r->base;
             end = t->cells[i].row == 0 ? min2(end, c->border[BOTTOM] + c->padding[BOTTOM]) : end;
         }
@@ -610,7 +630,7 @@ float layout_table(struct box *b, float w, float h, float least) {
         layout(box, wide, high, counts, all_wide, NOTHING);
         const float free = max2(high - box->known.inside, 0);
         const word align = cell_align(box);
-        const float down = align == W_top ? 0 : align == W_middle ? free / 2 : align == W_bottom ? free : c->rows == 1 ? max2(r->base - base, 0) : 0;
+        const float down = align == W_top ? 0 : align == W_middle ? free / 2 : align == W_bottom ? free : max2(r->base - base, 0);
         push_down(box, down - box->down);
         box->x = t->columns[b->style->direction == W_rtl ? c->column + c->columns - 1 : c->column].x - left;
         box->y = 0;
@@ -618,7 +638,7 @@ float layout_table(struct box *b, float w, float h, float least) {
     for (int i = 0; i < columns; i++) {
         struct column *c = &t->columns[i];
         struct box *parts[] = { c->box, c->group };
-        for (int k = 0; k < 2; k++) {
+        for (int k = 1; k >= 0; k--) {
             struct box *p = parts[k];
             if (!p)
                 continue;
