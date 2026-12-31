@@ -326,6 +326,14 @@ static void measure_columns(struct box *b) {
     }
 }
 
+// Percentages in the cells can make a table as wide as there's room, but a flex box, a grid or another table around it doesn't get wider for that.
+static int can_spread(const struct box *b) {
+    while ((b = b->parent))
+        if (b->kind == FLEX_BOX || b->kind == GRID_BOX || b->kind == CELL_BOX)
+            return 0;
+    return 1;
+}
+
 float table_width(struct box *b, int most) {
     struct table *t = b->table;
     float least = 0, all = 0, parts = 0, rest = 0, by_part = 0, captions = 0;
@@ -342,6 +350,7 @@ float table_width(struct box *b, int most) {
     }
     if (rest && parts)
         by_part = max2(by_part, parts < 1 ? rest / (1 - parts) : 1e6f);
+    by_part = most > 1 || can_spread(b) ? by_part : 0;
     for (struct box *c = b->first; c; c = c->next)
         if (c->kind == CAPTION_BOX) {
             set_sides(c, NOTHING);
@@ -531,14 +540,14 @@ float layout_table(struct box *b, float w, float h) {
     }
     if (rows) {
         const struct table_row *r = &t->rows[0];
-        for (int i = 0; i < t->cell_count && b->base == NOTHING; i++) {
+        float end = r->h;        // without a cell that stands on the line of the row, that line is below what's in them
+        for (int i = 0; i < t->cell_count; i++) {
             const struct box *c = t->cells[i].box;
-            if (t->cells[i].row == 0 && c->base != NOTHING)
-                b->base = r->y + (cell_align(c) == W_baseline ? r->base : c->base + (cell_align(c) == W_top ? 0
-                          : (r->h - c->natural.h) / (cell_align(c) == W_middle ? 2 : 1)));
+            if (t->cells[i].row == 0 && t->cells[i].rows == 1 && cell_align(c) == W_baseline)
+                b->base = r->y + r->base;
+            end = t->cells[i].row == 0 ? min2(end, c->border[BOTTOM] + c->padding[BOTTOM]) : end;
         }
-        b->base = b->base == NOTHING ? r->y + r->h : b->base;
-        b->last_base = b->base;
+        b->last_base = b->base = b->base == NOTHING ? r->y + r->h - end : b->base;
     }
     if (only_sizes())
         return inside;

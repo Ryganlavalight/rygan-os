@@ -41,14 +41,9 @@ static void find_items(struct box *b) {
     for (struct box *c = b->first; c; c = c->next)
         count += !is_out(c);
     b->items = pool_take(&layout_pool, (count + 1) * sizeof *b->items);
-    for (struct box *c = b->first; c; c = c->next) {
-        if (is_out(c))
-            continue;
-        int at = b->item_count++;
-        for (; at && b->items[at - 1].box->style->order > c->style->order; at--)
-            b->items[at] = b->items[at - 1];
-        b->items[at] = (struct item){ .box = c };
-    }
+    for (struct box *c = b->first; c; c = c->next)
+        if (!is_out(c))
+            b->items[b->item_count++] = (struct item){ .box = c };
 }
 
 float gap_of(struct length gap, float whole) {
@@ -61,24 +56,6 @@ static void note_height(const struct box *b, struct box *c, float h) {
     const int is_stretched = !is_upright(b) && b->style->flex_wrap == W_nowrap && h != NOTHING && align_of(b, c) == W_stretch && c->style->height.kind == AUTO
                              && !has_auto_margin(c, 1);
     c->given = is_stretched ? limited_height(c, max2(h - cross_margins(c, 0), upright(c)), h) : 0;
-}
-
-float flex_width(struct box *b, int most) {
-    float all = 0, widest = 0;
-    const float high = set_high_around(NOTHING);
-    set_high_around(high);
-    find_items(b);
-    for (int i = 0; i < b->item_count; i++) {
-        struct box *c = b->items[i].box;
-        set_sides(c, NOTHING);
-        note_height(b, c, high);
-        const float w = content_width(c, most) + main_margins(c, 0);
-        all += w;
-        widest = max2(widest, w);
-    }
-    if (is_upright(b) || (!most && b->style->flex_wrap != W_nowrap))
-        return widest;
-    return all + gap_of(b->style->column_gap, NOTHING) * max2(b->item_count - 1, 0);
 }
 
 // How wide an item is in a column.
@@ -103,7 +80,7 @@ static float picture_size(struct box *c, int column, float cross, float w, float
     *(column ? &silent.height : &silent.width) = *(column ? &silent.min_height : &silent.min_width) = (struct length){ .kind = AUTO };
     *(column ? &silent.max_height : &silent.max_width) = (struct length){ .kind = NONE };
     if (cross != NOTHING)
-        *(column ? &silent.width : &silent.height) = (struct length){ .kind = FIXED, .px = s->box_sizing == W_border_box ? cross : max2(cross - (column ? across(c) : upright(c)), 0) };
+        *(column ? &silent.width : &silent.height) = (struct length){ .px = max2(cross - (s->box_sizing == W_border_box ? 0 : column ? across(c) : upright(c)), 0) };
     c->style = &silent;
     replaced_size(c, w, h, &wide, &high);
     c->style = s;
@@ -113,9 +90,15 @@ static float picture_size(struct box *c, int column, float cross, float w, float
 // How high an item is in a column, before anything says more about that.
 static float natural_size(const struct box *b, struct item *i, float w, float h, int single) {
     struct box *c = i->box;
-    const int is_picture = c->kind == REPLACED_BOX, is_known = chosen_width(c, c->style->width, w) != NOTHING || (single && align_of(b, c) == W_stretch && !has_auto_margin(c, 0));
+    const int is_picture = c->kind == REPLACED_BOX;
+    const int is_known = chosen_width(c, c->style->width, w) != NOTHING || (single && align_of(b, c) == W_stretch && !has_auto_margin(c, 0));
     i->cross = cross_width(b, c, w, h, single);
     return is_picture ? picture_size(c, 1, is_known ? i->cross : NOTHING, w, h) : content_height(c, i->cross, w, h);
+}
+
+static struct length basis_of(const struct box *c, int column) {
+    const struct style *s = c->style;
+    return s->basis.kind != AUTO ? s->basis : column ? s->height : s->width;
 }
 
 static int is_by_content(struct length l) { return l.kind == MIN_CONTENT || l.kind == MAX_CONTENT || l.kind == FIT_CONTENT; }
@@ -125,7 +108,7 @@ static void set_base(const struct box *b, struct item *i, float w, float h, int 
     struct box *c = i->box;
     const struct style *s = c->style;
     const int column = is_upright(b), clips = is_scroller(c);
-    const struct length size = s->basis.kind == AUTO ? column ? s->height : s->width : s->basis;
+    const struct length size = basis_of(c, column);
     float inside = NOTHING, chosen;
     i->is_done = 0;
     if (column) {
@@ -158,14 +141,64 @@ static void set_base(const struct box *b, struct item *i, float w, float h, int 
             i->base = inside != NOTHING ? inside : high == NOTHING ? keep_shape(c, 0, inside_width(c, 1), w, h) : width_by_ratio(c, high);
         if (i->least == NOTHING && !clips)
             i->least = min2(chosen == NOTHING ? INFINITY : chosen, inside != NOTHING ? inside : keep_shape(c, 0, inside_width(c, 0), w, h));
-        if (c->kind == TABLE_BOX)
-            i->least = max2(i->least, inside_width(c, 0));
     }
     const float sides = column ? upright(c) : across(c);
-    i->least = i->least == NOTHING ? sides : max2(i->most == NOTHING ? i->least : s->min_width.kind == AUTO && !column ? min2(i->least, i->most) : i->least, sides);
+    if (i->least != NOTHING && i->most != NOTHING && (column ? s->min_height : s->min_width).kind == AUTO)
+        i->least = min2(i->least, i->most);
+    if (c->kind == TABLE_BOX && !column)  // it can't be smaller than what's in it
+        i->least = max2(i->least, inside_width(c, 0));
+    i->least = max2(i->least, sides);
     i->most = i->most == NOTHING ? INFINITY : max2(i->most, i->least);
     i->base = max2(i->base, sides);
     i->main = min2(max2(i->base, i->least), i->most);
+}
+
+// How wide all columns are together, if the items go on in the next one when there's no more room below.
+static float columns_width(struct box *b, float widest, float high, float limit) {
+    const float gap = gap_of(b->style->row_gap, NOTHING);
+    float used = 0, wide = 0, all = 0;
+    for (int i = 0, count = 0; i < b->item_count; i++) {
+        struct item *t = &b->items[i];
+        set_sides(t->box, widest);
+        set_base(b, t, widest, high, 0);
+        const float size = t->main + main_margins(t->box, 1);
+        if (count && used + gap + size > limit + 0.02f) {
+            all += wide + gap_of(b->style->column_gap, NOTHING);
+            used = wide = count = 0;
+        }
+        used += size + (count++ ? gap : 0);
+        wide = max2(wide, cross_width(b, t->box, widest, high, 0) + main_margins(t->box, 0));
+    }
+    return all + wide;
+}
+
+float flex_width(struct box *b, int most) {
+    const int column = is_upright(b), wraps = b->style->flex_wrap != W_nowrap;
+    float all = 0, widest = 0;
+    const float high = set_high_around(NOTHING);
+    set_high_around(high);
+    find_items(b);
+    for (int i = 0; i < b->item_count; i++) {
+        struct item *t = &b->items[i];
+        const struct style *s = t->box->style;
+        set_sides(t->box, NOTHING);
+        note_height(b, t->box, high);
+        float w = content_width(t->box, most);
+        if (!column && (most || !wraps) && !(s->grow && s->shrink) && (s->basis.kind == FIXED || s->basis.kind == SUM)
+            && chosen_width(t->box, s->basis, NOTHING) != NOTHING) {
+            set_base(b, t, NOTHING, high, !wraps);
+            w = s->grow ? w : min2(w, t->base);
+            w = s->shrink ? w : max2(w, t->base);
+            w = min2(max2(w, t->least), t->most);
+        }
+        w += main_margins(t->box, 0);
+        all += w;
+        widest = max2(widest, w);
+    }
+    const float limit = column && most && wraps ? high != NOTHING ? high : limited_height(b, 1e9f, NOTHING) - upright(b) : 1e9f;
+    if (limit < 1e8f)
+        return columns_width(b, widest, high, limit);
+    return column || (!most && wraps) ? widest : all + gap_of(b->style->column_gap, NOTHING) * max2(b->item_count - 1, 0);
 }
 
 // Lets the items of a row grow or shrink until they fill the room.
@@ -233,11 +266,18 @@ float share(word way, float free, int count, float *between) {
     }
 }
 
-static word turned(word way, int is_back) {  // in a row that goes backwards, "start" is at its end
-    if (!is_back)
-        return way;
-    return way == W_start || way == W_left ? W_flex_end : way == W_end || way == W_right ? W_flex_start : way;
+// "Start" goes by the text, "left" by the page, and "flex-start" by the items.
+static word turned(word way, int is_reverse, int is_back, int column) {
+    if (way == W_left || way == W_right)
+        return column ? is_reverse ? W_flex_end : W_flex_start : (way == W_left) == is_back ? W_flex_end : W_flex_start;
+    return !is_reverse ? way : way == W_start ? W_flex_end : way == W_end ? W_flex_start : way;
 }
+
+static int is_reverse(const struct box *b) { return b->style->flex_direction == W_row_reverse || b->style->flex_direction == W_column_reverse; }
+
+static int starts_right(const struct box *b) { return is_upright(b) && b->style->direction == W_rtl; }
+
+static int is_turned(const struct box *b) { return (b->style->flex_wrap == W_wrap_reverse) != starts_right(b); }  // the rows start at the bottom or on the right
 
 static void place_row(struct box *b, const struct row *r, float room, float gap, float top, int is_back, int column) {
     struct item *items = &b->items[r->first];
@@ -251,7 +291,7 @@ static void place_row(struct box *b, const struct row *r, float room, float gap,
     if (autos)
         each = max2(room - used, 0) / autos;
     else
-        at = share(turned(b->style->justify_content, is_back), room - used, r->count, &between);
+        at = share(turned(b->style->justify_content, is_reverse(b), is_back, column), room - used, r->count, &between);
     const int first = column ? is_back ? BOTTOM : TOP : is_back ? RIGHT : LEFT, second = column ? is_back ? TOP : BOTTOM : is_back ? LEFT : RIGHT;
     for (int i = 0; i < r->count; i++) {
         struct item *t = &items[i];
@@ -260,7 +300,7 @@ static void place_row(struct box *b, const struct row *r, float room, float gap,
         t->place = is_back ? room - at - t->main : at;
         at += t->main + c->margin[second] + (c->style->margin[second].kind == AUTO ? each : 0) + gap + between;
         // Then the other direction.
-        const int start = column ? LEFT : TOP, end = column ? RIGHT : BOTTOM, turns = b->style->flex_wrap == W_wrap_reverse;
+        const int start = column ? LEFT : TOP, end = column ? RIGHT : BOTTOM, turns = is_turned(b);
         const int auto_start = c->style->margin[start].kind == AUTO, auto_end = c->style->margin[end].kind == AUTO;
         const float free = r->cross - t->cross - cross_margins(c, column);
         float up = 0;
@@ -272,15 +312,16 @@ static void place_row(struct box *b, const struct row *r, float room, float gap,
                 up = free / 2;
                 break;
             case W_end: case W_self_end:
-                up = free;
+                up = starts_right(b) ? 0 : free;
                 break;
             case W_flex_end:
                 up = turns ? 0 : free;
                 break;
             case W_baseline: case W_first:
-                up = column ? 0 : r->up - t->up;
+                up = !column ? r->up - t->up : turns ? free : 0;
                 break;
             case W_start: case W_self_start:
+                up = starts_right(b) ? free : 0;
                 break;
             default:
                 up = turns ? free : 0;
@@ -293,8 +334,7 @@ static void place_row(struct box *b, const struct row *r, float room, float gap,
 float layout_flex(struct box *b, float w, float h, float part_h, float least_h, float most_h) {
     const struct style *s = b->style;
     const int column = is_upright(b), wraps = s->flex_wrap != W_nowrap;
-    const int is_back = s->flex_direction == W_row_reverse || s->flex_direction == W_column_reverse ? !(s->direction == W_rtl && !column)
-                                                                                                  : s->direction == W_rtl && !column;
+    const int is_back = is_reverse(b) != (s->direction == W_rtl && !column);
     const float gap = gap_of(column ? s->row_gap : s->column_gap, column ? h : w), row_gap = gap_of(column ? s->column_gap : s->row_gap, column ? w : h);
     find_items(b);
     const int count = b->item_count;
@@ -345,7 +385,7 @@ float layout_flex(struct box *b, float w, float h, float part_h, float least_h, 
     const float whole = column ? w : h;  // of all rows together, if that's known
     for (int k = 0; k < row_count; k++) {
         struct row *r = &rows[k];
-        float down = 0;
+        float down = -INFINITY;
         flex(&items[r->first], r->count, room - gap * max2(r->count - 1, 0), column);
         for (int i = r->first; i < r->first + r->count; i++) {
             struct item *t = &items[i];
@@ -388,7 +428,7 @@ float layout_flex(struct box *b, float w, float h, float part_h, float least_h, 
         if ((way == W_normal || way == W_stretch) && free > 0)
             stretch = free / row_count;
         else
-            top = share(turned(way, s->flex_wrap == W_wrap_reverse), free, row_count, &between);
+            top = share(turned(way, s->flex_wrap == W_wrap_reverse, 0, 1), free, row_count, &between);
     }
     if (only_sizes()) {
         if (count) {             // the first item gives the box its line, unless another one is on a line itself
@@ -422,11 +462,11 @@ float layout_flex(struct box *b, float w, float h, float part_h, float least_h, 
             else if (t->is_stretched)
                 t->cross = limited_height(c, max2(r->cross - sides, upright(c)), part_h);
             if (column)
-                layout(c, snap(t->cross), snap(t->main), part_h != NOTHING || chosen_height(c, c->style->height, part_h) != NOTHING, w, part_h);
+                layout(c, snap(t->cross), snap(t->main), part_h != NOTHING || chosen_height(c, basis_of(c, 1), part_h) != NOTHING, w, part_h);
             else
                 layout(c, t->main, snap(t->cross), t->is_stretched || chosen_height(c, c->style->height, part_h) != NOTHING, w, part_h);
             float cross_at = t->cross_place;
-            if (s->flex_wrap == W_wrap_reverse)
+            if (is_turned(b))
                 cross_at = (column ? w : high) - (top + r->cross) + (cross_at - top);
             c->x = snap(b->border[LEFT] + b->padding[LEFT] + (column ? cross_at : t->place));
             c->y = snap(b->border[TOP] + b->padding[TOP] + (column ? t->place : cross_at));

@@ -186,6 +186,6 @@ float share(word way, float free, int count, float *between);
 float layout_grid(struct box *b, float w, float h, float least_h);
 float grid_width(struct box *b, int most);
 float layout_table(struct box *b, float w, float h);
-float table_width(struct box *b, int most);
+float table_width(struct box *b, int most);          // 2: as wide as it can get
 void table_start(struct box *b);                      // which cell is where, and which borders they share
 float cut_into_columns(struct box *b, float inside, int count, float width_and_gap, float most_h);

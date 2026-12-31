@@ -267,14 +267,9 @@ static void find_items(struct box *b) {
     for (struct box *c = b->first; c; c = c->next)
         count += !is_out(c);
     g->items = pool_take(&layout_pool, (count + 1) * sizeof *g->items);
-    for (struct box *c = b->first; c; c = c->next) {
-        if (is_out(c))
-            continue;
-        int at = g->count++;
-        for (; at && g->items[at - 1].box->style->order > c->style->order; at--)
-            g->items[at] = g->items[at - 1];
-        g->items[at] = (struct grid_item){ .box = c, .home = b };
-    }
+    for (struct box *c = b->first; c; c = c->next)
+        if (!is_out(c))
+            g->items[g->count++] = (struct grid_item){ .box = c, .home = b };
 }
 
 static int is_subgrid(const struct box *c, int side) {

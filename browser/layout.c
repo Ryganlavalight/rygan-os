@@ -283,7 +283,8 @@ float inside_width(struct box *b, int most) {
 }
 
 float fitting_width(struct box *b, float room) {
-    return max2(inside_width(b, 0), min2(inside_width(b, 1), room));
+    const float least = inside_width(b, 0), most = b->kind == TABLE_BOX ? table_width(b, 2) + across(b) : inside_width(b, 1);
+    return max2(least, min2(most, room));
 }
 
 float content_width(struct box *b, int most) {
@@ -449,6 +450,8 @@ static float lay_inside(struct box *b, struct flow *f, float x, float y, float h
 
 // What the heights of the parts in a box go by if they're in percent, and nobody chose a height for the box.
 static float unknown_height(const struct box *b, float around_h) {
+    if (b->is_anonymous && b->kind == FLOW_BOX && b->parent && b->parent->kind == FLOW_BOX)
+        return around_h;
     if (page_age != OLD || around_h == NOTHING)
         return NOTHING;
     return around_h - (b->node && node_is(b->node, W_body) ? upright(b) + b->margin[TOP] + b->margin[BOTTOM] : 0);
@@ -554,7 +557,7 @@ static float lay_blocks(struct box *b, struct flow *f, float x, float y, float w
         c->y = top + at;
         if (c->base != NOTHING && b->base == NOTHING)
             b->base = c->y + c->base;
-        if (c->last_base != NOTHING)
+        if (c->last_base != NOTHING && c->kind != TABLE_BOX)  // only the line around it asks for that one, and tables don't count there
             b->last_base = c->y + c->last_base;
         if (is_empty) {
             add_margin(&all, c->margin[BOTTOM]);
@@ -847,7 +850,7 @@ static float inset(const struct style *s, int side, float whole) {
 }
 
 static float by_side(word way, float free) {  // how much of the free space comes first
-    return way == W_center ? free / 2 : way == W_end || way == W_flex_end || way == W_right || way == W_self_end ? free : 0;
+    return way == W_center || way == W_space_around || way == W_space_evenly ? free / 2 : way == W_end || way == W_flex_end || way == W_right || way == W_self_end ? free : 0;
 }
 
 static void lay_away(struct box *b, const struct box *parent, struct around a) {
@@ -916,6 +919,10 @@ static void lay_away(struct box *b, const struct box *parent, struct around a) {
     }
     b->x = snap(a.x + x + b->margin[LEFT] - parent->page_x);
     b->y = snap(a.y + y + b->margin[TOP] - parent->page_y);
+}
+
+static float inside_height(const struct box *b) {  // for percentages: only if something else than what's in it decides that
+    return b->style->height.kind == AUTO && !(b->known.h_counts && b->known.h != NOTHING) ? NOTHING : b->h - upright(b);
 }
 
 static void set_move(struct box *b, float w, float h) {  // position: relative
@@ -1008,7 +1015,7 @@ static void settle(struct box *b, struct box *parent, struct around away, struct
     if (is_out(b))
         lay_away(b, parent, s->position == W_fixed ? fixed : away);
     else
-        set_move(b, parent->w - across(parent), parent->style->height.kind == AUTO ? NOTHING : parent->h - upright(parent));
+        set_move(b, parent->w - across(parent), inside_height(parent));
     depth++;
     b->page_x = parent->page_x + b->x + b->move_x;
     b->page_y = parent->page_y + b->y + b->move_y;
@@ -1019,7 +1026,7 @@ static void settle(struct box *b, struct box *parent, struct around away, struct
     b->reach_right = max2(b->reach_right, scrolls(b) ? b->w - b->border[RIGHT] : b->w);
     b->reach_bottom = max2(b->reach_bottom, scrolls(b) ? b->h - b->border[BOTTOM] : b->h);
     if (b->has_lines)
-        settle_lines(b, b->w - across(b), s->height.kind == AUTO ? NOTHING : b->h - upright(b));
+        settle_lines(b, b->w - across(b), inside_height(b));
     settle_inline(b, b, away, fixed);
     if (b->legend)
         settle(b->legend, b, away, fixed);

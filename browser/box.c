@@ -87,11 +87,30 @@ static void put_block(struct builder *b, struct box *box) {
     append(b->block, box);
 }
 
+// The items of a flex box or a grid can ask for another order.
+static void put_in_order(struct box *all) {
+    for (struct box *c = all->first, *next; c; c = next) {
+        struct box *at = c->before;
+        for (next = c->next; at && at->style->order > c->style->order; at = at->before)
+            page_steps(1);
+        if (at == c->before)
+            continue;
+        c->before->next = next;
+        *(next ? &next->before : &all->last) = c->before;
+        c->before = at;
+        c->next = at ? at->next : all->first;
+        c->next->before = c;
+        *(at ? &at->next : &all->first) = c;
+    }
+}
+
 // A box with nothing but lines doesn't need another one around them.
 static void finish(struct builder *b) {
     if (b->between)
         finish(b->between);
     struct box *all = b->block, *only = all->first;
+    if (holds_items(all))
+        put_in_order(all);
     if (all->has_lines || !only || only != all->last || !only->has_lines || !only->is_anonymous || holds_items(all)
         || (all->kind != FLOW_BOX && all->kind != CELL_BOX && all->kind != CAPTION_BOX))
         return;

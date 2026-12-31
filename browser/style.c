@@ -394,8 +394,16 @@ static int read_field(struct making *m, const struct field *f, struct tokens *t)
         if (t->at < t->end && t->at->kind == NAME && (t->at->name == W_safe || t->at->name == W_unsafe || t->at->name == W_legacy
                                                       || t->at->name == W_first || (t->at->name == W_last && t->end - t->at > 1)) && t->at + 1 < t->end)
             t->at++;
-        return read_word(t, f->choices, to);
+        if (!read_word(t, f->choices, &w))
+            return 0;
+        *(word *)to = w == W_flow_start ? W_start : w == W_flow_end ? W_end : w;  // the same as long as text goes from left to right
+        return 1;
     case LENGTH_:
+        if (f->name == W_flex_basis && t->at < t->end && t->at->kind == NAME && t->at->name == W_content) {
+            *(struct length *)to = (struct length){ .kind = MAX_CONTENT };
+            t->at++;
+            return 1;
+        }
         return read_length(t, &m->context, f->can, to);
     case COLOR_:
         return read_color(t, &m->context, to);
@@ -711,6 +719,9 @@ static int read_display(struct tokens *t, struct making *m) {
         return 0;
     if (b) {  // like "inline flex" or "block flow"
         const word outer = a == W_block || a == W_inline ? a : b, inner = outer == a ? b : a;
+        if ((outer != W_block && outer != W_inline) || (inner != W_flow && inner != W_flow_root && inner != W_flex && inner != W_grid && inner != W_table
+                                                        && inner != W_ruby && inner != W_math && inner != W_list_item))
+            return 0;
         a = inner == W_flow || inner == W_block || inner == W_inline ? outer : outer == W_block ? inner : inner == W_flex ? W_inline_flex
             : inner == W_grid ? W_inline_grid : inner == W_table ? W_inline_table : W_inline_block;
     }
