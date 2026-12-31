@@ -87,5 +87,7 @@ return {
     sheet: node => node ? sourceOfSheet(store(node).sheet) : document.adoptedStyleSheets.map(sourceOfSheet).join('\n'),
     input: (what, ...args) => inputs[what](...args),
     details: tellDetails,
+    answered,
+    leave,
 };
 })

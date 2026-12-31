@@ -1,5 +1,5 @@
-// What websites want RYGAN's browser to remember, mostly who you are. The browser itself never gets to see any of it, because a
-// web page can have anything in it. Each cookie is a line with tabs in it:
+// What websites want RYGAN's browser to remember, mostly who you are. The browser only gets to see what the scripts of a page may
+// see, because a web page can have anything in it. Each cookie is a line with tabs in it:
 //     .example.com  SH  1798761600  /shop  name=value
 // The dot means that it's for names like www.example.com, too. The letters say what's special, see below, or - if nothing is.
 // The number is until when it counts, in seconds since 1970, or 0 if that's when the last window of the browser gets closed.
@@ -177,24 +177,37 @@ static void look_at_file(void) {
         }
 }
 
-char *cookies_send(char *to, const char *address, const struct wanted *wanted, int sends_form) {
-    const int strange = is_strange(address, wanted), is_secure = starts(address, "https://");
+// Puts those for this address one after the other. Returns where they end.
+static char *list(char *to, size_t room, const char *address, int is_strange, int sends_form, int for_script) {
     const uint64_t now = clock_now();
+    const int is_secure = starts(address, "https://");
     struct part parts[PARTS];
     char *end = to;
-    HOLD(lock);
     look_at_file();
-    for (const char *line = jar, *next; *line && !(strange && !wanted->is_page); line = next) {
+    for (const char *line = jar, *next; *line; line = next) {
         next = split(line, parts);
         const uint64_t until = read_number(parts[UNTIL]);
         if (!belongs(parts, host_of(address)) || !covers(parts[PATH], path_in(address)) || (until && until <= now)
-            || (has(parts, SECURE) && !is_secure) || (strange && (has(parts, STRICT) || (sends_form && !has(parts, FOR_OTHERS))))
-            || end - to + parts[PAIR].length > MOST_SITE)  // only if someone changed the file
+            || (has(parts, SECURE) && !is_secure) || (is_strange && (has(parts, STRICT) || (sends_form && !has(parts, FOR_OTHERS))))
+            || (for_script && has(parts, HIDDEN)) || end - to + parts[PAIR].length + 3 > room)
             continue;
-        end = put(end, end == to ? (struct part){ "Cookie:", 7 } : (struct part){ ";", 1 }, ' ');
+        end = end == to ? end : put(end, (struct part){ ";", 1 }, ' ');
         end = put(end, parts[PAIR], 0) - 1;
     }
-    return end == to ? to : put(end, (struct part){ "\r", 1 }, '\n');
+    return end;
+}
+
+char *cookies_send(char *to, const char *address, const struct wanted *wanted, int sends_form) {
+    const int strange = is_strange(address, wanted);
+    HOLD(lock);
+    char *start = put(to, (struct part){ "Cookie:", 7 }, ' ');
+    char *end = strange && !wanted->is_page ? start : list(start, MOST_SITE, address, strange, sends_form, 0);
+    return end == start ? to : put(end, (struct part){ "\r", 1 }, '\n');
+}
+
+size_t cookies_show(char *to, size_t room, const char *address) {
+    HOLD(lock);
+    return list(to, room, address, 0, 0, 1) - to;
 }
 
 // Taking new ones.
@@ -234,17 +247,26 @@ static uint64_t read_date(struct part from) {
 
 static int is_blank(char c) { return c == ' ' || c == '\t'; }
 
+static struct part trim(struct part a) {
+    while (a.length && is_blank(*a.text))
+        a.text++, a.length--;
+    while (a.length && is_blank(a.text[a.length - 1]))
+        a.length--;
+    return a;
+}
+
 // Reads up to the next ; or the end of the line, without the blanks around it.
 static struct part next_piece(const char **at) {
     struct part piece = { *at, 0 };
     while (**at && **at != '\r' && **at != '\n' && **at != ';')
         ++*at;
-    while (piece.text < *at && is_blank(*piece.text))
-        piece.text++;
     piece.length = *at - piece.text;
-    while (piece.length && is_blank(piece.text[piece.length - 1]))
-        piece.length--;
-    return piece;
+    return trim(piece);
+}
+
+static struct part value_in(struct part pair) {
+    const size_t start = name_in(pair).length + 1;
+    return start < pair.length ? trim((struct part){ pair.text + start, pair.length - start }) : (struct part){ "", 0 };
 }
 
 static int is_clean(struct part a) {  // others would break the list
@@ -254,18 +276,17 @@ static int is_clean(struct part a) {  // others would break the list
     return i == a.length;
 }
 
-struct cookie { struct part domain, path, pair; uint64_t until; int is_secure, is_hidden, is_strict, is_for_others; };
+struct cookie { struct part domain, path, pair, name, value; uint64_t until; int is_secure, is_hidden, is_strict, is_for_others; };
 
 // Reads something like "name=value; Domain=example.com; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Lax".
 static struct cookie read_cookie(const char *at) {
     struct cookie c = { .pair = next_piece(&at) };
     const uint64_t now = clock_now();
+    c.name = trim(name_in(c.pair)), c.value = value_in(c.pair);
     int has_age = 0;
     while (*at == ';') {
         at++;
-        const struct part piece = next_piece(&at), name = name_in(piece);
-        const char *from = piece.text + name.length + (name.length < piece.length);
-        const struct part value = name.length < piece.length ? next_piece(&from) : (struct part){ "", 0 };
+        const struct part piece = next_piece(&at), name = trim(name_in(piece)), value = value_in(piece);
         if (is_text(name, "domain"))
             c.domain = value.length ? without_dot(value) : value;
         else if (is_text(name, "path"))
@@ -318,21 +339,21 @@ static struct part folder_of(const char *address) {
 
 // Whether this makes sense. Nobody can have a cookie for another website, or one that looks safer than it is.
 static int is_allowed(const struct cookie *c, struct part host, int is_secure) {
-    const struct part name = name_in(c->pair);
-    return name.length && name.length < c->pair.length && c->pair.length <= MOST_ONE && c->path.length <= MOST_PATH
+    const struct part name = c->name;
+    return name.length && name_in(c->pair).length < c->pair.length && c->pair.length <= MOST_ONE && c->path.length <= MOST_PATH
         && host.length && host.length <= MOST_HOST && is_clean(c->pair) && is_clean(c->path) && (is_secure || !c->is_secure)
         && (c->is_secure || (!c->is_for_others && !starts(name.text, "__secure-") && !starts(name.text, "__host-")))
         && (!starts(name.text, "__host-") || (!c->domain.length && c->path.length == 1))
         && (!c->domain.length || is_like(c->domain, host) || (is_inside(host, c->domain) && c->domain.length >= site_of(host).length));
 }
 
-static void take(const char *text, const char *address) {
+static void take(const char *text, const char *address, int by_script) {
     static char made[MOST_HOST + MOST_PATH + MOST_ONE + 100];
     struct cookie c = read_cookie(text);
     c.path = c.path.length && *c.path.text == '/' ? c.path : folder_of(address);
-    const struct part host = host_of(address), name = name_in(c.pair);
+    const struct part host = host_of(address);
     const int is_secure = starts(address, "https://"), is_wide = c.domain.length && !is_number(host) && !is_shared(c.domain);
-    if (!is_allowed(&c, host, is_secure))
+    if (!is_allowed(&c, host, is_secure) || (by_script && c.is_hidden))
         return;
 
     // The new one takes the place of an old one.
@@ -340,7 +361,7 @@ static void take(const char *text, const char *address) {
     const char *old = NULL, *after = NULL;
     for (const char *line = jar, *next; *line; line = next) {
         next = split(line, parts);
-        if (!is_same(name_in(parts[PAIR]), name) || !belongs(parts, host))
+        if (!is_same(name_in(parts[PAIR]), c.name) || !belongs(parts, host))
             continue;
         if (has(parts, SECURE) && !is_secure)
             return;
@@ -349,6 +370,8 @@ static void take(const char *text, const char *address) {
     }
     if (old) {
         split(old, parts);
+        if (by_script && has(parts, HIDDEN))
+            return;
         take_out(old, after, parts);
     }
     if (c.until && c.until <= clock_now())  // it was only there to delete the old one
@@ -364,7 +387,7 @@ static void take(const char *text, const char *address) {
     end = put(end, (struct part){ letters, sizeof letters }, '\t');
     const char *until = digits(number + 20, c.until, 10);
     end = put(end, (struct part){ until, strlen(until) }, '\t');
-    end = put(put(end, c.path, '\t'), c.pair, '\n');
+    end = put(put(put(end, c.path, '\t'), c.name, '='), c.value, '\n');
     make_room(site_of(host), end - made);
     const char *place = jar;
     for (const char *next; *place && (next = split(place, parts)) && parts[PATH].length >= c.path.length;)
@@ -382,11 +405,17 @@ void cookies_take(const char *answer, const char *address, const struct wanted *
     look_at_file();
     for (const char *line = answer; *line && *line != '\r' && *line != '\n';) {  // the header ends with an empty line
         if (starts(line, "set-cookie:"))
-            take(line + sizeof "set-cookie:" - 1, address);
+            take(line + sizeof "set-cookie:" - 1, address, 0);
         while (*line && *line != '\n')
             line++;
         line += *line == '\n';
     }
+}
+
+void cookies_set(const char *text, const char *address) {
+    HOLD(lock);
+    look_at_file();
+    take(text, address, 1);
 }
 
 // Takes out what doesn't count any more.

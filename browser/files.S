@@ -48,6 +48,7 @@ prelude_js:
     .incbin "js/data.js"
     .incbin "js/parts.js"
     .incbin "js/input.js"
+    .incbin "js/net.js"
     .incbin "js/more.js"
     .incbin "js/end.js"
 prelude_js_end:

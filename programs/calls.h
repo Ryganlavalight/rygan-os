@@ -22,7 +22,8 @@ enum {  // keys that aren't characters. No typed character has these numbers
 enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, ASK_SLEEP, ASK_TICKS,
        ASK_NAME, ASK_DRAW, ASK_FETCH, ASK_FETCHED, ASK_COPY,  // these five are only for RYGAN's browser
        ASK_WINDOW, ASK_WRITE,
-       ASK_PASTE };                                           // and so is this one
+       ASK_PASTE,                                             // and so are these
+       ASK_COOKIES, ASK_COOKIE, ASK_KEPT, ASK_KEEP };
 
 // ASK_WINDOW gives the program's window another name and another size, counted in characters. From then on, the program is an
 // app: it gets to know what the mouse does, and its window closes when it ends. ASK_WRITE writes a text at any place, with a
@@ -34,6 +35,7 @@ enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, A
 // the clipboard. ASK_PASTE gets what's on there, but only once after each KEY_PASTE.
 #define FETCHES 8
 #define FORM_ROOM (1 << 20)      // how many bytes one can send
+#define LINES_ROOM 16384         // and how long the lines from a script can be
 struct wanted {                  // what ASK_FETCH orders
     char address[ADDRESS_ROOM];
     char from[ADDRESS_ROOM];     // the page with the link, the form or the picture, or nothing if you typed the address
@@ -41,6 +43,11 @@ struct wanted {                  // what ASK_FETCH orders
     uint64_t is_form;            // then it sends this:
     uint64_t body, size;
     char type[100];              // the way that it's written down
+    // The rest is for what scripts want:
+    char method[16];             // instead of GET or POST, or nothing
+    uint64_t lines, lines_size;  // more lines for the start of the question, each with \r\n at its end
+    uint64_t no_cookies;         // none go with it, and none come back
+    uint64_t one_answer;         // the first answer counts, even if it only says where else to look
 };
 
 // For the browser and for apps, ASK_KEY also returns what the mouse does: KEY_CLICK when the button goes down, KEY_DRAG for
@@ -48,8 +55,16 @@ struct wanted {                  // what ASK_FETCH orders
 // in the bits from 8 and 20 on, counted in dots. Only the browser also gets KEY_LET_GO when the button goes up, and KEY_MOVE for
 // new places without the button. When the mouse leaves its window, that's the place NOWHERE, NOWHERE.
 #define NOWHERE 4095
+
 struct fetched {
     uint64_t body, size;         // where the page starts in the answer, and where it ends. It may be a gzip file
     char address[ADDRESS_ROOM];  // where it really came from
     char problem[128];           // why there is no answer, or nothing
 };
+
+// Websites can remember things in the browser. For all of these, the first number is where the address of the page is, which has
+// ADDRESS_ROOM characters. ASK_COOKIES puts the cookies that its scripts may see at the second one, like "name=value; other=value".
+// The third one is how much room there is. Without enough of it, some are missing. ASK_COOKIE takes a new one, like
+// "name=value; path=/", with its length. ASK_KEEP keeps a text for the website, in place of the one before, and ASK_KEPT gets it
+// back. That returns how long it is, and only copies it if there's enough room.
+#define KEPT_ROOM (2 << 20)      // for the text of one website

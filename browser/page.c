@@ -121,6 +121,9 @@ struct file *page_file(const char *link, size_t length, int kind) {
     now.by_address[place % 256] = file;
     *now.last = file;
     now.last = &file->next;
+    // Everyone on the way can change what comes without https, so a page with https can't use a script like that.
+    if (kind != PICTURES && starts(now.address, "https://") && starts(link, "http://"))
+        file->state = MISSING;
     if (is_data)
         read_data(file, link, length);
     if (is_made)

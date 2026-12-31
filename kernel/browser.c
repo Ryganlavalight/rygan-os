@@ -19,15 +19,23 @@ static int change(struct order *order, int from, int to) {
     return __atomic_compare_exchange_n(&order->state, &from, to, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 }
 
+static volatile uint64_t save_at;  // when it's time to save the cookies. Some pages change them all the time
+
 static void work(void) {
-    for (;; job_sleep(1))
+    for (;; job_sleep(1)) {
         for (struct order *order = orders[0]; order < orders[PROGRAMS]; order++)
             if (change(order, WANTED, COMING)) {
                 web_fetch(&order->fetch);
                 if (order->wanted.is_page)
                     cookies_save();
+                else
+                    save_at = save_at ? save_at : ticks + 2 * TICKS_PER_SECOND;
                 change(order, COMING, HERE);
             }
+        uint64_t at = save_at;
+        if (at && ticks > at && __atomic_compare_exchange_n(&save_at, &at, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            cookies_save();
+    }
 }
 
 void browser_start(void) {
@@ -46,7 +54,7 @@ static void drop(struct order *order) {
     order->fetch.data = NULL;
     if (order->wanted.body)
         memory_give_back((void *)order->wanted.body);
-    order->wanted.body = 0;
+    order->wanted.body = order->wanted.lines = 0;
     order->state = NOTHING;
 }
 
@@ -65,17 +73,23 @@ static int take(struct program *p, struct order *order, const struct wanted *fro
     if (!program_owns(p, (uint64_t)from, sizeof *from))
         program_end(NOT_ITS_MEMORY);
     *w = *from;
-    const uint64_t body = w->body;
-    w->body = 0;
-    w->address[ADDRESS_ROOM - 1] = w->from[ADDRESS_ROOM - 1] = w->type[sizeof w->type - 1] = 0;
-    if (w->is_form) {
-        if (w->size > FORM_ROOM || !program_owns(p, body, w->size))
+    const uint64_t body = w->body, lines = w->lines;
+    w->body = w->lines = 0;
+    w->size = w->is_form ? w->size : 0;
+    w->address[ADDRESS_ROOM - 1] = w->from[ADDRESS_ROOM - 1] = w->type[sizeof w->type - 1] = w->method[sizeof w->method - 1] = 0;
+    if (w->is_form || w->lines_size) {  // both go into one block of memory, each with a 0 at its end
+        if (w->size > FORM_ROOM || w->lines_size > LINES_ROOM || (w->size && !program_owns(p, body, w->size))
+            || (w->lines_size && !program_owns(p, lines, w->lines_size)))
             program_end(NOT_ITS_MEMORY);
-        uint8_t *copy = memory_take(w->size + 1);
+        uint8_t *copy = memory_take(w->size + w->lines_size + 2);
         if (!copy)
             return 0;
         memcpy(copy, (const void *)body, w->size);
+        copy[w->size] = 0;
+        memcpy(copy + w->size + 1, (const void *)lines, w->lines_size);
+        copy[w->size + 1 + w->lines_size] = 0;
         w->body = (uint64_t)copy;
+        w->lines = (uint64_t)copy + w->size + 1;
     }
     order->fetch = (struct fetch){ .stop = &order->stop, .most = MOST, .wanted = w };
     memcpy(order->fetch.address, w->address, sizeof w->address);
@@ -101,6 +115,33 @@ static int tell(struct program *p, struct order *order, struct fetched *fetched,
         drop(order);
     }
     return 1;
+}
+
+// What websites want to have remembered. `a` is where the address of the page is, and the text is at b, with room for c.
+static uint64_t remember(struct program *p, int number, uint64_t what, uint64_t a, uint64_t b, uint64_t c) {
+    static char addresses[PROGRAMS][ADDRESS_ROOM];
+    char *address = addresses[number];
+    if (!program_owns(p, a, ADDRESS_ROOM) || (c && !program_owns(p, b, c)) || c > KEPT_ROOM)
+        program_end(NOT_ITS_MEMORY);
+    memcpy(address, (const void *)a, ADDRESS_ROOM);
+    address[ADDRESS_ROOM - 1] = 0;
+    if (what == ASK_COOKIES)
+        return cookies_show((char *)b, c, address);
+    if (what == ASK_KEPT)
+        return website_kept(address, (char *)b, c);
+    if (what == ASK_KEEP) {
+        website_keep(address, (const char *)b, c);
+        return 0;
+    }
+    char *text = memory_take(c + 1);
+    if (!text)
+        return 0;
+    memcpy(text, (const void *)b, c);
+    text[c] = 0;
+    cookies_set(text, address);
+    memory_give_back(text);
+    save_at = save_at ? save_at : ticks + 2 * TICKS_PER_SECOND;
+    return 0;
 }
 
 uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, uint64_t b, uint64_t c) {
@@ -141,6 +182,8 @@ uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, 
         return b;
     case ASK_FETCHED:
         return tell(p, order, (struct fetched *)b, c);
+    case ASK_COOKIES: case ASK_COOKIE: case ASK_KEPT: case ASK_KEEP:
+        return remember(p, number, what, a, b, c);
     }
     return 0;
 }

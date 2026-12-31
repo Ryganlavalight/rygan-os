@@ -29,10 +29,10 @@ class Document extends Node {
     get dir() { return this.documentElement?.dir ?? ''; }
     set dir(value) { if (this.documentElement) this.documentElement.dir = value; }
     get designMode() { return 'off'; }
-    get hidden() { return false; }
-    get visibilityState() { return 'visible'; }
-    get webkitHidden() { return false; }
-    get webkitVisibilityState() { return 'visible'; }
+    get hidden() { return isLeft; }
+    get visibilityState() { return isLeft ? 'hidden' : 'visible'; }
+    get webkitHidden() { return isLeft; }
+    get webkitVisibilityState() { return this.visibilityState; }
     get prerendering() { return false; }
     get anchors() { return this.querySelectorAll('a[name]'); }
     get applets() { return this.getElementsByTagName('applet'); }
@@ -100,9 +100,7 @@ class DOMImplementation {
 }
 const implementation = create(DOMImplementation.prototype);
 share({ Document, HTMLDocument, XMLDocument, DOMImplementation });
-giveHandlers(Document.prototype, handlerNames);
-defineProperty(Document.prototype, 'onreadystatechange', { get() { return handlerOf(this, 'readystatechange'); },
-    set(callback) { setHandler(this, 'readystatechange', callback); }, configurable: true, enumerable: true });
+giveHandlers(Document.prototype, [...handlerNames, 'readystatechange']);
 for (const [kind, made] of [['document', HTMLDocument], ['text', Text], ['comment', Comment], ['doctype', DocumentType], ['fragment', DocumentFragment]])
     native.looks(kind, '', made.prototype);
 const document = native.root();

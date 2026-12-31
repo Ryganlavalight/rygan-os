@@ -54,7 +54,7 @@ function tellPort(port, data, ports) {
     else
         (known.queue ||= []).push(event);
 }
-defineProperty(MessagePort.prototype, 'onmessageerror', Object.getOwnPropertyDescriptor(handlers, 'onmessageerror'));
+giveHandlers(MessagePort.prototype, ['messageerror']);
 class MessageChannel {
     constructor() {
         const [a, b] = [create(MessagePort.prototype), create(MessagePort.prototype)];
@@ -80,8 +80,7 @@ class BroadcastChannel extends EventTarget {
     }
     close() { channels.delete(this); }
 }
-for (const name of ['onmessage', 'onmessageerror'])
-    defineProperty(BroadcastChannel.prototype, name, Object.getOwnPropertyDescriptor(handlers, name));
+giveHandlers(BroadcastChannel.prototype, ['message', 'messageerror']);
 share({ MessagePort, MessageChannel, BroadcastChannel });
 
 // What someone copies, pastes or drags.
@@ -162,6 +161,10 @@ class UserActivation { get isActive() { return mouse.clicks > 0; } get hasBeenAc
 class Navigator {
     constructor() { illegal(); }
     javaEnabled() { return false; }
+    sendBeacon(address, value) {
+        need(arguments.length, 1, "sendBeacon' on 'Navigator");
+        return sendBeacon(address, value);
+    }
     vibrate() { return false; }
     getGamepads() { return []; }
     registerProtocolHandler() {}

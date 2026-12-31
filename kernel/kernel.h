@@ -319,8 +319,14 @@ void store_remove(const char *name);
 char *cookies_send(char *to, const char *address, const struct wanted *wanted, int sends_form);  // adds the line with them to a
                                  // request, and returns its end
 void cookies_take(const char *answer, const char *address, const struct wanted *wanted);  // remembers those in its header
+size_t cookies_show(char *to, size_t room, const char *address);  // those that the scripts of a page may see. Returns how long they are
+void cookies_set(const char *text, const char *address);  // a script wants to have this one
 void cookies_save(void);
 void cookies_end(void);          // the last window of the browser is closed
+
+// websites.c: texts that websites keep. The address is that of any page there
+size_t website_kept(const char *address, char *to, size_t room);  // returns how long it is, and only copies it if there's room
+void website_keep(const char *address, const char *text, size_t length);  // in place of the one before
 
 // web.c
 void print_line(const char *text);  // up to the first line break

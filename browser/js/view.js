@@ -215,7 +215,7 @@ class ScreenOrientation extends EventTarget {
     unlock() {}
 }
 giveHandlers(VisualViewport.prototype, ['resize', 'scroll', 'scrollend']);
-defineProperty(ScreenOrientation.prototype, 'onchange', Object.getOwnPropertyDescriptor(handlers, 'onchange'));
+giveHandlers(ScreenOrientation.prototype, ['change']);
 const orientation = create(ScreenOrientation.prototype), screenObject = create(Screen.prototype), viewport = create(VisualViewport.prototype);
 share({ VisualViewport, Screen, ScreenOrientation });
 show(window, { get visualViewport() { return viewport; }, get screen() { return screenObject; } });

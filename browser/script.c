@@ -35,7 +35,7 @@ static enum { READING, READ, READY, LOADED } state;
 struct lost { JSValue promise, reason; };
 static LIST(struct lost) lost;   // errors in promises that nobody has looked at yet
 
-static double clock_now(void) {  // in milliseconds
+double clock_now(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
@@ -65,7 +65,7 @@ extern const char prelude_js[], prelude_js_end[];
 
 static void install(JSContext *ctx, const char *name, size_t length, JSValueConst object) {
     static const struct functions *const files[] = { script_functions, object_functions, live_functions, value_functions, place_functions, look_functions, window_functions,
-                                                  load_functions, event_functions };
+                                                  load_functions, event_functions, net_functions };
     for (size_t i = 0; i < sizeof files / sizeof *files; i++)
         for (const struct functions *f = files[i]; f->for_what; f++)
             for (const char *at = f->for_what; *at; at += strcspn(at, " "), at += *at == ' ')
@@ -128,6 +128,7 @@ JSContext *scripts_start(void) {
 void scripts_stop(void) {
     objects_stop();
     modules_stop();
+    net_forget();
     loads_forget();
     scripts = NULL;
     runtime = NULL;
@@ -344,6 +345,17 @@ static int run_loose(void) {     // returns whether there was one
     return 0;
 }
 
+int script_can_have(const char *type) {
+    char name[40];
+    snprintf(name, sizeof name, "%.*s", (int)strcspn(type, " \t;\r\n"), type);
+    return is_javascript(name) || !strcasecmp(name, "application/json") || !strcasecmp(name, "text/json");  // modules can be JSON
+}
+
+void scripts_leave(void) {
+    if (scripts)
+        script_hook(HOOK_leave, 0, NULL);
+}
+
 int scripts_are_reading(void) { return reader != NULL; }
 
 // document.write(). What a script writes is there right away. Once the page is complete, that makes a new one.
@@ -434,7 +446,7 @@ static void look_at_imports(void) {
 int scripts_go_on(void) {
     if (scripts)
         look_at_imports();
-    if (run_loose() || loads_tell())
+    if (run_loose() || loads_tell() || net_tell())
         return 1;
     if (blocker.node) {
         if (!is_here(&blocker) || page_waits())

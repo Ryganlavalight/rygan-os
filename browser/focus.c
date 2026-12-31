@@ -143,7 +143,7 @@ static int check_next(struct node *n, int back) {
             edge = edge && !back ? edge : o;
     }
     next = next ? next : edge;
-    return next ? page_focus(next, 1) | use(next, 0, 0) : USED;
+    return next ? page_focus(next, 1) | use(next, paint_view.x, paint_view.y) : USED;
 }
 
 // When it's the turn of this part, or -1 if Tab leaves it out. Most have no number, and come last.

@@ -10,6 +10,7 @@
 #define BUTTON   36          // how wide its buttons are
 #define EDGE     8           // so close to the right side of the window, you get hold of the page's bar
 #define VISITS   50          // how many pages it remembers
+#define MOST_ASKED 5         // so many answers for scripts can be on their way, so that there's always a way for files
 #define STEP     100         // how far the page moves with each step of the wheel
 #define ROW      40          // and with an arrow key
 #define PATIENCE (3 * TICKS_PER_SECOND)  // so long a new page waits for its style sheets
@@ -43,6 +44,8 @@ static int is_answer;        // the next page is what a website says to a form
 static int goes_back;        // so far a script wants to go back or forward, once it's done
 static float wanted_scroll = -1;  // how far down you were there
 static struct file *orders[FETCHES];  // what RYGAN is getting for this page. The first order is always for a page
+static int asked[FETCHES];   // or that's for a script, and this is the number of its request, see net.c
+static int is_leaving;       // the page's scripts get to know that it's over
 static struct fetched fetched;
 static char goes_on_to[ADDRESS_ROOM];  // some pages lead to another one by themselves
 static uint64_t goes_on_at;  // in ticks, or 0 if this one doesn't
@@ -126,9 +129,13 @@ static void look_where_it_goes_on(void) {
 }
 
 static void show_page(const uint8_t *data, size_t size, const char *address) {
+    is_leaving = 1;
+    scripts_leave();
+    is_leaving = 0;
     for (int i = 1; i < FETCHES; i++) {  // nobody needs the files of the old page any more
         ask(ASK_FETCH, i, 0, 0, 0);
         orders[i] = NULL;
+        asked[i] = 0;
     }
     *link = 0;
     holds = NOT_DOWN;
@@ -359,6 +366,8 @@ static void follow(const char *to) {
 
 // What scripts want from the window, see script.h.
 void window_go(const char *address, int stays) {
+    if (is_leaving)
+        return;
     if (stays && address) {      // it takes the place of this page
         visits[visit].scroll = 0;
         visits[visit].page = ++pages;
@@ -370,6 +379,8 @@ void window_go(const char *address, int stays) {
 }
 
 void window_visit(const char *address, const char *state, int is_new) {
+    if (is_leaving)
+        return;
     if (is_new)
         add_visit();
     struct visit *v = &visits[visit];
@@ -381,7 +392,7 @@ void window_visit(const char *address, const char *state, int is_new) {
     news |= PAINT;
 }
 
-void window_back(int by) { goes_back = by; }
+void window_back(int by) { goes_back = is_leaving ? 0 : by; }
 
 void window_show(const char *address) {
     set_part(address);
@@ -399,6 +410,7 @@ const char *window_address(void) { return visits[visit].address; }
 const char *window_state(void) { return visits[visit].state; }
 const char *window_from(void) { return came_from; }
 int window_visits(void) { return last_visit + 1; }
+size_t window_remember(int what, char *text, size_t length) { return ask(what, (uint64_t)now.address, (uint64_t)text, length, 0); }
 
 // Finds the value of a line in the header of an answer.
 static const char *header_line(const char *header, const char *name) {
@@ -481,13 +493,22 @@ static void take_page(void) {
     drop_page_data();
 }
 
+// Pictures and tables never run, and a website can say that about anything that isn't meant to be a script. Otherwise, a page
+// could run what someone else has put there.
+static int can_run(const char *header) {
+    const char *type = header_line(header, "content-type:");
+    return starts(header_line(header, "x-content-type-options:"), "nosniff") ? script_can_have(type)
+           : !starts(type, "image/") && !starts(type, "audio/") && !starts(type, "video/") && !starts(type, "text/csv");
+}
+
 static void take_file(int order) {
     struct file *f = orders[order];
     uint8_t *data = take(order);
     orders[order] = NULL;
     const char *type = data ? header_line((char *)data, "content-type:") : "";
     // Some websites send a page that says "not found" instead of a style sheet.
-    if (!data || *fetched.problem || status_of((char *)data) != 200 || (f->kind == STYLES && starts(type, "text/html"))) {
+    if (!data || *fetched.problem || status_of((char *)data) != 200 || (f->kind == STYLES && starts(type, "text/html"))
+        || (f->kind == SCRIPTS && !can_run((char *)data))) {
         free(data);
         data = NULL;
         ask(ASK_FETCH, order, 0, 0, 0);
@@ -499,20 +520,53 @@ static void take_file(int order) {
     news |= f->kind == STYLES ? STYLES_TOO : f->kind == SCRIPTS ? PAINT : PLACES;  // the bar at the top shows how many there are
 }
 
+static void take_answer(int order) {
+    uint8_t *data = take(order);
+    if (!data || *fetched.problem)
+        ask(ASK_FETCH, order, 0, 0, 0);
+    net_take(asked[order], data, &fetched);
+    asked[order] = 0;
+}
+
+static void look_after_place(int i) {
+    static struct wanted wanted;
+    if (asked[i] && !net_waits_for(asked[i])) {  // no script wants it any more
+        ask(ASK_FETCH, i, 0, 0, 0);
+        asked[i] = 0;
+    }
+    if (orders[i] && ask(ASK_FETCHED, i, (uint64_t)&fetched, 0, 0))
+        take_file(i);
+    if (asked[i] && ask(ASK_FETCHED, i, (uint64_t)&fetched, 0, 0))
+        take_answer(i);
+    if (orders[i] || asked[i])
+        return;
+    struct file *f = page_wants(now.scroll_y, now.scroll_y + view().high);
+    int count = 0;
+    for (int k = 1; k < FETCHES; k++)
+        count += asked[k] != 0;
+    if (!(f && (f->kind == STYLES || f->kind == SCRIPTS)) && count < MOST_ASKED && (asked[i] = net_next(&wanted))) {
+        ask(ASK_FETCH, i, (uint64_t)&wanted, 0, 0);
+    } else if (f) {
+        orders[i] = f;
+        f->state = ORDERED;
+        order(i, f->address, now.address);
+        news |= PAINT;           // the bar shows how many there are
+    }
+}
+
 static void look_after_orders(void) {
     if (is_loading && ask(ASK_FETCHED, 0, (uint64_t)&fetched, 0, 0))
         take_page();
     if (goes_on_at && !is_loading && now_is() >= goes_on_at)
         go(goes_on_to, now.address, goes_on_soon ? visit : -1);
-    for (int i = 1; i < FETCHES; i++) {
-        if (orders[i] && ask(ASK_FETCHED, i, (uint64_t)&fetched, 0, 0))
-            take_file(i);
-        if (orders[i] || !(orders[i] = page_wants(now.scroll_y, now.scroll_y + view().high)))
-            continue;
-        orders[i]->state = ORDERED;
-        order(i, orders[i]->address, now.address);
-        news |= PAINT;  // the bar shows how many there are
-    }
+    for (int i = 1; i < FETCHES; i++)
+        look_after_place(i);
+}
+
+void window_wait(void) {
+    for (int i = 1; i < FETCHES; i++)
+        look_after_place(i);
+    ask(ASK_SLEEP, 1, 0, 0, 0);
 }
 
 static float write(const char *text, float x, float base, uint32_t color) {
@@ -964,6 +1018,8 @@ static struct area paint_dialog(int kind, const char *text, struct edit *answer)
 static int is_in(struct area a, float x, float y) { return x >= a.x && x < a.x + a.wide && y >= a.y && y < a.y + a.high; }
 
 int window_ask(int kind, const char *text, struct edit *answer) {
+    if (is_leaving)
+        return 0;
     news |= PAINT;
     paint(0);
     for (;;) {

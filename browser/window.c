@@ -2,6 +2,8 @@
 #include "script.h"
 #include <stdio.h>
 
+#define COOKIES 65536            // so long all of a page's cookies together can be
+
 #define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 #define UNUSED (void)ctx, (void)this, (void)argc, (void)argv
 
@@ -36,7 +38,7 @@ FUNCTION(go_back) {
 FUNCTION(set_visit) {            // an address, history.state as a text or null, and whether it's another visit
     UNUSED;
     const char *address = JS_ToCString(ctx, argv[0]), *state = JS_IsNull(argv[1]) ? NULL : JS_ToCString(ctx, argv[1]);
-    if (address)
+    if (address && same_website(address, now.address))
         window_visit(address, state, JS_ToBool(ctx, argv[2]));
     JS_FreeCString(ctx, address);
     JS_FreeCString(ctx, state);
@@ -142,7 +144,7 @@ FUNCTION(get_bytes) {
     return bytes;
 }
 
-static const uint8_t *bytes_in(JSContext *ctx, JSValueConst value, size_t *size) {  // of an ArrayBuffer, or anything that looks into one
+const uint8_t *bytes_in(JSContext *ctx, JSValueConst value, size_t *size) {
     size_t offset = 0, length = 0, whole = 0;
     if (JS_IsArrayBuffer(value))
         return JS_GetArrayBuffer(ctx, size, value);
@@ -222,7 +224,7 @@ FUNCTION(read_bytes) {           // UTF-8, whether mistakes matter, and whether 
     return both;
 }
 
-FUNCTION(read_percent) {         // %41 is an A
+FUNCTION(read_percent) {         // %41 is an A. Returns a text, or bytes if someone wants that
     UNUSED;
     size_t length, size = 0;
     const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
@@ -237,10 +239,86 @@ FUNCTION(read_percent) {         // %41 is an A
         else
             bytes[size++] = text[i];
     }
-    const JSValue result = text_of(ctx, bytes, size, 0, NULL);
+    const JSValue result = argc > 1 && JS_ToBool(ctx, argv[1]) ? bytes_new(ctx, bytes, size) : text_of(ctx, bytes, size, 0, NULL);
     heap_give_back(bytes, length + 1);
     JS_FreeCString(ctx, text);
     return result;
+}
+
+FUNCTION(get_cookies) {
+    UNUSED;
+    char *text = heap_take(COOKIES);
+    const JSValue result = new_text(ctx, text, window_remember(ASK_COOKIES, text, COOKIES));
+    heap_give_back(text, COOKIES);
+    return result;
+}
+
+FUNCTION(set_cookie) {
+    UNUSED;
+    size_t length;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (text && length < COOKIES)
+        window_remember(ASK_COOKIE, (char *)text, length);
+    JS_FreeCString(ctx, text);
+    return JS_UNDEFINED;
+}
+
+// What websites keep as long as this window is open. For the others, RYGAN has a file.
+static struct kept { struct kept *next; char *website, *text; } *all_kept;
+
+static struct kept *kept_for(const char *address) {
+    struct kept *k = all_kept;
+    while (k && !same_website(k->website, address))
+        k = k->next;
+    return k;
+}
+
+static void drop_kept(struct kept *k) { free(k->website), free(k->text), free(k); }
+
+static void keep_in_window(const char *text) {
+    struct kept *new = calloc(1, sizeof *new);
+    if (!new)
+        return;
+    *new = (struct kept){ all_kept, strdup(now.address), strdup(text) };
+    if (!new->website || !new->text) {
+        drop_kept(new);
+        return;
+    }
+    size_t size = strlen(text);
+    for (struct kept **at = &new->next, *old; (old = *at);) {  // what was there before goes, and the oldest ones if it's too much
+        size += strlen(old->text);
+        if (same_website(old->website, now.address) || size > 3 * KEPT_ROOM)
+            *at = old->next, drop_kept(old);
+        else
+            at = &old->next;
+    }
+    all_kept = new;
+}
+
+FUNCTION(get_kept) {             // of this website: what stays, or, with true, what's only for this window
+    UNUSED;
+    if (JS_ToBool(ctx, argv[0])) {
+        const struct kept *k = kept_for(now.address);
+        return JS_NewString(ctx, k ? k->text : "");
+    }
+    const size_t size = window_remember(ASK_KEPT, NULL, 0);
+    char *text = heap_take(size + 1);
+    window_remember(ASK_KEPT, text, size);
+    const JSValue result = new_text(ctx, text, size);
+    heap_give_back(text, size + 1);
+    return result;
+}
+
+FUNCTION(keep) {                 // a text, and the same again
+    UNUSED;
+    size_t length;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (text && length <= KEPT_ROOM && JS_ToBool(ctx, argv[1]))
+        keep_in_window(text);
+    else if (text && length <= KEPT_ROOM)
+        window_remember(ASK_KEEP, (char *)text, length);
+    JS_FreeCString(ctx, text);
+    return JS_UNDEFINED;
 }
 
 const struct functions window_functions[] = {
@@ -248,7 +326,8 @@ const struct functions window_functions[] = {
               JS_CFUNC_DEF("visit", 3, set_visit), JS_CFUNC_DEF("visits", 0, count_visits), JS_CFUNC_DEF("visitState", 0, get_visit_state),
               JS_CFUNC_DEF("showAnchor", 1, show_anchor), JS_CFUNC_DEF("restores", 1, set_restores), JS_CFUNC_DEF("send", 2, send_form),
               JS_CFUNC_DEF("ask", 3, ask_someone), JS_CFUNC_DEF("bytes", 1, get_bytes), JS_CFUNC_DEF("fromBytes", 3, read_bytes),
-              JS_CFUNC_DEF("unescape", 1, read_percent), JS_CFUNC_DEF("selected", 0, get_selected), JS_CFUNC_DEF("copy", 1, copy_text),
-              JS_CFUNC_DEF("keepFile", 1, keep_file)),
+              JS_CFUNC_DEF("unescape", 2, read_percent), JS_CFUNC_DEF("selected", 0, get_selected), JS_CFUNC_DEF("copy", 1, copy_text),
+              JS_CFUNC_DEF("keepFile", 1, keep_file), JS_CFUNC_DEF("cookies", 0, get_cookies), JS_CFUNC_DEF("setCookie", 1, set_cookie),
+              JS_CFUNC_DEF("kept", 1, get_kept), JS_CFUNC_DEF("keep", 2, keep)),
     { 0 }
 };

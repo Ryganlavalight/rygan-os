@@ -15,14 +15,18 @@ int scripts_tick(void);          // runs what has waited long enough
 int scripts_frame(void);         // and what wants to run before the page is painted again
 void scripts_resized(void);      // the window has another size
 int scripts_are_busy(void);      // whether something has to run right now
+double clock_now(void);          // in milliseconds
 void scripts_waited(void);       // for someone who had to answer something, so that doesn't count
 void script_found(struct node *script, int by_page);  // it's on the page now, so it has to run some time
 struct node *script_now(void);   // the one that's running, or NULL
 void scripts_rest(void);         // nothing runs now, so what nobody needs any more can go
 void script_write(const char *text, size_t length);  // document.write()
+int script_can_have(const char *type);  // whether a file of this type can be a script, like "text/javascript; charset=utf-8"
+void scripts_leave(void);        // another page comes now, so this one's scripts can still save something
 
 // Functions in js/end.js that the browser calls.
-#define HOOKS(X) X(error) X(make_error) X(fire) X(tick) X(frame) X(look) X(resolve) X(changed) X(custom) X(moved) X(sheet) X(input) X(details)
+#define HOOKS(X) X(error) X(make_error) X(fire) X(tick) X(frame) X(look) X(resolve) X(changed) X(custom) X(moved) X(sheet) X(input) X(details) \
+                 X(answered) X(leave)
 enum hook {
 #define X(name) HOOK_##name,
     HOOKS(X)
@@ -50,6 +54,16 @@ const char *window_from(void);   // the page that led here, or nothing
 int window_visits(void);         // how many there were
 int window_ask(int kind, const char *text, struct edit *answer);  // SAY, ASK_YES or ASK_TEXT. Returns whether someone agrees
 enum { SAY, ASK_YES, ASK_TEXT };
+size_t window_remember(int what, char *text, size_t length);  // ASK_COOKIES, ASK_COOKIE, ASK_KEPT or ASK_KEEP for this page, see calls.h
+void window_wait(void);          // a moment, while the answers for scripts come in
+
+// net.c: what scripts get from the web
+int same_website(const char *a, const char *b);  // with the same way there, the same name and the same port. The standard says "same origin"
+int net_next(struct wanted *w);  // the next question that has to go out. Returns its number, or 0 if there's none
+int net_waits_for(int number);   // whether someone still wants the answer
+void net_take(int number, uint8_t *data, const struct fetched *f);  // takes over what came for it, or NULL
+int net_tell(void);              // tells scripts about an answer. Returns 0 if there's none
+void net_forget(void);
 
 // modules.c: scripts that need others
 struct module;
@@ -65,6 +79,7 @@ int scripts_hear_both(const char *what, struct node *n, struct node *other);
 int scripts_hear_text(const char *what, struct node *n, const char *kind, const char *text, size_t length);
 float look_width(const char *font, const char *text, size_t length);  // looks.c: with a font like "bold 12px Arial"
 JSValue bytes_new(JSContext *ctx, const uint8_t *bytes, size_t size);  // window.c: as a Uint8Array
+const uint8_t *bytes_in(JSContext *ctx, JSValueConst value, size_t *size);  // of an ArrayBuffer, or anything that looks into one
 
 // loads.c: scripts get to know when a picture or a style sheet is here, or missing
 void load_watch(struct node *n);  // if it's one of these
@@ -77,7 +92,7 @@ struct functions { const char *for_what; const JSCFunctionListEntry *items; int 
 #define FUNCTIONS(for_what, ...) { for_what, (const JSCFunctionListEntry[]){ __VA_ARGS__ }, \
                                    sizeof (const JSCFunctionListEntry[]){ __VA_ARGS__ } / sizeof(JSCFunctionListEntry) }
 extern const struct functions script_functions[], object_functions[], live_functions[], value_functions[], place_functions[], look_functions[], window_functions[],
-                              load_functions[], event_functions[];  // the last one in each is empty
+                              load_functions[], event_functions[], net_functions[];  // the last one in each is empty
 
 // objects.c: an object for each part of the page
 void objects_start(JSContext *ctx);

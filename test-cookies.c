@@ -205,6 +205,38 @@ static void test_nonsense(void) {
     }
 }
 
+static void see(const char *address, const char *expected) {  // what the scripts of this page get to see
+    char seen[1000];
+    seen[cookies_show(seen, sizeof seen, address)] = 0;
+    if (strcmp(seen, expected)) {
+        printf("The scripts of %s see: %s\nbut they should see: %s\n", address, seen, expected);
+        failed = 1;
+    }
+}
+
+static void test_scripts(void) {
+    answer("https://a.com/x/", "Set-Cookie: open=1\r\nSet-Cookie: hidden=1; HttpOnly\r\nSet-Cookie: other=1; Path=/y");
+    see("https://a.com/x/page", "open=1");
+    see("https://b.com/x/page", "");
+    cookies_set("mine=2; path=/; max-age=60", "https://a.com/x/page");
+    cookies_set("hidden=stolen", "https://a.com/x/page");
+    cookies_set("secret=1; HttpOnly", "https://a.com/x/page");
+    cookies_set("strange=1; domain=b.com", "https://a.com/x/page");
+    see("https://a.com/x/page", "open=1; mine=2");
+    see("https://b.com/", "");
+    cookies_set("  open = 1 2 ; Max-Age = 5", "https://a.com/x/page");
+    see("https://a.com/x/page", "open=1 2; mine=2");
+    cookies_set("open=; expires=Thu, 01 Jan 1970 00:00:00 GMT", "https://a.com/x/page");
+    see("https://a.com/x/page", "mine=2");
+    see("https://a.com/", "mine=2");
+    char little[8];              // there's only room for one of them
+    cookies_set("more=3; path=/", "https://a.com/");
+    if (cookies_show(little, sizeof little, "https://a.com/") != 0 || cookies_show(little, 0, "https://a.com/") != 0)
+        printf("Cookies don't stay in their room\n"), failed = 1;
+    now += 61;
+    see("https://a.com/", "more=3");
+}
+
 // Many websites with random answers, for the memory checker.
 static void test_random(void) {
     static const char *const words[] = { "Set-Cookie: ", "=", ";", "\r\n", "a", "b", " ", "\t", "Domain=", "Path=/", "/x", ".", "com", "a.com",
@@ -221,6 +253,8 @@ static void test_random(void) {
         char sent[MOST_SITE + 100];
         const struct wanted wanted = want(addresses[rand() % 8], rand() % 2);
         cookies_send(sent, addresses[rand() % 8], &wanted, rand() % 2);
+        cookies_set(text + 11, addresses[rand() % 8]);
+        cookies_show(sent, rand() % MOST_SITE, addresses[rand() % 8]);
         now += rand() % 100;
         if (rand() % 100 == 0)
             cookies_save();
@@ -234,7 +268,7 @@ static void test_random(void) {
 
 int main(void) {
     static void (*const tests[])(void) = { test_websites, test_paths, test_changes, test_safety, test_strangers, test_dates, test_file,
-        test_nonsense, test_random };
+        test_nonsense, test_scripts, test_random };
     for (size_t i = 0; i < sizeof tests / sizeof *tests; i++) {
         tests[i]();
         forget();

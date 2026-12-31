@@ -162,8 +162,7 @@ function readFile(reader, blob, make) {
     for (const place of [FileReader, FileReader.prototype])
         defineProperty(place, name, { value, enumerable: true });
 });
-giveHandlers(FileReader.prototype, ['loadstart', 'progress', 'load', 'abort', 'error']);
-defineProperty(FileReader.prototype, 'onloadend', { get() { return handlerOf(this, 'loadend'); }, set(callback) { setHandler(this, 'loadend', callback); }, enumerable: true, configurable: true });
+giveHandlers(FileReader.prototype, ['loadstart', 'progress', 'load', 'abort', 'error', 'loadend']);
 share({ Blob, File, FileReader });
 
 // blob:https://... is an address for something that a script has made.
@@ -509,6 +508,7 @@ class ReadableStream {
 }
 ReadableStream.prototype[Symbol.asyncIterator] = ReadableStream.prototype.values;
 const cancelStream = (stream, reason) => {
+    stream.isTouched = true;
     if (stream.state === 'errored')
         return Promise.reject(stream.error);
     if (stream.state === 'closed')
@@ -534,6 +534,7 @@ class ReadableStreamDefaultReader {
         const { stream } = store(this);
         if (!stream)
             return Promise.reject(new TypeError('This readable stream reader has been released and cannot be used to read from its previous owner stream'));
+        stream.isTouched = true;
         if (stream.queue.length) {
             const value = stream.queue.shift();
             if (stream.isClosing && !stream.queue.length)

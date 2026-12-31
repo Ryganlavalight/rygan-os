@@ -221,7 +221,7 @@ share({ CharacterData, Text, Comment, DocumentType, DocumentFragment, Attr, Name
 native.reflect(Element.prototype, 'string', 'id slot');
 const getAttribute = uncurry(Element.prototype.getAttribute), setAttribute = uncurry(Element.prototype.setAttribute);
 const hasAttribute = uncurry(Element.prototype.hasAttribute), removeAttribute = uncurry(Element.prototype.removeAttribute);
-giveHandlers(Element.prototype, ['fullscreenchange', 'fullscreenerror'].filter(name => handlers[`on${name}`]));
+giveHandlers(Element.prototype, ['fullscreenchange', 'fullscreenerror']);
 
 // Lists. What's in them is up to live.c.
 const { values: listValues, entries: listEntries, keys: listKeys, forEach: listForEach } = Array.prototype;

@@ -6,6 +6,7 @@
 #include "program.h"
 
 #define STACK_SIZE   (1 << 20)
+#define BROWSER_STACK (8 << 20)  // scripts of websites call each other very deeply
 #define FIRST_FILE   3              // 0 is the keyboard, 1 and 2 are the window
 #define EIO          -5             // these are Linux's numbers for what can go wrong
 #define EBADF        -9
@@ -64,8 +65,9 @@ const char *linux_load(struct program *p, uint64_t *code, uint64_t *stack) {
     }
     p->heap_end = p->heap_start;
     p->map_next = MAP_START;
-    p->stack_bottom = PROGRAM_TOP - STACK_SIZE;
-    if (!program_map(p, p->stack_bottom, STACK_SIZE))
+    const uint64_t stack_size = p->is_browser ? BROWSER_STACK : STACK_SIZE;
+    p->stack_bottom = PROGRAM_TOP - stack_size;
+    if (!program_map(p, p->stack_bottom, stack_size))
         return too_little;
 
     // At the top of the stack, the C library finds the words you typed and the time zone, and below that a list of where

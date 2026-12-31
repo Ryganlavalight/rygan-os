@@ -228,14 +228,11 @@ function handlerOf(target, type) {
     return entry ? entry.callback : null;
 }
 
-const handlers = {};
-for (const type of [...handlerNames, ...windowHandlerNames])
-    defineProperty(handlers, `on${type}`, { configurable: true, enumerable: true,
-        get() { return handlerOf(ownerOf(this, type), type); },
-        set(callback) { setHandler(ownerOf(this, type), type, callback); } });
 function giveHandlers(object, names) {
-    for (const name of names)
-        defineProperty(object, `on${name}`, Object.getOwnPropertyDescriptor(handlers, `on${name}`));
+    for (const type of names)
+        defineProperty(object, `on${type}`, { configurable: true, enumerable: true,
+            get() { return handlerOf(ownerOf(this, type), type); },
+            set(callback) { setHandler(ownerOf(this, type), type, callback); } });
 }
 
 // Where an event goes: from a part of the page up to the window, or only to other things like a timer that ran out.

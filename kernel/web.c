@@ -3,6 +3,7 @@
 
 #define FOLDER        "web"  // only files with names that start with web/ are on the website, never your notes
 #define FIRST_ROOM    65536  // for an answer. It gets more if that's not enough
+#define HOST_ROOM     256    // for the name of a computer
 
 static char *add(char *to, const char *text) {
     while (*text)
@@ -69,8 +70,16 @@ static int join(uint8_t *data, size_t size, size_t *end, size_t *next) {
     }
 }
 
-// Reads all of an answer. Returns what went wrong, or NULL.
-static const char *receive(struct fetch *f, struct connection *c, struct secure *secure) {
+// Returns what comes after the first word of an answer, like " 200 OK".
+static const char *status_of(const struct fetch *f) {
+    const char *status = (const char *)f->data;
+    while (*status > ' ')
+        status++;
+    return status;
+}
+
+// Reads all of an answer. Some only have a start, and nothing comes after that. Returns what went wrong, or NULL.
+static const char *receive(struct fetch *f, struct connection *c, struct secure *secure, int only_start) {
     static const char broke[] = "The connection broke before everything was here.\n";
     size_t room = FIRST_ROOM, length = -1, size = 0, next = 0;
     int in_pieces = 0;
@@ -94,6 +103,8 @@ static const char *receive(struct fetch *f, struct connection *c, struct secure 
                 if (number && !in_pieces)
                     for (length = 0; *number >= '0' && *number <= '9' && length < 1ull << 40; number++)
                         length = length * 10 + *number - '0';
+                if (only_start || starts(status_of(f), " 204") || starts(status_of(f), " 304"))
+                    length = in_pieces = 0;
             }
         int joined = f->body && in_pieces ? join(f->data, size, &f->size, &next) : 0;
         if (joined < 0)
@@ -125,7 +136,7 @@ static const char *receive(struct fetch *f, struct connection *c, struct secure 
 }
 
 // Tells a website where someone comes from, because many only take a form if it's from one of their own pages. Others only
-// get to know which website it was.
+// get to know which website it was. For what scripts send, the browser says that itself.
 static char *add_origin(char *end, const struct fetch *f, int sends_form) {
     const char *from = f->wanted->from;
     const size_t length = path_in(from) - from;
@@ -140,52 +151,126 @@ static char *add_origin(char *end, const struct fetch *f, int sends_form) {
     return end;
 }
 
-// Asks a website for this page and reads the answer. Returns what went wrong, or NULL.
-static const char *request(struct fetch *f, int sends_form) {
-    char host[256];
-    const char *url = f->address, *path = path_in(url);
-    int is_secure = starts(url, "https://");
-    const uint32_t usual_port = is_secure ? 443 : WEB_PORT;
+// Finds the name of the computer in an address. Returns what comes after it.
+static const char *read_host(const char *url, char host[HOST_ROOM]) {
+    const char *path = path_in(url);
     url += scheme_of(url);
     size_t length = 0;
-    while (url + length < path && url[length] != ':' && length < sizeof host - 1)
+    while (url + length < path && url[length] != ':' && length < HOST_ROOM - 1)
         length++;
     memcpy(host, url, length);
     host[length] = 0;
-    url += length;
+    return url + length;
+}
+
+static int is_at_home(uint32_t address) {  // and not somewhere on the internet
+    const uint32_t first = address >> 24, second = address >> 16 & 255;
+    return first == 10 || first == 127 || (first == 172 && second >= 16 && second < 32) || (first == 192 && second == 168)
+           || (first == 169 && second == 254);
+}
+
+// Pages from the internet have no business with what's at home, like the settings of a router. Only you can go there.
+static int is_intruder(const struct fetch *f, const char *host, uint32_t address) {
+    const struct wanted *w = f->wanted;
+    char own[HOST_ROOM];
+    uint32_t from;
+    if (!w || !*w->from || (w->is_page && !w->is_form) || !is_at_home(address))
+        return 0;
+    read_host(w->from, own);
+    return !same(own, host) && (network_find(own, &from, f->stop) || !is_at_home(from));
+}
+
+// Pages mustn't talk to other programs than websites, like mail servers. All browsers refuse these ports.
+static int is_for_others(uint32_t port) {
+    static const uint16_t ports[] = { 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103,
+        104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532,
+        540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
+        6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080 };
+    for (size_t i = 0; i < sizeof ports / sizeof *ports; i++)
+        if (ports[i] == port)
+            return 1;
+    return 0;
+}
+
+static int is_in_name(char c) {  // of a line, or of a method
+    for (const char *other = "\"(),/:;<=>?@[\\]{}"; *other; other++)
+        if (c == *other)
+            return 0;
+    return c > ' ' && c < 127;
+}
+
+// Whether what a script adds to a question makes sense, and doesn't change what RYGAN says itself.
+static int is_fine(const char *method, const char *lines) {
+    static const char *const own[] = { "host:", "cookie:", "connection:", "content-length:", "transfer-encoding:" };
+    while (is_in_name(*method))
+        method++;
+    if (*method)
+        return 0;
+    while (*lines) {
+        for (size_t i = 0; i < sizeof own / sizeof *own; i++)
+            if (starts(lines, own[i]))
+                return 0;
+        const char *start = lines;
+        while (is_in_name(*lines))
+            lines++;
+        if (lines == start || *lines != ':')
+            return 0;
+        while ((uint8_t)*lines >= ' ' || *lines == '\t')
+            lines++;
+        if (*lines++ != '\r' || *lines++ != '\n')
+            return 0;
+    }
+    return 1;
+}
+
+// Asks a website for this page and reads the answer. Returns what went wrong, or NULL.
+static const char *request(struct fetch *f, int sends_form) {
+    char host[HOST_ROOM];
+    const int is_secure = starts(f->address, "https://");
+    const char *path = path_in(f->address), *url = read_host(f->address, host);
+    const uint32_t usual_port = is_secure ? 443 : WEB_PORT;
     uint32_t port = usual_port, address;
     if (*url == ':')
         for (port = 0, url++; *url >= '0' && *url <= '9' && port < 65536; url++)
             port = port * 10 + *url - '0';
-    if (!length || !port || port > 65535 || url != path)
+    if (!*host || !port || port > 65535 || url != path)
         return "That isn't an address. They look like this: http://192.168.1.10:8080\n";
+    const struct wanted *w = f->wanted;
+    const char *lines = w && w->lines ? (const char *)w->lines : "", *method = w && *w->method ? w->method : sends_form ? "POST" : "GET";
+    if (!is_fine(method, lines) || (w && *w->from && is_for_others(port)))
+        return "The page asks for something that makes no sense.\n";
 
     const char *problem = network_find(host, &address, f->stop);
     if (problem)
         return problem;
-    const struct wanted *w = f->wanted;
+    if (is_intruder(f, host, address))
+        return "Pages from the internet can't do anything with the computers at your home.\n";
     const size_t sent = sends_form ? w->size : 0;
     f->body = f->size = 0;
     f->data = memory_take(FIRST_ROOM + sent);  // the question is in there first, until the answer comes
     if (!f->data)
         return "There isn't enough memory for that.\n";
     char number[21] = { 0 };
-    char *text = (char *)f->data, *end = add(add(text, sends_form ? "POST " : "GET "), *path == '/' ? "" : "/");
+    char *text = (char *)f->data, *end = add(add(add(text, method), " "), *path == '/' ? "" : "/");
     end = add(add(add(end, path), " HTTP/1.1\r\nHost: "), host);
     if (port != usual_port)
         end = add(add(end, ":"), digits(number + 20, port, 10));
     // Websites want to know which browser this is. RYGAN doesn't say its name, because it would give away who you are.
     end = add(end, "\r\nUser-Agent: Mozilla/5.0 (compatible)\r\nConnection: close");
     if (w) {
-        end = add(end, w->is_page ? "\r\nAccept: text/html,application/xhtml+xml,*/*;q=0.8" : "\r\nAccept: */*");
-        end = add(end, "\r\nAccept-Language: en-US,en;q=0.9\r\nAccept-Encoding: gzip");
-        end = add_origin(end, f, sends_form);
+        if (!line_in(lines, "accept:"))
+            end = add(end, w->is_page ? "\r\nAccept: text/html,application/xhtml+xml,*/*;q=0.8" : "\r\nAccept: */*");
+        if (!line_in(lines, "accept-language:"))
+            end = add(end, "\r\nAccept-Language: en-US,en;q=0.9");
+        end = add(end, "\r\nAccept-Encoding: gzip");
+        end = add_origin(end, f, sends_form && !*lines);
         end = add(end, "\r\n");
-        end = cookies_send(end, f->address, w, sends_form) - 2;
+        end = w->no_cookies ? end : cookies_send(end, f->address, w, sends_form);
+        end = add(end, lines) - 2;
     }
     if (sends_form) {
-        end = add(add(add(end, "\r\nContent-Type: "), w->type), "\r\nContent-Length: ");
-        end = add(end, digits(number + 20, sent, 10));
+        end = *w->type ? add(add(end, "\r\nContent-Type: "), w->type) : end;
+        end = add(add(end, "\r\nContent-Length: "), digits(number + 20, sent, 10));
     }
     end = add(end, "\r\n\r\n");
     memcpy(end, sent ? (const char *)w->body : "", sent);
@@ -199,19 +284,11 @@ static const char *request(struct fetch *f, int sends_form) {
     else if (!tcp_write(c, f->data, end - text))
         problem = *f->stop ? "Stopped.\n" : "That computer doesn't answer.\n";
     if (!problem)
-        problem = receive(f, c, secure);
+        problem = receive(f, c, secure, same(method, "HEAD"));
     tcp_close(c);
     if (secure)
         memory_give_back(secure);
     return problem ? problem : !starts((const char *)f->data, "http/") ? "That isn't a website.\n" : NULL;
-}
-
-// Returns what comes after the first word of an answer, like " 200 OK".
-static const char *status_of(const struct fetch *f) {
-    const char *status = (const char *)f->data;
-    while (*status > ' ')
-        status++;
-    return status;
 }
 
 // A website with too many guests says in how many seconds it has time again. Returns 0 if it has time now, or if it takes long.
@@ -226,8 +303,10 @@ int web_fetch(struct fetch *f) {
         f->problem = request(f, sends_form);
         if (f->problem)
             return 0;
-        if (f->wanted)
+        if (f->wanted && !f->wanted->no_cookies)
             cookies_take((const char *)f->data, f->address, f->wanted);
+        if (f->wanted && f->wanted->one_answer)
+            return 1;
         int wait = moves < 5 ? seconds_to_wait(f) : 0;
         if (wait) {
             for (int i = 0; i < wait * 100 && !*f->stop; i++)
