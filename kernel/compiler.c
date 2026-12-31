@@ -34,6 +34,7 @@ void compiler_says(char c) {
     if (line && size < NAME_ROOM && !begins(file, COMPILER)) {  // you didn't write those, so the line that includes them counts
         memcpy(mistake.file, file, size);
         mistake.file[size] = 0;
+        shorten(mistake.file);
         mistake.line = line;
     }
     for (const char *at = said; *at; at++)
@@ -193,6 +194,10 @@ void compiler_build(void) {
         print("RYGAN's code is in the folder " CODE " now. It's your own copy, so change\n"
               "whatever you like. The greeting is at the top of " CODE "kernel/main.c, for\n"
               "example. After that, type build again.\n");
+        if (editor_page) {
+            editor_open(CODE "kernel/main.c");
+            desktop_edit();
+        }
         return;
     }
     if (!problem) {

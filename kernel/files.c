@@ -82,6 +82,16 @@ int same(const char *a, const char *b) {
     return strlen(a) == strlen(b) && ends_with(a, b);
 }
 
+void shorten(char *name) {
+    for (char *at = name, *start = name; *at;)
+        if (begins(at, "/../")) {
+            memmove(start, at + 4, strlen(at + 4) + 1);
+            at = start = name;
+        } else if (*at++ == '/') {
+            start = at;
+        }
+}
+
 static int is_folder(const char *name) {
     return *name && name[strlen(name) - 1] == '/';
 }

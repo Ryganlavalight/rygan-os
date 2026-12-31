@@ -131,6 +131,7 @@ char small(char c);              // if it's a capital, this is the small letter
 int begins(const char *text, const char *start);  // whether it does. Capitals don't matter
 int ends_with(const char *text, const char *end);  // here they do, like in the next one
 int same(const char *a, const char *b);
+void shorten(char *name);        // a folder with /.. behind it leads back to where that folder is, so this takes out both
 
 // interrupts.c
 extern volatile uint64_t ticks;  // timer ticks since the kernel started

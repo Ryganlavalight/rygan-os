@@ -198,9 +198,12 @@ static void set_note(size_t line, const char *what) {
     changed = 1;
 }
 
-// Whether this is RYGAN's own code, maybe from an older version. Those folders have numbers for names.
+// Whether this is RYGAN's own code, maybe from another version. Each one has a folder with its number.
 static int is_rygan(void) {
-    return begins(name, CODES) && is_digit(name[sizeof CODES - 1]);
+    const char *at = name + sizeof CODES - 1;
+    while (is_digit(*at) || *at == '.')
+        at++;
+    return begins(name, CODES) && (begins(at, "/kernel/") || begins(at, "/programs/"));
 }
 
 // The button at the bottom right, or an empty text if there is none.
@@ -212,6 +215,8 @@ static const char *button(void) {
 static void run(void) {
     if (!*button()) {
         set_note(0, "F5 runs C code. Give the file a name that ends with .c, like hello.c.");
+    } else if (is_rygan() && !begins(name, CODE)) {
+        set_note(0, "This is from another version. The code of this one is in " CODE ".");
     } else if (!compiles) {
         set_note(0, "");
         compiles = 1;
