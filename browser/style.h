@@ -46,6 +46,7 @@ struct turn {                    // one step of a transform
     int is_back;                 // it turns so far in space that its back side is in front
 };
 struct filter { word kind; float amount; const struct shadow *shadow; };
+enum { SAFE_CONTENT = 1, SAFE_ITEMS = 4, SAFE_SELF = 16 };  // the same twice as big is for the other direction
 struct underline { word line, style; uint32_t color; float font_size; struct length size, offset; const struct fonts *fonts; const struct underline *next; };
 
 struct track {                   // a column or a row of a grid
@@ -117,6 +118,7 @@ struct style {
 
     word display, position, floats, clear, box_sizing, overflow_x, overflow_y, text_overflow, unicode_bidi;
     word flex_direction, flex_wrap, justify_content, align_items, align_self, align_content, justify_items, justify_self, auto_flow;
+    int safe;                    // alignments that don't let anything stand over the start: a bit for each, see SAFE_CONTENT
     word table_layout, object_fit, appearance, break_inside, isolation, column_rule_style, content_visibility, box_orient;
     int dense, is_flex_item;
     int no_bar[2];               // to the right, and down: the page doesn't want to show how far something was scrolled

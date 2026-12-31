@@ -338,6 +338,26 @@ float content_width(struct box *b, int most) {
     return limited_width(b, s->width.kind == AUTO || is_by_content(s->width) ? keep_shape(b, 0, w, NOTHING, high_around) : w, NOTHING);
 }
 
+static float by_side(word way, float free) {  // how much of the free space comes first
+    return way == W_center || way == W_space_around || way == W_space_evenly ? free / 2 : way == W_end || way == W_flex_end || way == W_right || way == W_self_end ? free : 0;
+}
+
+// How a block stands in the one around it, if it doesn't go from one side to the other.
+static word block_way(const struct box *b) {
+    const struct box *around = b->parent;
+    const word own = b->style->justify_self;
+    if (b->is_anonymous || !around || around->legend == b)
+        return W_normal;
+    return own != W_auto ? own : b->within ? W_normal : around->style->justify_items;
+}
+
+static int is_like_picture(const struct box *b) { return b->kind == REPLACED_BOX || b->kind == TABLE_BOX || b->centers; }
+
+static int takes_all(const struct box *b) {  // it's as wide as there's room
+    const word way = block_way(b);
+    return b->style->width.kind == AUTO && (way == W_stretch || (way == W_normal && !is_like_picture(b)));
+}
+
 // Floats, boxes in lines and so on. They are as wide as what's in them, if they don't say something else.
 float loose_width(struct box *b, float around_w, float around_h) {
     float w, h;
@@ -361,7 +381,7 @@ void lay_loose(struct box *b, float around_w, float around_h) {
 
 static float block_width(struct box *b, float around_w, float around_h) {
     float w, h;
-    if (b->kind == REPLACED_BOX || b->kind == TABLE_BOX || b->centers)
+    if (!takes_all(b) && (is_like_picture(b) || b->style->width.kind == AUTO))
         return loose_width(b, around_w, around_h);
     const float before = set_high_around(around_h);
     w = chosen_width(b, b->style->width, around_w);
@@ -472,11 +492,18 @@ static int margins_at_top(struct box *b, const struct flow *f, float around, flo
 // Where it goes from left to right in the room that it has. Margins that are "auto" take what's free.
 static float block_x(const struct box *b, const struct style *around, float room) {
     const int auto_left = b->style->margin[LEFT].kind == AUTO, auto_right = b->style->margin[RIGHT].kind == AUTO;
-    const float left = max2(room - b->w - side_margins(b), 0);
+    const float free = room - b->w - side_margins(b), left = max2(free, 0);
+    const word way = block_way(b);
     if (auto_left)
         return b->margin[LEFT] + (auto_right ? left / 2 : left);
     if (auto_right)
         return b->margin[LEFT];
+    if (way != W_normal) {
+        const word by = way == W_self_start || way == W_self_end ? b->style->direction : around->direction;
+        const int turns = by == W_rtl && way != W_left && way != W_right;
+        const float part = by_side(way, 1);
+        return b->margin[LEFT] + (is_safe(b->parent, b, 0) ? left : free) * (turns ? 1 - part : part);
+    }
     if (around->text_align == W__webkit_center)
         return b->margin[LEFT] + left / 2;
     return b->margin[LEFT] + (around->text_align == W__webkit_right || around->direction == W_rtl ? left : 0);
@@ -531,9 +558,9 @@ static float lay_beside(struct box *b, const struct style *around, struct flow *
         for (int again = 0;; again++) {
             const int is_free = left <= x && right >= x + w;
             const float from = max2(left, x + b->margin[LEFT]), to = min2(right, x + w - b->margin[RIGHT]);
-            const int fills = b->kind != REPLACED_BOX && b->kind != TABLE_BOX && !b->centers && b->style->width.kind == AUTO;
-            const float wide = is_free ? block_width(b, w, around_h) : fills ? limited_width(b, max2(to - from, across(b)), w)
-                               : b->kind == TABLE_BOX && b->style->width.kind == AUTO ? limited_width(b, fitting_width(b, to - from), w) : block_width(b, w, around_h);
+            const int fits = !takes_all(b) && b->style->width.kind == AUTO && (b->kind == TABLE_BOX || !is_like_picture(b));
+            const float wide = is_free ? block_width(b, w, around_h) : takes_all(b) ? limited_width(b, max2(to - from, across(b)), w)
+                               : fits ? limited_width(b, fitting_width(b, to - from), w) : block_width(b, w, around_h);
             const float next = is_free || wide <= to - from + 0.02f ? NOTHING : flow_next(f, y);
             if (next != NOTHING) {
                 y = next;
@@ -543,7 +570,8 @@ static float lay_beside(struct box *b, const struct style *around, struct flow *
             const float old_left = left, old_right = right;
             flow_room(f, y, max2(b->h, high), &left, &right);  // maybe there are more further down
             if ((left == old_left && right == old_right) || again > 4) {
-                b->x = is_free ? block_x(b, around, w) : max2(left - x, block_x(b, around, right - x));
+                b->x = is_free ? block_x(b, around, w) : block_way(b) != W_normal ? left - x + block_x(b, around, right - left)
+                       : max2(left - x, block_x(b, around, right - x));
                 if (!is_free && b->style->margin[LEFT].kind == AUTO)
                     b->x = from - x + max2(to - from - b->w, 0) / (b->style->margin[RIGHT].kind == AUTO ? 2 : 1);
                 return y;
@@ -723,8 +751,10 @@ static int goes_by_height(const struct box *b) {
 }
 
 static void center_inside(struct box *b) {
-    if (b->centers)
-        push_down(b, max2(0, (b->h - b->known.inside) / 2) - b->down);
+    const float free = b->h - b->known.inside;
+    const word way = b->centers ? W_space_around : b->kind == FLOW_BOX && !b->is_anonymous ? b->style->align_content : W_normal;
+    const int stays_in = b->style->safe & SAFE_CONTENT << 1 || way == W_space_around || way == W_space_evenly;
+    push_down(b, by_side(way, stays_in ? max2(free, 0) : free) - b->down);
 }
 
 static int is_known(struct box *b, float w, float h, int h_counts, float around_w, float around_h) {
@@ -888,10 +918,6 @@ static float inset(const struct style *s, int side, float whole) {
     return length == NOTHING ? NOTHING : snap(length);
 }
 
-static float by_side(word way, float free) {  // how much of the free space comes first
-    return way == W_center || way == W_space_around || way == W_space_evenly ? free / 2 : way == W_end || way == W_flex_end || way == W_right || way == W_self_end ? free : 0;
-}
-
 // Where a box is that doesn't say it: where it would be without a position, or `way` between `start` and `end`.
 struct free { float start, end; word way; };
 
@@ -901,8 +927,9 @@ static struct free free_place(const struct box *b, const struct box *parent, flo
         return (struct free){ 0, whole, W_start };
     if (parent->kind == GRID_BOX)
         return (struct free){ start, end, align_in(parent, b, is_down) };
+    const word way = is_down || b->style->was_inline ? W_normal : block_way(b);
     if (parent->kind != FLEX_BOX)
-        return (struct free){ start, whole, W_start };
+        return way == W_normal ? (struct free){ start, whole, W_start } : (struct free){ start, end, way };
     // In a flex box, it's where it would be as the only item.
     const int is_upright = p->flex_direction == W_column || p->flex_direction == W_column_reverse;
     const int is_back = p->flex_direction == W_row_reverse || p->flex_direction == W_column_reverse;

@@ -618,7 +618,7 @@ static int is_on_line(const struct style *s) {
 static int has_own_flow(const struct box *b, int is_item) {
     const struct style *s = b->style;
     return b->kind != FLOW_BOX || is_item || is_on_line(s) || is_loose(b) || s->display == W_flow_root || s->display == W__webkit_box
-           || is_scroller(b) || s->apart & OWN_FLOW || s->columns || s->column_width.kind != AUTO
+           || is_scroller(b) || s->apart & OWN_FLOW || s->align_content != W_normal || s->columns || s->column_width.kind != AUTO
            || (b->node && !b->part && (node_is(b->node, W_button) || node_is(b->node, W_fieldset) || (b->node->parent && b->node->parent->kind == DOCUMENT)));
 }
 
@@ -644,6 +644,16 @@ static void put(struct builder *b, struct box *box) {
         in->has_out = 1;
 }
 
+// "content" can put a picture in the place of a part.
+static struct file *picture_instead(const struct style *s) {
+    struct image image = { 0 };
+    struct tokens t = s->content;
+    if (s->has_content <= 0 || !read_image(&t, &(struct context){ s, s, 0 }, &image) || image.kind != FROM_ADDRESS)
+        return NULL;
+    struct file *f = page_file(image.address, image.length, PICTURES);
+    return f && f->state != MISSING ? f : NULL;
+}
+
 static void add_box(struct builder *b, struct node *n, const struct style *s, int part) {
     if (part && (s->has_content <= 0 || s->display == W_none))
         return;
@@ -657,6 +667,9 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
         return;
     }
     struct box *box = part ? NULL : field_box(n);
+    struct file *picture = box || part ? NULL : picture_instead(s);
+    if (picture)
+        box = image_box(n, s, picture, 0);
     if (!box && !part && is_picture(n))
         box = image_box(n, s, n->space == SVG ? NULL : picture_file(n), 0);
     else if (!box && !part && node_is(n, W_img))

@@ -196,6 +196,7 @@ float gap_of(struct length gap, float whole);
 float share(word way, float free, int count, float *between);
 float layout_grid(struct box *b, float w, float h, float least_h);
 float grid_width(struct box *b, int most);
+int is_safe(const struct box *around, const struct box *item, int is_down);  // it never stands over the start
 float layout_table(struct box *b, float w, float h, float least);
 float table_width(struct box *b, int most);          // 2: as wide as it can get
 void table_start(struct box *b);                      // which cell is where, and which borders they share

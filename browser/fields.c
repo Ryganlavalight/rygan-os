@@ -153,6 +153,10 @@ struct box *field_box(struct node *n) {
     case CHECK_FIELD: case RADIO_FIELD:
         b->natural_w = b->natural_h = s->appearance == W_none ? 0 : 13;
         break;
+    case RANGE_FIELD:
+        b->natural_w = 129;
+        b->natural_h = 16;
+        break;
     default:                     // the style sheet of the browser knows the size of the others
         break;
     }

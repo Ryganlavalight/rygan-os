@@ -11,11 +11,13 @@ struct grid_item {
     struct box *home;            // the grid that it's in, and its place there. That's another one if a grid shares its tracks with this one
     const struct grid_item *own;
     float more;                  // how much the sides of that grid add to it
+    float shift;                 // how much lower it is, so that its letters stand on the same line as those beside it
 };
 struct track_size {
     struct length least, most;
     float share;                 // like 1fr
     float size, limit, at;
+    float line;                  // where the letters of a row stand
     int is_empty;                // it was made by auto-fit, and disappears
 };
 struct grid {
@@ -350,7 +352,7 @@ word align_in(const struct box *b, const struct box *c, int side) {
 static int fills(const struct box *b, const struct box *c, int side) {
     const struct length *m = c->style->margin;
     const word way = align_in(b, c, side);
-    if (side ? m[TOP].kind == AUTO || m[BOTTOM].kind == AUTO : m[LEFT].kind == AUTO || m[RIGHT].kind == AUTO)
+    if (side ? m[TOP].kind == AUTO || m[BOTTOM].kind == AUTO || is_by_content(c->style->height) : m[LEFT].kind == AUTO || m[RIGHT].kind == AUTO)
         return 0;
     if (way != W_normal || !c->style->ratio)
         return way == W_stretch || (way == W_normal && (c->kind != REPLACED_BOX || is_field_box(c)));
@@ -360,8 +362,10 @@ static int fills(const struct box *b, const struct box *c, int side) {
 static float item_width(const struct box *b, struct box *c, float field, float field_h) {
     float w = chosen_width(c, c->style->width, field), h;
     c->given = c->style->height.kind == AUTO && field_h != NOTHING && fills(b, c, ROWS) ? limited_height(c, max2(field_h - c->margin[TOP] - c->margin[BOTTOM], upright(c)), field_h) : 0;
-    if (w == NOTHING && fills(b, c, COLUMNS) && !(ratio_of(c) && own_height(c, field_h) != NOTHING))
+    if (w == NOTHING && fills(b, c, COLUMNS) && !(ratio_of(c) && own_height(c, field_h) != NOTHING && align_in(b, c, COLUMNS) != W_stretch))
         w = max2(field - c->margin[LEFT] - c->margin[RIGHT], across(c));
+    if (w == NOTHING && c->given && c->kind == REPLACED_BOX && ratio_of(c))
+        w = width_by_ratio(c, c->given);
     if (w != NOTHING)
         return limited_width(c, w, field);
     if (c->kind != REPLACED_BOX)
@@ -396,11 +400,12 @@ static float known_height(const struct grid_item *t) {  // of its field, before 
     return high;
 }
 
-enum { LEAST, MINIMUM, MOST };
+enum { LEAST, MINIMUM, MOST, ONLY_SIDES };  // the last one: the minimum over several tracks if some share the rest, so wide content can't push them
 static float contribution(const struct grid_item *t, int side, int which) {
     struct box *c = t->box;
     const struct style *s = c->style;
-    const int clips = is_scroller(c);
+    const int clips = is_scroller(c) || which == ONLY_SIDES;
+    which = which == ONLY_SIDES ? MINIMUM : which;
     if (side == COLUMNS) {
         set_high_around(known_height(t));
         set_sides(c, NOTHING);
@@ -415,7 +420,7 @@ static float contribution(const struct grid_item *t, int side, int which) {
     }
     const float field = field_size(t->home->grid, COLUMNS, t->own);
     set_sides(c, field);
-    const float margins = c->margin[TOP] + c->margin[BOTTOM] + t->more;
+    const float margins = c->margin[TOP] + c->margin[BOTTOM] + t->more + t->shift;
     if (which == MINIMUM && clips && s->height.kind == AUTO)
         return max2(chosen_height(c, s->min_height, NOTHING), upright(c)) + margins;
     return natural_height(c, item_width(t->home, c, field, NOTHING), field, NOTHING) + margins;
@@ -454,6 +459,27 @@ static void grow(struct track_size **list, int count, float space, int is_limit)
     }
 }
 
+// Items with "baseline" stand on the lowest line in their row.
+static void find_lines(struct grid *g) {
+    struct track_size *rows = g->sizes[ROWS];
+    for (int i = 0; i < g->tracks[ROWS]; i++)
+        rows[i].line = 0;
+    for (int again = 0; again < 2; again++)
+        for (int i = 0; i < g->sized_count[ROWS]; i++) {
+            struct grid_item *t = &g->sized[ROWS][i];
+            struct box *c = t->box;
+            float *line = &rows[t->start[ROWS]].line;
+            if (align_in(t->home, c, ROWS) != W_baseline)
+                continue;
+            const float field = field_size(t->home->grid, COLUMNS, t->own);
+            set_sides(c, field);
+            natural_height(c, item_width(t->home, c, field, NOTHING), field, NOTHING);
+            const float own = c->margin[TOP] + (c->base == NOTHING ? 0 : c->base);
+            t->shift = again && c->base != NOTHING ? *line - own : 0;
+            *line = max2(*line, own);
+        }
+}
+
 static void fit_items(struct grid *g, int side, int way, float room) {
     struct track_size *sizes = g->sizes[side], *list[MOST_TRACKS];
     int widest = 1;
@@ -476,7 +502,7 @@ static void fit_items(struct grid *g, int side, int way, float room) {
                 all += s[k].size;
             }
             if (open_least) {
-                const int which = wants_most ? MOST : s[0].least.kind == MIN_CONTENT || way == AS_SMALL ? LEAST : MINIMUM;
+                const int which = wants_most ? MOST : s[0].least.kind == MIN_CONTENT || way == AS_SMALL ? LEAST : shares && span > 1 ? ONLY_SIDES : MINIMUM;
                 float needs = contribution(t, side, which);
                 if (which == MINIMUM && !shares) {  // not more than what the tracks can have
                     float most = 0;
@@ -564,6 +590,7 @@ static float shared_tracks(struct box *b, struct grid *g, int side) {
         s->size = i < g->span[side] ? a->sizes[side][g->from[side] + i].size - (is_first ? 0 : gap / 2) - (is_last ? 0 : gap / 2) : 0;
         s->size -= is_first ? b->margin[start] + b->border[start] + b->padding[start] : 0;
         s->size = max2(s->size - (is_last ? b->margin[end] + b->border[end] + b->padding[end] : 0), 0);
+        s->line = i < g->span[side] ? a->sizes[side][g->from[side] + i].line : 0;
         all += s->size;
     }
     return all;
@@ -593,6 +620,8 @@ static float size_tracks(struct box *b, struct grid *g, int side, int way, float
         return shared_tracks(b, g, side);
     for (int i = 0; i < g->count && side == ROWS; i++)
         size_columns(b, g, &g->items[i]);
+    if (side == ROWS)
+        find_lines(g);
     float all = gaps_in(g, side, 0, count);
     for (int i = 0; i < count; i++) {
         s[i].size = is_open(s[i].least, room) ? 0 : max2(length_of(s[i].least, room), 0);
@@ -660,7 +689,11 @@ float grid_width(struct box *b, int most) {
 }
 
 static void place_tracks(const struct box *b, struct grid *g, int side, float room, float all) {
-    float between, at = share(side ? b->style->align_content : b->style->justify_content, room - all, g->tracks[side], &between);
+    int count = 0;
+    for (int i = 0; i < g->tracks[side]; i++)
+        count += !g->sizes[side][i].is_empty;
+    const word way = side ? b->style->align_content : b->style->justify_content;
+    float between, at = share(all > room && b->style->safe & SAFE_CONTENT << side ? W_start : way, room - all, count, &between);
     for (int i = 0; i < g->tracks[side]; i++) {
         struct track_size *s = &g->sizes[side][i];
         s->at = at;
@@ -672,7 +705,7 @@ static float place_in(const struct box *b, const struct box *c, int side, float 
     const int start = side ? TOP : LEFT, end = side ? BOTTOM : RIGHT;
     const int auto_start = c->style->margin[start].kind == AUTO, auto_end = c->style->margin[end].kind == AUTO;
     const float free = field - size - c->margin[start] - c->margin[end];
-    const word way = align_in(b, c, side);
+    const word way = free < 0 && is_safe(b, c, side) ? W_start : align_in(b, c, side);
     if (auto_start || auto_end)
         return c->margin[start] + (free > 0 && auto_start ? auto_end ? free / 2 : free : 0);
     return c->margin[start] + (way == W_center ? free / 2 : way == W_end || way == W_flex_end || way == W_self_end || (way == W_right && !side) ? free : 0);
@@ -714,7 +747,10 @@ float layout_grid(struct box *b, float w, float h, float least_h) {
         if (!first || t->start[ROWS] < first->start[ROWS] || (t->start[ROWS] == first->start[ROWS] && t->start[COLUMNS] < first->start[COLUMNS]))
             first = t;
     }
-    place_tracks(b, g, ROWS, max2(h == NOTHING ? all_h : h, least_h), all_h);
+    const float room_h = max2(h == NOTHING ? all_h : h, least_h), gap = g->gap[ROWS];
+    if (h == NOTHING && length_has_part(b->style->row_gap))  // it's a part of the height, but doesn't change that any more
+        g->gap[ROWS] = gap_of(b->style->row_gap, room_h);
+    place_tracks(b, g, ROWS, room_h, all_h + (g->gap[ROWS] > gap ? gaps_in(g, ROWS, 0, g->tracks[ROWS]) : 0));
     if (only_sizes()) {
         if (first) {
             struct box *c = first->box;
@@ -722,7 +758,9 @@ float layout_grid(struct box *b, float w, float h, float least_h) {
             set_sides(c, field_w);
             const float natural = natural_height(c, item_width(b, c, field_w, NOTHING), field_w, NOTHING), chosen = chosen_height(c, c->style->height, field_h);
             const float high = chosen != NOTHING ? chosen : fills(b, c, ROWS) ? field_h - c->margin[TOP] - c->margin[BOTTOM] : natural;
-            b->last_base = b->base = top + g->sizes[ROWS][first->start[ROWS]].at + place_in(b, c, ROWS, field_h, high) + (c->base == NOTHING ? high : c->base);
+            const struct track_size *row = &g->sizes[ROWS][first->start[ROWS]];
+            const int is_lined = align_in(b, c, ROWS) == W_baseline && c->base != NOTHING;
+            b->last_base = b->base = top + row->at + (is_lined ? row->line : place_in(b, c, ROWS, field_h, high) + (c->base == NOTHING ? high : c->base));
         }
         return all_h;
     }
@@ -744,17 +782,11 @@ float layout_grid(struct box *b, float w, float h, float least_h) {
         c->x = snap(c->x);
         c->y = snap(top + g->sizes[ROWS][t->start[ROWS]].at + place_in(b, c, ROWS, field_h, c->h));
     }
-    for (int i = 0; i < g->count; i++) {  // items with "baseline" stand on the lowest line in their row
-        const struct grid_item *t = &g->items[i];
-        float line = 0;
-        if (align_in(b, t->box, ROWS) != W_baseline || t->box->base == NOTHING)
-            continue;
-        for (int k = 0; k < g->count; k++) {
-            const struct box *c = g->items[k].box;
-            if (g->items[k].start[ROWS] == t->start[ROWS] && align_in(b, c, ROWS) == W_baseline && c->base != NOTHING)
-                line = max2(line, c->margin[TOP] + c->base);
-        }
-        t->box->y = snap(top + g->sizes[ROWS][t->start[ROWS]].at + line - t->box->base);
+    for (int i = 0; i < g->count; i++) {
+        const struct track_size *row = &g->sizes[ROWS][g->items[i].start[ROWS]];
+        struct box *c = g->items[i].box;
+        if (align_in(b, c, ROWS) == W_baseline && c->base != NOTHING)
+            c->y = snap(top + row->at + row->line - c->base);
     }
     b->base = b->last_base = !first ? NOTHING : first->box->y + (first->box->base == NOTHING ? first->box->h : first->box->base);
     for (struct box *c = b->first; c; c = c->next)

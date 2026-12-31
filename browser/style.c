@@ -406,12 +406,24 @@ static void reset(struct making *m, word property, word how) {
     }
 }
 
+static int safe_bit(word property) {
+    static const word all[] = { W_justify_content, W_align_content, W_justify_items, W_align_items, W_justify_self, W_align_self };
+    for (int i = 0; i < 6; i++)
+        if (all[i] == property)
+            return 1 << i;
+    return 0;
+}
+
 static int read_field(struct making *m, const struct field *f, struct tokens *t) {
     static const word widths[] = { W_thin, W_medium, W_thick, 0 };
-    void *to = (char *)m->style + f->offset;
+    struct style *s = m->style;
+    void *to = (char *)s + f->offset;
     word w;
     switch (f->kind) {
     case WORDS_ONLY:
+        s->safe &= ~safe_bit(f->name);
+        if (t->at < t->end && t->at->kind == NAME && t->at->name == W_safe)
+            s->safe |= safe_bit(f->name);
         if (t->at < t->end && t->at->kind == NAME && (t->at->name == W_safe || t->at->name == W_unsafe || t->at->name == W_legacy
                                                       || t->at->name == W_first || (t->at->name == W_last && t->end - t->at > 1)) && t->at + 1 < t->end)
             t->at++;

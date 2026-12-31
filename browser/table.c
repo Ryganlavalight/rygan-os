@@ -467,7 +467,8 @@ static float lay_captions(struct box *b, float top, int at_bottom) {
 }
 
 static word cell_align(const struct box *c) {
-    const word way = c->style->vertical_align;
+    const word all = c->style->align_content;
+    const word way = all == W_normal ? c->style->vertical_align : all == W_center ? W_middle : all == W_end || all == W_flex_end ? W_bottom : W_top;
     return way == W_top || way == W_middle || way == W_bottom ? way : W_baseline;
 }
 

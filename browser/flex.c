@@ -17,6 +17,11 @@ static word align_of(const struct box *b, const struct box *item) {
     return way == W_normal || way == W_auto ? W_stretch : way;
 }
 
+int is_safe(const struct box *b, const struct box *c, int is_down) {
+    const word own = is_down ? c->style->align_self : c->style->justify_self;
+    return (own == W_auto ? b->style->safe & SAFE_ITEMS << is_down : c->style->safe & SAFE_SELF << is_down) != 0;
+}
+
 static int is_upright(const struct box *b) {
     return b->style->flex_direction == W_column || b->style->flex_direction == W_column_reverse;
 }
@@ -291,7 +296,7 @@ static void place_row(struct box *b, const struct row *r, float room, float gap,
     if (autos)
         each = max2(room - used, 0) / autos;
     else
-        at = share(turned(b->style->justify_content, is_reverse(b), is_back, column), room - used, r->count, &between);
+        at = share(turned(used > room && b->style->safe & SAFE_CONTENT ? W_start : b->style->justify_content, is_reverse(b), is_back, column), room - used, r->count, &between);
     const int first = column ? is_back ? BOTTOM : TOP : is_back ? RIGHT : LEFT, second = column ? is_back ? TOP : BOTTOM : is_back ? LEFT : RIGHT;
     for (int i = 0; i < r->count; i++) {
         struct item *t = &items[i];
@@ -307,7 +312,7 @@ static void place_row(struct box *b, const struct row *r, float room, float gap,
         if (auto_start || auto_end) {
             up = free > 0 && auto_start ? auto_end ? free / 2 : free : 0;
         } else {
-            switch (align_of(b, c)) {
+            switch (free < 0 && is_safe(b, c, !column) ? W_start : align_of(b, c)) {
             case W_center:
                 up = free / 2;
                 break;
@@ -424,7 +429,7 @@ float layout_flex(struct box *b, float w, float h, float part_h, float least_h, 
     float between = 0, top = 0, stretch = 0;
     const float free = (column ? w : high) - all_rows;
     if (wraps) {
-        const word way = s->align_content;
+        const word way = free < 0 && s->safe & SAFE_CONTENT << 1 ? W_start : s->align_content;
         if ((way == W_normal || way == W_stretch) && free > 0)
             stretch = free / row_count;
         else
