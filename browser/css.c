@@ -24,6 +24,7 @@ struct sheet {
     struct rule *rules, **last;
     struct frames *frames;
     struct custom *customs;
+    struct face *faces, **last_face;
     LIST(word) layers;           // in the order in which they came up
 };
 static struct sheet *sheets[256];
@@ -42,6 +43,8 @@ struct scope {
     uint32_t places;             // how many such lists there are, a power of 2
     struct frames *frames;
     struct custom *customs;
+    const struct face **faces;
+    int face_count;
 };
 static struct scope *scopes, *browser_rules, *page_rules;
 
@@ -997,6 +1000,98 @@ static void read_property(struct tokens prelude, struct tokens t) {
     }
 }
 
+word css_family(struct tokens t) {  // names with blanks don't need quotes
+    char name[200];
+    size_t length = 0;
+    for (const struct token *a = t.at; a < t.end; a++) {
+        if ((a->kind != STRING || t.end - t.at > 1) && a->kind != NAME)
+            return 0;
+        if (length && length < sizeof name)
+            name[length++] = ' ';
+        const size_t size = a->length < sizeof name - length ? a->length : sizeof name - length;
+        memcpy(name + length, a->text, size);
+        length += size;
+    }
+    return word_small(name, length);
+}
+
+// "U+0-7F, U+26??". Tokens can't tell what that was, so this reads the text itself.
+static void read_ranges(const char *at, struct face *f) {
+    LIST(uint32_t) list = { 0 };
+    while (small(*at) == 'u' && at[1] == '+') {
+        uint32_t from = 0, to = 0;
+        for (at += 2; is_digit(*at) || (small(*at) >= 'a' && small(*at) <= 'f') || *at == '?'; at++) {
+            const uint32_t digit = is_digit(*at) ? *at - '0' : *at == '?' ? 0 : small(*at) - 'a' + 10;
+            from = from << 4 | digit, to = to << 4 | (*at == '?' ? 15 : digit);
+        }
+        if (*at == '-')
+            for (to = 0, at++; is_digit(*at) || (small(*at) >= 'a' && small(*at) <= 'f'); at++)
+                to = to << 4 | (is_digit(*at) ? *at - '0' : small(*at) - 'a' + 10);
+        ADD(&list) = from;
+        ADD(&list) = to;
+        while (is_blank(*at) || *at == ',')
+            at++;
+    }
+    f->range_count = list.count / 2;
+    f->ranges = pool_take(read_pool(), list.count * sizeof *list.items + 1);
+    if (list.count)
+        memcpy((void *)f->ranges, list.items, list.count * sizeof *list.items);
+    free(list.items);
+}
+
+static float weight_of(const struct token *t) { return t->kind == NUMBER ? t->number : t->name == W_bold ? 700 : 400; }
+
+static void read_face(struct tokens t) {
+    struct face *f = pool_take(read_pool(), sizeof *f);
+    *f = (struct face){ .all = t, .weight = { 400, 400 }, .is_open = 1, .scale = 1, .up = NOTHING, .down = NOTHING, .gap = NOTHING };
+    while (t.at < t.end) {
+        const struct declaration *d = read_declaration(css_split(&t, ';'));
+        if (!d || d->value.at >= d->value.end)
+            continue;
+        const struct token *v = d->value.at;
+        const float part = v->kind == PERCENT && v->number >= 0 ? v->number / 100 : NOTHING;
+        switch (d->property) {
+        case W_font_family:
+            f->family = css_family(d->value);
+            break;
+        case W_src:
+            f->sources = d->value;
+            break;
+        case W_font_weight:
+            f->weight[0] = min2(weight_of(v), weight_of(d->value.end - 1));
+            f->weight[1] = max2(weight_of(v), weight_of(d->value.end - 1));
+            f->is_open = 0;
+            break;
+        case W_font_style:
+            f->italic = v->name == W_italic || v->name == W_oblique;
+            break;
+        case W_font_display:
+            f->hides = v->name == W_block;
+            break;
+        case W_unicode_range:
+            if (v->kind == NAME)
+                read_ranges(v->text, f);
+            break;
+        case W_size_adjust:
+            f->scale = part > 0 ? part : f->scale;
+            break;
+        case W_ascent_override:
+            f->up = part;
+            break;
+        case W_descent_override:
+            f->down = part;
+            break;
+        case W_line_gap_override:
+            f->gap = part;
+            break;
+        }
+    }
+    if (!f->family || !f->sources.at)
+        return;
+    *reads->last_face = f;
+    reads->last_face = &f->next;
+}
+
 static void read_import(struct tokens t) {
     if (t.at >= t.end)
         return;
@@ -1040,6 +1135,9 @@ static void at_rule(word name, struct tokens prelude, struct tokens body, int ha
         break;
     case W_property:
         read_property(prelude, body);
+        break;
+    case W_font_face:
+        read_face(body);
         break;
     default:  // the others aren't for this browser
         break;
@@ -1135,7 +1233,7 @@ struct sheet *css_sheet(const char *text, size_t length, const char *base, int s
     struct chunk *memory = chunk_new(length * 4 + 4096), *before = read_into(memory);
     struct sheet *s = pool_take(&memory->pool, sizeof *s), *outer = reads;
     *s = (struct sheet){ .next = *place, .memory = memory, .text = stays ? text : pool_copy(&memory->pool, text, length), .length = length,
-                         .base = pool_copy(&memory->pool, base, strlen(base)), .screen = screen, .last = &s->rules };
+                         .base = pool_copy(&memory->pool, base, strlen(base)), .screen = screen, .last = &s->rules, .last_face = &s->faces };
     *place = reads = s;
     read_rules(css_tokens(s->text, length), &(struct place){ .layer = -1 }, NULL);
     reads = outer;
@@ -1233,6 +1331,8 @@ static void add_rules(struct scope *s, const struct sheet *sheet, const word *la
     for (const struct custom *c = sheet->customs; c; c = c->next, last_customs = &(*last_customs)->next)
         *(*last_customs = pool_take(&s->memory->pool, sizeof *c)) = *c;
     *last_customs = other_customs;
+    for (const struct face *f = sheet->faces; f; f = f->next)
+        s->faces[s->face_count++] = f;
 }
 
 struct scope *css_scope_of(struct sheet *const *list, int count) {
@@ -1241,11 +1341,13 @@ struct scope *css_scope_of(struct sheet *const *list, int count) {
             s->users++;
             return s;
         }
-    int rule_count = 0;
+    int rule_count = 0, face_count = 0;
     LIST(word) layers = { 0 };
     for (int i = 0; i < count; i++) {
         for (const struct rule *r = list[i]->rules; r; r = r->next)
             rule_count++;
+        for (const struct face *f = list[i]->faces; f; f = f->next)
+            face_count++;
         for (size_t j = 0; j < list[i]->layers.count; j++) {
             size_t known = 0;
             while (known < layers.count && layers.items[known] != list[i]->layers.items[j])
@@ -1261,6 +1363,7 @@ struct scope *css_scope_of(struct sheet *const *list, int count) {
         s->places *= 2;
     s->sheets = pool_take(&memory->pool, count * sizeof *list + 1);
     s->by_name = pool_take(&memory->pool, s->places * sizeof *s->by_name);
+    s->faces = pool_take(&memory->pool, face_count * sizeof *s->faces + 1);
     uint32_t number = 0;
     for (int i = 0; i < count; i++) {
         s->sheets[i] = list[i];
@@ -1314,6 +1417,12 @@ const struct custom *css_custom(word name) {
     while (c && c->name != name)
         c = c->next;
     return c;
+}
+
+const struct face *const *css_faces(const struct scope *rules, int *count) {
+    rules = rules ? rules : page_rules;
+    *count = rules ? rules->face_count : 0;
+    return rules ? rules->faces : NULL;
 }
 
 // Which rules are for a part. The names of everything around it are in here, so that most rules are a quick no.

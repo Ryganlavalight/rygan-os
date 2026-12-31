@@ -289,39 +289,6 @@ for (const name of timingNames)
     defineProperty(PerformanceNavigationTiming.prototype, name, { get() { return times[name] ?? 0; }, enumerable: true, configurable: true });
 constants(PerformanceNavigationTiming.prototype, { type: 'navigate', redirectCount: 0, transferSize: 0, encodedBodySize: 0, decodedBodySize: 0, initiatorType: 'navigation', nextHopProtocol: 'http/1.1' });
 
-// Fonts that a script gets. shortcut: they never show up, RYGAN draws those letters with its own fonts.
-class FontFace {
-    constructor(family, source, descriptors = {}) { assign(this, { family: `${family}`, style: 'normal', weight: 'normal', stretch: 'normal', unicodeRange: 'U+0-10FFFF', display: 'auto', ...descriptors, status: 'unloaded' }); }
-    load() {
-        this.status = 'loaded';
-        return Promise.resolve(this);
-    }
-    get loaded() { return Promise.resolve(this); }
-}
-class FontFaceSet extends EventTarget {
-    constructor() { super(); illegal(); }
-    get ready() { return store(this).ready ||= Promise.resolve(this); }
-    get status() { return 'loaded'; }
-    get size() { return fontsOf(this).size; }
-    load() { return Promise.resolve([]); }
-    check() { return true; }
-    add(font) {
-        fontsOf(this).add(font);
-        return this;
-    }
-    has(font) { return fontsOf(this).has(font); }
-    delete(font) { return fontsOf(this).delete(font); }
-    clear() { fontsOf(this).clear(); }
-    forEach(callback, self) { fontsOf(this).forEach(font => Reflect.apply(callback, self, [font, font, this])); }
-    values() { return fontsOf(this).values(); }
-    keys() { return fontsOf(this).values(); }
-    entries() { return fontsOf(this).entries(); }
-    [Symbol.iterator]() { return fontsOf(this).values(); }
-}
-const fontsOf = set => store(set).fonts ||= new Set(), fonts = create(FontFaceSet.prototype);
-share({ FontFace, FontFaceSet });
-show(Document.prototype, { get fonts() { return fonts; } });
-
 // Pages can open another window, but RYGAN goes there in this one.
 const openedWindow = () => ({ closed: false, opener: window, name: '', document: implementation.createHTMLDocument(''), focus() {}, blur() {}, postMessage() {}, moveTo() {}, resizeTo() {},
     addEventListener() {}, removeEventListener() {}, close() { this.closed = true; }, get location() { return location; }, set location(address) { goTo(address, 'assign'); } });

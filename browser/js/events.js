@@ -116,6 +116,7 @@ share({ Event, CustomEvent, UIEvent, MouseEvent, PointerEvent, WheelEvent, DragE
     PageTransitionEvent: eventKind('PageTransitionEvent', Event, { persisted: false }),
     SubmitEvent: eventKind('SubmitEvent', Event, { submitter: null }),
     FormDataEvent: eventKind('FormDataEvent', Event, { formData: null }),
+    FontFaceSetLoadEvent: eventKind('FontFaceSetLoadEvent', Event, { fontfaces: [] }),
     StorageEvent: eventKind('StorageEvent', Event, { key: null, oldValue: null, newValue: null, url: '', storageArea: null }),
     TransitionEvent: eventKind('TransitionEvent', Event, { propertyName: '', elapsedTime: 0, pseudoElement: '' }),
     AnimationEvent: eventKind('AnimationEvent', Event, { animationName: '', elapsedTime: 0, pseudoElement: '' }),

@@ -33,22 +33,25 @@ static struct tokens enter(struct tokens *t) {  // what's in a function. `t` goe
 
 // How many dots a unit has, or NOTHING if it's not a unit for sizes.
 static float unit_of(word unit, const struct context *c) {
-    const struct style *s = c->style;
+    const struct style *s = c->style && c->style->fonts ? c->style : NULL;
+    const struct font *f = s ? s->fonts->first : NULL;
+    if (s && (unit == W_ex || unit == W_ch || unit == W_ic || unit == W_cap || unit == W_lh))
+        ((struct fonts *)s->fonts)->is_measured = 1;
     switch (unit) {
     case W_px:
         return 1;
     case W_em:
-        return s ? s->font_size : 16;
+        return c->style ? c->style->font_size : 16;
     case W_rem:
         return root_font_size;
     case W_ex:
-        return s && s->font ? s->font_size * s->font->x_height / s->font->units : 8;
+        return s ? s->font_size * f->x_height / f->units : 8;
     case W_ch: case W_ic:
-        return s && s->font ? s->font_size * font_advance(s->font, font_glyph(s->font, '0')) : 8;
+        return s ? s->font_size * font_advance(f, font_glyph(f, '0')) : 8;
     case W_cap:
-        return s && s->font ? s->font_size * s->font->cap_height / s->font->units : 12;
+        return s ? s->font_size * f->cap_height / f->units : 12;
     case W_lh:
-        return s && s->font ? line_height_of(s) : 18;
+        return s ? line_height_of(s) : 18;
     case W_rlh:
         return root_font_size * 1.2f;
     case W_vw: case W_svw: case W_lvw: case W_dvw: case W_vi: case W_cqw: case W_cqi:

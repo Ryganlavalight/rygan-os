@@ -51,6 +51,18 @@ enum { FROM_BROWSER, FROM_HINTS, FROM_PAGE };
 
 struct frames { word name; const struct body *last; struct frames *next; };      // an animation, and how it ends
 struct custom { word name; struct tokens value; struct custom *next; };          // what @property says
+struct face {                    // and @font-face: a font of the page. Several of them can be one family
+    struct face *next;
+    word family;
+    float weight[2];             // from, to
+    int is_open;                 // nobody says how bold it is, so it's as bold as the file can be
+    int italic;
+    struct tokens all, sources;  // everything that the page says about it, and where to get it, the best place first
+    const uint32_t (*ranges)[2]; // the characters that it's for: from, to
+    int range_count;             // 0 for all of them
+    float scale, up, down, gap;  // how big it's drawn, and how high its lines are. NOTHING is what the font says
+    int hides;                   // its letters stay away until it's here
+};
 
 struct screen { float wide, high; int dark, no_scripts; };  // the window that the page gets
 extern struct screen screen;
@@ -70,6 +82,8 @@ struct tokens css_split(struct tokens *rest, char mark);     // what's before th
 void css_match(struct tokens *tokens);                       // counts what's in each bracket, for tokens in a new order
 const struct frames *css_frames(const struct node *node, word name);  // that this part can use
 const struct custom *css_custom(word name);
+const struct face *const *css_faces(const struct scope *rules, int *count);  // all fonts in there, in their order. NULL is the page
+word css_family(struct tokens name);                         // the name of a font, or 0 if it doesn't make sense
 int css_media(struct tokens query);                          // whether it's true for this screen
 int css_supports(struct tokens condition);                   // or for this browser
 struct selector **css_selectors(struct tokens tokens, int *count);  // NULL if they don't make sense

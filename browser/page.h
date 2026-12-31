@@ -11,6 +11,7 @@ struct file {
     uint8_t *data;
     size_t size;
     struct picture *picture;     // picture.c
+    struct font *font;           // font.c
     float y;                     // where on the page the picture is, or 0 if nobody knows
     int can_wait;                // it's only needed when someone gets near
     const char *type;            // of a script: what its website calls it, like "text/javascript", or NULL if nobody knows
@@ -51,6 +52,8 @@ extern int news;
 
 void page_open(const uint8_t *data, size_t size, const char *address);
 struct file *page_file(const char *link, size_t length, int kind);  // one that's needed. NULL if it can't be an address
+struct file *page_known(const char *link, size_t length, int kind);  // the same, but only if it doesn't have to be downloaded for that
+int fonts_arrived(const struct file *file);  // in faces.c: whether it's here or missing, someone waits for it. Returns what's not up to date now
 void page_keep(const char *address, const uint8_t *data, size_t size, int is_there);  // a file that a script has made. If it isn't there, it goes
 struct file *page_wants(float top, float bottom);  // the next one to download, or NULL. Someone looks at this part of the page
 void page_take(struct file *file, uint8_t *data, size_t size);  // takes the data over. NULL if there's none

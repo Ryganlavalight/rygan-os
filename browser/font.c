@@ -1,27 +1,12 @@
 // Reads fonts in the format TrueType. A font has a table for each question: which glyph belongs to a character, how wide it
-// is, and what it looks like. Numbers in there are big endian.
-#include "draw.h"
+// is, and what it looks like.
+#include "style.h"
+#include "font.h"
 
-static struct font *fonts;
+static struct font *fonts, *likes;
 static const struct font *symbols;
 
-static uint32_t u8(const struct font *f, uint32_t at) {
-    return at < f->size ? f->data[at] : 0;
-}
-
-static uint32_t u16(const struct font *f, uint32_t at) {
-    return at + 1 < f->size ? f->data[at] << 8 | f->data[at + 1] : 0;
-}
-
-static int s16(const struct font *f, uint32_t at) {
-    return (int16_t)u16(f, at);
-}
-
-static uint32_t u32(const struct font *f, uint32_t at) {
-    return u16(f, at) << 16 | u16(f, at + 2);
-}
-
-static uint32_t table(const struct font *f, const char name[4]) {
+uint32_t font_table(const struct font *f, const char name[4]) {
     for (uint32_t i = 0; i < u16(f, 4); i++) {
         const uint32_t at = 12 + 16 * i;
         if (at + 16 <= f->size && !memcmp(f->data + at, name, 4))
@@ -32,7 +17,7 @@ static uint32_t table(const struct font *f, const char name[4]) {
 
 // Finds the table with the most characters that this code can read.
 static void find_map(struct font *f) {
-    const uint32_t start = table(f, "cmap");
+    const uint32_t start = font_table(f, "cmap");
     int best = 0;
     for (uint32_t i = 0; start && i < u16(f, start + 2); i++) {
         const uint32_t at = start + u32(f, start + 4 + 8 * i + 4), system = u16(f, start + 4 + 8 * i), kind = u16(f, at);
@@ -95,7 +80,7 @@ int font_glyph(const struct font *f, uint32_t character) {
 
 float font_advance(const struct font *f, int glyph) {
     const int row = glyph < f->advance_count ? glyph : f->advance_count - 1;
-    return (float)u16(f, f->hmtx + 4 * row) / f->units;
+    return (u16(f, f->hmtx + 4 * row) + (f->axis_count ? roundf(vary_advance(f, glyph)) : 0)) / f->units;
 }
 
 static int kern_in_table(const struct font *f, int left, int right) {
@@ -116,20 +101,72 @@ static int kern_in_table(const struct font *f, int left, int right) {
 
 // Some pairs of letters, like AV, look better when they're closer together.
 float font_kern(const struct font *f, int left, int right) {
-    return f->pair_count ? (float)kern_in_table(f, left, right) / f->units : 0;
+    return pairs_know(f) ? pairs_kern(f, left, right) / f->units : f->pair_count ? kern_in_table(f, left, right) / f->units : 0;
 }
 
-struct font *font_add(const uint8_t *data, size_t size, word family, int weight, int italic) {
+static uint32_t outline_of(const struct font *f, int glyph) {  // where it is, or 0 if there's nothing to see
+    const uint32_t from = f->long_places ? u32(f, f->loca + 4 * glyph) : 2 * u16(f, f->loca + 2 * glyph);
+    const uint32_t end = f->long_places ? u32(f, f->loca + 4 * glyph + 4) : 2 * u16(f, f->loca + 2 * glyph + 2);
+    return end <= from || (uint64_t)f->glyf + end > f->size ? 0 : f->glyf + from;
+}
+
+static float top_of(const struct font *f, char letter) {
+    const int glyph = f->quick[(uint8_t)letter];
+    if (f->cff && glyph) {
+        struct shape shape = { 0 };
+        float top = 0;
+        curves_outline(&(struct outline){ f, &shape, { .scale = 1 }, 0, 0 }, glyph);
+        for (size_t i = 0; i < shape.points.count; i++)
+            top = max2(top, -shape.points.items[i].y);
+        shape_free(&shape);
+        return top;
+    }
+    const uint32_t outline = glyph ? outline_of(f, glyph) : 0;
+    return outline ? s16(f, outline + 8) : 0;
+}
+
+// How far letters reach up and down. It's in there up to three times, and not every font has all of them.
+static void read_heights(struct font *f, uint32_t hhea, uint32_t os2) {
+    f->ascent = s16(f, hhea + 4);
+    f->descent = -s16(f, hhea + 6);
+    f->gap = s16(f, hhea + 8);
+    if (os2 && (u16(f, os2 + 62) & 128 || (!f->ascent && !f->descent))) {  // it would rather have these numbers
+        f->ascent = s16(f, os2 + 68);
+        f->descent = -s16(f, os2 + 70);
+        f->gap = s16(f, os2 + 72);
+    }
+    if (os2 && !f->ascent && !f->descent) {
+        f->ascent = u16(f, os2 + 74);
+        f->descent = u16(f, os2 + 76);
+    }
+    if (os2 && u16(f, os2) >= 2) {
+        f->x_height = s16(f, os2 + 86);
+        f->cap_height = s16(f, os2 + 88);
+    }
+    const float x = top_of(f, 'x'), h = top_of(f, 'H');
+    f->x_height = f->x_height > 0 ? f->x_height : x > 0 ? x : f->ascent * 0.56f;
+    f->cap_height = f->cap_height > 0 ? f->cap_height : h > 0 ? h : f->ascent;
+    f->is_crisp = x > 0 && h > 0 && f->cap_height > f->x_height + f->units * 0.05f;  // icons would only get crooked
+}
+
+static void make_room_for_pairs(struct font *f) {
+    f->known_pairs = pairs_know(f) ? calloc(KNOWN_PAIRS, sizeof *f->known_pairs) : NULL;
+    if (pairs_know(f) && !f->known_pairs)
+        page_failed("There isn't enough memory for that.");
+}
+
+struct font *font_read(const uint8_t *data, size_t size) {
     struct font *f = calloc(1, sizeof *f);
     if (!f)
         page_failed("There isn't enough memory for that.");
-    *f = (struct font){ .data = data, .size = size, .family = family, .weight = weight, .italic = italic };
-    const uint32_t head = table(f, "head"), hhea = table(f, "hhea"), maxp = table(f, "maxp"), os2 = table(f, "OS/2");
-    const uint32_t kern = table(f, "kern"), post = table(f, "post");
-    f->glyf = table(f, "glyf");
-    f->loca = table(f, "loca");
-    f->hmtx = table(f, "hmtx");
-    if (!head || !hhea || !maxp || !f->hmtx || !f->glyf || !f->loca || !u16(f, head + 18) || !u16(f, hhea + 34)) {
+    *f = (struct font){ .data = data, .size = size };
+    const uint32_t head = font_table(f, "head"), hhea = font_table(f, "hhea"), maxp = font_table(f, "maxp"), os2 = font_table(f, "OS/2");
+    const uint32_t kern = font_table(f, "kern");
+    f->glyf = font_table(f, "glyf");
+    f->loca = font_table(f, "loca");
+    f->hmtx = font_table(f, "hmtx");
+    f->cff = f->glyf ? 0 : font_table(f, "CFF ");
+    if (!head || !hhea || !maxp || !f->hmtx || (!f->cff && (!f->glyf || !f->loca)) || !u16(f, head + 18) || !u16(f, hhea + 34)) {
         free(f);
         return NULL;
     }
@@ -137,38 +174,85 @@ struct font *font_add(const uint8_t *data, size_t size, word family, int weight,
     f->long_places = u16(f, head + 50);
     f->glyph_count = u16(f, maxp + 4);
     f->advance_count = u16(f, hhea + 34);
-    f->ascent = s16(f, hhea + 4);
-    f->descent = -s16(f, hhea + 6);
-    f->gap = s16(f, hhea + 8);
-    if (os2 && u16(f, os2 + 62) & 128) {  // the font would rather have these numbers
-        f->ascent = s16(f, os2 + 68);
-        f->descent = -s16(f, os2 + 70);
-        f->gap = s16(f, os2 + 72);
-    }
     f->average = os2 ? s16(f, os2 + 2) : f->units / 2;
     f->widest = s16(f, head + 40) - s16(f, head + 36);
-    f->underline = post ? -s16(f, post + 8) : f->units / 10;
-    f->underline_size = post ? s16(f, post + 10) : f->units / 20;
     find_map(f);
     for (int c = 0; c < 256; c++)
         f->quick[c] = glyph_in_map(f, c);
+    read_heights(f, hhea, os2);
     if (kern && u16(f, kern + 2) && u16(f, kern + 8) >> 8 == 0) {
         f->pair_count = u16(f, kern + 10);
         f->kern = kern + 18;
     }
-    if (os2 && u16(f, os2) >= 2) {
-        f->x_height = s16(f, os2 + 86);
-        f->cap_height = s16(f, os2 + 88);
-    }
-    if (!f->x_height || !f->cap_height) {  // then it's as high as a flat letter
-        const uint32_t x = f->glyf + (f->long_places ? u32(f, f->loca + 4 * f->quick['x']) : 2 * u16(f, f->loca + 2 * f->quick['x']));
-        const uint32_t h = f->glyf + (f->long_places ? u32(f, f->loca + 4 * f->quick['H']) : 2 * u16(f, f->loca + 2 * f->quick['H']));
-        f->x_height = f->quick['x'] ? s16(f, x + 8) : f->units / 2;
-        f->cap_height = f->quick['H'] ? s16(f, h + 8) : f->units * 7 / 10;
-    }
-    f->next = fonts;
-    fonts = f;
+    f->pairs = pairs_read(f);
+    make_room_for_pairs(f);
+    vary_read(f);
     return f;
+}
+
+void font_free(struct font *f) {
+    if (!f)
+        return;
+    pairs_free(f->pairs);
+    free(f->known_pairs);
+    free(f);
+}
+
+static struct font *font_add(const uint8_t *data, size_t size, word family, int weight, int italic) {
+    struct font *f = font_read(data, size);
+    f->family = family, f->weight = weight, f->italic = italic;
+    f->next = fonts;
+    return fonts = f;
+}
+
+// What the page wants on each axis of the font: "wght" 500, "FILL" 1
+static void set_axes(struct font *f, const struct face *face, const struct wish *wish) {
+    vary_set(f, TAG('w', 'g', 'h', 't'), face->is_open ? wish->weight : max2(face->weight[0], min2(wish->weight, face->weight[1])));
+    vary_set(f, TAG('s', 'l', 'n', 't'), wish->italic && face->italic ? -14 : 0);
+    if (wish->size)
+        vary_set(f, TAG('o', 'p', 's', 'z'), wish->size);
+    for (int i = 0; i < wish->axis_count; i++)
+        vary_set(f, wish->axes[i].name, wish->axes[i].value);
+}
+
+const struct font *font_like(const struct font *f, const struct face *face, const struct wish *wish) {
+    struct font like = *f;
+    like.base = f;
+    like.units = f->units / face->scale;
+    like.ascent = face->up == NOTHING ? f->ascent : face->up * f->units;
+    like.descent = face->down == NOTHING ? f->descent : face->down * f->units;
+    like.gap = face->gap == NOTHING ? f->gap : face->gap * f->units;
+    like.italic = f->italic || face->italic;
+    like.is_bolder = wish->weight >= 600 && face->weight[1] < 600 && !(face->is_open && vary_has(f, TAG('w', 'g', 'h', 't')));
+    if (like.axis_count) {
+        set_axes(&like, face, wish);
+        like.x_height += vary_height(&like, TAG('x', 'h', 'g', 't'));
+        like.cap_height += vary_height(&like, TAG('c', 'p', 'h', 't'));
+        like.ascent += face->up == NOTHING ? vary_height(&like, TAG('h', 'a', 's', 'c')) : 0;
+        like.descent -= face->down == NOTHING ? vary_height(&like, TAG('h', 'd', 's', 'c')) : 0;
+        like.gap += face->gap == NOTHING ? vary_height(&like, TAG('h', 'l', 'g', 'p')) : 0;
+    }
+    for (const struct font *l = likes; l; l = l->next)
+        if (l->base == f && l->units == like.units && l->ascent == like.ascent && l->descent == like.descent && l->gap == like.gap && l->italic == like.italic
+            && l->is_bolder == like.is_bolder && !memcmp(l->places, like.places, sizeof like.places))
+            return l;
+    struct font *new = malloc(sizeof *new);
+    if (!new)
+        page_failed("There isn't enough memory for that.");
+    like.next = likes;
+    *new = like;
+    likes = new;
+    make_room_for_pairs(new);
+    return new;
+}
+
+void font_forget_likes(void) {
+    while (likes) {
+        struct font *next = likes->next;
+        free(likes->known_pairs);
+        free(likes);
+        likes = next;
+    }
 }
 
 const struct font *font_find(word family, int weight, int italic) {
@@ -191,10 +275,6 @@ const struct font *font_symbols(void) {
     return symbols;
 }
 
-// Letters look sharper when their lower edge, the top of the small ones and the top of the big ones are exactly between two
-// rows of dots. So this stretches them a little. Round letters are a bit higher than flat ones, which only looks blurry.
-struct zones { float scale, small, big; int crisp; };
-
 static float place_y(const struct font *f, const struct zones *z, float y) {
     const float over = f->units * 0.018f, x = f->x_height, h = f->cap_height;
     if (!z->crisp)
@@ -212,24 +292,52 @@ static float place_y(const struct font *f, const struct zones *z, float y) {
     return z->big + (y - h - over) * z->scale;
 }
 
-struct outline {
-    const struct font *font;
-    struct shape *shape;
-    struct zones zones;
-    float x, y;
-};
-
 static void add_glyph(struct outline *o, int glyph, struct matrix m, int depth);
 
-static struct point place(const struct outline *o, struct matrix m, float x, float y) {
+struct point outline_place(const struct outline *o, struct matrix m, float x, float y) {
     const float px = x * m.a + y * m.c + m.e, py = x * m.b + y * m.d + m.f;
     return (struct point){ o->x + px * o->zones.scale, o->y - place_y(o->font, &o->zones, py) };
 }
 
-static void add_parts(struct outline *o, uint32_t at, struct matrix m, int depth) {
+enum { WORDS_ = 1, PLACES = 2, SCALE = 8, MORE = 32, TWO_SCALES = 64, FOUR = 128 };
+
+static int count_parts(const struct font *f, uint32_t at) {
+    uint32_t flags = MORE;
+    int count = 0;
+    for (; flags & MORE && at < f->size; count++) {
+        flags = u16(f, at);
+        at += 4 + (flags & WORDS_ ? 4 : 2) + (flags & SCALE ? 2 : flags & TWO_SCALES ? 4 : flags & FOUR ? 8 : 0);
+    }
+    return count;
+}
+
+static struct point *room_for_points(int count) {
+    struct point *points = calloc(count + 4, sizeof *points);  // the four more are for vary_points()
+    if (!points)
+        page_failed("There isn't enough memory for that.");
+    return points;
+}
+
+float font_widening(const struct font *f, int glyph) {
+    const uint32_t at = outline_of(f, glyph);
+    const int contours = s16(f, at), count = !at ? 0 : contours < 0 ? count_parts(f, at + 10) : contours ? (int)u16(f, at + 8 + 2 * contours) + 1 : 0;
+    struct point *points = room_for_points(count);
+    vary_points(f, glyph, points, count, NULL, 0);
+    const float by = points[count + 1].x - points[count].x;
+    free(points);
+    return by;
+}
+
+static void add_parts(struct outline *o, int whole, uint32_t at, struct matrix m, int depth) {
     const struct font *f = o->font;
-    enum { WORDS_ = 1, PLACES = 2, SCALE = 8, MORE = 32, TWO_SCALES = 64, FOUR = 128 };
     uint32_t flags;
+    struct point *moves = NULL;
+    if (f->axis_count) {
+        const int count = count_parts(f, at);
+        moves = room_for_points(count);
+        vary_points(f, whole, moves, count, NULL, 0);
+    }
+    int number = 0;
     do {
         flags = u16(f, at);
         const int glyph = u16(f, at + 2);
@@ -238,7 +346,10 @@ static void add_parts(struct outline *o, uint32_t at, struct matrix m, int depth
         if (flags & PLACES) {
             part.e = flags & WORDS_ ? s16(f, at) : (int8_t)u8(f, at);
             part.f = flags & WORDS_ ? s16(f, at + 2) : (int8_t)u8(f, at + 1);
+            part.e += moves ? moves[number].x : 0;
+            part.f += moves ? moves[number].y : 0;
         }
+        number++;
         at += flags & WORDS_ ? 4 : 2;
         if (flags & SCALE) {
             part.a = part.d = s16(f, at) / 16384.0f;
@@ -253,6 +364,7 @@ static void add_parts(struct outline *o, uint32_t at, struct matrix m, int depth
         }
         add_glyph(o, glyph, matrix_then(part, m), depth + 1);
     } while (flags & MORE && at < f->size);
+    free(moves);
 }
 
 // An outline has points on it, and others in between that pull the curve to them. If two of these follow each other, the
@@ -266,7 +378,7 @@ static void add_contour(struct outline *o, struct matrix m, const struct point *
     const int all_off = start == count;
     struct point first = all_off ? (struct point){ (points[0].x + points[count - 1].x) / 2, (points[0].y + points[count - 1].y) / 2 }
                                  : points[start];
-    struct point p = place(o, m, first.x, first.y), pull = { 0, 0 };
+    struct point p = outline_place(o, m, first.x, first.y), pull = { 0, 0 };
     int pulled = 0;
     start = all_off ? -1 : start;
     shape_move(o->shape, p.x, p.y);
@@ -276,9 +388,9 @@ static void add_contour(struct outline *o, struct matrix m, const struct point *
         const struct point q = last ? first : points[at];
         const int is_on = last || on[at];
         if (is_on) {
-            p = place(o, m, q.x, q.y);
+            p = outline_place(o, m, q.x, q.y);
             if (pulled) {
-                struct point c = place(o, m, pull.x, pull.y);
+                struct point c = outline_place(o, m, pull.x, pull.y);
                 shape_curve(o->shape, c.x, c.y, p.x, p.y);
             } else {
                 shape_line(o->shape, p.x, p.y);
@@ -286,8 +398,8 @@ static void add_contour(struct outline *o, struct matrix m, const struct point *
             pulled = 0;
         } else {
             if (pulled) {
-                struct point c = place(o, m, pull.x, pull.y);
-                p = place(o, m, (pull.x + q.x) / 2, (pull.y + q.y) / 2);
+                struct point c = outline_place(o, m, pull.x, pull.y);
+                p = outline_place(o, m, (pull.x + q.x) / 2, (pull.y + q.y) / 2);
                 shape_curve(o->shape, c.x, c.y, p.x, p.y);
             }
             pull = q;
@@ -301,14 +413,17 @@ static void add_glyph(struct outline *o, int glyph, struct matrix m, int depth) 
     const struct font *f = o->font;
     if (glyph < 0 || glyph >= f->glyph_count || depth > 5)
         return;
-    const uint32_t from = f->long_places ? u32(f, f->loca + 4 * glyph) : 2 * u16(f, f->loca + 2 * glyph);
-    const uint32_t end = f->long_places ? u32(f, f->loca + 4 * glyph + 4) : 2 * u16(f, f->loca + 2 * glyph + 2);
-    uint32_t at = f->glyf + from + 10;
-    const int contours = s16(f, f->glyf + from);
-    if (end <= from || f->glyf + end > f->size)
+    if (f->cff) {
+        curves_outline(o, glyph);
         return;
+    }
+    uint32_t at = outline_of(f, glyph);
+    const int contours = s16(f, at);
+    if (!at)
+        return;
+    at += 10;
     if (contours < 0) {
-        add_parts(o, at, m, depth);
+        add_parts(o, glyph, at, m, depth);
         return;
     }
     const uint32_t ends = at;
@@ -318,8 +433,9 @@ static void add_glyph(struct outline *o, int glyph, struct matrix m, int depth) 
     at += 2 * contours;
     at += 2 + u16(f, at);  // skips the instructions for old screens
     uint8_t *flags = malloc(count);
-    struct point *points = malloc(count * sizeof *points);
-    if (!flags || !points)
+    uint16_t *stops = malloc(contours * sizeof *stops);
+    struct point *points = room_for_points(count);
+    if (!flags || !stops)
         page_failed("There isn't enough memory for that.");
     for (int i = 0; i < count;) {
         const int flag = u8(f, at++);
@@ -343,20 +459,24 @@ static void add_glyph(struct outline *o, int glyph, struct matrix m, int depth) 
     }
     for (int i = 0; i < count; i++)
         flags[i] &= 1;
-    for (int i = 0, start = 0; i < contours; i++) {
-        const int last = u16(f, ends + 2 * i);
+    int good = 0;
+    for (int start = 0; good < contours; start = stops[good++] + 1) {
+        const int last = stops[good] = u16(f, ends + 2 * good);
         if (last < start || last >= count)
             break;
-        add_contour(o, m, points + start, flags + start, last - start + 1);
-        start = last + 1;
     }
+    if (f->axis_count)
+        vary_points(f, glyph, points, count, stops, good);
+    for (int i = 0, start = 0; i < good; start = stops[i++] + 1)
+        add_contour(o, m, points + start, flags + start, stops[i] - start + 1);
     free(flags);
+    free(stops);
     free(points);
 }
 
 void font_outline(const struct font *f, int glyph, float size, float x, float y, int crisp, struct shape *shape) {
     const float scale = size / f->units;
-    struct outline o = { f, shape, { scale, f->x_height * scale, f->cap_height * scale, crisp }, x, y };
+    struct outline o = { f, shape, { scale, f->x_height * scale, f->cap_height * scale, crisp && f->is_crisp }, x, y };
     o.zones.small = max2(1, floorf(o.zones.small + 0.4f));
     o.zones.big = max2(o.zones.small + 1, floorf(o.zones.big + 0.5f));
     add_glyph(&o, glyph, same_place, 0);
@@ -370,6 +490,7 @@ struct drawn {
     int glyph, part, slanted;
     struct mask mask;
 };
+#define EVERYWHERE (struct dots){ -4096, -4096, 8192, 8192 }
 #define PLACES 4096
 static struct drawn *drawn[PLACES];
 static size_t kept;
@@ -383,6 +504,24 @@ void glyphs_forget(void) {
             drawn[i] = next;
         }
     kept = 0;
+}
+
+// A font that isn't bold becomes it with a line around each letter. That line is as thick as in other browsers.
+static void make_bolder(struct mask *mask, const struct shape *shape, struct matrix lean, float size) {
+    const float part = 1 / 24.0f + (max2(9, min2(size, 36)) - 9) / 27 * (1 / 32.0f - 1 / 24.0f);
+    struct shape line = { 0 };
+    shape_stroke(&line, shape, &(struct stroke){ .width = size * part, .miter = 4, .cap = W_butt, .join = W_miter });
+    const struct mask bold = mask_of(&line, lean, NOT_ZERO, EVERYWHERE);
+    shape_free(&line);
+    for (int y = 0; bold.cover && mask->cover && y < mask->at.high; y++)
+        for (int x = 0; x < mask->at.wide; x++) {
+            const int to_x = mask->at.x + x - bold.at.x, to_y = mask->at.y + y - bold.at.y;
+            const uint8_t cover = mask->cover[y * mask->at.wide + x];
+            if (to_x >= 0 && to_y >= 0 && to_x < bold.at.wide && to_y < bold.at.high && cover > bold.cover[to_y * bold.at.wide + to_x])
+                bold.cover[to_y * bold.at.wide + to_x] = cover;
+        }
+    free(mask->cover);
+    *mask = bold;
 }
 
 static const struct mask *glyph_mask(const struct font *f, int glyph, float size, int part, int slanted) {
@@ -403,14 +542,18 @@ static const struct mask *glyph_mask(const struct font *f, int glyph, float size
     if (!d)
         page_failed("There isn't enough memory for that.");
     *d = (struct drawn){ .next = *place, .font = f, .size = size, .glyph = glyph, .part = part, .slanted = slanted };
-    const struct matrix lean = { 1, 0, slanted ? -0.2f : 0, 1, 0, 0 };
-    d->mask = mask_of(&shape, lean, SIMPLE, (struct dots){ -4096, -4096, 8192, 8192 });
+    const struct matrix lean = { 1, 0, slanted ? -0.25f : 0, 1, 0, 0 };
+    d->mask = mask_of(&shape, lean, SIMPLE, EVERYWHERE);
+    if (f->is_bolder)
+        make_bolder(&d->mask, &shape, lean, size);
     kept += sizeof *d + (size_t)d->mask.at.wide * d->mask.at.high;
     return &(*place = d)->mask;
 }
 
 // Letters can be between two dots, in steps of a quarter. Their lower edge is always between two rows.
 void draw_glyph(const struct font *f, int glyph, float size, float x, float baseline, int slanted, uint32_t color) {
+    if (glyph < 0)               // the letter before has it, too
+        return;
     const struct paint paint = plain(color);
     const int steps = floorf(x * 4 + 0.5f);
     const struct mask *kept_mask = glyph_mask(f, glyph, size, steps & 3, slanted);

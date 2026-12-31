@@ -6,9 +6,11 @@ struct bit {                     // the smallest thing that a line is made of
     uint8_t kind;                // STARTS and ENDS are the sides of an inline box, WHOLE is a box, SIDE is a float
     uint8_t can_end;             // a line can end behind it. 2 is with a hyphen
     uint8_t drops;               // it's blank, and disappears at the start and the end of a line
+    uint8_t is_apart;            // the next letter has another font, so it doesn't get closer
     struct box *box;
     uint32_t start, length;      // its letters
     float w;
+    float up, down;              // how far those reach that aren't in the usual font
 };
 
 // Letters.
@@ -53,40 +55,61 @@ static float letter_size(float size) {  // that's how exact other browsers are, 
 }
 
 struct letter letter_of(const struct style *s, uint32_t c) {
-    struct letter l = { s->font, 0, s->font_size, 0 };
-    if (s->small_caps && letter_upper(c) != c) {
+    float size = s->font_size;
+    if (s->small_caps && (letter_upper(c) != c || s->small_caps == W_all_small_caps)) {
         c = letter_upper(c);
-        l.size *= 0.7f;
+        size *= 0.7f;
     }
-    l.glyph = font_glyph(l.font, c);
-    const int is_private = c >= 0xe000 && c <= 0xf8ff;  // every font has something else there, mostly icons
-    if (!l.glyph && c > 126 && !is_private) {
-        const int symbol = font_glyph(font_symbols(), c);
-        if (symbol) {
-            l.glyph = symbol;
-            l.font = font_symbols();
-        }
-    }
-    l.size = letter_size(l.size);
-    l.advance = font_advance(l.font, l.glyph) * floorf(l.size * 64) / 64;
-    if (!l.glyph && is_private)
-        l.glyph = font_glyph(l.font, ' ');  // empty room looks better than a box for "missing"
-    return l;
+    size = letter_size(size);
+    const struct sign *sign = font_sign(s->fonts, c);
+    return (struct letter){ sign->font, sign->glyph, size, sign->advance * floorf(size * 64) / 64 };
 }
 
-static float closer(const struct letter *a, const struct letter *b) {
-    return a->font == b->font && a->size == b->size ? font_kern(a->font, a->glyph, b->glyph) * b->size : 0;
+static struct letter read_letter(const struct style *s, const char **at, const char *end, uint32_t *character) {
+    *character = read_utf8(at, end);
+    return letter_of(s, s->text_transform == W_uppercase ? letter_upper(*character) : *character);  // for fields
+}
+
+// Some letters become one glyph together, like "fi", or like the name of an icon. Returns how many more of them are in it.
+static int join(const struct letters *l, struct letter *first) {
+    const int is_spaced = l->style->letter_spacing != 0 || l->style->fonts->no_joins, most = font_joins(first->font, first->glyph, is_spaced);
+    const char *at = l->at;
+    int glyphs[MOST_JOINED], count = 0;
+    glyphs[count++] = first->glyph;
+    while (count < most && at < l->end) {
+        uint32_t character;
+        const struct letter next = read_letter(l->style, &at, l->end, &character);
+        if (next.font != first->font || next.size != first->size)
+            break;
+        glyphs[count++] = next.glyph;
+    }
+    const int joined = count > 1 ? font_join(first->font, glyphs, count, is_spaced) : 0;
+    if (joined) {
+        first->glyph = glyphs[0];
+        first->advance = font_advance(first->font, first->glyph) * floorf(first->size * 64) / 64;
+    }
+    return joined;
 }
 
 int next_letter(struct letters *l) {
     if (l->at >= l->end)
         return 0;
     const struct style *s = l->style;
-    l->character = read_utf8(&l->at, l->end);
-    const struct letter now = letter_of(s, s->text_transform == W_uppercase ? letter_upper(l->character) : l->character);  // for fields
-    l->x += l->wide + (l->now.font ? closer(&l->now, &now) : 0);
-    l->wide = now.advance + s->letter_spacing + (l->character == ' ' || l->character == 0xa0 ? s->word_spacing + l->stretch : 0);
+    struct letter now = read_letter(s, &l->at, l->end, &l->character);
+    if (l->joined) {
+        l->joined--;
+        l->x += l->wide;
+        l->now.glyph = -1;
+        return 1;
+    }
+    const float extra = s->letter_spacing + (l->character == ' ' || l->character == 0xa0 ? s->word_spacing + l->stretch : 0);
+    l->joined = join(l, &now);
+    l->x += l->wide;
+    if (l->now.font == now.font && l->now.size == now.size && !s->fonts->no_kerning)
+        l->x += font_kern(now.font, l->glyph, now.glyph) * now.size;
+    l->wide = (now.advance + extra) / (l->joined + 1);
     l->now = now;
+    l->glyph = now.glyph;
     return 1;
 }
 
@@ -151,7 +174,6 @@ struct collector {
     int starts_word;             // for "text-transform: capitalize"
     uint32_t last, before_last;  // letters
     int may_break;               // between the last letter and the next one, even if that one is in a part without line breaks
-    struct letter before;        // the last one with its font, for letters that are closer to each other, like in "To"
     size_t solid;                // the number of the last bit that isn't the side of a box, plus 1
 };
 
@@ -183,8 +205,8 @@ static void collect_text(struct collector *c, struct box *t) {
     const int keeps_lines = s->white_space != W_collapse, keeps = keeps_lines && s->white_space != W_preserve_breaks;
     const int wraps = s->text_wrap == W_wrap || s->white_space == W_break_spaces;
     size_t word = 0;             // the bit that gets the next letters, plus 1
-    if (c->before.font != s->font || c->before.size != letter_size(s->font_size))
-        c->before.font = NULL;
+    if (c->solid && c->l->bits[c->solid - 1].box->style->fonts != s->fonts)
+        c->l->bits[c->solid - 1].is_apart = 1;
     for (const char *at = t->text, *end = at + t->length; at < end;) {
         uint32_t letter = read_utf8(&at, end);
         if (is_blank_letter(letter)) {
@@ -192,11 +214,10 @@ static void collect_text(struct collector *c, struct box *t) {
             c->starts_word = 1;
             if (letter == '\n' && keeps_lines) {
                 if (c->solid && c->l->bits[c->solid - 1].drops && !keeps)
-                    c->l->bits[c->solid - 1].w = 0;
+                    c->l->bits[c->solid - 1].drops = 2;  // it isn't there at all
                 c->solid = add_bit(c, NEW_LINE, t) + 1;
                 c->after_blank = !keeps;
                 c->last = letter;
-                c->before.font = NULL;
                 continue;
             }
             if (letter == '\r' || (!keeps && c->after_blank))
@@ -206,20 +227,13 @@ static void collect_text(struct collector *c, struct box *t) {
                 add_letter(c, tab, ' ');
                 c->l->bits[tab].can_end = wraps;
                 c->solid = tab + 1;
-                c->before.font = NULL;
                 continue;
             }
             const int goes_on = keeps && c->solid == c->l->bit_count && c->solid && c->l->bits[c->solid - 1].kind == BLANKS && c->l->bits[c->solid - 1].box == t;
             const size_t blank = goes_on ? c->solid - 1 : add_bit(c, BLANKS, t);
-            const struct letter l = letter_of(s, ' ');
-            struct bit *b = &c->l->bits[blank];
-            if (c->solid)
-                c->l->bits[c->solid - 1].w += closer(&c->before, &l);
-            b->w += l.advance + s->letter_spacing + s->word_spacing;
-            b->can_end = wraps;
-            b->drops = !keeps;
+            c->l->bits[blank].can_end = wraps;
+            c->l->bits[blank].drops = !keeps;
             add_letter(c, blank, ' ');
-            c->before = l;
             c->solid = blank + 1;
             c->after_blank = !keeps;
             c->before_last = c->last;
@@ -249,20 +263,10 @@ static void collect_text(struct collector *c, struct box *t) {
             c->l->bits[c->solid - 1].can_end = 1;
             word = 0;
         }
-        for (int i = 0; i <= sharp_s; i++) {
-            const struct letter l = letter_of(s, sharp_s ? 'S' : letter);
-            const float kern = closer(&c->before, &l);
-            if (!word) {
-                word = add_bit(c, WORD, t) + 1;
-                if (kern && c->solid)
-                    c->l->bits[c->solid - 1].w += kern;
-            } else {
-                c->l->bits[word - 1].w += kern;
-            }
-            c->l->bits[word - 1].w += l.advance + s->letter_spacing + (letter == 0xa0 ? s->word_spacing : 0);
+        if (!word)
+            word = add_bit(c, WORD, t) + 1;
+        for (int i = 0; i <= sharp_s; i++)
             add_letter(c, word - 1, sharp_s ? 'S' : letter);
-            c->before = l;
-        }
         c->solid = word;
         c->after_blank = 0;
         c->before_last = c->last;
@@ -291,7 +295,6 @@ static void collect(struct collector *c, struct box *b) {
             collect_text(c, i);
         } else if (i->kind == BREAK_BOX) {
             c->solid = add_bit(c, NEW_LINE, i) + 1;
-            c->before.font = NULL;
             c->after_blank = 1;
             c->last = '\n';
             c->starts_word = 1;
@@ -304,26 +307,60 @@ static void collect(struct collector *c, struct box *b) {
             add_bit(c, SIDE, i);
         } else if (i->kind == INLINE_BOX) {
             add_bit(c, STARTS, i);
-            if (has_side(i, LEFT))
-                c->before.font = NULL;
             collect(c, i);
             add_bit(c, ENDS, i);
             c->may_break |= b->style->text_wrap == W_wrap;
-            if (has_side(i, RIGHT))
-                c->before.font = NULL;
         } else {
             const int wraps = b->style->text_wrap == W_wrap;
             if (c->solid && wraps && c->l->bits[c->solid - 1].kind != NEW_LINE)
                 c->l->bits[c->solid - 1].can_end = 1;
             c->solid = add_bit(c, WHOLE, i) + 1;
             c->l->bits[c->solid - 1].can_end = wraps;
-            c->before.font = NULL;
             c->after_blank = 0;
             c->last = 0xfffc;
             c->starts_word = 1;
         }
     }
     depth--;
+}
+
+// If the page doesn't say how high lines are, letters of other fonts can make them higher.
+static void look_at_height(struct bit *b, const struct font *f) {
+    const struct style *s = b->box->style;
+    if (s->line_height != NOTHING || s->line_factor != NOTHING)
+        return;
+    const float up = font_up(f, s->font_size), down = font_down(f, s->font_size), more = roundf(f->gap * s->font_size / f->units);
+    b->up = max2(b->up, up + floorf(more / 2));
+    b->down = max2(b->down, down + more - floorf(more / 2));
+}
+
+// How wide the words and blanks are. Some letters are closer to each other, like in "To", even if one of them is in another part.
+static void measure_letters(struct lines *l) {
+    struct letters at = { 0 };
+    struct bit *before = NULL;   // what the next letter can get closer to
+    for (size_t i = 0; i < l->bit_count; i++) {
+        struct bit *b = &l->bits[i];
+        if (b->kind == NEW_LINE || b->kind == TAB || b->kind == WHOLE || ((b->kind == STARTS || b->kind == ENDS) && has_side(b->box, b->kind == STARTS ? LEFT : RIGHT)))
+            at.now.font = NULL;
+        if ((b->kind != WORD && b->kind != BLANKS) || !b->length)
+            continue;
+        at.at = l->text + b->start;
+        at.end = at.at + b->length;
+        at.style = b->box->style;
+        at.x = at.wide = at.joined = 0;
+        next_letter(&at);
+        if (before)
+            before->w += at.x;
+        at.x = 0;
+        do {
+            if (at.now.font != at.style->fonts->first)
+                look_at_height(b, at.now.font);
+        } while (next_letter(&at));
+        b->w = b->drops == 2 ? 0 : at.x + at.wide;
+        before = b;
+        if (b->is_apart)
+            at.now.font = NULL;
+    }
 }
 
 static struct lines *all_lines;
@@ -336,6 +373,7 @@ static struct lines *lines_of(struct box *b) {
     l->next = all_lines;
     all_lines = l;
     collect(&c, b);
+    measure_letters(l);
     for (size_t i = 0; i < l->bit_count;) {  // all texts are a whole number of 64ths wide
         const struct box *text = l->bits[i].box;
         float w = 0;
@@ -368,21 +406,14 @@ static int can_split(const struct style *s) {
 
 // How wide the letters of a bit are, from the first one to the last one that fits. Returns where the next one starts.
 static uint32_t letters_that_fit(const struct lines *l, const struct bit *bit, uint32_t from, float room, float *w) {
-    const struct style *s = bit->box->style;
-    struct letter before = { 0 };
-    const char *at = l->text + bit->start + from, *end = l->text + bit->start + bit->length;
+    struct letters at = { .at = l->text + bit->start + from, .end = l->text + bit->start + bit->length, .style = bit->box->style };
+    const char *fits = at.at;
     *w = 0;
-    while (at < end) {
-        const char *next = at;
-        const struct letter now = letter_of(s, read_utf8(&next, end));
-        const float more = now.advance + s->letter_spacing + closer(&before, &now);
-        if (*w + more > room)
-            break;
-        *w += more;
-        before = now;
-        at = next;
+    while (next_letter(&at) && at.x + at.wide <= room) {
+        fits = at.at;
+        *w = at.x + at.wide;
     }
-    return at - l->text - bit->start;
+    return fits - l->text - bit->start;
 }
 
 static float outer_width(const struct box *b) {
@@ -697,7 +728,7 @@ static float shift_of(struct maker *m, const struct box *b, const struct style *
     case W_length:
         return -length_of(s->vertical, line_height_of(s));
     case W_middle:
-        return (up - down) / 2 - around->font_size * around->font->x_height / around->font->units / 2;
+        return (up - down) / 2 - around->font_size * around->fonts->first->x_height / around->fonts->first->units / 2;
     case W_text_top:
         return up - letters_up(around);
     case W_text_bottom:
@@ -943,6 +974,8 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
             x += blanks + w;
             blanks = kept = 0;
             text->w = x - text->x;
+            level->up = max2(level->up, bit->up ? bit->up : level->up);
+            level->down = max2(level->down, bit->up ? bit->down : level->down);
             if (bit->kind == TAB) {
                 text->length = 0;
                 text = NULL;

@@ -66,6 +66,8 @@ struct motions {                 // changes or animations, and how many seconds 
 };
 float motion_time(const float *list, int count, int i, float usual);
 
+struct axis { uint32_t name; float value; };  // "wght" 500
+
 struct ink { enum { NO_INK, INK, INK_CURRENT, INK_FROM } kind; uint32_t color; const char *address; size_t length; };  // for SVG
 struct counts { word name; int number; };
 
@@ -75,7 +77,7 @@ struct counts { word name; int number; };
 struct style {
     // What parts inside of it get, too.
     uint32_t color, text_fill;  // the letters can have another color than everything else
-    const struct font *font;
+    const struct fonts *fonts;
     const word *families;
     float font_size;
     int size_word, size_is_fixed;  // it was given as a word, like "small", or in dots. Letters that are all as wide are smaller if not
@@ -86,6 +88,10 @@ struct style {
     int balances;                // lines that are all about as long
     struct length indent;
     int weight, italic;
+    const struct axis *axes, *features;  // font-variation-settings and font-feature-settings
+    int axis_count, feature_count;
+    uint32_t joins, figures;     // font-variant-ligatures and font-variant-numeric: a bit for each word in font_variants[]
+    word kerning;
     word text_align, text_align_last, text_transform, white_space, text_wrap, word_break, overflow_wrap, visibility, cursor;
     word direction, list_type, list_position, border_collapse, caption_side, empty_cells, pointer_events, small_caps;
     const char *list_mark;       // a text instead of a type
@@ -201,6 +207,8 @@ float line_height_of(const struct style *style);          // in dots
 float usual_line_height(const struct style *style);       // if the page doesn't say how high
 float letters_up(const struct style *style);
 float letters_down(const struct style *style);
+float font_up(const struct font *font, float size);        // the same for a font
+float font_down(const struct font *font, float size);
 void style_again(struct node *top);                     // the same with a new state, like when the mouse is on it
 void style_rescue(void);                                // after a page has failed
 void style_forget(struct node *node);                   // it isn't on the page any more
@@ -209,6 +217,40 @@ const struct node *picture_sizes(const struct node *n);  // in picture.c: the pa
 struct scope *page_rules_in(struct node *top);           // in page.c
 int style_differs(const struct style *a, const struct style *b);  // 0 if not, 1 if it only has other colors, 2 if its place changes
 extern float root_font_size;
+
+// faces.c: which font a letter gets.
+struct wish {                    // what a style says about its letters
+    const word *families;
+    int weight, italic;
+    float size;                  // in dots, if some font looks different when it's big. Otherwise 0
+    const struct axis *axes, *features;  // its version, and which shapes of letters: all of the "font-variant" and "font-feature-settings"
+    int axis_count, feature_count;
+};
+extern const struct font_variant { word name, property; uint32_t feature; int value; } font_variants[];  // until one without a name
+#define NO_JOINS 0xaa  // the bits of all of them that start with "no"
+struct sign { uint32_t letter; const struct font *font; int glyph; float advance; };  // how a letter looks, and how wide it is
+struct fonts {                   // what that comes to
+    const struct font *first;    // the first one that's here. It says how high lines are
+    struct fonts *next;
+    struct wish wish;
+    struct choice *choices;
+    int count;
+    int is_measured;             // a length goes by it, like 2ex
+    int no_joins, no_kerning;    // letters never become one, like "fi", and are never closer together, like "AV"
+    struct sign signs[256];      // the last ones that someone asked for
+};
+extern int fonts_go_by_size;     // whether there's a font that looks different when it's big
+const struct fonts *fonts_of(const struct wish *wish);  // the same ones for the same wish
+const struct sign *font_sign(const struct fonts *fonts, uint32_t letter);    // until the next question
+void fonts_use(const struct face *const *faces, int count);  // the page has these from now on, and those that scripts gave it
+extern uint32_t fonts_news;      // changes when a font is ordered, arrives, or is a new one of the page
+enum face_state { FACE_AWAY, FACE_COMES, FACE_HERE, FACE_LOST };
+enum face_state face_state(const struct face *face, int is_needed);  // if it's needed, that orders it
+const struct face *face_make(const char *text, size_t length);  // a font that a script brings, written like @font-face. NULL if that makes no sense
+void face_use(const struct face *face, int is_used);  // whether the page has it
+int face_is_known(const struct face *face);
+int fonts_need(const struct fonts *fonts, const char *text, size_t length, const struct face **needed, int most);  // the page's own fonts for that text
+void fonts_forget(void);
 
 // value.c. All of these move `t` behind what they read, and return 0 if that's not there.
 struct context { const struct style *style, *parent; int plain_numbers; };  // sizes can go by the font, and in SVG they have no unit

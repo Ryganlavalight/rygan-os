@@ -522,7 +522,7 @@ static void take_file(int order) {
         memmove(data, data + fetched.body, fetched.size + 1);
     }
     page_take(f, data, fetched.size);
-    news |= f->kind == STYLES ? STYLES_TOO : f->kind == SCRIPTS ? PAINT : PLACES;  // the bar at the top shows how many there are
+    news |= f->kind == STYLES ? STYLES_TOO : f->kind == PICTURES ? PLACES : PAINT;  // the bar at the top shows how many there are
 }
 
 static void take_answer(int order) {
@@ -1122,7 +1122,7 @@ static void look_at_size(void) {
 int main(int count, char **words) {
     words_start();
     fonts_start();
-    letters.font = font_find(W_sans_serif, 400, 0);
+    letters.fonts = fonts_of(&(struct wish){ .families = (word[]){ W_sans_serif, 0 }, .weight = 400 });
     look_at_size();
     if (setjmp(gave_up)) {
         if (++failures > 3)

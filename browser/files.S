@@ -53,6 +53,7 @@ prelude_js:
     .incbin "js/motion.js"
     .incbin "js/input.js"
     .incbin "js/net.js"
+    .incbin "js/fonts.js"
     .incbin "js/more.js"
     .incbin "js/extras.js"
     .incbin "js/end.js"

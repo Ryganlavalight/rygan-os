@@ -65,7 +65,7 @@ static int keeps_case(word property) {  // there can be names in it that a page 
         || !strncmp(word_text(property), "counter", 7) || !strncmp(word_text(property), "list-style", 10) || !strncmp(word_text(property), "container", 9);
 }
 
-static void write_tokens(struct tokens t, word property, chars *to) {
+void write_tokens(struct tokens t, word property, chars *to) {
     const int is_size = needs_unit(property), is_own = !property;  // own: the value of a name like --color stays the way it is
     const struct token *start = t.at, *colors = NULL;
     int depth = 0, in_move = 0;
@@ -140,18 +140,6 @@ static void write_tokens(struct tokens t, word property, chars *to) {
         }
     }
 }
-
-// Reads something for a moment. Its memory goes right after that.
-#define FOR_A_MOMENT(text, length, ...) do { \
-        struct chunk *moment = chunk_new((length) * 4 + 200), *before_that = read_into(moment); \
-        const int links_stayed = css_links_stay; \
-        css_links_stay = 1; \
-        const char *now_read = pool_copy(&moment->pool, text, length); \
-        __VA_ARGS__ \
-        css_links_stay = links_stayed; \
-        read_into(before_that); \
-        chunk_drop(moment); \
-    } while (0)
 
 float look_width(const char *font, const char *text, size_t length) {
     struct style style;
@@ -414,6 +402,19 @@ static void write_look(const struct style *s, const struct box *b, word property
     case W_font_style:
         add(to, s->italic ? "italic" : "normal");
         return;
+    case W_font:                 // nothing if it can't say everything about the letters
+        if (s->joins || s->figures || s->feature_count || s->axis_count || s->kerning != W_auto || s->small_caps == W_all_small_caps)
+            return;
+        add(to, s->italic ? "italic " : "");
+        add(to, s->small_caps ? "small-caps " : "");
+        if (s->weight != 400)
+            add_number(to, s->weight, " ");
+        add_number(to, s->font_size, "px");
+        if (s->line_height != NOTHING || s->line_factor != NOTHING)
+            add(to, " / "), add_number(to, line_height_of(s), "px");
+        add(to, " ");
+        write_look(s, b, W_font_family, to);
+        return;
     case W_font_family:
         for (const word *family = s->families; family && *family; family++) {
             const char *name = word_text(*family);
@@ -424,9 +425,27 @@ static void write_look(const struct style *s, const struct box *b, word property
                 add(to, name);
         }
         return;
-    case W_font_variant:
-        add(to, s->small_caps ? "small-caps" : "normal");
+    case W_font_variant: case W_font_variant_ligatures: case W_font_variant_numeric: case W_font_variant_caps: {
+        int count = 0;
+        const int no_joins = property != W_font_variant_numeric && property != W_font_variant_caps && s->joins == NO_JOINS;
+        for (const struct font_variant *v = font_variants; v->name && !no_joins; v++)
+            if ((property == W_font_variant || property == v->property) && ((s->joins | s->figures) & 1u << (v - font_variants) || v->name == s->small_caps))
+                add(to, count++ ? " " : ""), add(to, word_text(v->name));
+        add(to, no_joins ? "none" : count ? "" : "normal");
         return;
+    }
+    case W_font_feature_settings: case W_font_variation_settings: {
+        const int is_feature = property == W_font_feature_settings, count = is_feature ? s->feature_count : s->axis_count;
+        for (const struct axis *start = is_feature ? s->features : s->axes, *a = start; a < start + count; a++) {
+            const char name[] = { a->name >> 24, a->name >> 16, a->name >> 8, a->name };
+            add(to, a > start ? ", " : "");
+            add_text(to, name, 4);
+            if (!is_feature || a->value != 1)
+                add(to, " "), add_number(to, a->value, "");
+        }
+        add(to, count ? "" : "normal");
+        return;
+    }
     case W_line_height:
         if (s->line_height == NOTHING && s->line_factor == NOTHING)
             add(to, "normal");
@@ -668,7 +687,7 @@ static void write_look(const struct style *s, const struct box *b, word property
     case W_clip_path: case W_perspective: case W_resize: case W_contain: case W_quotes: case W_counter_reset: case W_counter_increment: case W_grid_template_areas: case W_mask:
         add(to, "none");
         return;
-    case W_mix_blend_mode: case W_font_stretch: case W_font_feature_settings: case W_font_kerning:
+    case W_mix_blend_mode:
         add(to, "normal");
         return;
     case W_zoom:

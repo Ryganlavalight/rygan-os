@@ -101,6 +101,8 @@ function findValue(list, name) {
         return all[0];
     if (name === 'border')       // the width, the style and the color, if they're the same on all sides
         return [0, 4, 8].every(at => values.slice(at, at + 4).every(value => value === values[at])) ? { value: [values[0], values[4], values[8]].join(' '), important: all[0].important } : undefined;
+    if (name === 'font-variant')
+        return { value: values.filter(value => value !== 'normal').join(' ') || 'normal', important: all[0].important };
     return { value: sides[name] || /^(margin|padding|inset|border)-(block|inline)/.test(name) ? together(values) : values.join(' '), important: all[0].important };
 }
 

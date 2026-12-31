@@ -98,21 +98,34 @@ struct font {
     size_t size;
     word family;
     int weight, italic;
-    int units, ascent, descent, gap, x_height, cap_height, underline, underline_size;
-    int average, widest;         // how wide a letter usually is, and the widest one
+    float units;                 // how many of them are as long as the letters are big. All other lengths are in these
+    float ascent, descent, gap, x_height, cap_height;
+    float average, widest;       // how wide a letter usually is, and the widest one
     uint32_t glyf, loca, hmtx, kern, map;  // where its tables are. 0 if it doesn't have one
     int glyph_count, advance_count, long_places, pair_count, map_kind;
+    int is_crisp;                // its letters are stretched a little, so that they look sharper
     uint16_t quick[256];         // the glyphs for the first characters
-    int16_t (*quick_kern)[96];
+    int is_bolder;               // because it isn't bold itself
+    uint32_t cff;                // curves.c
+    struct pairs *pairs;         // pairs.c
+    struct pair *known_pairs;
+#define MOST_AXES 20
+    int axis_count;              // vary.c: this font can have any weight, for example. Then it's one of its versions,
+    float places[MOST_AXES];     // and that's where it is on each axis
+    const struct font *base;     // the one that this one was made from
     struct font *next;
 };
-struct font *font_add(const uint8_t *data, size_t size, word family, int weight, int italic);  // or NULL if it's broken
-const struct font *font_find(word family, int weight, int italic);  // the closest one of this family, or NULL
+const struct font *font_find(word family, int weight, int italic);  // the closest one of the browser's own, or NULL
 const struct font *font_symbols(void);   // has many characters that the others don't
 void fonts_start(void);
 int font_glyph(const struct font *font, uint32_t character);  // 0 if it doesn't have this one
 float font_advance(const struct font *font, int glyph);       // how far the next letter is away, for a size of 1
 float font_kern(const struct font *font, int left, int right);
+struct axis;
+int font_swap(const struct font *font, int glyph, const struct axis *features, int count);  // the shape that a style wants, like digits that are all as wide
+#define MOST_JOINED 64
+int font_joins(const struct font *font, int glyph, int is_spaced);  // how many letters can become one that starts with this one, or 0
+int font_join(const struct font *font, int *glyphs, int count, int is_spaced);  // changes the first one. Returns how many of the others are in it
 void font_outline(const struct font *font, int glyph, float size, float x, float y, int crisp, struct shape *shape);
 void draw_glyph(const struct font *font, int glyph, float size, float x, float baseline, int slanted, uint32_t color);
 void glyphs_forget(void);

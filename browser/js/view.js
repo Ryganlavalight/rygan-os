@@ -336,5 +336,5 @@ function look() {                // after everything has a new place, or was scr
     for (const observer of [...observers])
         if (observer instanceof IntersectionObserver)
             lookAtView(observer);
-    return observers.size > 0;
+    return tellFonts() || observers.size > 0;
 }

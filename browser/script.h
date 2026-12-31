@@ -90,6 +90,21 @@ void loads_look(struct node *top);  // and all that are in this one
 int loads_tell(void);            // returns 0 if there's nothing new
 void loads_forget(void);
 
+// Reads something for a moment. Its memory goes right after that.
+#define FOR_A_MOMENT(text, length, ...) do { \
+        struct chunk *moment = chunk_new((length) * 4 + 200), *before_that = read_into(moment); \
+        const int links_stayed = css_links_stay; \
+        css_links_stay = 1; \
+        const char *now_read = pool_copy(&moment->pool, text, length); \
+        __VA_ARGS__ \
+        css_links_stay = links_stayed; \
+        read_into(before_that); \
+        chunk_drop(moment); \
+    } while (0)
+
+// looks.c: values the way browsers write them
+void write_tokens(struct tokens t, word property, chars *to);  // W_NONE stays the way it is
+
 // slots.c: scripts get to know when a slot shows something else
 void slots_look_at(struct node *parent);  // something in there has changed
 void slots_look_everywhere(void);
@@ -104,7 +119,7 @@ struct functions { const char *for_what; const JSCFunctionListEntry *items; int 
                                    sizeof (const JSCFunctionListEntry[]){ __VA_ARGS__ } / sizeof(JSCFunctionListEntry) }
 #define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 extern const struct functions script_functions[], object_functions[], live_functions[], value_functions[], place_functions[], look_functions[], window_functions[],
-                              load_functions[], event_functions[], net_functions[], slot_functions[];  // the last one in each is empty
+                              load_functions[], event_functions[], net_functions[], slot_functions[], font_functions[];  // the last one in each is empty
 
 // objects.c: an object for each part of the page
 void objects_start(JSContext *ctx);

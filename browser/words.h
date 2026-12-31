@@ -121,7 +121,11 @@
     X(initial_value) X(selectedcontent) X(details_content) X(text_emphasis) X(field_sizing) X(font_smooth) X(text_rendering) \
     X(canvastext) X(linktext) X(visitedtext) X(activetext) X(buttonface) X(buttontext) X(buttonborder) X(field) X(fieldtext) \
     X(highlight) X(highlighttext) X(selecteditem) X(selecteditemtext) X(graytext) X(accentcolor) X(accentcolortext) \
-    X(alpha) X(up) X(nearest) X(size_adjust) X(ascent_override) X(math_style) X(_webkit_text_fill_color) X(_webkit_box_orient) \
+    X(alpha) X(up) X(nearest) X(size_adjust) X(ascent_override) X(descent_override) X(line_gap_override) X(format) X(font_variation_settings) \
+    X(font_variant_ligatures) X(font_variant_caps) X(font_variant_numeric) X(common_ligatures) X(no_common_ligatures) \
+    X(discretionary_ligatures) X(no_discretionary_ligatures) X(historical_ligatures) X(no_historical_ligatures) X(contextual) \
+    X(no_contextual) X(lining_nums) X(oldstyle_nums) X(proportional_nums) X(tabular_nums) X(off) X(on) X(diagonal_fractions) \
+    X(stacked_fractions) X(ordinal) X(slashed_zero) X(all_small_caps) X(math_style) X(_webkit_text_fill_color) X(_webkit_box_orient) \
     X(_webkit_box) X(_webkit_inline_box) X(_webkit_fill_available) X(_moz_available) X(_webkit_center) X(_webkit_left) X(_webkit_right) \
     X(_webkit_sticky) X(_webkit_text_decoration) X(_webkit_match_parent) X(_webkit_auto) X(_moz_fit_content) X(_webkit_min_content) \
     X(_webkit_max_content) X(_webkit_fit_content) X(_moz_min_content) X(_moz_max_content) X(_ms_flexbox) X(_ms_grid) \

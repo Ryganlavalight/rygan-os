@@ -50,7 +50,7 @@ const char *field_label(const struct node *n) {  // of a button
 }
 
 static float letter_width(const struct style *s) {  // of a usual one
-    const float w = s->font->average * (floorf(s->font_size * 64) / 64) / s->font->units;
+    const float w = s->fonts->first->average * (floorf(s->font_size * 64) / 64) / s->fonts->first->units;
     return max2(w, roundf(w));
 }
 
@@ -92,6 +92,7 @@ struct box *field_box(struct node *n) {
     const struct style *s = n->style;
     if (kind == NO_FIELD || (kind == IMAGE_FIELD && picture_file(n) && picture_file(n)->state != MISSING))
         return NULL;
+    font_sign(s->fonts, 'x');    // how big it is goes by its font, even as long as there are no letters in it
     const float line = line_height_of(s), usual_line = usual_line_height(s), letter = letter_width(s);
     struct box *b = pool_take(&layout_pool, sizeof *b);
     b->node = n;
@@ -112,7 +113,7 @@ struct box *field_box(struct node *n) {
         break;
     }
     case TEXT_FIELD:
-        b->natural_w = ceilf(letter * (number_in(n, W_size, 20) - 1) + roundf(s->font->widest * s->font_size / s->font->units) - 0.01f);
+        b->natural_w = ceilf(letter * (number_in(n, W_size, 20) - 1) + roundf(s->fonts->first->widest * s->font_size / s->fonts->first->units) - 0.01f);
         b->natural_h = length_has_part(s->height) ? usual_line : max2(line, usual_line);  // the way it is in other browsers
         break;
     case AREA_FIELD:
@@ -128,7 +129,7 @@ struct box *field_box(struct node *n) {
         b->natural_h = number_in(n, W_size, 4) * (ceilf(s->font_size * 1.2f) + 1);
         break;
     case FILE_FIELD:
-        b->natural_w = floorf(font_advance(s->font, font_glyph(s->font, '0')) * s->font_size) * 34;
+        b->natural_w = floorf(font_advance(s->fonts->first, font_glyph(s->fonts->first, '0')) * s->font_size) * 34;
         b->natural_h = line + 6;
         break;
     case DATE_FIELD: {
@@ -162,7 +163,7 @@ void field_lines(struct box *b) {
         b->base = b->h;
     if (kind != TEXT_FIELD && kind != CHOICE_FIELD && kind != FILE_FIELD && kind != DATE_FIELD && kind != COLOR_FIELD)
         return;
-    const float line = line_height_of(s), up = letters_up(s);
+    const float line = kind == TEXT_FIELD ? max2(line_height_of(s), usual_line_height(s)) : line_height_of(s), up = letters_up(s);
     b->base = b->border[TOP] + b->padding[TOP] + (b->h - upright(b) - line) / 2 + floorf((line - up - letters_down(s)) / 2) + up;
 }
 

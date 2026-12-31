@@ -1,5 +1,6 @@
 // Keeps track of what a page needs from the web, and puts its style sheets into the right order.
 #include "script.h"
+#include "font.h"
 
 struct page_state now;
 int news;
@@ -98,7 +99,7 @@ static void read_made(struct file *f) {
     page_take(f, data, data ? m->size : 0);
 }
 
-struct file *page_file(const char *link, size_t length, int kind) {
+static struct file *file_for(const char *link, size_t length, int kind, int is_wanted) {
     char address[ADDRESS_ROOM];
     uint32_t place = kind;
     while (length && is_blank(*link))
@@ -112,11 +113,12 @@ struct file *page_file(const char *link, size_t length, int kind) {
         if (f->kind == (typeof(f->kind))kind && !strncmp(f->address, link, length) && !f->address[length])
             return f;
     const int is_data = length > 5 && same(link, 5, "data:"), is_made = length > 5 && same(link, 5, "blob:");
-    if (!is_data && !is_made && !scheme_of(link))
+    if (!is_data && !is_made && (!is_wanted || !scheme_of(link)))
         return NULL;
     struct file *file = pool_take(&page_pool, sizeof *file);
     file->address = pool_copy(&page_pool, link, length);
     file->kind = kind;
+    fonts_news += kind == FONTS;
     file->same_place = now.by_address[place % 256];
     now.by_address[place % 256] = file;
     *now.last = file;
@@ -130,6 +132,9 @@ struct file *page_file(const char *link, size_t length, int kind) {
         read_made(file);
     return file;
 }
+
+struct file *page_file(const char *link, size_t length, int kind) { return file_for(link, length, kind, 1); }
+struct file *page_known(const char *link, size_t length, int kind) { return file_for(link, length, kind, 0); }
 
 struct file *page_wants(float top, float bottom) {
     struct file *best = NULL;
@@ -158,17 +163,26 @@ int page_is_loading(void) {
     return 0;
 }
 
+uint32_t page_moves;
+
 void page_take(struct file *file, uint8_t *data, size_t size) {
     file->data = data;
     file->size = size;
     file->state = data ? HERE : MISSING;
+    if (file->kind == FONTS) {
+        news |= fonts_arrived(file);
+        page_moves++;            // scripts can wait for it, even if the page doesn't use it
+    }
 }
 
 static void close_page(void) {
     scripts_stop();
     pictures_close();
-    for (struct file *f = now.files; f; f = f->next)
+    fonts_forget();
+    for (struct file *f = now.files; f; f = f->next) {
         free(f->data);
+        font_free(f->font);
+    }
     now = (struct page_state){ 0 };
     now.last = &now.files;
     scrolled.count = 0;
@@ -276,6 +290,9 @@ struct scope *page_rules_in(struct node *top) {
 void page_restyle(void) {
     struct scope *browser = style_start();
     css_use(browser, page_rules_in(now.page.root));
+    int faces;
+    const struct face *const *list = css_faces(NULL, &faces);
+    fonts_use(list, faces);
     for (struct node *n = page_insides ? now.page.root : NULL; n; n = node_next_whole(n, NULL))
         if (n->state & IS_SHADOW) {
             struct scope *old = n->rules;
@@ -287,7 +304,6 @@ void page_restyle(void) {
 
 typeof(scrolled) scrolled;
 typeof(page_above) page_above;
-uint32_t page_moves;
 
 void page_scrolled(struct node *n) {
     page_moves++;

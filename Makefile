@@ -32,6 +32,10 @@ STB         := build/stb_image.h
 WEBP_SHA256 := 7d6fab70cf844bf6769077bd5d7a74893f8ffd4dfb42861745750c63c2a5c92c
 WEBP        := build/libwebp-1.5.0.tar.gz
 
+# The fonts of web pages are packed with Brotli, which is Google's, too.
+BROTLI_SHA256 := 10973f4b4199eafa1d5735ef661ddb2ec2f97319ee9fd1824d4aabe08cff5265
+BROTLI        := build/brotli-1.1.0.tar.gz
+
 # The browser's fonts: Liberation, which has letters as wide as those of Arial, Times and Courier, and DejaVu for the symbols.
 LIBERATION_SHA256 := 065c2ab1abc9108b17d401016dc594b79750904390f095845c93bb06e1153acc
 LIBERATION        := build/fonts-liberation-2.1.5.deb
@@ -149,6 +153,18 @@ build/webp/webp.a: Makefile $(WEBP)
 	cd build/webp/objects && find ../src/dec ../src/dsp ../src/utils -name '*.c' | xargs -P 4 -n 8 musl-gcc -O2 -I.. -c
 	ar rcs $@ build/webp/objects/*.o
 
+$(BROTLI):
+	mkdir -p build
+	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/main/b/brotli/brotli_1.1.0.orig.tar.gz
+	echo "$(BROTLI_SHA256)  $@" | sha256sum -c -
+
+build/brotli/brotli.a: Makefile $(BROTLI)
+	rm -rf build/brotli
+	mkdir -p build/brotli/objects
+	tar -xzf $(BROTLI) --strip-components=1 -C build/brotli
+	cd build/brotli/objects && musl-gcc -O2 -I../c/include -c ../c/common/*.c ../c/dec/*.c
+	ar rcs $@ build/brotli/objects/*.o
+
 $(LIBERATION):
 	mkdir -p build
 	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-liberation/fonts-liberation_2.1.5-3_all.deb
@@ -169,15 +185,15 @@ build/engine/engine.a: Makefile $(QUICKJS) browser/engine.c browser/engine.h
 	ar rcs $@ build/engine/objects/*.o
 
 # The browser is a standard program, too: RYGAN keeps it away from everything else, as nobody knows what's in a web page.
-build/browser/cd/browser: Makefile $(wildcard browser/* browser/js/*) $(wildcard programs/*.h) $(STB) build/webp/webp.a build/engine/engine.a build/bearssl/bearssl.a $(LIBERATION) $(DEJAVU)
+build/browser/cd/browser: Makefile $(wildcard browser/* browser/js/*) $(wildcard programs/*.h) $(STB) build/webp/webp.a build/brotli/brotli.a build/engine/engine.a build/bearssl/bearssl.a $(LIBERATION) $(DEJAVU)
 	rm -rf build/browser build/fonts
 	mkdir -p build/browser/cd build/browser/objects
 	dpkg-deb -x $(LIBERATION) build/fonts
 	dpkg-deb -x $(DEJAVU) build/fonts
 	cd build/browser/objects && printf '%s\n' $(addprefix ../../../,$(filter-out browser/engine.c,$(wildcard browser/*.c)) browser/files.S) | xargs -P 4 -n 1 \
-		musl-gcc -O2 -Wall -Wextra -isystem ../.. -isystem ../../webp/src -isystem ../../engine -isystem ../../bearssl/inc -Wa,-I../../../browser \
+		musl-gcc -O2 -Wall -Wextra -isystem ../.. -isystem ../../webp/src -isystem ../../brotli/c/include -isystem ../../engine -isystem ../../bearssl/inc -Wa,-I../../../browser \
 		-Wa,-I../../../$(FONTS)/liberation -Wa,-I../../../$(FONTS)/dejavu -c
-	musl-gcc -static -no-pie -s -o $@ build/browser/objects/*.o build/webp/webp.a build/engine/engine.a build/bearssl/bearssl.a -lm
+	musl-gcc -static -no-pie -s -o $@ build/browser/objects/*.o build/webp/webp.a build/brotli/brotli.a build/engine/engine.a build/bearssl/bearssl.a -lm
 
 $(TCC):
 	mkdir -p build
@@ -234,7 +250,7 @@ store: $(addprefix build/programs/,$(STORE))
 
 rygan.iso: build/files.img
 	cp build/bearssl/LICENSE.txt build/bootloader/cd/bearssl-license.txt
-	cat browser/licenses.txt build/engine/LICENSE build/webp/COPYING build/fonts/usr/share/doc/*/copyright > build/bootloader/cd/browser-licenses.txt
+	cat browser/licenses.txt build/engine/LICENSE build/webp/COPYING build/brotli/LICENSE build/fonts/usr/share/doc/*/copyright > build/bootloader/cd/browser-licenses.txt
 	cat compiler/licenses.txt build/tcc/COPYING > build/bootloader/cd/compiler-licenses.txt
 	cp build/files.img build/bootloader/cd/files.img
 	xorriso -as mkisofs -r -J -b start build/bootloader/cd -o $@

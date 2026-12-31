@@ -163,7 +163,8 @@ struct letters {                                      // for going through a tex
     const char *at, *end;
     const struct style *style;
     float x, wide, stretch;                           // where the letter is, how far the next one is away, and how much wider blanks are
-    struct letter now;
+    struct letter now;                                // its glyph is -1 if the letter before has it, too
+    int glyph, joined;                                // the last real one, and how many letters are still in it
     uint32_t character;
 };
 int next_letter(struct letters *l);                   // returns 0 at the end
