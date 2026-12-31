@@ -690,6 +690,8 @@ const char *file_build(const char *name, const char *data, size_t size) {
     if (!begins(name, YOUR_HOME))
         return NOT_YOURS;
     const char *problem = put_anywhere(name, 0, data, size, 0);
+    if (problem)
+        clean_up("");  // without the rest, the first parts of a RYGAN would only take up room
     if (problem || !ends_with(name, YOURS START))
         return problem;
     struct file *from_cd = starter(first.versions[ends_with(first.versions[0].name, YOURS)].name);

@@ -351,6 +351,8 @@ void editor_show(void) {
         first_row = row - rows + 1;
     editor_page->cursor = row >= first_row && row < first_row + rows;
     text_clear(editor_page);
+    if (editor_page->cursor)  // before anything else, because a line with a mistake has another color behind the cursor
+        text_move(editor_page, (row - first_row) * editor_page->columns + GUTTER + column);
     start = find_place(first_row, 0);
     const int is_code = ends_with(name, ".c") || ends_with(name, ".h");
     size_t line = 1, piece = 0;  // the piece of code that starts there hasn't been read yet
@@ -391,8 +393,6 @@ void editor_show(void) {
     editor_page->paper = DARK;  // like the buttons in the Files app
     write(columns - strlen(button()), rows + 1, button(), WHITE);
     editor_page->paper = BLACK;
-    if (editor_page->cursor)
-        text_move(editor_page, (row - first_row) * editor_page->columns + GUTTER + column);
 }
 
 void editor_save(void) {
