@@ -88,11 +88,14 @@ static int can_scroll(const struct box *b) {
     return b->node && !b->part && is_scroller(b);
 }
 
+static int is_clipped(const struct style *s) { return s->has_clip && (s->position == W_absolute || s->position == W_fixed); }
+
 // Parts with a look that's for all of them together, like being see-through, are painted as a whole.
 static int is_whole(const struct box *b) {
     const struct style *s = b->style;
     return s->position == W_fixed || s->position == W_sticky || (s->has_z && (s->position != W_static || s->is_flex_item)) || s->opacity < 1
-           || turns(s) || s->filter_count || s->mask || s->clip_path.at != s->clip_path.end || s->isolation == W_isolate || s->mix_blend_mode != W_normal || s->apart & IS_WHOLE;
+           || turns(s) || s->filter_count || s->mask || s->clip_path.at != s->clip_path.end || s->isolation == W_isolate || s->mix_blend_mode != W_normal || s->apart & IS_WHOLE
+           || is_clipped(s);  // that's not in the rules, but it also cuts off what lies above it
 }
 
 static int z_of(const struct box *b) {
@@ -310,9 +313,10 @@ struct area turned_window(const struct box *b, struct area a) {
 
 static struct clip clip_inside(const struct box *b, struct move m) {
     struct look look = look_at(b, m);
-    if (b->style->overflow_y == W_visible)
+    const int is_open = !(b->style->apart & APART_PAINT);
+    if (is_open && b->style->overflow_y == W_visible)
         look.inner.y = -1e6f, look.inner.high = 2e6f;
-    if (b->style->overflow_x == W_visible)
+    if (is_open && b->style->overflow_x == W_visible)
         look.inner.x = -1e6f, look.inner.wide = 2e6f;
     return clip_to(look.inner, look.inner_radii);
 }
@@ -433,6 +437,15 @@ static int start_effect(const struct box *b, struct effect *e) {
         e->is_cut = 1;
     }
     shape_free(&shape);
+    if (is_clipped(s)) {
+        float to[4] = { [RIGHT] = b->w, [BOTTOM] = b->h };
+        for (int i = 0; i < 4; i++)
+            to[i] = s->clip[i].kind == AUTO ? to[i] : length_of(s->clip[i], 0);
+        const struct clip before = clip_to((struct area){ b->page_x + moved.x + to[LEFT], b->page_y + moved.y + to[TOP],
+                                                          max2(0, to[RIGHT] - to[LEFT]), max2(0, to[BOTTOM] - to[TOP]) }, NULL);
+        e->clip = e->is_cut ? e->clip : before;
+        e->is_cut = 1;
+    }
     return 1;
 }
 
@@ -671,6 +684,8 @@ static void paint_back(const struct box *b) {
     }
 }
 
+static word shared_style(word style) { return style == W_outset ? W_groove : style == W_inset ? W_ridge : style; }  // a line between two cells has no inside
+
 // The borders that the cells of a table share.
 static void paint_edges(const struct box *b) {
     const struct table *t = b->table;
@@ -684,10 +699,10 @@ static void paint_edges(const struct box *b) {
             const struct edge *up = row < t->row_count ? &t->beside[row * (t->column_count + 1) + column] : NULL;
             const struct edge *across = column < t->column_count ? &t->above[row * t->column_count + column] : NULL;
             if (up && up->w > 0)
-                paint_edge((struct area){ x - floorf(up->w / 2), y, up->w, t->rows[row].h }, LEFT, up->style, up->color);
+                paint_edge((struct area){ x - up->w / 2, y, up->w, t->rows[row].h }, LEFT, shared_style(up->style), up->color);
             if (across && across->w > 0)  // it goes on below the one beside it, so that there's no hole in the corner
-                paint_edge((struct area){ x - floorf(across->w / 2), y - floorf(across->w / 2), t->columns[column].w + across->w, across->w },
-                           TOP, across->style, across->color);
+                paint_edge((struct area){ x - across->w / 2, y - across->w / 2, t->columns[column].w + across->w, across->w },
+                           TOP, shared_style(across->style), across->color);
         }
     }
 }
@@ -813,6 +828,27 @@ static float fade_of(const struct box *in, const struct box *block) {  // inline
     return fade;
 }
 
+static int is_visible_inline(const struct style *s) {  // or it has at least some room of its own
+    int sees = s->background_color >> 24 || s->image_count || s->shadow || s->outline_width || s->position != W_static || holds_away(s);
+    for (int side = 0; side < 4; side++)
+        sees |= s->border[side] > 0 || s->padding[side].kind != FIXED || s->padding[side].px || s->padding[side].part
+                || s->margin[side].kind != FIXED || s->margin[side].px || s->margin[side].part;
+    return sees;
+}
+
+// Letters stand on a whole dot, but it's not simply the closest one: first, the top of the inline box or the line around them goes to one.
+static float whole_line(const struct box *b, const struct line *line, uint32_t piece) {
+    const struct piece *all = b->lines->pieces;
+    const struct box *around = all[piece].box->parent;
+    uint32_t k = piece;
+    while (around != b && !is_visible_inline(around->style))
+        around = around->parent;
+    while (around != b && k > line->first && all[k].box != around)
+        k--;
+    const float top = b->page_y + moved.y + (all[k].box == around ? all[k].y : line->y);
+    return floorf(top + 0.5f) - top;
+}
+
 static void paint_lines(struct box *b) {
     const struct lines *l = b->lines;
     const struct dots c = layer->clip;
@@ -838,14 +874,14 @@ static void paint_lines(struct box *b) {
                 if (finding)
                     find(in, (struct area){ b->page_x + moved.x + p->x, top + p->y, p->w, p->h });
                 else if (in->style->visibility == W_visible)
-                    paint_text(b, p, moved, limit);
+                    paint_text(b, p, moved, whole_line(b, line, k), limit);
             } else if (in->kind != BREAK_BOX && !in->is_over && (limit == INFINITY || p->x + p->w <= limit)) {
                 paint_box(in);
             }
             layer->fade = before;
         }
         if (limit != INFINITY && !finding)
-            paint_ellipsis(b, line, moved, limit);
+            paint_ellipsis(b, line, (struct move){ moved.x, moved.y + whole_line(b, line, line->first) }, limit);
     }
 }
 

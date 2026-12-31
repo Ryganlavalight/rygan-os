@@ -512,6 +512,12 @@ static void write_look(const struct style *s, const struct box *b, word property
         }
         add(to, s->repeat_count ? "" : "repeat");
         return;
+    case W_clip:
+        add(to, s->has_clip ? "rect(" : "auto");
+        for (int i = 0; s->has_clip && i < 4; i++)
+            add(to, i ? ", " : ""), write_length(s->clip[i], to);
+        add(to, s->has_clip ? ")" : "");
+        return;
     case W_background_attachment:
         write_words(s->attachments, s->attachment_count, ", ", "scroll", to);
         return;

@@ -48,7 +48,7 @@ void paint_image(const struct image *image, struct area area, struct picture_siz
                  struct area clip, const float radii[8]);
 
 // text.c
-void paint_text(const struct box *b, const struct piece *p, struct move move, float limit);  // letters behind the limit are left out
+void paint_text(const struct box *b, const struct piece *p, struct move move, float shift, float limit);  // letters behind the limit are left out
 float ellipsis_width(const struct box *b);
 void paint_ellipsis(const struct box *b, const struct line *line, struct move move, float limit);
 void paint_marker(const struct box *b, struct move move);

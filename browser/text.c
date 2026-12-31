@@ -81,12 +81,12 @@ static void line_piece(float from, float to, float y, float high, word style, ui
         return;
     if (style == W_wavy) {
         struct shape shape = { 0 }, thick = { 0 };
-        const float step = max2(2, high * 2), middle = y + high / 2 + step / 2;
+        const float step = 0.5f + roundf(2 * high + 0.5f), far = 0.5f + roundf(3 * high + 0.5f), middle = y + 1.5f * high + 1;  // as other browsers do
         shape_move(&shape, from, middle);
         for (float x = from; x < to; x += 2 * step)
-            shape_cubic(&shape, x + step, middle - step, x + step, middle + step, x + 2 * step, middle);
+            shape_cubic(&shape, x + step, middle + far, x + step, middle - far, x + 2 * step, middle);
         shape_stroke(&thick, &shape, &(struct stroke){ .width = high, .miter = 4, .cap = W_butt, .join = W_round });
-        const struct clip before = clip_to((struct area){ from, y - 2 * step, to - from, high + 5 * step }, NULL);
+        const struct clip before = clip_to((struct area){ from, middle - far, to - from, 2 * far }, NULL);
         const struct paint paint = plain(color);
         draw_shape(&thick, same_place, NOT_ZERO, &paint);
         clip_back(before);
@@ -100,16 +100,17 @@ static void line_piece(float from, float to, float y, float high, word style, ui
     }
 }
 
-static void text_lines(const struct box *b, const struct piece *p, float x, float base, float end, int through) {
+static void text_lines(const struct box *b, const struct piece *p, float x, float base, float stand, float end, int through) {
     for (const struct underline *u = p->box->style->underlines; u; u = u->next) {
         const uint32_t color = paint_text_as ? paint_text_as : u->color;
         float high = length_of(u->size, u->font_size);
-        high = max2(1, floorf(high == NOTHING ? u->font_size / 10 : high));
+        high = max2(1, high == NOTHING ? u->font_size / 10 : high);
+        high = u->style == W_wavy ? high : floorf(high);
         const float offset = length_of(u->offset, u->font_size), up = font_up(u->fonts->first, u->font_size);
         if (!through && u->line & 1) {
             const float thick = max2(1, u->font_size / 10), y = floorf(base + (offset == NOTHING ? max2(1, ceilf(thick / 2)) : offset) + 0.5f);
             struct gap gaps[200];
-            const int count = u->style == W_wavy ? 0 : find_gaps(b, p, x, floorf(base + 0.5f), y, y + high, gaps, 200);
+            const int count = u->style == W_wavy ? 0 : find_gaps(b, p, x, floorf(stand + 0.5f), y, y + high, gaps, 200);
             float from = x;
             for (int i = 0; i < count; i++) {
                 if (gaps[i].from < end)
@@ -160,9 +161,10 @@ static void text_shadows(const struct box *b, const struct piece *p, float x, fl
     }
 }
 
-void paint_text(const struct box *b, const struct piece *p, struct move move, float limit) {
+// `shift` is how much its letters are moved, so that they stand on a whole dot. The lines below them aren't.
+void paint_text(const struct box *b, const struct piece *p, struct move move, float shift, float limit) {
     const struct style *s = p->box->style;
-    const float x = b->page_x + move.x + p->x, base = b->page_y + move.y + p->y + letters_up(s);
+    const float x = b->page_x + move.x + p->x, base = b->page_y + move.y + p->y + letters_up(s), stand = base + shift;
     const struct dots c = layer->clip;
     if (!p->length || x > c.x + c.wide + s->font_size || x + p->w < c.x - s->font_size)
         return;
@@ -179,17 +181,17 @@ void paint_text(const struct box *b, const struct piece *p, struct move move, fl
         draw_box((struct area){ left, b->page_y + move.y + p->y, min2(x + l.x + l.wide, limit) - left, p->h }, SELECTED);
     }
     if (s->text_shadow && !paint_text_as)
-        text_shadows(b, p, x, base, limit);
+        text_shadows(b, p, x, stand, limit);
     float end = x + p->w;
     if (s->underlines) {
-        end = min2(end, piece_letters(b, p, x, base, limit, 0) + (limit < INFINITY ? 0 : INFINITY));
-        text_lines(b, p, x, base, end, 0);
+        end = min2(end, piece_letters(b, p, x, stand, limit, 0) + (limit < INFINITY ? 0 : INFINITY));
+        text_lines(b, p, x, base, stand, end, 0);
     }
     const uint32_t color = paint_text_as ? paint_text_as : real_color(s->text_fill, s);
     if (color >> 24)
-        piece_letters(b, p, x, base, limit, color);
+        piece_letters(b, p, x, stand, limit, color);
     if (s->underlines)
-        text_lines(b, p, x, base, end, 1);
+        text_lines(b, p, x, base, stand, end, 1);
 }
 
 float ellipsis_width(const struct box *b) {

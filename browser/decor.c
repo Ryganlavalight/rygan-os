@@ -356,6 +356,11 @@ void paint_edge(struct area a, int side, word style, uint32_t color) {
         const float line = roundf(wide / 3);
         draw_box((struct area){ a.x, a.y, is_level ? a.wide : line, is_level ? line : a.high }, color);
         draw_box((struct area){ is_level ? a.x : a.x + a.wide - line, is_level ? a.y + a.high - line : a.y, is_level ? a.wide : line, is_level ? line : a.high }, color);
+    } else if ((style == W_groove || style == W_ridge) && wide >= 2) {
+        const float half = roundf(wide / 2);
+        draw_box((struct area){ a.x, a.y, is_level ? a.wide : half, is_level ? half : a.high }, shaded(color, style == W_groove));
+        draw_box((struct area){ is_level ? a.x : a.x + half, is_level ? a.y + half : a.y, is_level ? a.wide : wide - half, is_level ? wide - half : a.high },
+                 shaded(color, style == W_ridge));
     } else if (style != W_none && style != W_hidden) {
         draw_box(a, side_color(style, color, side));
     }
@@ -398,13 +403,18 @@ static void ring(struct shape *shape, const struct look *l, float from, float to
     }
 }
 
+static word used_style(const struct look *l, int side) {  // nothing can be carved into a line that's only one dot wide
+    const word style = l->style->border_style[side];
+    return (style == W_groove || style == W_ridge) && l->border[side] < 2 ? W_solid : style;
+}
+
 static void paint_border(const struct look *l) {
     const struct style *s = l->style;
     const float *w = l->border;
     uint32_t colors[4];
     int count = 0, is_same = 1, is_plain = 1, first = -1;
     for (int side = 0; side < 4; side++) {
-        const word style = s->border_style[side];
+        const word style = used_style(l, side);
         colors[side] = w[side] > 0 && style != W_none && style != W_hidden ? side_color(style, s->border_color[side], side) : 0;
         if (!(colors[side] >> 24))
             colors[side] = 0;
@@ -414,9 +424,9 @@ static void paint_border(const struct look *l) {
     if (!count)
         return;
     for (int side = 0; side < 4; side++) {
-        const word style = s->border_style[side];
+        const word style = used_style(l, side);
         if (w[side] > 0)
-            is_same &= colors[side] == colors[first] && style == s->border_style[first];
+            is_same &= colors[side] == colors[first] && style == used_style(l, first);
         if (colors[side])
             is_plain &= style == W_solid || style == W_inset || style == W_outset || (style == W_double && w[side] < 3);
     }
@@ -450,7 +460,7 @@ static void paint_border(const struct look *l) {
         return;
     }
     for (int side = 0; side < 4; side++) {
-        const word style = s->border_style[side];
+        const word style = used_style(l, side);
         if (!colors[side])
             continue;
         if ((style == W_dashed || style == W_dotted) && !is_round(l->radii)) {

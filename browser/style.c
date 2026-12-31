@@ -403,13 +403,20 @@ static int read_field(struct making *m, const struct field *f, struct tokens *t)
     }
 }
 
+float letter_size(float size) {  // that's how exact other browsers are, and they cut it twice
+    size = floorf(size * 100 + 0.01f) / 100;
+    return floorf(size * 100) / 100;
+}
+
 // How far letters reach above and below the line that they stand on, in whole dots. Letters like g aren't cut off below.
 float font_up(const struct font *f, float size) {
+    size = letter_size(size);
     const float up = roundf(f->ascent * size / f->units), down = f->descent * size / f->units;
     return up - (up >= 1 && roundf(down) < down);
 }
 
 float font_down(const struct font *f, float size) {
+    size = letter_size(size);
     const float up = roundf(f->ascent * size / f->units), down = f->descent * size / f->units;
     return roundf(down) + (up >= 1 && roundf(down) < down);
 }
@@ -418,7 +425,7 @@ float letters_up(const struct style *s) { return font_up(s->fonts->first, s->fon
 float letters_down(const struct style *s) { return font_down(s->fonts->first, s->font_size); }
 
 float usual_line_height(const struct style *s) {
-    return letters_up(s) + letters_down(s) + roundf(s->fonts->first->gap * s->font_size / s->fonts->first->units);
+    return letters_up(s) + letters_down(s) + roundf(s->fonts->first->gap * letter_size(s->font_size) / s->fonts->first->units);
 }
 
 float line_height_of(const struct style *s) {
@@ -2455,25 +2462,61 @@ static void hint_list(letters *text, const struct node *n) {
         hint(text, "list-style-type", type, "");
 }
 
+// Which one of these words the attribute is, or -1.
+static int choice_of(const struct node *n, word attribute, const char *const *words) {
+    const char *value = node_value(n, attribute);
+    for (int i = 0; value && words[i]; i++)
+        if (same(value, strlen(value), words[i]))
+            return i;
+    return -1;
+}
+
+// Which lines a table has between its cells, and at its sides.
+enum { NO_RULES, GROUP_RULES, ROW_RULES, COLUMN_RULES, ALL_RULES };
+static const char *const rule_words[] = { "none", "groups", "rows", "cols", "all", NULL };
+static const struct { const char *name, *sides; } frames[] = {
+    { "void", "hidden" }, { "above", "solid hidden hidden" }, { "below", "hidden hidden solid" }, { "hsides", "solid hidden" }, { "vsides", "hidden solid" },
+    { "lhs", "hidden hidden hidden solid" }, { "rhs", "hidden solid hidden hidden" }, { "box", "solid" }, { "border", "solid" },
+};
+
+static int has_border(const struct node *table) {
+    const char *border = node_value(table, W_border);
+    return border && strcmp(border, "0");
+}
+
 static void hint_table(letters *text, const struct node *n) {
+    const char *border = node_value(n, W_border), *color = node_value(n, W_bordercolor), *frame = node_value(n, W_frame), *style = NULL;
+    const int rules = choice_of(n, W_rules, rule_words);
     hint_size(text, n, W_width, "width");
     hint_size(text, n, W_height, "height");
     hint_size(text, n, W_cellspacing, "border-spacing");
-    const char *border = node_value(n, W_border);
-    if (border && strcmp(border, "0")) {
-        hint(text, "border-style", "outset", "");
+    if (has_border(n))
         hint(text, "border-width", is_digit(*border) ? border : "1", "px");
-    }
+    for (size_t i = 0; frame && i < sizeof frames / sizeof *frames; i++)
+        style = same(frame, strlen(frame), frames[i].name) ? frames[i].sides : style;
+    if (style)
+        hint(text, "border-width", "thin", "");
+    else
+        style = color ? "solid" : has_border(n) ? "outset" : rules >= 0 ? "hidden" : NULL;
+    if (style)
+        hint(text, "border-style", style, "");
+    if (rules >= 0)
+        hint(text, "border-collapse", "collapse", "");
+    hint_color(text, color, "border-color");
     hint_color(text, node_value(n, W_bgcolor), "background-color");
 }
 
 static void hint_cell(letters *text, const struct node *n) {
     const struct node *table = table_around(n);
-    const char *border = table ? node_value(table, W_border) : NULL;
+    const int rules = table ? choice_of(table, W_rules, rule_words) : -1, is_solid = rules >= 0 || (table && node_has(table, W_bordercolor));
     if (table)
         hint_size(text, table, W_cellpadding, "padding");
-    if (border && strcmp(border, "0"))
-        hint(text, "border", "1px inset", "");
+    if (rules == ALL_RULES || (rules < 0 && table && has_border(table)))
+        hint(text, "border", is_solid ? "1px solid;border-color:inherit" : "1px inset;border-color:inherit", "");
+    if (rules == ROW_RULES)
+        hint(text, "border-width", "thin 0;border-style:solid none;border-color:inherit", "");
+    if (rules == COLUMN_RULES)
+        hint(text, "border-width", "0 thin;border-style:none solid;border-color:inherit", "");
     if (node_has(n, W_nowrap))
         hint(text, "white-space", "nowrap", "");
     hint_size(text, n, W_width, "width");
@@ -2657,9 +2700,7 @@ static void finish(struct making *m, int is_root) {
         s->overflow_y = s->overflow_y == W_visible ? W_auto : s->overflow_y == W_clip ? W_hidden : s->overflow_y;
     }
     for (int side = 0; side < 4; side++) {
-        const word look = s->border_style[side];
-        const int is_carved = look == W_inset || look == W_outset || look == W_groove || look == W_ridge;
-        s->border_color[side] = s->border_color[side] == CURRENT && is_carved ? 0xffeeeeee : real_color(s->border_color[side], s);
+        s->border_color[side] = real_color(s->border_color[side], s);
         if (s->border_style[side] == W_none || s->border_style[side] == W_hidden)
             s->border[side] = 0;
     }

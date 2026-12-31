@@ -234,6 +234,7 @@ float line_height_of(const struct style *style);          // in dots
 float usual_line_height(const struct style *style);       // if the page doesn't say how high
 float letters_up(const struct style *style);
 float letters_down(const struct style *style);
+float letter_size(float size);                           // what letters with that size really get
 float font_up(const struct font *font, float size);        // the same for a font
 float font_down(const struct font *font, float size);
 void style_again(struct node *top);                     // the same with a new state, like when the mouse is on it

@@ -49,11 +49,6 @@ static uint32_t letter_lower(uint32_t c) {
     return c;
 }
 
-static float letter_size(float size) {  // that's how exact other browsers are, and they cut it twice
-    size = floorf(size * 100 + 0.01f) / 100;
-    return floorf(size * 100) / 100;
-}
-
 struct letter letter_of(const struct style *s, uint32_t c) {
     float size = s->font_size;
     if (s->small_caps && (letter_upper(c) != c || s->small_caps == W_all_small_caps)) {
@@ -329,7 +324,7 @@ static void look_at_height(struct bit *b, const struct font *f) {
     const struct style *s = b->box->style;
     if (s->line_height != NOTHING || s->line_factor != NOTHING)
         return;
-    const float up = font_up(f, s->font_size), down = font_down(f, s->font_size), more = roundf(f->gap * s->font_size / f->units);
+    const float up = font_up(f, s->font_size), down = font_down(f, s->font_size), more = roundf(f->gap * letter_size(s->font_size) / f->units);
     b->up = max2(b->up, up + floorf(more / 2));
     b->down = max2(b->down, down + more - floorf(more / 2));
 }
