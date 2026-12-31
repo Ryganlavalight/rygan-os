@@ -657,8 +657,6 @@ static struct file *starter(const char *version) {
     return find(name);
 }
 
-#define YOURS " (yours)"  // comes after the name of a version if it's one that you have built
-
 // Whether this file of RYGAN's belongs to a version that can start. One that you have built also needs the one that it's made
 // from, because that has its browser and its compiler.
 static int is_needed(const char *name) {
@@ -690,20 +688,38 @@ static const char *clean_up(const char *new) {
     return found_some ? write_list() : NULL;
 }
 
-const char *file_start(const void *data, size_t size) {
+const char *file_build(const char *name, const char *data, size_t size) {
     _Static_assert(sizeof BASE YOURS <= sizeof first.versions->name, "The name of this version is too long");
     HOLD(lock);
-    const char *problem = put_anywhere(OWN BASE YOURS START, 0, data, size, 0);
+    if (!begins(name, YOUR_HOME))
+        return NOT_YOURS;
+    const char *problem = put_anywhere(name, 0, data, size, 0);
+    if (problem)
+        clean_up("");  // without the rest, the first parts of a RYGAN would only take up room
+    if (problem || !ends_with(name, YOURS START))
+        return problem;
     struct file *from_cd = starter(first.versions[ends_with(first.versions[0].name, YOURS)].name);
-    if (!problem && !write_first_sector(list_at, find(OWN BASE YOURS START), from_cd, first.cd))
-        problem = failed();
-    return problem ? problem : clean_up("");
+    return write_first_sector(list_at, find(name), from_cd, first.cd) ? clean_up("") : failed();
+}
+
+const char *file_unbuild(void) {
+    HOLD(lock);
+    struct file *left[2];
+    if (!files)
+        return why_not;
+    if (!starter(BASE YOURS))
+        return "You haven't built a RYGAN from this version, so there's nothing to undo.\n";
+    for (int i = 0; i < 2; i++)
+        left[i] = starter(same(first.versions[i].name, BASE YOURS) ? BASE : first.versions[i].name);
+    if (!left[0])
+        return "The RYGAN from the CD isn't on the disk, so yours has to stay.\n";
+    return write_first_sector(list_at, left[0], left[1] != left[0] ? left[1] : NULL, first.cd) ? clean_up("") : failed();
 }
 
 // If there's another CD than the last time, this copies its version of RYGAN to the disk and makes it the one that starts. The
 // version before that stays, and an older one goes. Each step leaves a disk that still starts, in case the power goes off.
 // `running` is the name of the version that has started from the disk, or NULL.
-// shortcut: for a moment there are three versions, 12 MB each. Delete the oldest one first if disks ever get too small for that
+// shortcut: for a moment there are three versions, 40 MB each. Delete the oldest one first if disks ever get too small for that
 static const char *update(const char *running, uint8_t *data, size_t room) {
     HOLD(lock);
     struct file *theirs = (struct file *)(data + room), *found = NULL;

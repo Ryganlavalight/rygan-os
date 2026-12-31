@@ -17,7 +17,8 @@ static inline void print(const char *text) {
 }
 
 static inline void print_number(uint64_t number) {
-    char text[21] = { 0 }, *start = text + 20;
+    char text[21], *start = text + 20;
+    *start = 0;
     do
         *--start = '0' + number % 10;
     while (number /= 10);

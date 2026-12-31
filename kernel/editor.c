@@ -203,7 +203,7 @@ static int is_rygan(void) {
     const char *at = name + sizeof CODES - 1;
     while (is_digit(*at) || *at == '.')
         at++;
-    return begins(name, CODES) && (begins(at, "/kernel/") || begins(at, "/programs/"));
+    return begins(name, CODES) && *at == '/' && at > name + sizeof CODES - 1;
 }
 
 // The button at the bottom right, or an empty text if there is none.
@@ -221,7 +221,7 @@ static void run(void) {
         set_note(0, "");
         compiles = 1;
         keyboard_type((char[]){ KEY_ESCAPE, 0 });  // whatever is in the line there
-        keyboard_type(is_rygan() ? "build" : "run ");
+        keyboard_type(!is_rygan() ? "run " : begins(name, CODE "kernel/") ? "build" : "build all");
         keyboard_type(is_rygan() ? "" : name);
         keyboard_type("\n");
     }
@@ -351,6 +351,8 @@ void editor_show(void) {
         first_row = row - rows + 1;
     editor_page->cursor = row >= first_row && row < first_row + rows;
     text_clear(editor_page);
+    if (editor_page->cursor)  // before anything else, because a line with a mistake has another color behind the cursor
+        text_move(editor_page, (row - first_row) * editor_page->columns + GUTTER + column);
     start = find_place(first_row, 0);
     const int is_code = ends_with(name, ".c") || ends_with(name, ".h");
     size_t line = 1, piece = 0;  // the piece of code that starts there hasn't been read yet
@@ -391,8 +393,6 @@ void editor_show(void) {
     editor_page->paper = DARK;  // like the buttons in the Files app
     write(columns - strlen(button()), rows + 1, button(), WHITE);
     editor_page->paper = BLACK;
-    if (editor_page->cursor)
-        text_move(editor_page, (row - first_row) * editor_page->columns + GUTTER + column);
 }
 
 void editor_save(void) {

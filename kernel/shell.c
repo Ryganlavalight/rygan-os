@@ -213,6 +213,10 @@ static void compile(void) {
     compiler_run(words);
 }
 
+static void build(void) {
+    compiler_build(take_word());
+}
+
 static void install(void) {
     char *name = take_word();
     for (const char *c = name; *c; c++)
@@ -476,7 +480,7 @@ static const struct command {
     { "keys", "", "", keys, "shows all key shortcuts" },
     { "help", "man", "c", help, "explains the commands, like: help copy, or all: help all" },
     { .name = "RYGAN" },
-    { "build", "make", "", compiler_build, "builds RYGAN itself from its code, which you can change" },
+    { "build", "make", "", build, "builds RYGAN itself from its code, which you can change, like: build all" },
     { "about", "uname neofetch", "", about, "shows RYGAN's version and what it runs on" },
     { "mem", "free", "", mem, "shows how much memory there is and how much is free" },
     { "disk", "df", "", disk, "shows how big the disk is and how much is free" },

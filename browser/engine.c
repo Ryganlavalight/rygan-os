@@ -1,4 +1,5 @@
 // The JavaScript engine: QuickJS, by Fabrice Bellard and Charlie Gordon. It's in one file with what only works from inside of it.
+#define _GNU_SOURCE
 #define CONFIG_TEMPORAL_INTL
 #include "quickjs.c"
 #define is_digit is_a_digit      // QuickJS has another one with this name

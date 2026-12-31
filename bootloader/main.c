@@ -16,14 +16,14 @@
 enum { PRESENT = 1, WRITE = 2, LARGE = 0x80 };
 #define NO_CODE (1ul << 63)
 
-// These files are right behind the bootloader, so they're in memory already.
+// These files are right behind the bootloader, so they're in memory already. The assembler looks for them in its folders.
 #define FILE(name, path) \
     extern char file_##name[], size_##name[]; \
-    asm(".pushsection .files, \"a\"\n .balign 8\n" \
+    asm(".pushsection .files, \"aw\"\n .balign 8\n" \
         ".globl file_" #name "\nfile_" #name ": .incbin \"" path "\"\n .set size_" #name ", . - file_" #name "\n .popsection");
-#define PROGRAM(name) FILE(name, "build/programs/" #name)
+#define PROGRAM(name) FILE(name, #name)
 PROGRAMS(PROGRAM)  // the Makefile has the list
-FILE(rygan, "build/bootloader/rygan")  // the last one, because the ones that RYGAN builds are bigger
+FILE(rygan, "rygan")  // the last one, because the ones that RYGAN builds are bigger
 
 // Where disk.S has the entry of this version in its list, or 0 if RYGAN comes from the CD. The name is at its byte 8.
 extern uint16_t chosen;
@@ -40,13 +40,14 @@ extern struct __attribute__((packed)) {
     uint32_t picture;               // where the picture is in memory
 } mode;
 
-// The answers for RYGAN.
+// The answers for RYGAN. RYGAN's own compiler would put what has no value yet behind all of this, where nobody has loaded or
+// cleared anything. So it gets a 0.
 static struct limine_framebuffer screen = { .bpp = 32 };
 static struct limine_framebuffer *screens[] = { SEEN(screen) };
 static struct limine_framebuffer_response screen_answer = { .framebuffer_count = 1, .framebuffers = SEEN(screens) };
 
-static struct limine_memmap_entry regions[51];  // boot.S keeps up to 50 pieces of memory, and we split one
-static struct limine_memmap_entry *region_list[51];
+static struct limine_memmap_entry regions[51] = { 0 };  // boot.S keeps up to 50 pieces of memory, and we split one
+static struct limine_memmap_entry *region_list[51] = { 0 };
 static struct limine_memmap_response memory_answer = { .entries = SEEN(region_list) };
 
 static struct limine_hhdm_response window_answer = { .offset = WINDOW };
@@ -60,7 +61,7 @@ static struct limine_module_response programs_answer = {
     .modules = SEEN(programs),
 };
 
-static struct limine_file this_file;
+static struct limine_file this_file = { 0 };
 static struct limine_executable_file_response file_answer = { .executable_file = SEEN(this_file) };
 
 static const struct {
@@ -74,8 +75,8 @@ static const struct {
     { LIMINE_EXECUTABLE_FILE_REQUEST_ID, SEEN(file_answer) },
 };
 
-static uint64_t next;     // the first page behind RYGAN that we haven't used yet
-static uint64_t *tables;  // RYGAN's page tables
+static uint64_t next = 0;     // the first page behind RYGAN that we haven't used yet
+static uint64_t *tables = 0;  // RYGAN's page tables
 
 static uint64_t *new_table(void) {
     uint64_t *table = (uint64_t *)next;
@@ -99,7 +100,9 @@ static void show(uint64_t address, uint64_t page, int page_shift) {
 
 static void add_region(uint64_t start, uint64_t end, uint64_t type) {
     struct limine_memmap_entry *region = &regions[memory_answer.entry_count];
-    *region = (struct limine_memmap_entry){ start, end - start, type };
+    region->base = start;
+    region->length = end - start;
+    region->type = type;
     region_list[memory_answer.entry_count++] = SEEN(*region);
 }
 

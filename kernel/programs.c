@@ -7,7 +7,7 @@
 #define MOST_PAGES     ((128 << 20) / PAGE)  // that a program can have
 #define KEPT_FREE      (32 << 20)      // so many bytes stay free for RYGAN itself
 #define THREAD_ADDRESS 0xc0000100      // one of the processor's special registers
-#define BROWSER        HOME "browser"  // the browser's file
+#define YOUR_BROWSER   YOUR_HOME "browser"  // it's only there if you have built all of RYGAN
 
 // The ISO comes with some programs. The Makefile has the list.
 __attribute__((used, section(".limine_requests")))
@@ -167,7 +167,8 @@ static const char *find_browser(struct program *p) {
     HOLD(lock);
     if (!file)
         say(p, "Opening the browser...\n");
-    const char *problem = file ? NULL : file_of_rygan(BROWSER, &file, &size);
+    const char *problem = file ? NULL
+        : file_of_rygan(IS_YOURS && file_exists(YOUR_BROWSER) ? YOUR_BROWSER : HOME "browser", &file, &size);
     if (problem)
         file = NULL;
     p->file = file;

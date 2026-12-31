@@ -21,7 +21,8 @@ _start:
     shr $4, %ax
     mov %ax, %es           // the BIOS writes to es * 16 + bx, so that it gets beyond the first 64 KB
     mov $0, %bx
-    mov $sectors, %bp      // boot.ld counts them
+    mov $_end - 0x7e00 + 511, %ebp
+    shr $9, %ebp           // so many sectors
     mov $2, %cx            // on the first track, from sector 2 on. The BIOS counts them from 1
     mov $0, %dh            // on the first side of the disk. Its number is in dl, where the BIOS left it
 1:  mov $0x0201, %ax       // read one sector

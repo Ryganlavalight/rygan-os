@@ -1,3 +1,229 @@
+--- a/i386-asm.c
++++ b/i386-asm.c
+@@ -342,6 +342,9 @@
+     } else if ((reg = asm_parse_numeric_reg(tok, type)) >= 0
+ 	       && (*type == OP_REG32 || *type == OP_REG64)) {
+ 	;
++    } else if (tcc_state->seg_size == 16 && tok >= TOK_ASM_ax && tok <= TOK_ASM_di) {
++        reg = tok - TOK_ASM_ax;
++        *type = OP_REG16;
+ #endif
+     } else {
+     error_32:
+@@ -440,6 +443,12 @@
+         if (tok != '(') {
+             asm_expr(s1, &e);
+             op->e = e;
++            if (tok == '@') { /* RYGAN: musl has a few calls with @PLT. That's what they all are anyway */
++                next();
++                if (strcmp(get_tok_str(tok, &tokc), "PLT"))
++                    expect("PLT");
++                next();
++            }
+         } else {
+             next();
+             if (tok == '%') {
+@@ -520,6 +529,41 @@
+     }
+ }
+ 
++#ifdef TCC_TARGET_X86_64
++/* RYGAN: an address in 16-bit mode, or the distance to it from the end of these 16 bits */
++static void gen_expr16(ExprValue *pe, int is_distance)
++{
++    ElfSym *esym = elfsym(pe->sym);
++    int v = pe->v;
++    if (is_distance && esym && esym->st_shndx == cur_text_section->sh_num) {
++        v += esym->st_value - ind - 2;
++        if (v != (int16_t)v)
++            tcc_error("that's too far away for 16 bits");
++    } else if (pe->sym) {
++        greloca(cur_text_section, pe->sym, ind, is_distance ? R_X86_64_PC16 : R_X86_64_16, is_distance ? v - 2 : v);
++        v = 0;
++    }
++    gen_le16(v);
++}
++
++static void asm_modrm16(int reg, Operand *op)
++{
++    static const signed char numbers[] = { -1, -1, -1, 7, -1, 6, 4, 5 }; /* only bx, bp, si and di can be in an address */
++    int number = op->reg < 0 ? 6 : numbers[op->reg], v = op->e.v;
++    if (number < 0 || op->reg2 >= 0)
++        tcc_error("16-bit mode has no such address");
++    if (op->reg < 0 || op->e.sym || v != (int8_t)v) {
++        g((op->reg < 0 ? 0 : 0x80) + (reg << 3) + number);
++        gen_expr16(&op->e, 0);
++    } else if (v || number == 6) {
++        g(0x40 + (reg << 3) + number);
++        g(v);
++    } else {
++        g((reg << 3) + number);
++    }
++}
++#endif
++
+ /* generate the modrm operand */
+ static inline int asm_modrm(int reg, Operand *op)
+ {
+@@ -527,6 +571,10 @@
+ 
+     if (op->type & (OP_REG | OP_MMX | OP_SSE)) {
+         g(0xc0 + (reg << 3) + op->reg);
++#ifdef TCC_TARGET_X86_64
++    } else if (tcc_state->seg_size == 16 && !(op->type & OP_EA32)) {
++        asm_modrm16(reg, op);
++#endif
+     } else if (op->reg == -1 && op->reg2 == -1) {
+         /* displacement only */
+ #ifdef TCC_TARGET_X86_64
+@@ -929,7 +977,7 @@
+ #ifdef TCC_TARGET_X86_64
+     /* Generate addr32 prefix if needed */
+     for(i = 0; i < nb_ops; i++) {
+-        if (ops[i].type & OP_EA32) {
++        if (ops[i].type & OP_EA32 && s1->seg_size != 32) {
+ 	    g(0x67);
+ 	    break;
+         }
+@@ -948,6 +996,8 @@
+ 	        && ops[i].type & OP_SSE)
+ 	        p66 = 1;
+     }
++    if (s1->seg_size == 16) /* RYGAN: here it's the other way round */
++        p66 = s == 2;
+     if (p66)
+         g(0x66);
+ 
+@@ -1143,6 +1193,13 @@
+                     v = OP_IM64;
+             }
+ 
++#ifdef TCC_TARGET_X86_64
++            if (s1->seg_size == 16 && ((v & OP_IM16 && ops[i].e.sym)
++                || (v & OP_ADDR && (pa->op_type[i] == OPT_DISP || pa->op_type[i] == OPT_DISP8)))) {
++                gen_expr16(&ops[i].e, v & OP_ADDR);
++                continue;
++            }
++#endif
+             if ((v & (OP_IM8 | OP_IM8S | OP_IM16)) && ops[i].e.sym)
+                 tcc_error("cannot relocate");
+ 
+--- a/libtcc.c
++++ b/libtcc.c
+@@ -888,13 +888,11 @@
+     s->warn_discarded_qualifiers = 1;
+     s->ms_extensions = 1;
+     s->unwind_tables = 1;
++    s->seg_size = 64;
+ 
+ #ifdef CHAR_IS_UNSIGNED
+     s->char_is_unsigned = 1;
+ #endif
+-#ifdef TCC_TARGET_I386
+-    s->seg_size = 32;
+-#endif
+     /* enable this if you want symbols with leading underscore on windows: */
+ #if defined TCC_TARGET_MACHO /* || defined TCC_TARGET_PE */
+     s->leading_underscore = 1;
+--- a/tcc.h
++++ b/tcc.h
+@@ -806,9 +806,7 @@
+     unsigned char has_text_addr;
+     addr_t text_addr; /* address of text section */
+     unsigned section_align; /* section alignment */
+-#ifdef TCC_TARGET_I386
+-    int seg_size; /* 32. Can be 16 with i386 assembler (.code16) */
+-#endif
++    int seg_size; /* RYGAN: for .code16, .code32 and .code64, which is where each file starts */
+ 
+     char *tcc_lib_path; /* CONFIG_TCCDIR or -B option */
+     char *soname; /* as specified on the command line (-soname) */
+--- a/tccasm.c
++++ b/tccasm.c
+@@ -966,26 +966,36 @@
+ 	next();
+ 	pop_section(s1);
+ 	break;
+-#ifdef TCC_TARGET_I386
+     case TOK_ASMDIR_code16:
+-        {
+-            next();
+-            s1->seg_size = 16;
+-        }
+-        break;
+     case TOK_ASMDIR_code32:
++    case TOK_ASMDIR_code64:
++        s1->seg_size = tok == TOK_ASMDIR_code16 ? 16 : tok == TOK_ASMDIR_code32 ? 32 : 64;
++        next();
++        break;
++    case TOK_ASMDIR_incbin: /* RYGAN: puts a file in here, which can also be in one of the folders for #include */
+         {
++            char name[1024];
++            int fd;
++
++            next();
++            if (tok != TOK_STR)
++                expect("string constant");
++            fd = open(tokc.str.data, O_RDONLY | O_BINARY);
++            for (n = 0; fd < 0 && n < s1->nb_include_paths; n++) {
++                snprintf(name, sizeof name, "%s/%s", s1->include_paths[n], (char *)tokc.str.data);
++                fd = open(name, O_RDONLY | O_BINARY);
++            }
++            if (fd < 0)
++                tcc_error("file '%s' not found", (char *)tokc.str.data);
++            size = lseek(fd, 0, SEEK_END);
++            lseek(fd, 0, SEEK_SET);
++            sec->data_offset = ind;
++            full_read(fd, section_ptr_add(sec, size), size);
++            close(fd);
++            ind += size;
+             next();
+-            s1->seg_size = 32;
+         }
+         break;
+-#endif
+-#if PTR_SIZE == 8
+-    /* added for compatibility with GAS */
+-    case TOK_ASMDIR_code64:
+-        next();
+-        break;
+-#endif
+ #ifdef TCC_TARGET_RISCV64
+     case TOK_ASMDIR_option:
+         next();
+@@ -1141,6 +1151,7 @@
+     ind = cur_text_section->data_offset;
+     nocode_wanted = 0;
+     ret = tcc_assemble_internal(s1, do_preprocess, 1);
++    s1->seg_size = 64;
+     cur_text_section->data_offset = ind;
+     tcc_debug_end(s1);
+     return ret;
+--- a/tccelf.c
++++ b/tccelf.c
+@@ -2600,6 +2600,8 @@
+             k = 0x60;
+             if (s1->static_link)
+                 k = 0x30; /* .text first (for i386 linux kernel) */
++            if (!strcmp(s->name, ".start"))
++                k = 0x2f; /* RYGAN: this one goes even before that. Its programs and its bootloader have one */
+         /* RELRO sections --> */
+         } else if (s->sh_flags & SHF_TLS) {
+             if (s->sh_addralign > tls_align)
+--- a/tccgen.c
++++ b/tccgen.c
+@@ -2483,8 +2483,9 @@
+                 l2 = -l2;
+ 	    l2 += vtop[-1].c.i;
+ 	    /* The backends can't always deal with addends to symbols
+-	       larger than +-1<<31.  Don't construct such.  */
+-	    if ((int)l2 != l2)
++	       larger than +-1<<31.  Don't construct such.
++	       RYGAN: but in data, there are 64 bits for them. */
++	    if ((int)l2 != l2 && !(nocode_wanted & DATA_ONLY_WANTED))
+ 	        goto general_case;
+             vtop--;
+             vtop->c.i = l2;
 --- a/tccpp.c
 +++ b/tccpp.c
 @@ -97,12 +97,17 @@
@@ -37,3 +263,68 @@
      if (tok != TOK_EOF)
          tok_str_add2(str, tok, &tokc);
      tok_str_add(str, 0);
+--- a/tcctok.h
++++ b/tcctok.h
+@@ -410,13 +410,11 @@
+  DEF_ASMDIR(rept)
+  DEF_ASMDIR(endr)
+  DEF_ASMDIR(org)
++ DEF_ASMDIR(incbin)
+  DEF_ASMDIR(quad)
+-#if PTR_SIZE == 4
+  DEF_ASMDIR(code16)
+  DEF_ASMDIR(code32)
+-#else
+  DEF_ASMDIR(code64)
+-#endif
+ #if defined(TCC_TARGET_RISCV64)
+  DEF_ASMDIR(option)
+ #endif
+--- a/x86_64-asm.h
++++ b/x86_64-asm.h
+@@ -129,6 +129,8 @@
+ ALT(DEF_ASM_OP2(movw, 0x0f20, 0, OPC_MODRM | OPC_WLX, OPT_CR, OPT_REG64))
+ ALT(DEF_ASM_OP2(movw, 0x0f21, 0, OPC_MODRM | OPC_WLX, OPT_DB, OPT_REG64))
+ ALT(DEF_ASM_OP2(movw, 0x0f22, 0, OPC_MODRM | OPC_WLX, OPT_REG64, OPT_CR))
++ALT(DEF_ASM_OP2(movw, 0x0f20, 0, OPC_MODRM | OPC_WLX, OPT_CR, OPT_REG32)) /* RYGAN: before 64-bit mode */
++ALT(DEF_ASM_OP2(movw, 0x0f22, 0, OPC_MODRM | OPC_WLX, OPT_REG32, OPT_CR))
+ ALT(DEF_ASM_OP2(movw, 0x0f23, 0, OPC_MODRM | OPC_WLX, OPT_REG64, OPT_DB))
+ 
+ ALT(DEF_ASM_OP2(movsbw, 0x660fbe, 0, OPC_MODRM, OPT_REG8 | OPT_EA, OPT_REG16))
+--- a/x86_64-link.c
++++ b/x86_64-link.c
+@@ -49,8 +49,10 @@
+         case R_X86_64_TPOFF32:
+         case R_X86_64_DTPOFF64:
+         case R_X86_64_TPOFF64:
++        case R_X86_64_16:
+             return 0;
+ 
++        case R_X86_64_PC16:
+         case R_X86_64_PC32:
+         case R_X86_64_PC64:
+         case R_X86_64_PLT32:
+@@ -76,6 +78,8 @@
+ 	/* The following relocs wouldn't normally need GOT or PLT
+ 	   slots, but we need them for simplicity in the link
+ 	   editor part.  See our caller for comments.  */
++        case R_X86_64_16:
++        case R_X86_64_PC16:
+         case R_X86_64_32:
+         case R_X86_64_32S:
+         case R_X86_64_64:
+@@ -212,6 +216,14 @@
+             }
+             add64le(ptr, val);
+             break;
++        case R_X86_64_16: /* RYGAN: these two are for .code16 */
++        case R_X86_64_PC16:
++            if (type == R_X86_64_PC16)
++                val -= addr;
++            if (type == R_X86_64_PC16 ? val != (int16_t)val : val != (uint16_t)val)
++                tcc_error_noabort("that's too far away for 16 bits");
++            write16le(ptr, val);
++            break;
+         case R_X86_64_32:
+         case R_X86_64_32S:
+             if (s1->output_type & TCC_OUTPUT_DYN) {
