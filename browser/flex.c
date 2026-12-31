@@ -56,12 +56,22 @@ float gap_of(struct length gap, float whole) {
     return max2(size, 0);
 }
 
+// An item of a row that's stretched over a height that's known has that height before anything is in it.
+static void note_height(const struct box *b, struct box *c, float h) {
+    const int is_stretched = !is_upright(b) && b->style->flex_wrap == W_nowrap && h != NOTHING && align_of(b, c) == W_stretch && c->style->height.kind == AUTO
+                             && !has_auto_margin(c, 1);
+    c->given = is_stretched ? limited_height(c, max2(h - cross_margins(c, 0), upright(c)), h) : 0;
+}
+
 float flex_width(struct box *b, int most) {
     float all = 0, widest = 0;
+    const float high = set_high_around(NOTHING);
+    set_high_around(high);
     find_items(b);
     for (int i = 0; i < b->item_count; i++) {
         struct box *c = b->items[i].box;
         set_sides(c, NOTHING);
+        note_height(b, c, high);
         const float w = content_width(c, most) + main_margins(c, 0);
         all += w;
         widest = max2(widest, w);
@@ -85,15 +95,30 @@ static float cross_width(const struct box *b, struct box *c, float w, float h, i
     return wide;
 }
 
+// How big a picture would like to be in one direction if nobody said anything about that. It goes by its other side, if that's known.
+static float picture_size(struct box *c, int column, float cross, float w, float h) {
+    const struct style *const s = c->style;
+    struct style silent = *s;
+    float wide, high;
+    *(column ? &silent.height : &silent.width) = *(column ? &silent.min_height : &silent.min_width) = (struct length){ .kind = AUTO };
+    *(column ? &silent.max_height : &silent.max_width) = (struct length){ .kind = NONE };
+    if (cross != NOTHING)
+        *(column ? &silent.width : &silent.height) = (struct length){ .kind = FIXED, .px = s->box_sizing == W_border_box ? cross : max2(cross - (column ? across(c) : upright(c)), 0) };
+    c->style = &silent;
+    replaced_size(c, w, h, &wide, &high);
+    c->style = s;
+    return column ? high : wide;
+}
+
 // How high an item is in a column, before anything says more about that.
 static float natural_size(const struct box *b, struct item *i, float w, float h, int single) {
     struct box *c = i->box;
+    const int is_picture = c->kind == REPLACED_BOX, is_known = chosen_width(c, c->style->width, w) != NOTHING || (single && align_of(b, c) == W_stretch && !has_auto_margin(c, 0));
     i->cross = cross_width(b, c, w, h, single);
-    if (c->kind == REPLACED_BOX)
-        return ratio_of(c) ? height_by_ratio(c, i->cross) : (c->natural_h == NOTHING ? 150 : c->natural_h) + upright(c);
-    natural_height(c, i->cross, w, h);
-    return c->natural.inside;
+    return is_picture ? picture_size(c, 1, is_known ? i->cross : NOTHING, w, h) : content_height(c, i->cross, w, h);
 }
+
+static int is_by_content(struct length l) { return l.kind == MIN_CONTENT || l.kind == MAX_CONTENT || l.kind == FIT_CONTENT; }
 
 // How big an item would like to be, and how small or big it can get.
 static void set_base(const struct box *b, struct item *i, float w, float h, int single) {
@@ -101,34 +126,38 @@ static void set_base(const struct box *b, struct item *i, float w, float h, int 
     const struct style *s = c->style;
     const int column = is_upright(b), clips = is_scroller(c);
     const struct length size = s->basis.kind == AUTO ? column ? s->height : s->width : s->basis;
-    float inside = NOTHING, chosen, w_, h_;
+    float inside = NOTHING, chosen;
     i->is_done = 0;
     if (column) {
         i->base = chosen_height(c, size, h);
         i->least = chosen_height(c, s->min_height, h);
         i->most = chosen_height(c, s->max_height, h);
         chosen = chosen_height(c, s->height, h);
-        if (i->base == NOTHING && size.kind != STRETCH)
+        if (i->base == NOTHING && size.kind != STRETCH) {
             i->base = inside = natural_size(b, i, w, h, single);
-        if (i->least == NOTHING && !clips)
-            i->least = min2(chosen == NOTHING ? INFINITY : chosen, inside == NOTHING ? natural_size(b, i, w, h, single) : inside);
+            if (ratio_of(c) && c->kind != REPLACED_BOX)
+                i->base = height_by_ratio(c, i->cross);
+        }
+        if (inside == NOTHING && ((i->least == NOTHING && !clips) || is_by_content(s->min_height) || is_by_content(s->max_height)))
+            inside = natural_size(b, i, w, h, single);
+        if (is_by_content(s->max_height))
+            i->most = inside;
+        if (is_by_content(s->min_height))
+            i->least = inside;
+        else if (i->least == NOTHING && !clips)
+            i->least = min2(chosen == NOTHING ? INFINITY : chosen, inside);
     } else {
         i->base = size.kind == MAX_CONTENT ? NOTHING : chosen_width(c, size, w);
         i->least = chosen_width(c, s->min_width, w);
         i->most = chosen_width(c, s->max_width, w);
         chosen = chosen_width(c, s->width, w);
-        if (i->base == NOTHING && c->kind == REPLACED_BOX) {
-            replaced_size(c, w, h, &w_, &h_);
-            i->base = w_;
-        } else if (i->base == NOTHING) {
-            const float high = ratio_of(c) ? chosen_height(c, s->height, h) : NOTHING;
-            i->base = high == NOTHING ? inside_width(c, 1) : width_by_ratio(c, high);
-        }
-        if (i->least == NOTHING && !clips) {
-            const float high = ratio_of(c) ? chosen_height(c, s->height, h) : NOTHING;
-            i->least = min2(chosen == NOTHING ? INFINITY : chosen, high != NOTHING && c->kind == REPLACED_BOX ? width_by_ratio(c, high)
-                                                                   : inside_width(c, c->kind == REPLACED_BOX));
-        }
+        const float high = ratio_of(c) ? own_height(c, h) : NOTHING;
+        if (c->kind == REPLACED_BOX && (i->base == NOTHING || i->least == NOTHING))
+            inside = picture_size(c, 0, high, w, h);
+        if (i->base == NOTHING)
+            i->base = inside != NOTHING ? inside : high == NOTHING ? keep_shape(c, 0, inside_width(c, 1), w, h) : width_by_ratio(c, high);
+        if (i->least == NOTHING && !clips)
+            i->least = min2(chosen == NOTHING ? INFINITY : chosen, inside != NOTHING ? inside : keep_shape(c, 0, inside_width(c, 0), w, h));
         if (c->kind == TABLE_BOX)
             i->least = max2(i->least, inside_width(c, 0));
     }
@@ -270,11 +299,14 @@ float layout_flex(struct box *b, float w, float h, float part_h, float least_h, 
     find_items(b);
     const int count = b->item_count;
     struct item *items = b->items;
+    const float before = set_high_around(part_h);
     for (int i = 0; i < count; i++) {
         page_steps(10);
         set_sides(items[i].box, w);
+        note_height(b, items[i].box, part_h);
         set_base(b, &items[i], w, part_h, !wraps);
     }
+    set_high_around(before);
 
     // Which items are in which row.
     float limit = column ? h != NOTHING ? h : most_h : w;
@@ -321,7 +353,8 @@ float layout_flex(struct box *b, float w, float h, float part_h, float least_h, 
             const word align = align_of(b, c);
             t->is_stretched = align == W_stretch && !has_auto_margin(c, !column) && (column ? c->style->width : c->style->height).kind == AUTO;
             if (column) {
-                t->cross = cross_width(b, c, w, part_h, !wraps);
+                const int goes_by_height = ratio_of(c) && c->style->width.kind == AUTO && !t->is_stretched;
+                t->cross = goes_by_height ? limited_width(c, width_by_ratio(c, t->main), w) : cross_width(b, c, w, part_h, !wraps);
             } else {
                 t->main = snap(t->main);
                 const float chosen = chosen_height(c, c->style->height, part_h);

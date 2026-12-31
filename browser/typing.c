@@ -44,8 +44,9 @@ struct edit *field_edit(struct node *n) {
         memcpy(e->text, value, length);
     e->is_secret = is_type(n, "password");
     e->most = most && is_digit(*most) ? atoi(most) : 0;
-    e->cursor = e->mark = is_area ? 0 : length;
-    return n->edit = e;
+    n->edit = e;
+    e->was_wrong = n->state & TEXT_MATTERS && field_is_wrong(n);
+    return e;
 }
 
 // Websites want dates as 2026-12-31. People here type them as 12/31/2026.

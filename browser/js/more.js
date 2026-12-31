@@ -290,7 +290,7 @@ for (const name of timingNames)
 constants(PerformanceNavigationTiming.prototype, { type: 'navigate', redirectCount: 0, transferSize: 0, encodedBodySize: 0, decodedBodySize: 0, initiatorType: 'navigation', nextHopProtocol: 'http/1.1' });
 
 // Pages can open another window, but RYGAN goes there in this one.
-const openedWindow = () => ({ closed: false, opener: window, name: '', document: implementation.createHTMLDocument(''), focus() {}, blur() {}, postMessage() {}, moveTo() {}, resizeTo() {},
+const openedWindow = () => ({ closed: false, opener: window, name: '', document: document.implementation.createHTMLDocument(''), focus() {}, blur() {}, postMessage() {}, moveTo() {}, resizeTo() {},
     addEventListener() {}, removeEventListener() {}, close() { this.closed = true; }, get location() { return location; }, set location(address) { goTo(address, 'assign'); } });
 class BarProp { get visible() { return true; } }
 show(window, {
@@ -316,7 +316,7 @@ show(window, {
     },
     get crypto() { return cryptoObject; }, get navigator() { return navigator; }, get clientInformation() { return navigator; }, get performance() { return performance; },
     set performance(value) { defineProperty(window, 'performance', { value, writable: true, enumerable: true, configurable: true }); },
-    get closed() { return false; }, get length() { return 0; }, get frameElement() { return null; }, get isSecureContext() { return isSafe; },
+    get closed() { return false; }, get length() { return document.getElementsByTagName('iframe').length; }, get frameElement() { return null; }, get isSecureContext() { return isSafe; },
     get crossOriginIsolated() { return false; }, get external() { return {}; },
 });
 assign(window, { name: '', opener: null, status: '', event: undefined });

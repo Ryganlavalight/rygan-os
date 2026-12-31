@@ -40,6 +40,7 @@ class Event {
     preventDefault() { this.#data.isCanceled ||= this.#data.cancelable && !this.#data.isPassive; }
     initEvent(type, bubbles = false, cancelable = false) {
         const data = this.#data;
+        need(arguments.length, 1, 'initEvent');
         if (data.isGoing)
             return;
         data.type = `${type}`, data.bubbles = !!bubbles, data.cancelable = !!cancelable;
@@ -55,8 +56,8 @@ named(Event, 'NONE CAPTURING_PHASE AT_TARGET BUBBLING_PHASE');
 // Most kinds of events only have more values. What a page doesn't give them is what's in here.
 function eventKind(name, parent, values, methods = {}) {
     const kind = { [name]: class extends parent {
-        constructor(type, init) {
-            super(type, init);
+        constructor(...given) {
+            super(...given);
             const data = eventData(this);
             for (const key in values) {
                 const given = data.init[key], usual = values[key];
@@ -72,7 +73,10 @@ function eventKind(name, parent, values, methods = {}) {
 }
 const withKeys = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: false };
 const modifiers = { getModifierState(key) { return { Control: this.ctrlKey, Shift: this.shiftKey, Alt: this.altKey, Meta: this.metaKey }[key] || false; } };
-const start = (names, more) => function (type, bubbles, cancelable, ...rest) {  // like initMouseEvent()
+const start = names => function (type, bubbles, cancelable, ...rest) {  // like initMouseEvent()
+    need(arguments.length, 1, 'initEvent');
+    if (eventData(this).isGoing)
+        return;
     this.initEvent(type, bubbles, cancelable);
     names.forEach((name, i) => { if (rest[i] !== undefined) eventData(this)[name] = rest[i]; });
 };
@@ -148,18 +152,19 @@ class EventTarget {
     addEventListener(type, callback, options) {
         const target = this === undefined || this === null ? window : this;
         need(arguments.length, 2, 'addEventListener');
-        if (callback === null || callback === undefined)
-            return;
         const wants = isObject(options) ? options : { capture: options };
-        const isCapture = !!wants.capture, list = listenersOf(target, `${type}`), { signal } = wants;
-        if (signal && signal.aborted)
+        const isCapture = !!wants.capture, isOnce = !!wants.once, { passive, signal } = wants;  // many pages find out this way which of them a browser knows
+        if (signal === null)
+            throw new TypeError("Failed to execute 'addEventListener' on 'EventTarget': Failed to read the 'signal' property from 'AddEventListenerOptions': Failed to convert value to 'AbortSignal'.");
+        if (callback === null || callback === undefined || signal?.aborted)
             return;
+        const list = listenersOf(target, `${type}`);
         for (let i = 0; i < list.length; i++)
             if (list[i].callback === callback && list[i].isCapture === isCapture && !list[i].handler)
                 return;
         // Scrolling doesn't wait for those that listen to everything, unless they say so.
-        const isPassive = wants.passive ?? (/^(wheel|mousewheel|touchstart|touchmove)$/.test(type) && (target === window || target === document || isBody(target)));
-        list[list.length] = { callback, isCapture, isOnce: !!wants.once, isPassive: !!isPassive, isGone: false, handler: false };
+        const isPassive = passive ?? (/^(wheel|mousewheel|touchstart|touchmove)$/.test(type) && (target === window || target === document || target === document.documentElement || isBody(target)));
+        list[list.length] = { callback, isCapture, isOnce, isPassive: !!isPassive, isGone: false, handler: false };
         if (signal)
             signal.addEventListener('abort', () => dropListener(target, `${type}`, callback, isCapture), { once: true });
     }

@@ -4,22 +4,74 @@ const typesOfInput = ('hidden text search tel url email password date month week
 const withDefault = new Set(['hidden', 'submit', 'image', 'reset', 'button']);
 const withMarks = new Set(['text', 'search', 'tel', 'url', 'password']);    // someone can select a part of it
 const numberFormat = /^-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?$/;
-const dateFormats = { date: /^\d{4,}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, month: /^\d{4,}-(0[1-9]|1[0-2])$/, week: /^\d{4,}-W(0[1-9]|[1-4]\d|5[0-3])$/,
-    time: /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,3})?)?$/, 'datetime-local': /^\d{4,}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d{1,3})?)?$/ };
+
+// Dates and times as numbers: how many months since 1970, or thousandths of a second. NaN if the text isn't one.
+const DAY = 864e5, dayNumber = (year, month, day) => new Date(0).setUTCFullYear(year, month - 1, day), mondayBefore = time => time - (new Date(time).getUTCDay() + 6) % 7 * DAY;
+const firstWeek = year => mondayBefore(dayNumber(year, 1, 4));  // it's the one with January 4
+const dateNumbers = {
+    month(text) {
+        const [, year, month] = /^(\d{4,6})-(\d\d)$/.exec(text) ?? [];
+        return year > 0 && month > 0 && month < 13 ? (year - 1970) * 12 + +month - 1 : NaN;
+    },
+    date(text) {
+        const [, year, month, day] = /^(\d{4,6})-(\d\d)-(\d\d)$/.exec(text) ?? [], time = year > 0 ? dayNumber(year, month, day) : NaN, date = new Date(time);
+        return date.getUTCMonth() === month - 1 && date.getUTCDate() === +day ? time : NaN;
+    },
+    week(text) {
+        const [, year, week] = /^(\d{4,6})-W(\d\d)$/.exec(text) ?? [], time = firstWeek(+year) + (week - 1) * 7 * DAY;
+        return year > 0 && week > 0 && time < firstWeek(+year + 1) ? time : NaN;
+    },
+    time(text) {
+        const [, hour, minute, second = 0, rest = ''] = /^(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?$/.exec(text) ?? [];
+        return hour < 24 && minute < 60 && second < 60 ? ((hour * 60 + +minute) * 60 + +second) * 1000 + +rest.padEnd(3, '0') : NaN;
+    },
+    'datetime-local': text => dateNumbers.date(text.split(/[T ]/)[0]) + dateNumbers.time(text.split(/[T ]/)[1] ?? ''),
+};
+const digits = (number, count = 2) => `${number}`.padStart(count, '0');
+const dateTexts = {              // and back
+    month: number => `${digits(1970 + Math.floor(number / 12), 4)}-${digits((number % 12 + 12) % 12 + 1)}`,
+    date(number) {
+        const date = new Date(number);
+        return `${digits(date.getUTCFullYear(), 4)}-${digits(date.getUTCMonth() + 1)}-${digits(date.getUTCDate())}`;
+    },
+    week(number) {
+        const monday = mondayBefore(Math.floor(number / DAY) * DAY), year = new Date(monday + 3 * DAY).getUTCFullYear();
+        return `${digits(year, 4)}-W${digits((monday - firstWeek(year)) / DAY / 7 + 1)}`;
+    },
+    time(number) {
+        const time = (number % DAY + DAY) % DAY, seconds = Math.floor(time / 1000), rest = time % 1000;
+        return `${digits(Math.floor(seconds / 3600))}:${digits(Math.floor(seconds / 60) % 60)}${seconds % 60 || rest ? `:${digits(seconds % 60)}` : ''}${rest ? `.${digits(rest, 3)}` : ''}`;
+    },
+    'datetime-local': number => `${dateTexts.date(number)}T${dateTexts.time(number).replace(/(\.\d*?)0+$/, '$1')}`,
+};
+const numberIn = (type, text) => dateNumbers[type] ? dateNumbers[type](text) : numberFormat.test(text) && Number.isFinite(+text) ? +text : NaN;
+const textOfNumber = (type, number) => dateTexts[type] ? dateTexts[type](number) : `${+number.toFixed(10)}`;
+
+// Which numbers a field takes: how far one step goes, where they start, and the first and the last one. A step is 0 if all of them are fine.
+const steps = { number: [1, 1], range: [1, 1], month: [1, 1], date: [DAY, 1], week: [7 * DAY, 1], time: [1000, 60], 'datetime-local': [1000, 60] };
+function stepsOf(field, type) {
+    const [unit, usual] = steps[type], { step } = field, by = step.toLowerCase() === 'any' ? 0 : unit * (numberOr(step, 0) > 0 ? +step : usual);
+    const given = numberIn(type, field.min), own = numberIn(type, getAttribute(field, 'value') ?? ''), end = numberIn(type, field.max);
+    const base = !Number.isNaN(given) ? given : !Number.isNaN(own) ? own : type === 'week' ? -3 * DAY : 0, least = Number.isNaN(given) ? type === 'range' ? 0 : -Infinity : given;
+    const most = Number.isNaN(end) ? type === 'range' ? Math.max(least, 100) : Infinity : type === 'range' ? Math.max(least, end) : end;
+    return { by, base, least: by ? base + Math.ceil((least - base) / by - 1e-7) * by : least, most: by ? base + Math.floor((most - base) / by + 1e-7) * by : most };
+}
+const isStep = ({ by, base }, number) => !by || Math.abs((number - base) / by - Math.round((number - base) / by)) < 1e-7;
 
 function cleanValue(field, type, text) {
     if (type === 'number')
-        return numberFormat.test(text) ? text : '';
-    if (dateFormats[type])
-        return dateFormats[type].test(text) ? text : '';
+        return Number.isNaN(numberIn(type, text)) ? '' : text;
+    if (dateNumbers[type])
+        return Number.isNaN(numberIn(type, text)) ? '' : type === 'datetime-local' ? textOfNumber(type, numberIn(type, text)) : text;
     if (type === 'color')
         return /^#[0-9a-f]{6}$/i.test(text) ? text.toLowerCase() : '#000000';
     if (type === 'range') {
-        const least = numberOr(field.min, 0), most = Math.max(least, numberOr(field.max, 100));
-        return `${Math.min(most, Math.max(least, numberFormat.test(text) ? +text : least + (most - least) / 2))}`;
+        const known = stepsOf(field, type), { by, base, least, most } = known, given = numberIn(type, text), number = Number.isNaN(given) ? least + (most - least) / 2 : given;
+        const next = isStep(known, number) ? number : base + Math.round((number - base) / by) * by;
+        return textOfNumber(type, Math.max(least, Math.min(most, next)));
     }
     text = text.replace(/[\r\n]+/g, '');
-    return type === 'email' || type === 'url' ? text.trim() : text;
+    return type === 'email' && field.multiple ? text.split(',').map(one => one.trim()).join(',') : type === 'email' || type === 'url' ? text.trim() : text;
 }
 const numberOr = (text, usual) => numberFormat.test(text) ? +text : usual;
 
@@ -27,10 +79,7 @@ const { HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElem
         HTMLOutputElement, HTMLProgressElement, HTMLMeterElement, HTMLLegendElement, HTMLObjectElement } = html;
 
 show(HTMLInputElement.prototype, {
-    get type() {
-        const type = (getAttribute(this, 'type') ?? 'text').toLowerCase();
-        return typesOfInput.includes(type) ? type : 'text';
-    },
+    get type() { return knownWord(getAttribute(this, 'type'), typesOfInput, 'text'); },
     set type(value) { setAttribute(this, 'type', value); },
     get value() {
         const type = this.type;
@@ -51,35 +100,58 @@ show(HTMLInputElement.prototype, {
     },
     get checked() { return native.checked(this); },
     set checked(value) { native.checked(this, !!value); },
-    get indeterminate() { return !!store(this).indeterminate; },
-    set indeterminate(value) { store(this).indeterminate = !!value; },
+    get indeterminate() { return native.mixed(this); },
+    set indeterminate(value) { native.mixed(this, !!value); },
     get files() { return this.type === 'file' ? store(this).files ||= create(FileList.prototype) : null; },
-    set files(files) {},
-    get size() { return parseInt(getAttribute(this, 'size'), 10) || 20; },
-    set size(value) { setAttribute(this, 'size', value >>> 0); },
+    set files(files) { if (files instanceof FileList) store(this).files = files; },
     get valueAsNumber() {
-        const { type, value } = this;
-        return type === 'number' || type === 'range' ? value === '' ? NaN : +value : type === 'time' && value ? Date.parse(`1970-01-01T${value}Z`)
-            : type === 'date' || type === 'datetime-local' ? Date.parse(type === 'date' ? value : `${value}Z`) : NaN;
+        const { type } = this;
+        return steps[type] ? numberIn(type, this.value) : NaN;
     },
     set valueAsNumber(value) {
-        const type = this.type;
-        this.value = Number.isNaN(+value) ? '' : type === 'date' ? new Date(value).toISOString().slice(0, 10) : type === 'time' ? new Date(value).toISOString().slice(11, 16) : `${+value}`;
+        const { type } = this;
+        if (!Number.isFinite(value = +value) && !Number.isNaN(value))
+            throw new TypeError("Failed to set the 'valueAsNumber' property on 'HTMLInputElement': The value provided is infinite.");
+        if (!steps[type])
+            fail('InvalidStateError', "This input element does not support Number values.");
+        this.value = Number.isNaN(value) ? '' : dateTexts[type] ? dateTexts[type](value) : `${value}`;
     },
-    get valueAsDate() { return /^(date|month|week|time)$/.test(this.type) && this.value ? new Date(this.valueAsNumber) : null; },
-    set valueAsDate(value) { this.valueAsNumber = value ? value.getTime() : NaN; },
+    get valueAsDate() {
+        const { type, value } = this;
+        return !withDates.test(type) || !value ? null : new Date(type === 'month' ? Date.UTC(1970, numberIn(type, value)) : numberIn(type, value));
+    },
+    set valueAsDate(value) {
+        if (!withDates.test(this.type))
+            fail('InvalidStateError', 'This input element does not support Date values.');
+        if (value !== null && value !== undefined && !(value instanceof Date))
+            throw new TypeError("Failed to set the 'valueAsDate' property on 'HTMLInputElement': The provided value is not a Date.");
+        this.valueAsNumber = !value ? NaN : this.type === 'month' ? (value.getUTCFullYear() - 1970) * 12 + value.getUTCMonth() : value.getTime();
+    },
     stepUp(count = 1) { step(this, count); },
     stepDown(count = 1) { step(this, -count); },
     showPicker() {},
-    get list() { return hasAttribute(this, 'list') ? document.getElementById(getAttribute(this, 'list')) : null; },
+    get list() {
+        const id = getAttribute(this, 'list'), found = id ? native.root(this).querySelector?.(`#${escapeName(id)}`) : null;
+        return found instanceof html.HTMLDataListElement ? found : null;
+    },
     get width() { return this.type === 'image' ? this.offsetWidth : 0; },
     get height() { return this.type === 'image' ? this.offsetHeight : 0; },
     get webkitEntries() { return []; },
 });
+const withDates = /^(date|month|week|time)$/;
 function step(field, count) {
-    const by = numberOr(field.step, 1), least = numberOr(field.min, -Infinity), most = numberOr(field.max, Infinity), base = least === -Infinity ? 0 : least;
-    const steps = (numberOr(field.value, 0) - base) / by, next = base + (count > 0 ? Math.floor(steps + 1e-9) : Math.ceil(steps - 1e-9)) * by + count * by;
-    field.value = `${+Math.min(most, Math.max(least, next)).toFixed(10)}`;
+    const { type } = field, known = steps[type] ? stepsOf(field, type) : { by: 0 }, { by, base, least, most } = known, before = numberIn(type, field.value) || 0;
+    if (!by)
+        fail('InvalidStateError', 'This form element does not have an allowed value step.');
+    let next = before;
+    if (!isStep(known, before) && count) {  // the way to the next one counts, too
+        next = base + (count > 0 ? Math.ceil((before - base) / by) : Math.floor((before - base) / by)) * by;
+        count -= Math.sign(count);
+    }
+    const goesUp = count > 0 || next > before;
+    next = Math.min(most, Math.max(least, next + count * by));
+    if (least <= most && (goesUp ? next > before : next < before))
+        field.value = textOfNumber(type, next);
 }
 class FileList {
     get length() { return 0; }
@@ -92,13 +164,9 @@ show(HTMLTextAreaElement.prototype, {
     get type() { return 'textarea'; },
     get value() { return native.text(this).replace(/\r\n?/g, '\n'); },
     set value(value) { native.setText(this, value === null ? '' : `${value}`.replace(/\r\n?/g, '\n')); },
-    get defaultValue() { return this.textContent; },
+    get defaultValue() { return Array.prototype.filter.call(this.childNodes, isText).map(part => part.data).join(''); },
     set defaultValue(value) { this.textContent = value; },
     get textLength() { return this.value.length; },
-    get cols() { return parseInt(getAttribute(this, 'cols'), 10) || 20; },
-    set cols(value) { setAttribute(this, 'cols', value >>> 0); },
-    get rows() { return parseInt(getAttribute(this, 'rows'), 10) || 2; },
-    set rows(value) { setAttribute(this, 'rows', value >>> 0); },
 });
 const canMark = field => field.localName === 'textarea' || withMarks.has(field.type);
 const setMark = (field, from, to, way) => {
@@ -118,11 +186,17 @@ for (const kind of [HTMLInputElement, HTMLTextAreaElement])
         set selectionDirection(value) { setMark(this, native.marked(this)[0], native.marked(this)[1], value); },
         setSelectionRange(from, to, way) { setMark(this, from, to, way); },
         setRangeText(text, from, to, mode = 'preserve') {
-            const [start, end] = native.marked(this), value = this.value;
-            from ??= start, to ??= end;
+            if (!canMark(this))
+                fail('InvalidStateError', `The input element's type ('${this.type}') does not support selection.`);
+            const [start, end] = native.marked(this), { value } = this, { length } = value;
+            from = Math.min(from === undefined ? start : from >>> 0, length), to = to === undefined ? end : to >>> 0;
+            if (arguments.length > 1 && arguments[1] >>> 0 > to)
+                fail('IndexSizeError', 'The provided start value is larger than the provided end value.');
+            to = Math.min(to, length);
             this.value = value.slice(0, from) + text + value.slice(to);
-            const last = from + `${text}`.length;
-            native.mark(this, mode === 'select' ? from : mode === 'start' ? from : mode === 'end' ? last : Math.min(start, last), mode === 'start' ? from : mode === 'preserve' ? Math.min(end, last) : last, false);
+            const last = from + `${text}`.length, moved = last - to;
+            const kept = (at, inside) => at <= from ? at : at > to ? at + moved : inside;  // what was marked behind the new text goes along
+            setMark(this, ...mode === 'select' ? [from, last] : mode === 'start' ? [from, from] : mode === 'end' ? [last, last] : [kept(start, start > to ? start : from), kept(end, last)]);
         },
         select() {
             if (canMark(this) || this.type === 'email' || this.type === 'number')
@@ -132,17 +206,18 @@ for (const kind of [HTMLInputElement, HTMLTextAreaElement])
     });
 
 const selectOf = list => store(list).select;
-const optionText = option => option.textContent.replace(/[ \t\n\r\f]+/g, ' ').trim();
+const textIn = part => part.nodeType === 3 ? part.data : /^(script|style)$/.test(part.localName) || part.nodeType === 8 ? '' : Array.prototype.map.call(part.childNodes, textIn).join('');
+const optionText = option => textIn(option).replace(/[ \t\n\r\f]+/g, ' ').replace(/^ | $/g, '');
 show(HTMLOptionElement.prototype, {
     get value() { return getAttribute(this, 'value') ?? optionText(this); },
     set value(value) { setAttribute(this, 'value', value); },
     get text() { return optionText(this); },
     set text(text) { this.textContent = text; },
-    get label() { return getAttribute(this, 'label') || optionText(this); },
+    get label() { return getAttribute(this, 'label') ?? optionText(this); },
     set label(label) { setAttribute(this, 'label', label); },
     get selected() { return native.checked(this); },
     set selected(value) { native.checked(this, !!value); },
-    get index() { return listIndex(this.closest('select')?.options, this); },
+    get index() { return this.closest('select') ? listIndex(this.closest('select').options, this) : 0; },
     get form() { return this.closest('select')?.form ?? null; },
 });
 const optionsOf = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'options').get;
@@ -199,28 +274,38 @@ function chooseOnly(select, option) {
 }
 
 show(HTMLButtonElement.prototype, {
-    get type() {
-        const type = (getAttribute(this, 'type') ?? '').toLowerCase();
-        return type === 'button' || type === 'reset' ? type : 'submit';
+    get type() {                 // if it does something else already, it doesn't send its form by itself
+        return knownWord(getAttribute(this, 'type'), ['button', 'reset', 'submit'], hasAttribute(this, 'commandfor') || hasAttribute(this, 'command') ? 'button' : 'submit');
     },
     set type(value) { setAttribute(this, 'type', value); },
 });
 show(HTMLFieldSetElement.prototype, { get type() { return 'fieldset'; } });
 show(HTMLOutputElement.prototype, {
     get type() { return 'output'; },
-    get value() { return this.textContent; }, set value(value) { this.textContent = value; },
-    get defaultValue() { return this.textContent; }, set defaultValue(value) { this.textContent = value; },
-    get htmlFor() { return store(this).htmlFor ||= (getAttribute(this, 'for') ?? '').split(/\s+/).filter(Boolean); },
+    get value() { return this.textContent; },
+    set value(value) {
+        store(this).usual ??= this.textContent;
+        this.textContent = value;
+    },
+    get defaultValue() { return store(this).usual ?? this.textContent; },
+    set defaultValue(value) {
+        if (store(this).usual === undefined)
+            this.textContent = value;
+        else
+            store(this).usual = `${value}`;
+    },
 });
 const numberOf = (element, name, usual) => numberOr((getAttribute(element, name) ?? '').trim(), usual);
 show(HTMLProgressElement.prototype, {
-    get max() { const max = numberOf(this, 'max', 1); return max > 0 ? max : 1; }, set max(value) { setAttribute(this, 'max', +value); },
+    get max() { const max = numberOf(this, 'max', 1); return max > 0 ? max : 1; }, set max(value) { if (value > 0) setAttribute(this, 'max', +value); },
     get value() { return Math.min(this.max, Math.max(0, numberOf(this, 'value', 0))); }, set value(value) { setAttribute(this, 'value', +value); },
     get position() { return hasAttribute(this, 'value') ? this.value / this.max : -1; },
 });
-const meter = {};
-for (const [name, usual] of [['min', () => 0], ['max', () => 1], ['value', () => 0], ['low', m => m.min], ['high', m => m.max], ['optimum', m => (m.min + m.max) / 2]])
-    defineProperty(meter, name, { get() { return numberOf(this, name, usual(this)); }, set(value) { setAttribute(this, name, +value); }, enumerable: true, configurable: true });
+const meter = {}, between = (value, least, most) => Math.max(least, Math.min(most, value));
+for (const [name, valueOf] of [['min', m => numberOf(m, 'min', 0)], ['max', m => Math.max(m.min, numberOf(m, 'max', 1))], ['value', m => between(numberOf(m, 'value', 0), m.min, m.max)],
+    ['low', m => between(numberOf(m, 'low', m.min), m.min, m.max)], ['high', m => between(numberOf(m, 'high', m.max), m.low, m.max)],
+    ['optimum', m => between(numberOf(m, 'optimum', (m.min + m.max) / 2), m.min, m.max)]])
+    defineProperty(meter, name, { get() { return valueOf(this); }, set(value) { setAttribute(this, name, +value); }, enumerable: true, configurable: true });
 show(HTMLMeterElement.prototype, meter);
 
 const labelable = 'button, input:not([type="hidden"]), meter, output, progress, select, textarea';
@@ -235,19 +320,24 @@ show(HTMLLabelElement.prototype, {
 show(HTMLLegendElement.prototype, { get form() { return this.parentElement?.localName === 'fieldset' ? this.parentElement.form : null; } });
 const labelsOf = field => Array.prototype.filter.call(native.root(field).querySelectorAll?.('label') ?? [], label => label.control === field);
 for (const kind of [HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLButtonElement, HTMLOutputElement, HTMLProgressElement, HTMLMeterElement])
-    show(kind.prototype, { get labels() { return labelsOf(this); } });
+    show(kind.prototype, { get labels() { return this.type === 'hidden' ? null : native.nodes(labelsOf(this)); } });
 
 // Whether what's in a field is allowed.
 class ValidityState {}
 const problems = {
-    valueMissing: [(f, type) => f.required && !f.disabled && !f.readOnly && (type === 'checkbox' ? !f.checked : type === 'radio' ? !radiosOf(f).some(one => one.checked) : !f.value),
+    valueMissing: [(f, type) => type === 'radio' ? radiosOf(f).some(one => one.required) && !radiosOf(f).some(one => one.checked)
+            : f.required && (type === 'checkbox' ? !f.checked : !f.disabled && !f.readOnly && (type.startsWith('select') ? hasNoChoice(f) : !f.value)),
         (f, type) => type === 'checkbox' ? 'Please check this box if you want to proceed.' : type === 'radio' ? 'Please select one of these options.'
             : type.startsWith('select') ? 'Please select an item in the list.' : 'Please fill out this field.'],
     typeMismatch: [(f, type) => f.value !== '' && (type === 'email' ? !(f.multiple ? f.value.split(',') : [f.value]).every(one => mailFormat.test(one.trim())) : type === 'url' && !URL.canParse(f.value)),
         (f, type) => type === 'email' ? `Please include an '@' in the email address. '${f.value}' is missing an '@'.` : 'Please enter a URL.'],
-    patternMismatch: [f => {
+    patternMismatch: [(f, type) => {
+        if (!f.pattern || f.value === '' || !(withMarks.has(type) || type === 'email'))
+            return false;
         try {
-            return !!f.pattern && f.value !== '' && !new RegExp(`^(?:${f.pattern})$`, 'v').test(f.value);
+            new RegExp(f.pattern, 'v');  // "a)(b" would only be right with more around it
+            const pattern = new RegExp(`^(?:${f.pattern})$`, 'v');
+            return !(type === 'email' && f.multiple ? f.value.split(',') : [f.value]).every(one => pattern.test(one));
         } catch {
             return false;
         }
@@ -256,32 +346,28 @@ const problems = {
     tooShort: [f => !!store(f).isTyped && f.minLength > 0 && f.value !== '' && f.value.length < f.minLength, f => `Please lengthen this text to ${f.minLength} characters or more.`],
     rangeUnderflow: [(f, type) => outOf(f, type, 'min') < 0, f => `Value must be greater than or equal to ${f.min}.`],
     rangeOverflow: [(f, type) => outOf(f, type, 'max') > 0, f => `Value must be less than or equal to ${f.max}.`],
-    stepMismatch: [(f, type) => {
-        if (type !== 'number' || f.value === '' || f.step === 'any')
-            return false;
-        const steps = (+f.value - numberOr(f.min, 0)) / numberOr(f.step, 1);
-        return Math.abs(steps - Math.round(steps)) > 1e-9;
-    }, () => 'Please enter a valid value.'],
+    stepMismatch: [(f, type) => !!steps[type] && f.value !== '' && !isStep(stepsOf(f, type), numberIn(type, f.value)), () => 'Please enter a valid value.'],
     badInput: [(f, type) => type === 'number' && native.text(f) !== '' && f.value === '', () => 'Please enter a number.'],
 };
 const mailFormat = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 const outOf = (field, type, limit) => {
-    const edge = field[limit], value = field.value;
-    if (!edge || value === '')
-        return 0;
-    return type === 'number' || type === 'range' ? +value - +edge || 0 : dateFormats[type] ? value < edge ? -1 : value > edge ? 1 : 0 : 0;
+    return steps[type] ? numberIn(type, field.value) - numberIn(type, field[limit]) || 0 : 0;
 };
-const radiosOf = field => field.name ? Array.prototype.filter.call(field.getRootNode().querySelectorAll('input[type="radio" i]'), one => one.name === field.name && one.form === field.form) : [field];
-const problemOf = field => store(field).problem || (field.willValidate ? keys(problems).find(name => problems[name][0](field, field.type)) : undefined);
+const hasNoChoice = select => {  // the first option can be a hint like "Please choose"
+    const first = select.options[0], hint = first && !select.multiple && !(select.size > 1) && first.value === '' && parentOf(first) === select ? first : null;
+    return !Array.prototype.some.call(select.options, option => option.selected && option !== hint);
+};
+const radiosOf = field => !field.name ? [] : !field.parentNode ? [field] : Array.prototype.filter.call(field.getRootNode().querySelectorAll('input[type="radio" i]'), one => one.name === field.name && one.form === field.form);
+const problemOf = field => store(field).problem || (field.willValidate ? keys(problems).find(name => problems[name][0](field, field.type ?? '')) : undefined);
 for (const name in problems)
-    defineProperty(ValidityState.prototype, name, { get() { const { field, flags } = store(this); return flags ? !!flags[name] : problems[name][0](field, field.type); }, enumerable: true, configurable: true });
+    defineProperty(ValidityState.prototype, name, { get() { const { field, flags } = store(this); return flags ? !!flags[name] : !!problems[name][0](field, field.type ?? ''); }, enumerable: true, configurable: true });
 show(ValidityState.prototype, {  // only elements that a page has made itself have flags, see shadow.js
     get customError() { const { field, flags } = store(this); return !!(flags ? flags.customError : store(field).problem); },
     get valid() { const { field, flags } = store(this); return flags ? !keys(flags).some(name => flags[name]) : !problemOf(field); },
 });
 share({ ValidityState });
 const validation = {
-    get willValidate() { return !/^(hidden|reset|button|output|fieldset)$/.test(this.type) && !this.readOnly && !native.isOff(this) && !this.closest('datalist'); },
+    get willValidate() { return !/^(hidden|reset|button|output|fieldset)$/.test(this.type) && this.localName !== 'object' && !this.readOnly && !native.isOff(this) && !this.closest('datalist'); },
     get validity() {
         const known = store(this);
         if (!known.validity)
@@ -300,7 +386,7 @@ const validation = {
         return isRight;
     },
     setCustomValidity(message) {
-        store(this).problem = `${message}` || undefined;
+        store(this).problem = `${message}`.replace(/\r\n?/g, '\n') || undefined;
         native.setWrong(this, !!store(this).problem);
     },
 };
@@ -308,14 +394,8 @@ for (const kind of [HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HT
     show(kind.prototype, validation, { get form() { return native.form(this); } });
 
 // Forms. An address of a form goes by the page if it doesn't say anything.
-const actionOf = (element, name) => {
-    const link = getAttribute(element, name);
-    return link ? native.whole(link, document.baseURI) ?? link : document.URL;
-};
-const oneOf = (element, name, words) => {
-    const value = (getAttribute(element, name) ?? '').toLowerCase();
-    return words.includes(value) ? value : words[0];
-};
+const actionOf = (element, name) => getAttribute(element, name) ? linkOf(element, name) : document.URL;
+const oneOf = (element, name, words) => knownWord(getAttribute(element, name), words, words[0]);
 const ofForm = (form, name) => Reflect.get(HTMLFormElement.prototype, name, form);  // even if one of its fields has this name
 const wrongIn = form => Array.prototype.filter.call(ofForm(form, 'elements'), field => !((store(field).custom?.isField ? store(field).internals : field)?.checkValidity() ?? true));
 const ways = ['get', 'post', 'dialog'], encodings = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
@@ -327,8 +407,10 @@ show(HTMLFormElement.prototype, {
     get length() { return ofForm(this, 'elements').length; },
     submit() { native.send(this, null); },
     requestSubmit(button = null) {
-        if (button && !(/^(submit|image)$/.test(button.type) && button.form === this))
+        if (button && !/^(submit|image)$/.test(button.type))
             throw new TypeError('The specified element is not a submit button.');
+        if (button && button.form !== this)
+            fail('NotFoundError', 'The specified element is not owned by this form element.');
         submit(this, button, true);
     },
     reset() {
@@ -336,6 +418,8 @@ show(HTMLFormElement.prototype, {
             for (const field of ofForm(this, 'elements'))
                 if (store(field).custom)
                     Promise.resolve().then(() => tellElement(field, 'formResetCallback'));
+                else if (field instanceof HTMLOutputElement)
+                    field.textContent = field.defaultValue, delete store(field).usual;
                 else
                     native.reset(field);
     },
@@ -352,17 +436,22 @@ for (const kind of [HTMLInputElement, HTMLButtonElement])
 
 // Sends a form, if nobody has anything against it.
 function submit(form, button, isTrusted) {
-    if (!ofForm(form, 'isConnected'))
+    if (!form || !ofForm(form, 'isConnected') || store(form).isAsking)  // it can be sent by someone who listens to just that
         return;
-    const isChecked = !ofForm(form, 'noValidate') && !(button && button.formNoValidate);
-    if (isChecked && !HTMLFormElement.prototype.reportValidity.call(form))
-        return;
-    if (!dispatch(form, new window.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: button }), isTrusted))
+    store(form).isAsking = true;
+    const isWanted = asksToSend(form, button, isTrusted);
+    store(form).isAsking = false;
+    if (!isWanted)
         return;
     if ((button && hasAttribute(button, 'formmethod') ? button.formMethod : ofForm(form, 'method')) === 'dialog')
         ofForm(form, 'closest').call(form, 'dialog')?.close(button ? button.value : undefined);
     else
         native.send(form, button);
+}
+function asksToSend(form, button, isTrusted) {
+    const isChecked = !ofForm(form, 'noValidate') && !(button && button.formNoValidate);
+    return (!isChecked || HTMLFormElement.prototype.reportValidity.call(form))
+        && dispatch(form, new window.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: button }), isTrusted);
 }
 
 // new Option("Text", "value"), new Image(20, 10) and new Audio("file") are other ways to make a part.
@@ -374,7 +463,7 @@ const makers = {
         if (value !== undefined)
             option.value = value;
         option.defaultSelected = isDefault;
-        native.checked(option, !!isSelected);
+        native.checked(option, !!isSelected, true);
         return option;
     },
     Image(width, height) {

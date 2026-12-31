@@ -16,7 +16,7 @@ static int has_word(const char *list, const char *word) {
 
 static int is_loaded_by(const struct node *n) {  // whether it has a file that a script can wait for
     const char *rel = node_is(n, W_link) && node_has(n, W_href) ? node_value(n, W_rel) : NULL;
-    return node_is(n, W_img) ? node_has(n, W_src) || node_has(n, W_srcset) : has_word(rel, "stylesheet") || has_word(rel, "preload") || has_word(rel, "modulepreload");
+    return node_is(n, W_iframe) || (node_is(n, W_img) ? node_has(n, W_src) || node_has(n, W_srcset) : 0) || has_word(rel, "stylesheet") || has_word(rel, "preload") || has_word(rel, "modulepreload");
 }
 
 void load_watch(struct node *n) {
@@ -28,7 +28,7 @@ void load_watch(struct node *n) {
 
 void loads_look(struct node *top) {
     for (struct node *n = top; n; n = node_next_whole(n, top))
-        if (n->kind == ELEMENT && (n->name == W_img || n->name == W_link))
+        if (n->kind == ELEMENT && (n->name == W_img || n->name == W_link || n->name == W_iframe))
             load_watch(n);
 }
 
@@ -43,6 +43,8 @@ static struct file *file_of(struct node *n) {
 static const char *what_happened(struct node *n) {  // NULL if that's still open
     float w, h, ratio;
     const int is_link = node_is(n, W_link);
+    if (node_is(n, W_iframe))    // see js/frames.js
+        return "load";
     struct file *f = file_of(n);
     if (!f && is_link)           // it's for another screen, or for later. Scripts often only wait for this to use it then
         return node_top(n) == now.page.root ? "load" : NULL;

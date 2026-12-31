@@ -74,7 +74,7 @@ static int belongs(const struct list *l, const struct node *n, const struct node
         return ((field_is(n) && n->name != W_option && n->name != W_optgroup && field_kind(n) != IMAGE_FIELD) || node_is(n, W_output) || node_is(n, W_object))
                && (node_is(top, W_form) ? form_of(n) == top : n != top && node_contains(top, n));  // or it's a <fieldset>
     case LIST_OPTIONS: case LIST_CHOSEN:
-        return node_is(n, W_option) && (n->parent == top || (node_is(n->parent, W_optgroup) && n->parent->parent == top)) && (l->kind == LIST_OPTIONS || n->state & CHECKED);
+        return node_is(n, W_option) && select_of(n) == top && (l->kind == LIST_OPTIONS || n->state & CHECKED);
     case LIST_BODIES:
         return node_is(n, W_tbody);
     case LIST_CELLS:
@@ -525,7 +525,7 @@ static JSValue set_length(JSContext *ctx, JSValueConst this, JSValueConst value)
         change_take_out(l->nodes[l->count - 1]);
         fill(l);
     }
-    for (int i = l->count; l->kind == LIST_OPTIONS && i < wanted && i < 10000; i++) {
+    for (int i = l->count; l->kind == LIST_OPTIONS && i < wanted && wanted <= 100000; i++) {
         struct node *option = node_make(ELEMENT);
         option->name = W_option;
         change_put(node_of(l->owner), NULL, option);
@@ -669,7 +669,8 @@ const struct functions live_functions[] = {
               JS_CFUNC_MAGIC_DEF("getElementsByClassName", 1, find_list, LIST_CLASSES)),
     FUNCTIONS("Element", JS_CGETSET_MAGIC_DEF("classList", get_word_list, set_word_list, W_class), JS_CGETSET_MAGIC_DEF("part", get_word_list, set_word_list, W_part)),
     FUNCTIONS("HTMLElement SVGElement MathMLElement", JS_CGETSET_DEF("dataset", get_data, NULL)),
-    FUNCTIONS("HTMLAnchorElement HTMLLinkElement", JS_CGETSET_MAGIC_DEF("relList", get_word_list, set_word_list, W_rel)),
+    FUNCTIONS("HTMLAnchorElement HTMLAreaElement HTMLFormElement HTMLLinkElement", JS_CGETSET_MAGIC_DEF("relList", get_word_list, set_word_list, W_rel)),
+    FUNCTIONS("HTMLOutputElement", JS_CGETSET_MAGIC_DEF("htmlFor", get_word_list, set_word_list, W_for)),
     FUNCTIONS("HTMLIFrameElement", JS_CGETSET_MAGIC_DEF("sandbox", get_word_list, set_word_list, W_sandbox)),
     FUNCTIONS("Document", JS_CFUNC_MAGIC_DEF("getElementsByName", 1, find_list, LIST_NAMES), JS_CGETSET_MAGIC_DEF("links", get_list, NULL, LIST_LINKS),
               JS_CGETSET_MAGIC_DEF("forms", get_tag_list, NULL, W_form), JS_CGETSET_MAGIC_DEF("images", get_tag_list, NULL, W_img),

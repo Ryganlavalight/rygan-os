@@ -8,7 +8,7 @@ function activeAround(path) {    // the closest part that does something when it
             continue;
         const tag = node.localName, type = tag === 'button' || tag === 'input' ? node.type : '';
         if (((tag === 'a' || tag === 'area') && hasAttribute(node, 'href')) || tag === 'label' || (tag === 'summary' && parentOf(node) instanceof HTMLDetailsElement)
-            || type === 'checkbox' || type === 'radio' || (/^(submit|image|reset)$/.test(type) && node.form) || (type && (hasAttribute(node, 'popovertarget') || hasAttribute(node, 'commandfor'))))
+            || type === 'checkbox' || type === 'radio' || (/^(submit|image|reset)$/.test(type) && node.form && !native.isOff(node)) || (type && (hasAttribute(node, 'popovertarget') || hasAttribute(node, 'commandfor'))))
             return node;
         if (tag === 'input' && type !== 'button')
             return null;
@@ -18,8 +18,8 @@ function activeAround(path) {    // the closest part that does something when it
 
 // Boxes get their check mark before scripts know about the click, and lose it again if one of them says no.
 function beforeClick(path, event) {
-    const node = activeAround(path);
-    if (!node || native.isOff(node))
+    const node = event instanceof MouseEvent ? activeAround(event.bubbles ? path : path.slice(0, 1)) : null;
+    if (!node || (event.isTrusted && native.isOff(node)))
         return null;
     const type = node.localName === 'input' ? node.type : '', isBox = type === 'checkbox' || type === 'radio';
     const wasChecked = isBox && node.checked, wasMixed = isBox && node.indeterminate, before = type === 'radio' ? radiosOf(node).find(one => one.checked) : undefined;
@@ -54,14 +54,18 @@ function activate(node, event, type, hasChanged) {
         dispatch(control, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: window, clientX, clientY, screenX, screenY, detail, pointerId, pointerType }), event.isTrusted);
     } else if (tag === 'summary') {
         parentOf(node).toggleAttribute('open');
-    } else if (hasAttribute(node, 'popovertarget') || hasAttribute(node, 'commandfor')) {
+    } else if ((hasAttribute(node, 'popovertarget') || hasAttribute(node, 'commandfor')) && !(node.form && /^(submit|reset)$/.test(node.type))) {
         useButton(node);
     } else if (hasChanged) {
-        fire(node, 'input', { bubbles: true, composed: true });
-        fire(node, 'change', { bubbles: true });
+        if (node.isConnected) {
+            fire(node, 'input', { bubbles: true, composed: true });
+            fire(node, 'change', { bubbles: true });
+        }
+    } else if (native.isOff(node)) {
+        return;                  // a listener has just turned it off
     } else if ((type === 'submit' || type === 'image') || (tag === 'button' && node.type === 'submit')) {
         submit(node.form, node, true);
-    } else if (type === 'reset' || tag === 'button') {
+    } else if ((type === 'reset' || node.type === 'reset') && node.form) {
         HTMLFormElement.prototype.reset.call(node.form);
     }
 }

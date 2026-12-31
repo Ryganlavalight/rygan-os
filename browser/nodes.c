@@ -255,12 +255,16 @@ static struct node *copy_one(const struct node *node) {
     struct node *copy = node_make(node->kind);
     copy->space = node->space;
     copy->name = node->name;
-    copy->state |= node->state & (CHECKED | HAS_RUN);
+    copy->state |= node->state & (node_is(node, W_option) ? HAS_RUN : CHECKED | TOUCHED | HAS_RUN);
     if (node->text)
         node_write(copy, node->text, node->kind == DOCTYPE ? strlen(node->text) : node->length);
     for (int i = 0; i < node->attribute_count; i++)
         if (!is_hidden_attribute(node->attributes[i].name) || node->attributes[i].name == W_SPACE)
             node_set(copy, node->attributes[i].name, node->attributes[i].value, node->attributes[i].length);
+    if (node_is(node, W_option) && node_has(node, W_selected))
+        copy->state |= CHECKED;
+    if ((node_is(node, W_input) || node_is(node, W_textarea)) && node->edit && node->edit->is_new)
+        field_write(copy, node->edit->text, node->edit->length);
     return copy;
 }
 

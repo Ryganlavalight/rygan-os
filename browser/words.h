@@ -88,7 +88,7 @@
     X(preserve_breaks) X(pretty) X(px) X(reflect) X(relative) X(repeat) X(repeat_x) X(repeat_y) X(revert) X(revert_layer) X(ridge) \
     X(round) X(row) X(row_reverse) X(rtl) X(running) X(safe) X(sans_serif) X(scale_down) X(scroll) X(self_end) X(self_start) \
     X(separate) X(serif) X(sideways) X(slice) X(small_caps) X(smaller) X(solid) X(space_around) X(space_between) \
-    X(space_evenly) X(space) X(square) X(static) X(status_bar) X(sticky) X(stretch) X(subgrid) X(super) X(system_ui) X(table_caption) \
+    X(space_evenly) X(space) X(square) X(static) X(status_bar) X(step) X(sticky) X(stretch) X(subgrid) X(super) X(system_ui) X(table_caption) \
     X(table_cell) X(table_column) X(table_column_group) X(table_footer_group) X(table_header_group) X(table_row) \
     X(table_row_group) X(text_bottom) X(text_top) X(thick) X(thin) X(to) X(transparent) X(ui_monospace) X(ui_rounded) \
     X(ui_sans_serif) X(ui_serif) X(under) X(underline) X(unsafe) X(unset) X(upper_alpha) X(upper_latin) X(upper_roman) \

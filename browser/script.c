@@ -610,6 +610,22 @@ FUNCTION(get_no_nodes) {         // an empty NodeList
     return list_fixed(ctx, NULL, 0);
 }
 
+FUNCTION(list_nodes) {           // a NodeList with these
+    UNUSED;
+    LIST(struct node *) all = { 0 };
+    for (uint32_t i = 0;; i++) {
+        const JSValue one = JS_GetPropertyUint32(ctx, argv[0], i);
+        struct node *n = node_of(one);
+        JS_FreeValue(ctx, one);
+        if (!n)
+            break;
+        ADD(&all) = n;
+    }
+    const JSValue list = list_fixed(ctx, all.items, all.count);
+    free(all.items);
+    return list;
+}
+
 FUNCTION(get_base) {
     UNUSED;
     return JS_NewString(ctx, now.base);
@@ -672,7 +688,7 @@ FUNCTION(whole_address) {        // of a link, going by another address. Nothing
 const struct functions script_functions[] = {
     FUNCTIONS("native", JS_CFUNC_DEF("say", 1, say), JS_CFUNC_DEF("clock", 0, get_clock), JS_CFUNC_DEF("breathe", 0, breathe), JS_CFUNC_DEF("wake", 1, wake),
               JS_CFUNC_DEF("wantsFrame", 0, want_frame), JS_CFUNC_DEF("wantsLook", 0, want_look), JS_CFUNC_DEF("watch", 1, set_watched),
-              JS_CFUNC_DEF("noNodes", 0, get_no_nodes), JS_CFUNC_DEF("base", 0, get_base), JS_CFUNC_DEF("age", 0, get_age), JS_CFUNC_DEF("state", 0, get_state),
+              JS_CFUNC_DEF("noNodes", 0, get_no_nodes), JS_CFUNC_DEF("nodes", 1, list_nodes), JS_CFUNC_DEF("base", 0, get_base), JS_CFUNC_DEF("age", 0, get_age), JS_CFUNC_DEF("state", 0, get_state),
               JS_CFUNC_DEF("script", 0, get_script), JS_CFUNC_DEF("focused", 0, get_focused), JS_CFUNC_DEF("page", 0, get_page),
               JS_CFUNC_DEF("write", 1, write_page), JS_CFUNC_DEF("inOrder", 1, in_order), JS_CFUNC_DEF("whole", 2, whole_address)),
     { 0 }

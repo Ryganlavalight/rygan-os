@@ -18,6 +18,7 @@ struct edit {                    // text that someone can change: in a field, or
     int is_secret;               // nobody can copy it
     int is_fixed;                // it never gets more room
     int is_new;                  // it isn't what the page says any more
+    int was_wrong;               // when it got its style
 };
 enum { DOCUMENT, ELEMENT, TEXT, REMARK, DOCTYPE, FRAGMENT };
 enum { HTML, SVG, MATH, OTHER };  // the languages that a part can be in
@@ -77,6 +78,7 @@ enum { HOVERED = 1, CHECKED = 2, VISITED = 4, FOCUSED = 8,  // it gets the keys
        IS_CLOSED = 33554432,     // and the scripts of the page don't get to see it
        FROM_PAGE_ITSELF = 67108864,  // and it was written into the page, in a <template>
        HAS_SHEETS = 134217728,   // scripts gave it style sheets that don't belong to any part. It's an inside, or the document
+       IS_MIXED = HAS_SHEETS,    // for a check box: neither on nor off
        IS_FIELD = 268435456,     // it's an element that the page has made itself, and wants to be a field of a form
        IS_NOTED = 536870912,     // it's on one of the lists in slots.c
        IS_WRONG = 1073741824 };  // a script says that what's in this field isn't right
@@ -107,6 +109,7 @@ struct node *html_read_whole(const char *text, size_t length);  // another page,
 struct input *html_stop(struct reader *r, struct input *stop);  // where the script writes: NULL before each one, and later what it was before
 struct node *html_look_ahead(struct reader *r);      // the next <script> or <link> that isn't on the page yet, or NULL
 char *html_clean(const uint8_t *data, size_t size, int encoding, size_t *length);  // any page as UTF-8, with room for a 0 at its end
+char *html_from_xml(char *text, size_t *length);     // the same page, written in HTML
 
 // encodings.c. How texts were written that aren't UTF-8.
 enum { UTF8, UTF16, UTF16_BIG, NO_TEXT, OWN_SIGNS, WINDOWS };  // the first ones of all that it knows
@@ -181,10 +184,15 @@ int edit_key(struct edit *e, uint32_t key);                                  // 
 // fields.c
 int field_is(const struct node *n);                                          // whether it's a part of a form that can be turned off
 int field_is_off(const struct node *n);
+int field_is_checked(const struct node *n);                                   // whether it can be wrong at all
+int field_is_wrong(struct node *n);                                          // what's in it isn't allowed, or in one of the fields of a form
 int field_is_empty(struct node *n);                                          // or nothing is chosen
 void field_reset(struct node *n);                                            // what's in it is what the page says again
 void field_write(struct node *n, const char *text, size_t length);           // a script puts this in it
 void field_forget(struct node *n);                                           // nobody has typed in it, so it's what the page says
+void field_turns(struct node *n, int before);                                 // its type has changed, and that was its kind before
+void field_joins(struct node *n);                                             // one that's on has come, so others that belong to it go off
 void field_check(struct node *n, int is_on);                                 // or chooses an option. Others that belong to it can go off then
 void option_joins(struct node *option);
+struct node *select_of(const struct node *option);                            // the list that it's in, or NULL
 void choice_settle(struct node *select);                                     // for lists where only one can be on, after they've changed

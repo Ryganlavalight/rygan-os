@@ -568,6 +568,12 @@ static JSValue set_string(JSContext *ctx, JSValueConst this, JSValueConst value,
     return JS_UNDEFINED;
 }
 
+static JSValue set_color(JSContext *ctx, JSValueConst this, JSValueConst value, int name) {  // null is nothing at all, not the word
+    const JSValue nothing = JS_NewString(ctx, ""), result = set_string(ctx, this, JS_IsNull(value) ? nothing : value, name);
+    JS_FreeValue(ctx, nothing);
+    return result;
+}
+
 static JSValue get_switch(JSContext *ctx, JSValueConst this, int name) {
     THIS;
     return JS_NewBool(ctx, node_attribute(n, name) != NULL);
@@ -582,7 +588,8 @@ static JSValue set_switch(JSContext *ctx, JSValueConst this, JSValueConst value,
 static JSValue get_number(JSContext *ctx, JSValueConst this, int name) {
     THIS;
     const struct attribute *a = node_attribute(n, name);
-    return JS_NewInt32(ctx, a ? atoi(a->value) : name == W_tabindex || name == W_maxlength ? -1 : name == W_colspan || name == W_rowspan);
+    const double number = a ? strtod(a->value, NULL) : 0;
+    return JS_NewInt32(ctx, number >= -2147483648.0 && number <= 2147483647.0 ? (int)number : 0);
 }
 
 static JSValue set_number(JSContext *ctx, JSValueConst this, JSValueConst value, int name) {
@@ -616,11 +623,11 @@ static JSValue get_link(JSContext *ctx, JSValueConst this, int name) {
 
 static JSValue reflect(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {  // where, how, and "names of the properties"
     static const struct { const char *how; JSValue (*get)(JSContext *, JSValueConst, int); JSValue (*set)(JSContext *, JSValueConst, JSValueConst, int); } ways[] = {
-        { "string", get_string, set_string }, { "switch", get_switch, set_switch }, { "number", get_number, set_number }, { "link", get_link, set_string } };
+        { "string", get_string, set_string }, { "switch", get_switch, set_switch }, { "number", get_number, set_number }, { "color", get_string, set_color }, { "link", get_link, set_string } };
     (void)this, (void)argc;
     const char *how = JS_ToCString(ctx, argv[1]), *names = JS_ToCString(ctx, argv[2]);
     size_t way = 0;
-    while (way < 3 && strcmp(ways[way].how, how))
+    while (way < sizeof ways / sizeof *ways - 1 && strcmp(ways[way].how, how))
         way++;
     for (const char *at = names; *at; at += strspn(at, " ")) {  // "httpEquiv=http-equiv" has another name as an attribute
         const size_t length = strcspn(at, " "), name = strcspn(at, "= ");
@@ -979,7 +986,15 @@ static JSClassID window_class;
 
 static int find_in_window(JSContext *ctx, JSPropertyDescriptor *to, JSValueConst object, JSAtom name) {
     (void)object;
-    const word w = engine_index(name) < 0 ? engine_word(ctx, name) : W_NONE;
+    const int64_t index = engine_index(name);
+    int64_t at = 0;
+    for (struct node *n = index >= 0 ? now.page.root : NULL; n; n = node_next_seen(n, NULL))  // window[0] is the first frame
+        if (node_is(n, W_iframe) && at++ == index) {
+            const JSValue frame = object_of(ctx, n), window = JS_GetPropertyStr(ctx, frame, "contentWindow");
+            JS_FreeValue(ctx, frame);
+            return engine_found(ctx, to, window);
+        }
+    const word w = index < 0 ? engine_word(ctx, name) : W_NONE;
     return w ? engine_found(ctx, to, find_part_named(ctx, now.page.root, w, 1)) : 0;
 }
 
@@ -1077,6 +1092,16 @@ FUNCTION(set_wrong) {            // for :invalid in style sheets
     return JS_UNDEFINED;
 }
 
+FUNCTION(is_mixed) {             // a check box that's neither on nor off. With a value, that changes it
+    (void)this;
+    struct node *n = node_of(argv[0]);
+    if (argc > 1) {
+        n->state = JS_ToBool(ctx, argv[1]) ? n->state | IS_MIXED : n->state & ~IS_MIXED;
+        news |= LOOKS;
+    }
+    return JS_NewBool(ctx, n->state & IS_MIXED);
+}
+
 const struct functions object_functions[] = {
     FUNCTIONS("Node", JS_CGETSET_MAGIC_DEF("parentNode", get_relative, NULL, PARENT), JS_CGETSET_MAGIC_DEF("parentElement", get_relative, NULL, PARENT_ELEMENT),
               JS_CGETSET_MAGIC_DEF("firstChild", get_relative, NULL, FIRST), JS_CGETSET_MAGIC_DEF("lastChild", get_relative, NULL, LAST),
@@ -1117,6 +1142,6 @@ const struct functions object_functions[] = {
     FUNCTIONS("native", JS_CFUNC_DEF("attributeAt", 2, attribute_at), JS_CFUNC_DEF("own", 2, set_owner), JS_CFUNC_DEF("doctype", 2, create_doctype), JS_CFUNC_DEF("reflect", 3, reflect), JS_CFUNC_DEF("fragment", 2, make_fragment), JS_CFUNC_DEF("document", 1, create_document),
               JS_CFUNC_DEF("looks", 3, set_proto), JS_CFUNC_DEF("kind", 1, get_kind_of), JS_CFUNC_DEF("names", 0, make_names),
               JS_CFUNC_DEF("define", 1, define), JS_CFUNC_DEF("custom", 2, make_custom),
-              JS_CFUNC_DEF("setWrong", 2, set_wrong)),
+              JS_CFUNC_DEF("setWrong", 2, set_wrong), JS_CFUNC_DEF("mixed", 1, is_mixed)),
     { 0 }
 };

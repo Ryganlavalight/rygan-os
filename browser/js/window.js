@@ -8,7 +8,7 @@ class Document extends Node {
         if (title)
             title.textContent = text;
     }
-    get URL() { return this === document ? location.href : 'about:blank'; }
+    get URL() { return this === document ? location.href : store(this).address ?? 'about:blank'; }
     get documentURI() { return this.URL; }
     get baseURI() { return native.base(); }
     get compatMode() { return native.age() === 2 ? 'BackCompat' : 'CSS1Compat'; }
@@ -16,7 +16,7 @@ class Document extends Node {
     get charset() { return this.characterSet; }
     get inputEncoding() { return this.characterSet; }
     get contentType() { return store(this).contentType ?? 'text/html'; }
-    get defaultView() { return this === document ? window : null; }
+    get defaultView() { return this === document ? window : store(this).frame?.window ?? null; }
     get readyState() { return this === document ? native.state() : 'complete'; }
     get currentScript() { return native.script(); }
     get referrer() {             // another website only says which one it is
@@ -102,13 +102,21 @@ class Document extends Node {
             hashchangeevent: 'HashChangeEvent', beforeunloadevent: 'BeforeUnloadEvent', svgevents: 'Event', textevent: 'CompositionEvent' }[`${kind}`.toLowerCase()];
         return name ? new eventClasses[name]('') : fail('NotSupportedError', `The provided event type ('${kind}') is invalid.`);
     }
-    write(...texts) { native.write(texts.join('')); }
-    writeln(...texts) { native.write(texts.join('') + '\n'); }
+    write(...texts) {
+        if (this === document)
+            native.write(texts.join(''));
+        else
+            writeInto(this, texts.join(''));
+    }
+    writeln(...texts) { this.write(...texts, '\n'); }
     open() {
-        native.write('');
+        if (this === document)
+            native.write('');
+        else
+            assign(store(this), { written: '' }), this.replaceChildren();
         return this;
     }
-    close() {}
+    close() { closeWritten(this); }
     queryCommandState() { return false; }
     exitFullscreen() { return Promise.reject(new TypeError('Not in fullscreen mode')); }
     exitPointerLock() {}

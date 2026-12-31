@@ -121,6 +121,29 @@ float height_by_ratio(const struct box *b, float w) {
     return b->style->box_sizing == W_border_box ? w / ratio : max2(w - across(b), 0) / ratio + upright(b);
 }
 
+static float high_around = NOTHING;
+
+float set_high_around(float h) {
+    const float before = high_around;
+    high_around = h;
+    return before;
+}
+
+float own_height(struct box *b, float around_h) {
+    const float h = b->given ? b->given : chosen_height(b, b->style->height, around_h);
+    return h == NOTHING ? NOTHING : limited_height(b, h, around_h);
+}
+
+float keep_shape(struct box *b, int is_height, float size, float around_w, float around_h) {
+    const struct style *s = b->style;
+    if (!ratio_of(b))
+        return size;
+    const float most = is_height ? chosen_width(b, s->max_width, around_w) : chosen_height(b, s->max_height, around_h);
+    const float least = is_height ? chosen_width(b, s->min_width, around_w) : chosen_height(b, s->min_height, around_h);
+    size = most == NOTHING ? size : min2(size, is_height ? height_by_ratio(b, most) : width_by_ratio(b, most));
+    return least == NOTHING ? size : max2(size, is_height ? height_by_ratio(b, least) : width_by_ratio(b, least));
+}
+
 // Pictures, and what else has a size of its own. When only one side is known, the other one goes by its shape.
 void replaced_size(struct box *b, float around_w, float around_h, float *width, float *height) {
     const struct style *s = b->style;
@@ -186,6 +209,10 @@ static void measure(struct box *b) {
     struct box *const first = b->first;
     struct grid *const grid = b->grid;
     const int is_empty = b->style->apart & APART_WIDTH;
+    float before[12];            // someone may be in the middle of using them
+    memcpy(before, b->margin, sizeof before);
+    set_sides(b, NOTHING);
+    const float own_h = own_height(b, high_around), outer_h = set_high_around(own_h == NOTHING ? NOTHING : max2(own_h - upright(b), 0));
     if (is_empty)
         b->first = NULL, b->grid = NULL;
     switch (is_empty && b->kind != GRID_BOX ? -1 : (int)b->kind) {
@@ -242,6 +269,12 @@ static void measure(struct box *b) {
     set_sides(b, NOTHING);
     b->least = snap_up(least) + across(b);
     b->most = snap_up(max2(least, most)) + across(b);
+    set_high_around(outer_h);
+    for (int i = 0; i < 12; i++)
+        if (before[i]) {
+            memcpy(b->margin, before, sizeof before);
+            break;
+        }
 }
 
 float inside_width(struct box *b, int most) {
@@ -261,13 +294,13 @@ float content_width(struct box *b, int most) {
         set_sides(b, NOTHING);
         if (!most && (length_has_part(s->width) || length_has_part(s->max_width)))
             return b->least;
-        replaced_size(b, NOTHING, NOTHING, &w, &h);
-        return w;
+        replaced_size(b, NOTHING, high_around, &w, &h);
+        return b->given && s->width.kind == AUTO && ratio_of(b) ? limited_width(b, width_by_ratio(b, own_height(b, high_around)), NOTHING) : w;
     }
     w = chosen_width(b, s->width, NOTHING);
-    if (w == NOTHING && ratio_of(b) && (h = chosen_height(b, s->height, NOTHING)) != NOTHING)
+    if (w == NOTHING && ratio_of(b) && (h = own_height(b, high_around)) != NOTHING)
         w = width_by_ratio(b, h);
-    return limited_width(b, w == NOTHING ? inside_width(b, most) : w, NOTHING);
+    return limited_width(b, w == NOTHING ? keep_shape(b, 0, inside_width(b, most), NOTHING, high_around) : w, NOTHING);
 }
 
 // Floats, boxes in lines and so on. They are as wide as what's in them, if they don't say something else.
@@ -277,10 +310,13 @@ float loose_width(struct box *b, float around_w, float around_h) {
         replaced_size(b, around_w, around_h, &w, &h);
         return w;
     }
+    const float before = set_high_around(around_h);
     w = chosen_width(b, b->style->width, around_w);
-    if (w == NOTHING && ratio_of(b) && (h = chosen_height(b, b->style->height, around_h)) != NOTHING)
-        w = width_by_ratio(b, limited_height(b, h, around_h));
-    return limited_width(b, w == NOTHING ? fitting_width(b, around_w - side_margins(b)) : w, around_w);
+    if (w == NOTHING && ratio_of(b) && (h = own_height(b, around_h)) != NOTHING)
+        w = width_by_ratio(b, h);
+    w = limited_width(b, w == NOTHING ? keep_shape(b, 0, fitting_width(b, around_w - side_margins(b)), around_w, around_h) : w, around_w);
+    set_high_around(before);
+    return w;
 }
 
 void lay_loose(struct box *b, float around_w, float around_h) {
@@ -292,10 +328,13 @@ static float block_width(struct box *b, float around_w, float around_h) {
     float w, h;
     if (b->kind == REPLACED_BOX || b->kind == TABLE_BOX || b->centers)
         return loose_width(b, around_w, around_h);
+    const float before = set_high_around(around_h);
     w = chosen_width(b, b->style->width, around_w);
-    if (w == NOTHING && ratio_of(b) && (h = chosen_height(b, b->style->height, around_h)) != NOTHING)
-        w = width_by_ratio(b, limited_height(b, h, around_h));
-    return limited_width(b, max2(w == NOTHING ? around_w - side_margins(b) : w, across(b)), around_w);
+    if (w == NOTHING && ratio_of(b) && (h = own_height(b, around_h)) != NOTHING)
+        w = width_by_ratio(b, h);
+    w = limited_width(b, max2(w == NOTHING ? around_w - side_margins(b) : w, across(b)), around_w);
+    set_high_around(before);
+    return w;
 }
 
 // Floats.
@@ -754,6 +793,27 @@ float natural_height(struct box *b, float w, float around_w, float around_h) {
     return b->natural.h;
 }
 
+float content_height(struct box *b, float w, float around_w, float around_h) {
+    const struct style *const s = b->style;
+    if (b->kind == REPLACED_BOX || chosen_height(b, s->height, around_h) == NOTHING) {
+        natural_height(b, w, around_w, around_h);
+        return b->natural.inside;
+    }
+    if (!b->content.is_set || b->content.w != w || b->content.around_w != around_w || b->content.around_h != around_h) {
+        struct style silent = *s;
+        silent.height = silent.min_height = (struct length){ .kind = AUTO };
+        silent.max_height = (struct length){ .kind = NONE };
+        b->style = &silent;
+        b->natural.is_set = b->known.is_set = 0;
+        natural_height(b, w, around_w, around_h);
+        b->style = s;
+        b->natural.is_set = b->known.is_set = 0;
+        b->content.w = w, b->content.around_w = around_w, b->content.around_h = around_h, b->content.inside = b->natural.inside;
+        b->content.is_set = 1;
+    }
+    return b->content.inside;
+}
+
 // Several columns, if there's room for them.
 static float lay_columns(struct box *b, float w, float most_h) {
     const struct style *s = b->style;
@@ -815,6 +875,7 @@ static void lay_away(struct box *b, const struct box *parent, struct around a) {
         if (h == NOTHING && fills_y && !(s->ratio && s->width.kind != AUTO))
             h = max2(a.h - top - bottom - ends, upright(b));
         h = h == NOTHING ? NOTHING : limited_height(b, h, a.h);
+        b->given = h == NOTHING ? 0 : h;
         w = chosen_width(b, s->width, a.w);
         if (w == NOTHING && ratio_of(b) && h != NOTHING && (left == NOTHING || right == NOTHING))
             w = width_by_ratio(b, h);

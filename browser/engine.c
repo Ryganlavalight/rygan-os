@@ -134,6 +134,10 @@ static JSValue do_nothing(JSContext *ctx, int argc, JSValueConst *argv) {
 
 // An import() has: what to call when it worked, what to call if not, the script it's in, the name of the module, and attributes.
 static int can_import(JSContext *ctx, JSJobEntry *job) {
+    if (!JS_IsString(job->argv[2])) {  // code from a text, like that of eval(), goes by the address of the page
+        JS_FreeValue(ctx, job->argv[2]);
+        job->argv[2] = JS_NewString(ctx, "");
+    }
     const char *from = JS_ToCString(ctx, job->argv[2]), *name = JS_ToCString(ctx, job->argv[3]);
     const int state = from && name ? module_import(ctx, from, name, job->argv[4]) : -1;
     JS_FreeCString(ctx, from);
@@ -249,6 +253,33 @@ int engine_found(JSContext *ctx, JSPropertyDescriptor *to, JSValue value) {
     else
         JS_FreeValue(ctx, value);
     return 1;
+}
+
+static JSValue read_pattern(JSContext *ctx, const char *pattern) {
+    const JSValue source = JS_NewString(ctx, pattern), flags = JS_NewString(ctx, "v"), code = js_compile_regexp(ctx, source, flags);
+    JS_FreeValue(ctx, flags);
+    if (!JS_IsException(code))
+        return JS_NewRegexp(ctx, source, code);
+    JS_FreeValue(ctx, source);
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    return JS_UNDEFINED;
+}
+
+int engine_fits(JSContext *ctx, const char *pattern, const char *text) {
+    const size_t room = strlen(pattern) + 8;
+    char *whole = js_malloc(ctx, room);
+    snprintf(whole, room, "^(?:%s)$", pattern);
+    const JSValue alone = read_pattern(ctx, pattern), exact = JS_IsUndefined(alone) ? JS_UNDEFINED : read_pattern(ctx, whole);  // "a)(b" is only right with more around it
+    const JSValue string = JS_NewString(ctx, text), found = JS_IsUndefined(exact) ? JS_UNDEFINED : js_regexp_exec(ctx, exact, 1, (JSValueConst *)&string);
+    const int fits = !JS_IsNull(found);
+    if (JS_IsException(found))
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, found);
+    JS_FreeValue(ctx, string);
+    JS_FreeValue(ctx, exact);
+    JS_FreeValue(ctx, alone);
+    js_free(ctx, whole);
+    return fits;
 }
 
 int engine_numbers(JSContext *ctx, JSPropertyEnum **names, uint32_t *count, uint32_t wanted) {

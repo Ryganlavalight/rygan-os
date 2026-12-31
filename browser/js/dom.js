@@ -333,17 +333,28 @@ class HTMLElement extends Element {
         return Object.setPrototypeOf(element, new.target.prototype);
     }
     get innerText() { return isShown(this) ? native.seen(this) : this.textContent; }
-    set innerText(text) {
-        const lines = `${text ?? ''}`.split(/\r\n|\r|\n/), all = [];
+    static lines(text) {         // as texts with a <br> for each new line
+        const lines = `${text ?? (text === null ? '' : text)}`.split(/\r\n|\r|\n/), all = [];
         lines.forEach((line, i) => {
             if (i)
                 all.push(document.createElement('br'));
             if (line)
                 all.push(line);
         });
-        this.replaceChildren(...all);
+        return all;
     }
+    set innerText(text) { this.replaceChildren(...linesFrom(text)); }
     get outerText() { return this.innerText; }
+    set outerText(text) {
+        const parent = parentOf(this) ?? fail('NoModificationAllowedError', "Failed to set the 'outerText' property on 'HTMLElement': The element has no parent."), { previousSibling: before, nextSibling: after } = this;
+        const all = linesFrom(text), next = all.length ? all : [''];
+        this.replaceWith(...next);
+        for (const [one, other] of [[after?.previousSibling, after], [before, before?.nextSibling]])  // texts that are side by side now become one
+            if (one?.nodeType === 3 && other?.nodeType === 3) {
+                one.data += other.data;
+                other.remove();
+            }
+    }
     get contentEditable() { return getAttribute(this, 'contenteditable') ?? 'inherit'; }
     set contentEditable(value) { setAttribute(this, 'contenteditable', value); }
     get isContentEditable() { return !!this.closest('[contenteditable]:not([contenteditable="false"])'); }
@@ -355,7 +366,7 @@ class HTMLElement extends Element {
     set translate(value) { setAttribute(this, 'translate', value ? 'yes' : 'no'); }
     get tabIndex() {
         const index = getAttribute(this, 'tabindex');
-        return index !== null && /^\s*-?\d/.test(index) ? parseInt(index, 10) : /^(button|input|select|textarea|iframe|summary)$/.test(this.localName) || (/^(a|area)$/.test(this.localName) && hasAttribute(this, 'href')) ? 0 : -1;
+        return index !== null && /^\s*[-+]?\d/.test(index) && Math.abs(parseInt(index, 10)) < 2 ** 31 ? parseInt(index, 10) || 0 : /^(button|input|select|textarea|iframe|summary)$/.test(this.localName) || (/^(a|area)$/.test(this.localName) && hasAttribute(this, 'href')) ? 0 : -1;
     }
     set tabIndex(index) { setAttribute(this, 'tabindex', index | 0); }
     get hidden() { return hasAttribute(this, 'hidden'); }
@@ -367,13 +378,18 @@ class HTMLElement extends Element {
     }
     get offsetParent() { return native.around(this); }
     click() {
-        if (!this.disabled)
-            dispatch(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: window, detail: 0 }), false);
+        if (this.disabled || store(this).isClicked)
+            return;
+        store(this).isClicked = true;
+        dispatch(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: window, detail: 0 }), false);
+        store(this).isClicked = false;
     }
 }
 class HTMLUnknownElement extends HTMLElement {}
+const { lines: linesFrom } = HTMLElement;
+delete HTMLElement.lines;
 share({ HTMLElement, HTMLUnknownElement });
-native.reflect(HTMLElement.prototype, 'string', 'title lang dir accessKey=accesskey nonce inputMode=inputmode enterKeyHint=enterkeyhint autocapitalize');
+native.reflect(HTMLElement.prototype, 'string', 'title lang accessKey=accesskey nonce autocapitalize');
 native.reflect(HTMLElement.prototype, 'switch', 'autofocus inert');
 giveHandlers(HTMLElement.prototype, handlerNames);
 native.looks('html', '', HTMLUnknownElement.prototype);
@@ -386,25 +402,25 @@ const htmlKinds = {
     HTMLHeadElement: ['head'],
     HTMLTitleElement: ['title', {}, { get text() { return this.textContent; }, set text(text) { this.textContent = text; } }],
     HTMLBaseElement: ['base', { string: 'target', link: 'href' }],
-    HTMLLinkElement: ['link', { string: 'rel media type hreflang integrity referrerPolicy=referrerpolicy charset rev target imageSrcset=imagesrcset imageSizes=imagesizes fetchPriority=fetchpriority as', switch: 'disabled', link: 'href' }],
+    HTMLLinkElement: ['link', { string: 'rel media type hreflang integrity charset rev target imageSrcset=imagesrcset imageSizes=imagesizes', switch: 'disabled', link: 'href' }],
     HTMLMetaElement: ['meta', { string: 'name httpEquiv=http-equiv content scheme media' }],
     HTMLStyleElement: ['style', { string: 'media type' }],
-    HTMLBodyElement: ['body', { string: 'text link vLink=vlink aLink=alink bgColor=bgcolor background' }],
+    HTMLBodyElement: ['body', { color: 'text link vLink=vlink aLink=alink bgColor=bgcolor', string: 'background' }],
     HTMLHeadingElement: ['h1 h2 h3 h4 h5 h6', { string: 'align' }],
     HTMLParagraphElement: ['p', { string: 'align' }],
     HTMLHRElement: ['hr', { string: 'align color size width', switch: 'noShade=noshade' }],
     HTMLPreElement: ['pre listing xmp', { number: 'width' }],
     HTMLQuoteElement: ['blockquote q', { link: 'cite' }],
-    HTMLOListElement: ['ol', { string: 'type', switch: 'reversed compact', number: 'start' }],
+    HTMLOListElement: ['ol', { string: 'type', switch: 'reversed compact' }],
     HTMLUListElement: ['ul', { string: 'type', switch: 'compact' }],
     HTMLLIElement: ['li', { string: 'type', number: 'value' }],
     HTMLDListElement: ['dl', { switch: 'compact' }],
     HTMLMenuElement: ['menu', { switch: 'compact' }],
     HTMLDirectoryElement: ['dir', { switch: 'compact' }],
     HTMLDivElement: ['div', { string: 'align' }],
-    HTMLAnchorElement: ['a', { string: 'target download ping rel hreflang type charset coords name rev shape referrerPolicy=referrerpolicy', link: 'href' },
+    HTMLAnchorElement: ['a', { string: 'target download ping rel hreflang type charset coords name rev shape', link: 'href' },
         { get text() { return this.textContent; }, set text(text) { this.textContent = text; } }],
-    HTMLAreaElement: ['area', { string: 'alt coords shape target download ping rel referrerPolicy=referrerpolicy', switch: 'noHref=nohref', link: 'href' }],
+    HTMLAreaElement: ['area', { string: 'alt coords shape target download ping rel', switch: 'noHref=nohref', link: 'href' }],
     HTMLDataElement: ['data', { string: 'value' }],
     HTMLTimeElement: ['time', { string: 'dateTime=datetime' }],
     HTMLSpanElement: ['span'],
@@ -412,27 +428,27 @@ const htmlKinds = {
     HTMLModElement: ['ins del', { string: 'dateTime=datetime', link: 'cite' }],
     HTMLPictureElement: ['picture'],
     HTMLSourceElement: ['source', { string: 'type srcset sizes media', number: 'width height', link: 'src' }],
-    HTMLImageElement: ['img', { string: 'alt srcset sizes useMap=usemap referrerPolicy=referrerpolicy decoding loading fetchPriority=fetchpriority name align border', switch: 'isMap=ismap', number: 'hspace vspace', link: 'src longDesc=longdesc lowsrc' }],
-    HTMLIFrameElement: ['iframe', { string: 'srcdoc name allow width height referrerPolicy=referrerpolicy loading align scrolling frameBorder=frameborder marginHeight=marginheight marginWidth=marginwidth', switch: 'allowFullscreen=allowfullscreen', link: 'src longDesc=longdesc' },
+    HTMLImageElement: ['img', { string: 'alt srcset sizes useMap=usemap name align', color: 'border', switch: 'isMap=ismap', link: 'src longDesc=longdesc lowsrc' }],
+    HTMLIFrameElement: ['iframe', { string: 'srcdoc name allow width height align scrolling frameBorder=frameborder', color: 'marginHeight=marginheight marginWidth=marginwidth', switch: 'allowFullscreen=allowfullscreen', link: 'src longDesc=longdesc' },
         { get contentWindow() { return null; }, get contentDocument() { return null; } }],
     HTMLEmbedElement: ['embed', { string: 'type width height align name', link: 'src' }],
-    HTMLObjectElement: ['object', { string: 'type name useMap=usemap width height align archive code standby border codeType=codetype', switch: 'declare', link: 'data' }],
+    HTMLObjectElement: ['object', { string: 'type name useMap=usemap width height align archive code standby codeType=codetype', color: 'border', switch: 'declare', link: 'data codeBase=codebase' }],
     HTMLParamElement: ['param', { string: 'name value type valueType=valuetype' }],
     HTMLMapElement: ['map', { string: 'name' }, { get areas() { return this.getElementsByTagName('area'); } }],
-    HTMLTrackElement: ['track', { string: 'kind srclang label', switch: 'default', link: 'src' }],
+    HTMLTrackElement: ['track', { string: 'srclang label', switch: 'default', link: 'src' }],
     HTMLTableCaptionElement: ['caption', { string: 'align' }],
-    HTMLTableColElement: ['col colgroup', { string: 'align width vAlign=valign', number: 'span' }],
-    HTMLTableSectionElement: ['tbody thead tfoot', { string: 'align vAlign=valign' }, {
+    HTMLTableColElement: ['col colgroup', { string: 'align width vAlign=valign ch=char chOff=charoff' }],
+    HTMLTableSectionElement: ['tbody thead tfoot', { string: 'align vAlign=valign ch=char chOff=charoff' }, {
         insertRow(index = -1) { return insertInto(this, this.rows, index, 'tr'); },
         deleteRow(index) { this.rows[index < 0 ? this.rows.length - 1 : index]?.remove(); } }],
-    HTMLTableRowElement: ['tr', { string: 'align vAlign=valign bgColor=bgcolor' }, {
+    HTMLTableRowElement: ['tr', { string: 'align vAlign=valign ch=char chOff=charoff', color: 'bgColor=bgcolor' }, {
         get rowIndex() { return listIndex(this.closest('table')?.rows, this); },
         get sectionRowIndex() { return listIndex(parentOf(this)?.rows, this); },
         insertCell(index = -1) { return insertInto(this, this.cells, index, 'td'); },
         deleteCell(index) { this.cells[index < 0 ? this.cells.length - 1 : index]?.remove(); } }],
-    HTMLTableCellElement: ['td th', { string: 'headers scope abbr align axis height width vAlign=valign bgColor=bgcolor', number: 'colSpan=colspan rowSpan=rowspan', switch: 'noWrap=nowrap' }, {
+    HTMLTableCellElement: ['td th', { string: 'headers abbr align axis height width vAlign=valign ch=char chOff=charoff', color: 'bgColor=bgcolor', switch: 'noWrap=nowrap' }, {
         get cellIndex() { return listIndex(parentOf(this)?.cells, this); } }],
-    HTMLTableElement: ['table', { string: 'align border frame rules summary width bgColor=bgcolor cellPadding=cellpadding cellSpacing=cellspacing' }, {
+    HTMLTableElement: ['table', { string: 'align border frame rules summary width', color: 'bgColor=bgcolor cellPadding=cellpadding cellSpacing=cellspacing' }, {
         get caption() { return childOf(this, 'caption'); }, set caption(part) { setChild(this, 'caption', part, this.firstChild); },
         get tHead() { return childOf(this, 'thead'); }, set tHead(part) { setChild(this, 'thead', part, this.tBodies[0] || null); },
         get tFoot() { return childOf(this, 'tfoot'); }, set tFoot(part) { setChild(this, 'tfoot', part, null); },
@@ -448,16 +464,16 @@ const htmlKinds = {
             return (rows.length ? parentOf(rows[rows.length - 1]) : this.tBodies[0] || this.createTBody()).appendChild(document.createElement('tr'));
         },
         deleteRow(index) { this.rows[index < 0 ? this.rows.length - 1 : index]?.remove(); } }],
-    HTMLFormElement: ['form', { string: 'acceptCharset=accept-charset autocomplete name rel target', switch: 'noValidate=novalidate' }],
+    HTMLFormElement: ['form', { string: 'acceptCharset=accept-charset name rel target', switch: 'noValidate=novalidate' }],
     HTMLLabelElement: ['label', { string: 'htmlFor=for' }],
-    HTMLInputElement: ['input', { string: 'accept alt autocomplete dirName=dirname defaultValue=value max min name pattern placeholder step formEnctype=formenctype formMethod=formmethod formTarget=formtarget align useMap=usemap',
-        switch: 'defaultChecked=checked disabled formNoValidate=formnovalidate multiple readOnly=readonly required', number: 'maxLength=maxlength minLength=minlength', link: 'src' }],
-    HTMLButtonElement: ['button', { string: 'name value formEnctype=formenctype formMethod=formmethod formTarget=formtarget', switch: 'disabled formNoValidate=formnovalidate' }],
+    HTMLInputElement: ['input', { string: 'accept alt autocomplete dirName=dirname defaultValue=value max min name pattern placeholder step formTarget=formtarget align useMap=usemap',
+        switch: 'defaultChecked=checked disabled formNoValidate=formnovalidate multiple readOnly=readonly required', link: 'src' }],
+    HTMLButtonElement: ['button', { string: 'name value formTarget=formtarget', switch: 'disabled formNoValidate=formnovalidate' }],
     HTMLSelectElement: ['select', { string: 'autocomplete name', switch: 'disabled multiple required', number: 'size' }],
     HTMLDataListElement: ['datalist', {}, { get options() { return this.getElementsByTagName('option'); } }],
     HTMLOptGroupElement: ['optgroup', { string: 'label', switch: 'disabled' }],
     HTMLOptionElement: ['option', { switch: 'disabled defaultSelected=selected' }],
-    HTMLTextAreaElement: ['textarea', { string: 'autocomplete dirName=dirname name placeholder wrap', switch: 'disabled readOnly=readonly required', number: 'maxLength=maxlength minLength=minlength' }],
+    HTMLTextAreaElement: ['textarea', { string: 'autocomplete dirName=dirname name placeholder wrap', switch: 'disabled readOnly=readonly required' }],
     HTMLOutputElement: ['output', { string: 'name' }],
     HTMLProgressElement: ['progress'],
     HTMLMeterElement: ['meter'],
@@ -465,7 +481,7 @@ const htmlKinds = {
     HTMLLegendElement: ['legend', { string: 'align' }],
     HTMLDetailsElement: ['details', { string: 'name', switch: 'open' }],
     HTMLDialogElement: ['dialog', { switch: 'open' }],
-    HTMLScriptElement: ['script', { string: 'type charset integrity referrerPolicy=referrerpolicy event htmlFor=for fetchPriority=fetchpriority', switch: 'noModule=nomodule defer', link: 'src' },
+    HTMLScriptElement: ['script', { string: 'type charset integrity event htmlFor=for', switch: 'noModule=nomodule defer', link: 'src' },
         { get text() { return this.textContent; }, set text(text) { this.textContent = text; },
           get async() { return hasAttribute(this, 'async') || !native.inOrder(this); },
           set async(value) {
@@ -478,10 +494,10 @@ const htmlKinds = {
     HTMLTemplateElement: ['template'],
     HTMLSlotElement: ['slot', { string: 'name' }],
     HTMLCanvasElement: ['canvas'],
-    HTMLMarqueeElement: ['marquee', { string: 'behavior bgColor=bgcolor direction height width', switch: 'trueSpeed=truespeed' }],
-    HTMLFontElement: ['font', { string: 'color face size' }],
+    HTMLMarqueeElement: ['marquee', { string: 'behavior bgColor=bgcolor direction height width', number: 'loop', switch: 'trueSpeed=truespeed' }],
+    HTMLFontElement: ['font', { string: 'face size', color: 'color' }],
     HTMLFrameSetElement: ['frameset', { string: 'cols rows' }],
-    HTMLFrameElement: ['frame', { string: 'name scrolling frameBorder=frameborder', switch: 'noResize=noresize', link: 'src' }],
+    HTMLFrameElement: ['frame', { string: 'name scrolling frameBorder=frameborder', color: 'marginHeight=marginheight marginWidth=marginwidth', switch: 'noResize=noresize', link: 'src longDesc=longdesc' }],
 };
 const listIndex = (list, node) => list ? Array.prototype.indexOf.call(list, node) : -1;
 const childOf = (parent, name) => {
@@ -517,6 +533,43 @@ class HTMLMediaElement extends HTMLElement {}
 html.HTMLMediaElement = HTMLMediaElement;
 html.HTMLVideoElement = class HTMLVideoElement extends HTMLMediaElement {};
 html.HTMLAudioElement = class HTMLAudioElement extends HTMLMediaElement {};
+html.HTMLElement = HTMLElement;
+
+// Attributes where only some words count. A property says the first word after them for all others, and the second one if there's no attribute.
+const smallLetters = text => text.replace(/[A-Z]+/g, letters => letters.toLowerCase());
+const knownWord = (text, words, usual, missing = usual) => text === null ? missing : words.includes(text = smallLetters(text)) ? text : usual;
+const referrers = ['', 'no-referrer', 'no-referrer-when-downgrade', 'same-origin', 'origin', 'strict-origin', 'origin-when-cross-origin', 'strict-origin-when-cross-origin', 'unsafe-url'];
+for (const [kinds, name, words, usual = '', missing] of [['', 'dir', 'ltr rtl auto'], ['', 'inputMode', 'none text tel url email numeric decimal search'],
+    ['', 'enterKeyHint', 'enter done go next previous search send'], ['Anchor Area Image Link Script IFrame', 'referrerPolicy', referrers], ['TableCell', 'scope', 'row col rowgroup colgroup'],
+    ['Button Input', 'formMethod', 'get post dialog', 'get', ''], ['Button Input', 'formEnctype', 'application/x-www-form-urlencoded multipart/form-data text/plain', 'application/x-www-form-urlencoded', ''],
+    ['Link', 'as', 'fetch audio document embed font image manifest object report script sharedworker style track video worker xslt json'], ['Form', 'autocomplete', 'on off', 'on'],
+    ['Track', 'kind', 'subtitles captions descriptions chapters metadata', 'metadata', 'subtitles'], ['Image', 'decoding', 'sync async auto', 'auto'],
+    ['Image IFrame', 'loading', 'lazy eager', 'eager'], ['Image Link Script', 'fetchPriority', 'high low auto', 'auto']])
+    for (const kind of kinds.split(' ')) {
+        const attribute = name.toLowerCase(), all = typeof words === 'string' ? words.split(' ') : words;
+        defineProperty(html[`HTML${kind}Element`].prototype, name, { get() { return knownWord(getAttribute(this, attribute), all, usual, missing); },
+            set(value) { setAttribute(this, attribute, value); }, enumerable: true, configurable: true });
+    }
+
+// And numbers: what they are if there's no good one, the least and the most, and whether anything past those counts as them.
+for (const [kinds, names, usual, least, most = 2 ** 31 - 1, isFlexible = false] of [['TableCell', 'colSpan', 1, 1, 1000, true], ['TableCell', 'rowSpan', 1, 0, 65534, true], ['TableCol', 'span', 1, 1, 1000, true],
+    ['Image Marquee Object', 'hspace vspace', 0, 0], ['Input TextArea', 'maxLength minLength', -1, 0], ['OList', 'start', 1, -(2 ** 31)], ['Input', 'size', 20, 1], ['TextArea', 'cols', 20, 1],
+    ['TextArea', 'rows', 2, 1], ['Marquee', 'scrollAmount', 6, 0], ['Marquee', 'scrollDelay', 85, 0]])
+    for (const kind of kinds.split(' '))
+        for (const name of names.split(' ')) {
+            const attribute = name.toLowerCase();
+            defineProperty(html[`HTML${kind}Element`].prototype, name, {
+                get() {
+                    const [text] = /^[ \t\n\f\r]*[-+]?\d+/.exec(getAttribute(this, attribute) ?? '') ?? [], number = text === undefined ? NaN : +text;
+                    return isFlexible && number >= 0 ? Math.min(most, Math.max(least, number)) : number >= least && number <= most ? number || 0 : usual;
+                },
+                set(value) {
+                    value = usual === -1 || least < 0 ? value | 0 : value >>> 0;
+                    if (value < least && (usual === -1 || name === 'size'))
+                        fail('IndexSizeError', `The value provided (${value}) is not positive or 0.`);
+                    setAttribute(this, attribute, value > 2 ** 31 - 1 || (value < least && !isFlexible) ? usual : value);
+                }, enumerable: true, configurable: true });
+        }
 native.looks('html', 'video', html.HTMLVideoElement.prototype);
 native.looks('html', 'audio', html.HTMLAudioElement.prototype);
 share(html);

@@ -205,7 +205,8 @@ static const struct field fields[] = {
     COLOR(W_border_left_color, border_color[LEFT]), COLOR(W_background_color, background_color), COLOR(W_outline_color, outline_color),
     COLOR(W__webkit_text_fill_color, text_fill), COLOR(W_column_rule_color, column_rule_color), COLOR(W_text_decoration_color, line_color), COLOR(W_stop_color, stop_color),
     PIXELS(W_outline_offset, outline_offset), PIXELS(W_word_spacing, word_spacing), PIXELS(W_letter_spacing, letter_spacing),
-    AMOUNT(W_opacity, opacity), AMOUNT(W_flex_grow, grow), AMOUNT(W_flex_shrink, shrink), AMOUNT(W_fill_opacity, fill_opacity),
+    AMOUNT(W_opacity, opacity), { W_flex_grow, OFFSET(grow), sizeof(float), NUMBER_, NOT_NEGATIVE, NULL },
+    { W_flex_shrink, OFFSET(shrink), sizeof(float), NUMBER_, NOT_NEGATIVE, NULL }, AMOUNT(W_fill_opacity, fill_opacity),
     AMOUNT(W_stroke_opacity, stroke_opacity), AMOUNT(W_stop_opacity, stop_opacity), AMOUNT(W_stroke_miterlimit, miter),
     AMOUNT(W_stroke_dashoffset, dash_start), WORD(W_text_decoration_style, line_style, W_solid, W_double, W_dotted, W_dashed, W_wavy),
 };
@@ -422,11 +423,11 @@ static int read_field(struct making *m, const struct field *f, struct tokens *t)
         return 1;
     }
     default:
-        if (t->at < t->end && t->at->kind == PERCENT) {
+        if (t->at < t->end && t->at->kind == PERCENT && !f->can) {
             *(float *)to = t->at++->number / 100;
             return 1;
         }
-        return read_number(t, &m->context, to);
+        return read_number(t, &m->context, to) && !(f->can & NOT_NEGATIVE && *(float *)to < 0);
     }
 }
 

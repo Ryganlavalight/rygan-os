@@ -80,6 +80,7 @@ struct box {
     float base, last_base;       // where the letters of its first and last line stand, or NOTHING
     struct strut under;          // the margin below it, with those in it that touch it
     float natural_w, natural_h;  // the size of what's in it, if that has one, like a field. NOTHING if not
+    float given;                 // how high the box around it makes it, if that's known before anything is in it, or 0
     float ratio;                 // width by height, or 0
     const char *text;            // of a TEXT_BOX
     size_t length;
@@ -98,6 +99,7 @@ struct box {
     float down;                  // how far what's in a cell or a button was moved down, or where the border of a fieldset begins
     struct { float w, h, around_w, around_h, inside; int is_set, h_counts; } known;  // what it was laid out for, because that can come again
     struct { float w, around_w, around_h, h, inside, base, last_base; int is_set; } natural;  // and how high it is when nobody decides that
+    struct { float w, around_w, around_h, inside; int is_set; } content;  // the same if it doesn't say itself how high it is
     float reach_right, reach_bottom;  // of everything in it, for scrolling
     // The rest is for paint.c.
     struct edges { float left, top, right, bottom; } ink;  // around everything in it, for leaving out what can't be seen
@@ -129,6 +131,10 @@ float upright(const struct box *b);                   // top and bottom
 int holds_away(const struct style *s);                // whether everything in a box like that goes by it, even without a position
 int box_is_above(const struct box *b);                // whether it's a dialog or the like, which goes by the window and lies above everything else
 void scroll_room(const struct box *b, float *right, float *down);  // how far it can be scrolled
+float set_high_around(float h);                       // for measuring widths: how high the inside of the box around is, or NOTHING. Returns what it was
+float own_height(struct box *b, float around_h);      // if that's known before anything is in it
+float keep_shape(struct box *b, int is_height, float size, float around_w, float around_h);  // what limits one side of it also limits the other one
+float content_height(struct box *b, float w, float around_w, float around_h);  // what natural_height() would be if it didn't say anything about that
 float inside_width(struct box *b, int most);          // with its border: how wide what's in it has to be, or would like to be
 float content_width(struct box *b, int most);         // the same, if it doesn't say itself how wide it is
 float fitting_width(struct box *b, float room);       // as wide as what's in it, but not wider than the room

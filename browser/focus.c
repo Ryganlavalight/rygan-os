@@ -249,6 +249,8 @@ struct edit *page_typing(void) {
 // Some pages change as soon as a field isn't empty any more.
 int page_text_changed(struct node *field) {
     const int was_empty = (field->state & IS_EMPTY) != 0, is_empty = field_is_empty(field) != 0;
+    if (field->state & TEXT_MATTERS && field->edit && field->edit->was_wrong != field_is_wrong(field))
+        return restyle(now.page.html);  // the form around it changes, too
     return field->state & TEXT_MATTERS && was_empty != is_empty ? restyle(shown_parent(field)) : 0;
 }
 

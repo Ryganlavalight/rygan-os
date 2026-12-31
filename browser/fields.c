@@ -1,5 +1,5 @@
 // The fields of forms: how big they are, and where the text in them stands.
-#include "paint.h"
+#include "script.h"
 #include <strings.h>
 
 int field_is(const struct node *n) {
@@ -10,9 +10,14 @@ int field_is(const struct node *n) {
 int field_is_off(const struct node *n) {
     if (!field_is(n))
         return 0;
-    for (const struct node *p = n; p && p->kind != FRAGMENT; p = p->parent)  // a group turns off everything in it
-        if (node_has(p, W_disabled) && (p == n || node_is(p, n->name == W_option ? W_optgroup : W_fieldset)))
+    const struct node *below = NULL;  // a group turns off everything in it, but not what's in its title
+    for (const struct node *p = n; p && p->kind != FRAGMENT; below = p, p = p->parent) {
+        const struct node *title = below && node_is(p, W_fieldset) ? p->first : NULL;
+        while (title && !node_is(title, W_legend))
+            title = title->after;
+        if (node_has(p, W_disabled) && (p == n || (node_is(p, n->name == W_option ? W_optgroup : W_fieldset) && (!title || title != below))))
             return 1;
+    }
     return 0;
 }
 
@@ -75,16 +80,19 @@ size_t option_text(const struct node *option, char *to, size_t room) {  // witho
     return length;
 }
 
-static float widest_option(const struct node *n, const struct style *s, float inside) {  // `inside` is how much further right the ones in a group are
+static float widest_option(const struct node *n, const struct style *s, float inside, int with_titles) {  // `inside` is how much further right the ones in a group are
     float widest = 0;
     char text[1000];
-    for (const struct node *o = n->first; o; o = node_next(o, n))
+    for (const struct node *o = n->first; o; o = node_next(o, n)) {
+        const char *label = node_value(o, W_label);
         if (node_is(o, W_option)) {
-            const char *label = node_value(o, W_label);
             const size_t length = label && *label ? strlen(label) : option_text(o, text, sizeof text);
             widest = max2(widest, text_width(s, label && *label ? label : text, length) + (node_is(o->parent, W_optgroup) ? inside : 0));
+        } else if (with_titles && node_is(o, W_optgroup) && label && o->style) {
+            widest = max2(widest, text_width(o->style, label, strlen(label)));
         }
-    return ceilf(widest - 0.01f);
+    }
+    return widest;
 }
 
 struct box *field_box(struct node *n) {
@@ -121,11 +129,11 @@ struct box *field_box(struct node *n) {
         b->natural_h = line * number_in(n, W_rows, 2);
         break;
     case CHOICE_FIELD:
-        b->natural_w = widest_option(n, s, 0) + (s->appearance == W_none ? 0 : 20);
+        b->natural_w = ceilf(widest_option(n, s, text_width(s, "    ", 4), 0) - 0.01f) + (s->appearance == W_none ? 0 : 20);
         b->natural_h = line + (s->appearance == W_none ? 0 : 2);
         break;
     case LIST_FIELD:
-        b->natural_w = widest_option(n, s, 18) + 4;
+        b->natural_w = widest_option(n, s, 18, 1) + 4;
         b->natural_h = number_in(n, W_size, 4) * (ceilf(s->font_size * 1.2f) + 1);
         break;
     case FILE_FIELD:
@@ -219,7 +227,7 @@ int paint_frame(const struct box *b, struct area a) {
     }
 }
 
-static void paint_check(struct area a, int is_round, int is_on, int is_off) {  // is_off: nobody can change it
+static void paint_check(struct area a, int is_round, int is_on, int is_mixed, int is_off) {  // is_off: nobody can change it
     const uint32_t line = is_off ? 0x4d767676 : LINE, on = is_off ? 0xffcfcfcf : BLUE, inside = is_off ? 0x4defefef : 0xffffffff;
     const float x = a.x, y = a.y, w = a.wide, h = a.high;
     const struct paint white = plain(0xffffffff);
@@ -229,8 +237,10 @@ static void paint_check(struct area a, int is_round, int is_on, int is_off) {  /
             rounded((struct area){ x + 0.2f * w, y + 0.2f * h, 0.6f * w, 0.6f * h }, 0.3f * w, on, 0);
         return;
     }
-    rounded(a, 2, is_on ? on : inside, is_on ? 0 : line);
-    if (!is_on)
+    rounded(a, 2, is_on || is_mixed ? on : inside, is_on || is_mixed ? 0 : line);
+    if (is_mixed)
+        rounded((struct area){ x + 0.18f * w, y + 0.42f * h, 0.64f * w, 0.16f * h }, 0.08f * h, 0xffffffff, 0);
+    if (!is_on || is_mixed)
         return;
     struct shape shape = { 0 }, thick = { 0 };
     shape_move(&shape, x + 0.2f * w, y + 0.5f * h);
@@ -322,6 +332,96 @@ int field_is_empty(struct node *n) {
     if (kind == CHECK_FIELD || kind == RADIO_FIELD)
         return !(n->state & CHECKED);
     return node_is(n, W_select) ? !chosen || !*option_value(chosen, text, sizeof text) : !length;
+}
+
+#define LETTERS "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+static int is_mail(const char *text) {
+    const char *at = text + strspn(text, LETTERS ".!#$%&'*+/=?^_`{|}~-");
+    if (at == text || *at != '@')
+        return 0;
+    do {                         // the parts of a name like mail.example.com
+        const size_t length = strspn(++at, LETTERS "-");
+        if (!length || length > 63 || *at == '-' || at[length - 1] == '-')
+            return 0;
+        at += length;
+    } while (*at == '.');
+    return !*at;
+}
+
+// Dates and times in the way of websites, like 2026-12-31, are in their order as texts, too. Returns -1 or 1 if it's too little or too much.
+static int is_out_of(const struct node *n, const char *text, int is_number) {
+    const char *limits[2] = { node_value(n, W_min), node_value(n, W_max) };
+    for (int i = 0; i < 2; i++) {
+        const double differs = !limits[i] || !*limits[i] ? 0 : is_number ? strtod(text, NULL) - strtod(limits[i], NULL) : strcmp(text, limits[i]);
+        if (i ? differs > 0 : differs < 0)
+            return i ? 1 : -1;
+    }
+    return 0;
+}
+
+static int is_off_step(const struct node *n, const char *text) {
+    const char *by = node_value(n, W_step), *base = node_value(n, W_min) ? node_value(n, W_min) : node_value(n, W_value);
+    const double step = by && strtod(by, NULL) > 0 ? strtod(by, NULL) : 1, count = (strtod(text, NULL) - (base ? strtod(base, NULL) : 0)) / step;
+    return !(by && !strcasecmp(by, "any")) && fabs(count - round(count)) > 1e-6;
+}
+
+static int has_wrong_text(struct node *n) {
+    const char *type = node_is(n, W_input) && node_value(n, W_type) ? node_value(n, W_type) : "", *pattern = node_value(n, W_pattern);
+    const int kind = field_kind(n), is_number = !strcasecmp(type, "number");
+    size_t length;
+    char *end;
+    if (kind != TEXT_FIELD && kind != DATE_FIELD)
+        return 0;
+    const char *text = field_text(n, &length);
+    if (!length)
+        return 0;
+    if (!strcasecmp(type, "email") && !node_has(n, W_multiple) && !is_mail(text))
+        return 1;
+    if (!strcasecmp(type, "url") && !scheme_of(text))
+        return 1;
+    if (is_number && (strtod(text, &end), end == text || *end))
+        return 1;
+    if ((is_number || kind == DATE_FIELD) && (is_out_of(n, text, is_number) || (is_number && is_off_step(n, text))))
+        return 1;
+    return scripts && pattern && *pattern && !is_number && kind == TEXT_FIELD && !engine_fits(scripts, pattern, text);  // shortcut: only with scripts
+}
+
+static int is_group_empty(const struct node *n) {  // for radio buttons: one of them has to be on, but none is
+    int is_needed = 0;
+    for (const struct node *top = node_root(n), *o = top; o; o = node_next_seen(o, top))
+        if (node_is(o, W_input) && is_same_group(o, n)) {
+            if (o->state & CHECKED)
+                return 0;
+            is_needed |= node_has(o, W_required);
+        }
+    return is_needed && node_value(n, W_name) && *node_value(n, W_name);
+}
+
+int field_is_checked(const struct node *n) {
+    const int kind = field_kind(n);
+    const char *type = node_value(n, W_type);
+    if (node_is(n, W_form) || node_is(n, W_fieldset))
+        return 1;
+    if (!field_is(n) || n->name == W_option || n->name == W_optgroup || node_has(n, W_readonly) || field_is_off(n) || (kind == NO_FIELD && node_is(n, W_input)))
+        return 0;
+    return !((node_is(n, W_button) || kind == BUTTON_FIELD) && type && (!strcasecmp(type, "button") || !strcasecmp(type, "reset")));
+}
+
+int field_is_wrong(struct node *n) {
+    int is_wrong = n->state & IS_WRONG;
+    const int is_form = node_is(n, W_form), kind = field_kind(n);
+    if (is_form || node_is(n, W_fieldset)) {
+        struct node *top = is_form ? node_root(n) : n;
+        for (struct node *o = node_next_seen(top, top); o && !is_wrong; o = node_next_seen(o, top))
+            is_wrong = o != n && field_is(o) && o->name != W_fieldset && (!is_form || form_of(o) == n) && field_is_checked(o) && field_is_wrong(o);
+        return is_wrong;
+    }
+    n->state |= TEXT_MATTERS;
+    is_wrong = is_wrong || (kind == RADIO_FIELD ? is_group_empty(n) : node_has(n, W_required) && field_is_empty(n)) || has_wrong_text(n);
+    if (n->edit)
+        n->edit->was_wrong = is_wrong;
+    return is_wrong;
 }
 
 struct node *chosen_option(const struct node *select) {
@@ -416,7 +516,7 @@ void paint_field(const struct box *b, struct area a) {
     const float size = min2(a.wide, a.high);  // of a mark. It stays square, even if the page stretches its box
     if (kind == CHECK_FIELD || kind == RADIO_FIELD)
         paint_check(whole((struct area){ a.x + (a.wide - size) / 2, a.y + (a.high - size) / 2, size, size }), kind == RADIO_FIELD,
-                    n->state & CHECKED, is_off);
+                    n->state & CHECKED, kind == CHECK_FIELD && n->state & IS_MIXED, is_off);
     else if (kind == RANGE_FIELD)
         paint_range(n, a, is_off);
     else if (kind == BAR_FIELD)
@@ -462,12 +562,30 @@ void field_forget(struct node *n) {
 
 void field_write(struct node *n, const char *text, size_t length) {
     struct edit *e = field_edit(n);
-    const size_t most = e->most;
-    e->most = 0;                 // that's only for people who type
-    e->mark = 0;
-    e->cursor = e->length;
-    edit_put(e, text, length);
-    e->most = most;
+    if (e->length == length && !memcmp(e->text, text, length)) {  // the cursor stays where it is
+        e->is_new = 1;
+        return;
+    }
+    if (length >= e->room) {
+        heap_drop(e->text, e->room);
+        e->text = heap_take(e->room = length + 100);
+    }
+    memcpy(e->text, text, length);
+    e->text[e->length = length] = 0;
+    e->is_new = 1;
+    edit_move(e, length, 0);
+}
+
+static int has_text(int kind) { return kind == TEXT_FIELD || kind == RANGE_FIELD || kind == COLOR_FIELD || kind == DATE_FIELD; }
+
+// Its type has changed. What's typed stays with it as far as the new type can have it.
+void field_turns(struct node *n, int before) {
+    const int kind = field_kind(n);
+    if (has_text(kind) == has_text(before) && kind != FILE_FIELD)
+        return;
+    if (has_text(before) && n->edit && n->edit->length && kind != FILE_FIELD)
+        change_attribute(n, W_value, n->edit->text, n->edit->length);
+    field_forget(n);
 }
 
 // Radio buttons with the same name belong together, and only one of them can be on.
@@ -476,9 +594,11 @@ int is_same_group(const struct node *a, const struct node *b) {
     return a == b || (name && *name && other && field_kind(b) == RADIO_FIELD && !strcmp(name, other) && form_of(a) == form_of(b) && node_root(a) == node_root(b));
 }
 
-static struct node *select_of(const struct node *option) {
-    struct node *around = node_is(option->parent, W_optgroup) ? option->parent->parent : option->parent;
-    return node_is(around, W_select) ? around : NULL;
+struct node *select_of(const struct node *option) {
+    struct node *around = option->parent;
+    while (around && !node_is(around, W_select))
+        around = around->parent;
+    return around;
 }
 
 // The page has one more option. A list that only shows one always has one that's chosen.
@@ -488,13 +608,19 @@ void option_joins(struct node *option) {
         choice_settle(select);
 }
 
-void field_check(struct node *n, int is_on) {
+void field_joins(struct node *n) {
     struct node *select = node_is(n, W_option) ? select_of(n) : NULL;
-    const int is_radio = field_kind(n) == RADIO_FIELD && is_on, is_only = select && is_on && !node_has(select, W_multiple);
-    struct node *const top = is_radio ? node_root(n) : is_only ? select : NULL;
+    const int is_only = select && !node_has(select, W_multiple);
+    struct node *const top = field_kind(n) == RADIO_FIELD ? node_root(n) : is_only ? select : NULL;
     for (struct node *other = top; other; other = node_next_seen(other, top))
         if (other != n && (is_only ? node_is(other, W_option) : is_same_group(other, n)))
             other->state &= ~CHECKED;
+}
+
+void field_check(struct node *n, int is_on) {
+    struct node *select = node_is(n, W_option) ? select_of(n) : NULL;
+    if (is_on)
+        field_joins(n);
     set_checked(n, is_on);
     n->state |= TOUCHED;
     if (select && !is_on)

@@ -55,6 +55,7 @@ prelude_js:
     .incbin "js/net.js"
     .incbin "js/fonts.js"
     .incbin "js/more.js"
+    .incbin "js/frames.js"
     .incbin "js/extras.js"
     .incbin "js/end.js"
 prelude_js_end:

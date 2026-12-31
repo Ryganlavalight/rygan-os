@@ -81,6 +81,8 @@ static const char *button_type(const struct node *n) {  // NULL if it isn't one
         return type;
     if (node_is(n, W_button) && type && (!strcasecmp(type, "reset") || !strcasecmp(type, "button")))
         return type;
+    if (node_is(n, W_button) && !(type && !strcasecmp(type, "submit")) && (node_has(n, word_of("commandfor", 10)) || node_has(n, word_of("command", 7))))
+        return "button";
     return node_is(n, W_button) || kind == IMAGE_FIELD ? "submit" : NULL;
 }
 

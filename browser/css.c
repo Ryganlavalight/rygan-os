@@ -1615,9 +1615,11 @@ static int has_state(const struct test *t, struct node *n) {
     case W_optional:
         return is_control && !node_has(n, W_required);
     case W_valid:
-        return is_control && !(n->state & IS_WRONG) && !(node_has(n, W_required) && is_empty_input(n));
+        return field_is_checked(n) && !field_is_wrong(n);
     case W_invalid:
-        return is_control && (n->state & IS_WRONG || (node_has(n, W_required) && is_empty_input(n)));
+        return field_is_checked(n) && field_is_wrong(n);
+    case W_indeterminate:
+        return node_is(n, W_progress) ? !node_has(n, W_value) : node_is(n, W_input) && n->state & IS_MIXED;
     case W_placeholder_shown:
         return can_hint(n) && is_empty_input(n);
     case W_open:

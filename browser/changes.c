@@ -71,6 +71,8 @@ static void enter(struct node *top) {
         look_at(n);
         if (n->kind == ELEMENT && n->name == W_script)
             ADD(&new_scripts) = n;
+        if (node_is(n, W_input) && n->state & CHECKED)
+            field_joins(n);
         load_watch(n);
         react(n, "connectedCallback");
     }
@@ -214,11 +216,14 @@ static void look_at_attribute(struct node *n, word name, const char *value) {
     if (node_is(n, W_input) && name == W_checked && !(n->state & TOUCHED))
         n->state = value ? n->state | CHECKED : n->state & ~CHECKED;
     if (node_is(n, W_option) && name == W_selected && !(n->state & TOUCHED)) {
+        struct node *select = select_of(n);
+        for (struct node *o = value && select && !node_has(select, W_multiple) ? select->first : NULL; o; o = node_next(o, select))
+            o->state &= ~CHECKED;    // it takes the place of the one before
         n->state = value ? n->state | CHECKED : n->state & ~CHECKED;
-        struct node *select = node_is(n->parent, W_optgroup) ? n->parent->parent : n->parent;
-        if (node_is(select, W_select))
-            choice_settle(select);
     }
+    struct node *select = node_is(n, W_option) && (name == W_selected || name == W_disabled) ? select_of(n) : node_is(n, W_select) && (name == W_multiple || name == W_size) ? n : NULL;
+    if (select)
+        choice_settle(select);
     if (name == W_value && n->edit && !n->edit->is_new)
         field_forget(n);
     if (name == W_open && node_is(n, W_details))
@@ -241,12 +246,14 @@ static void tell_fields(struct node *top) {  // those that a page has made itsel
 void change_attribute(struct node *n, word name, const char *value, size_t length) {
     const struct attribute *a = node_attribute(n, name);
     const int is_new = a ? !value || a->length != length || memcmp(a->value, value, length) : value != NULL;
-    const int is_custom = n->state & IS_CUSTOM;
+    const int is_custom = n->state & IS_CUSTOM, kind = field_kind(n);
     const JSValue old = (is_watched || is_custom) && a ? new_text(scripts, a->value, a->length) : JS_NULL;
     if (is_new) {
         node_set(n, name, value, length);
         style_attributes_changed(n);
         look_at_attribute(n, name, value);
+        if (node_is(n, W_input) && name == W_type)
+            field_turns(n, kind);
         if (is_on_page(n) && has_rules(n))
             change_rules(node_root(n));
         news |= is_on_page(n) ? LOOKS : 0;

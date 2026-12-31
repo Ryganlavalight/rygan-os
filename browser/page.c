@@ -1,4 +1,5 @@
 // Keeps track of what a page needs from the web, and puts its style sheets into the right order.
+#define _GNU_SOURCE
 #include "script.h"
 #include "font.h"
 
@@ -22,6 +23,8 @@ int page_follow(char address[ADDRESS_ROOM], const char *link) {
 }
 
 // Makes the address of something on the page whole. What's in a style sheet goes by the address of that.
+static void order_imports(const char *text, size_t length, const char *address);
+
 static const char *whole_address(const char *link, size_t *length, char address[ADDRESS_ROOM]) {
     char copy[ADDRESS_ROOM];
     if (*length >= sizeof copy || !*length || *link == '#' || (*length > 5 && same(link, 5, "data:")))
@@ -185,6 +188,8 @@ void page_take(struct file *file, uint8_t *data, size_t size) {
     file->data = data;
     file->size = size;
     file->state = data ? HERE : MISSING;
+    if (file->kind == STYLES && data)
+        order_imports((const char *)data, size, file->address);
     if (file->kind == FONTS) {
         news |= fonts_arrived(file);
         page_moves++;            // scripts can wait for it, even if the page doesn't use it
@@ -261,10 +266,28 @@ struct file *page_sheet(const struct node *n) {
     return page_file(href, strlen(href), STYLES);
 }
 
+// Orders what a style sheet begins with, so that nobody goes on before all of its rules are here.
+static void order_imports(const char *text, size_t length, const char *address) {
+    if (!memmem(text, length, "@import", 7))
+        return;
+    char base[ADDRESS_ROOM];
+    memcpy(base, now.base, sizeof base);
+    memmove(now.base, address, strlen(address) + 1);
+    struct chunk *moment = chunk_new(4096), *before = read_into(moment);
+    css_look_for_imports(text, length);
+    for (size_t i = 0; i < css_imports.count; i++)
+        page_file(css_imports.items[i].at->text, css_imports.items[i].at->length, STYLES);
+    read_into(before);
+    chunk_leave(moment);
+    memcpy(now.base, base, sizeof base);
+}
+
 void page_look_for_sheets(void) {
     for (const struct node *n = now.page.root; n; n = node_next_whole(n, NULL))
         if (n->kind == ELEMENT && n->name == W_link)
             page_sheet(n);
+        else if (n->kind == ELEMENT && n->name == W_style && n->first && for_this_screen(n))
+            order_imports(n->first->text, n->first->length, now.base);
 }
 
 static void add_sheets(struct node *top) {
@@ -423,6 +446,8 @@ void page_open(const uint8_t *data, size_t size, const char *address, const char
     size_t length;
     now.encoding = encoding_of(data, size, type, 1, -1);
     char *text = html_clean(data, size, now.encoding, &length);
+    if (strstr(type, "/xhtml+xml"))
+        text = html_from_xml(text, &length);
     news = STYLES_TOO | PLACES | TITLE;
     scripts_read(text, length);
 }

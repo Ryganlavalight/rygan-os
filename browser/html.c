@@ -1,7 +1,9 @@
 // Turns HTML into a tree. Pages are full of mistakes, and the HTML standard says exactly what comes out of each one. This
 // does what it says, so that every page has the same parts here as in all other browsers.
+#define _GNU_SOURCE
 #include "dom.h"
 #include "entities.h"
+#include <stdio.h>
 
 #define DEEPEST 500              // parts in parts. Chrome has about the same limit
 
@@ -1916,5 +1918,72 @@ char *html_clean(const uint8_t *data, size_t size, int encoding, size_t *length)
         }
     free(plain);
     *length = to - text;
+    return text;
+}
+
+static void put_text(chars *to, const char *text, size_t length) {
+    for (size_t i = 0; i < length; i++)
+        ADD(to) = text[i];
+}
+
+static const char *end_of_tag(const char *at, const char *end) {  // behind its ">"
+    for (char quote = 0; at < end; at++)
+        if (quote)
+            quote = *at == quote ? 0 : quote;
+        else if (*at == '"' || *at == '\'')
+            quote = *at;
+        else if (*at == '>')
+            return at + 1;
+    return end;
+}
+
+// In XML, any part can end with "/>", what's between <![CDATA[ and ]]> has no codes, and scripts and style sheets do have some.
+// shortcut: mistakes don't stop the page, and names with a prefix don't work
+char *html_from_xml(char *text, size_t *length) {
+    static const char whole[] = " area base br col embed hr img input link meta param source track wbr ";
+    const char *end = text + *length;
+    chars out = { 0 };
+    int is_raw = 0;
+    for (const char *at = text; at < end;) {
+        if (end - at >= 12 && !memcmp(at, "<![CDATA[", 9)) {
+            const char *stop = memmem(at, end - at, "]]>", 3);
+            for (at += 9, stop = stop ? stop : end; at < stop; at++)
+                if (*at == '<' && !is_raw)
+                    put_text(&out, "&lt;", 4);
+                else if (*at == '&' && !is_raw)
+                    put_text(&out, "&amp;", 5);
+                else
+                    ADD(&out) = *at;
+            at = stop < end ? stop + 3 : end;
+        } else if (is_raw && end - at > 4 && !memcmp(at, "<!--", 4)) {
+            const char *stop = memmem(at, end - at, "-->", 3);
+            at = stop ? stop + 3 : end;
+        } else if (is_raw && *at == '&') {
+            const char *stop = memchr(at, ';', end - at < 10 ? end - at : 10);
+            char code[10] = { 0 };
+            memcpy(code, at, stop ? stop + 1 - at : 1);
+            put_text(&out, code, replace_codes(code, strlen(code), 0));
+            at += stop ? stop + 1 - at : 1;
+        } else if (*at == '<' && end - at > 3 && (is_letter(at[1]) || at[1] == '/')) {
+            const char *stop = end_of_tag(at, end), *name = at + 1;
+            size_t size = 0;
+            char search[30];
+            while (name + size < stop && !is_blank(name[size]) && name[size] != '/' && name[size] != '>')
+                size++;
+            snprintf(search, sizeof search, " %.*s ", (int)size, name);
+            const int is_closed = stop - at > 3 && stop[-2] == '/';
+            put_text(&out, at, stop - at - (is_closed ? 2 : 0));
+            if (is_closed && !strstr(whole, search))
+                put_text(&out, "></", 3), put_text(&out, name, size);
+            if (is_closed)
+                ADD(&out) = '>';
+            is_raw = !is_closed && (!strcmp(search, " style ") || !strcmp(search, " script "));
+            at = stop;
+        } else {
+            ADD(&out) = *at++;
+        }
+    }
+    text = pool_copy(read_pool(), out.items, *length = out.count);
+    free(out.items);
     return text;
 }

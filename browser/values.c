@@ -44,6 +44,8 @@ FUNCTION(is_checked) {           // or chosen, for an option. With a value, that
     FIELD_OF(n);
     if (argc > 1)
         field_check(n, JS_ToBool(ctx, argv[1]));
+    if (argc > 2)                // a new option: what the page says about it still counts
+        n->state &= ~TOUCHED;
     news |= argc > 1 ? LOOKS : 0;
     return JS_NewBool(ctx, n->state & CHECKED);
 }

@@ -29,6 +29,7 @@ JSValue engine_remembered(JSContext *ctx, JSValueConst object, int which);  // u
 void engine_remember(JSContext *ctx, JSValueConst object, int which, JSValueConst value);
 
 // For objects whose properties come from the page, like the numbers and the names in a list.
+int engine_fits(JSContext *ctx, const char *pattern, const char *text);  // whether all of a text fits the pattern of its field. A wrong pattern fits
 int engine_index(JSAtom name);                               // -1 if it's no number
 const char *engine_name(JSContext *ctx, JSAtom name);        // or NULL if it's a symbol. JS_FreeCString() frees it
 word engine_word(JSContext *ctx, JSAtom name);               // W_NONE if nothing on the page has this name

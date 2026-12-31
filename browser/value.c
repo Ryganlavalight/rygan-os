@@ -510,12 +510,15 @@ static const char color_names[] =
     "yellowgreen 9acd32 ";
 static struct { word name; uint32_t color; } colors[160];
 static int color_count;
+static word first_color;         // the lowest one. A page can have used some of these words before
 
 void colors_start(void) {
     color_count = 0;
+    first_color = 0xffffffff;
     for (const char *at = color_names; *at; at += 7) {
         const char *end = strchr(at, ' ');
-        colors[color_count].name = word_of(at, end - at);
+        const word name = colors[color_count].name = word_of(at, end - at);
+        first_color = name < first_color ? name : first_color;
         at = end + 1;
         colors[color_count++].color = 0xff000000 | strtoul(at, NULL, 16);
     }
@@ -570,7 +573,7 @@ static int color_of(word name, const struct context *c, uint32_t *color) {
         *color = 0xffffff00;
         return 1;
     }
-    if (name < colors[0].name)
+    if (name < first_color)
         return 0;
     for (int i = 0; i < color_count; i++)
         if (colors[i].name == name) {
