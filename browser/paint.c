@@ -692,8 +692,13 @@ static void paint_back(const struct box *b) {
             continue;
         if (b->legend)               // the border starts in the middle of the title
             area.y += b->down, area.high -= b->down;
-        if (b->style->border_collapse == W_collapse && (b->kind == TABLE_BOX || b->kind == CELL_BOX))
+        if (b->style->border_collapse == W_collapse && (b->kind == TABLE_BOX || b->kind == CELL_BOX)) {
+            if (b->kind == CELL_BOX && (b->is_over || b->parent->is_over || b->parent->parent->is_over)) {  // it comes later than the table's lines, but they stay visible
+                area.x += border[LEFT], area.wide -= border[LEFT] + border[RIGHT];
+                area.y += border[TOP], area.high -= border[TOP] + border[BOTTOM];
+            }
             memset(border, 0, sizeof border);  // the table paints these
+        }
         if (b->kind == TABLE_BOX && b->table) {  // without what's written above or below it
             area.y += b->table->top;
             area.high = b->table->h;
@@ -717,7 +722,7 @@ static word shared_style(word style) { return style == W_outset ? W_groove : sty
 // The borders that the cells of a table share.
 static void paint_edges(const struct box *b) {
     const struct table *t = b->table;
-    if (!t || !t->beside || finding)
+    if (!t || !t->beside || finding || b->style->visibility != W_visible)
         return;
     const float top = b->page_y + moved.y + t->top, left = b->page_x + moved.x;
     for (int row = 0; row <= t->row_count; row++) {

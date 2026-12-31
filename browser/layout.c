@@ -790,8 +790,8 @@ void layout(struct box *b, float w, float h, int h_counts, float around_w, float
         inside = layout_grid(b, inner_w, h == NOTHING ? NOTHING : max2(h - sides, 0), least);
         break;
     case TABLE_BOX:
-        inside = layout_table(b, inner_w, h == NOTHING ? NOTHING : max2(h - sides, 0));
-        h = h == NOTHING ? NOTHING : max2(h, inside + sides);
+        inside = layout_table(b, inner_w, h == NOTHING ? NOTHING : max2(h - sides, 0), least);
+        h = max2(h == NOTHING ? 0 : h, inside + sides);
         break;
     default: {
         struct flow f = new_flow();

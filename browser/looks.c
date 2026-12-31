@@ -740,7 +740,7 @@ static void write_look(const struct style *s, const struct box *b, word property
         return;
     }
     case W_tab_size:
-        add_number(to, s->tab_size, "");
+        add_number(to, fabsf(s->tab_size), s->tab_size < 0 ? "px" : "");
         return;
     case W_transition_property: case W_animation_name: {
         const struct motions *m = property == W_transition_property ? &s->change : &s->act;

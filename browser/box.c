@@ -310,7 +310,7 @@ static int is_all_blank(const char *text, size_t length, const struct style *s) 
 }
 
 static int is_mark(char c) {
-    return c > ' ' && c < 127 && !is_letter(c) && !is_digit(c);
+    return c > ' ' && c < 127 && !is_letter(c) && !is_digit(c) && !strchr("$+<=>^`|~", c);
 }
 
 static const struct style *style_kept_blanks(const struct style *around) {
@@ -329,8 +329,11 @@ static size_t first_letter_end(const char *text, size_t length, size_t *start) {
         read_utf8(&at, end);
     if (at < end && !is_blank(*at))
         read_utf8(&at, end);
-    while (at < end && is_mark(*at) && *at != '(' && *at != '[')
-        at++;
+    for (const char *next = at; at < end; at = next) {  // and what belongs to it
+        const uint32_t c = read_utf8(&next, end);
+        if (c < 127 ? !is_mark(c) || strchr("([{-_", c) : c != 0x2019 && c != 0x201d && c != 0x203a && c != 0xbb && c != 0x2026)
+            break;
+    }
     return at - text;
 }
 
@@ -341,7 +344,7 @@ static void add_text(struct builder *b, const char *text, size_t length, const s
     size_t blanks = 0;
     while (blanks < length && is_blank(text[blanks]))
         blanks++;
-    if (is_all_blank(text, length, style) || (holds_items(b->block) && blanks == length)) {
+    if (is_all_blank(text, length, style) || ((is_part || holds_items(b->block)) && blanks == length)) {
         const struct builder *in = b;
         while (in->between)
             in = in->between;
@@ -464,7 +467,12 @@ static struct marker *make_marker(struct node *n, const struct style *item, cons
 }
 
 static void add_marker(struct builder *b, struct node *n) {
-    const struct style *item = n->style, *s = n->marker_style ? n->marker_style : style_anonymous(item, W_inline);
+    const struct style *item = n->style, *s = n->marker_style;
+    if (!s) {
+        struct style *usual = style_anonymous(item, W_inline);
+        usual->text_transform = W_none;
+        s = usual;
+    }
     struct marker *m = make_marker(n, item, s);
     if (!m)
         return;
@@ -527,6 +535,14 @@ static struct box *missing_picture(struct node *n) {
 static void add_node(struct builder *b, struct node *n);
 static void add_box(struct builder *b, struct node *n, const struct style *s, int part);
 
+// The part around it that has a box.
+static struct node *boxed_parent(struct node *n) {
+    do
+        n = shown_parent(n);
+    while (n && n->style && n->style->display == W_contents);
+    return n;
+}
+
 static void add_inside(struct builder *b, struct node *n) {
     struct counter *before = counters;
     static int FLEETING depth;
@@ -549,7 +565,8 @@ static void add_inside(struct builder *b, struct node *n) {
         put_block(place_for(b, FLOW_BOX), rest);
     }
     depth--;
-    counters = before;
+    if (!n->style || n->style->display != W_contents)
+        counters = before;
 }
 
 // An inline part that's faded, moved and so on as a whole can't be taken apart when there are blocks in it.
@@ -608,10 +625,7 @@ static int has_own_flow(const struct box *b, int is_item) {
 // The title of a fieldset sits on its border. It's never one of the boxes in it.
 static int is_title(const struct builder *b, const struct box *box) {
     const struct box *around = b->block;
-    const struct node *parent = shown_parent(box->node);
-    while (parent && parent->style && parent->style->display == W_contents)
-        parent = shown_parent(parent);
-    return node_is(box->node, W_legend) && !box->part && !is_loose(box) && !b->open && around->node == parent && !around->part
+    return node_is(box->node, W_legend) && !box->part && !is_loose(box) && !b->open && around->node == boxed_parent(box->node) && !around->part
            && node_is(around->node, W_fieldset) && !around->legend;
 }
 
@@ -633,7 +647,8 @@ static void put(struct builder *b, struct box *box) {
 static void add_box(struct builder *b, struct node *n, const struct style *s, int part) {
     if (part && (s->has_content <= 0 || s->display == W_none))
         return;
-    count(n, s, part ? n : shown_parent(n), part);
+    if (s->display != W_contents)
+        count(n, s, part ? n : boxed_parent(n), part);
     if (s->display == W_contents) {
         if (part)
             add_content(b, n, s, part);

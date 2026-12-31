@@ -149,4 +149,4 @@
     X(defined) X(modal) X(threeddarkshadow) X(threedface) X(threedhighlight) X(threedlightshadow) X(threedshadow) X(window) X(windowtext) X(_webkit_flex) X(_webkit_inline_flex) \
     X(close_quote) X(open_quote) \
     X(patterncontentunits) X(textlength) X(dominant_baseline) X(mask_type) X(clippathunits) X(maskcontentunits) X(requiredextensions) X(low) X(high) X(optimum) \
-    X(h) X(l) X(c) X(w) X(z) X(display_p3_linear) X(a98_rgb) X(prophoto_rgb) X(rec2020) X(xyz_d50) X(xyz_d65) X(contrast_color) X(activeborder) X(activecaption) X(appworkspace) X(buttonhighlight) X(buttonshadow) X(inactiveborder) X(inactivecaption) X(inactivecaptiontext) X(scrollbar) X(windowframe) X(false)
+    X(h) X(l) X(c) X(w) X(z) X(display_p3_linear) X(a98_rgb) X(prophoto_rgb) X(rec2020) X(xyz_d50) X(xyz_d65) X(contrast_color) X(activeborder) X(activecaption) X(appworkspace) X(buttonhighlight) X(buttonshadow) X(inactiveborder) X(inactivecaption) X(inactivecaptiontext) X(scrollbar) X(windowframe) X(false) X(text_decoration_skip_ink) X(line_break) X(loose)

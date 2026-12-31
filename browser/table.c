@@ -131,6 +131,17 @@ static void find_edges(struct box *b) {
     for (int r = 0; r < rows; r++)
         offer(BESIDE(r, 0), b, LEFT), offer(BESIDE(r, columns), b, RIGHT);
 
+    for (int i = 0; i < t->cell_count; i++) {  // the borders of rows and columns don't go through a cell
+        const struct cell *c = &t->cells[i];
+        for (int r = c->row; r < c->row + c->rows; r++)
+            for (int k = c->column; k < c->column + c->columns; k++) {
+                if (k > c->column)
+                    BESIDE(r, k)->w = 0;
+                if (r > c->row)
+                    ABOVE(r, k)->w = 0;
+            }
+    }
+
     // Everyone gets half of it.
     for (int i = 0; i < t->cell_count; i++) {
         const struct cell *c = &t->cells[i];
@@ -460,10 +471,11 @@ static word cell_align(const struct box *c) {
     return way == W_top || way == W_middle || way == W_bottom ? way : W_baseline;
 }
 
-float layout_table(struct box *b, float w, float h) {
+float layout_table(struct box *b, float w, float h, float least) {
     struct table *t = b->table;
     const float gap_x = spacing(b, 0), gap_y = spacing(b, 1);
     const int columns = t->column_count, rows = t->row_count;
+    const float all_wide = columns ? w - 2 * gap_x : 0;
     measure_columns(b);
     const float room = max2(w - (columns ? gap_x * (columns + 1) : 0), 0);
     if (is_fixed_table(b))
@@ -496,14 +508,14 @@ float layout_table(struct box *b, float w, float h) {
             if ((c->rows > 1) != pass)
                 continue;
             page_steps(10);
-            set_sides(c->box, w);
+            set_sides(c->box, all_wide);
             const float wide = cell_width(t, c, gap_x);
-            float high = natural_height(c->box, wide, w, NOTHING);
+            float high = natural_height(c->box, wide, all_wide, NOTHING);
             high = max2(high, c->box->natural.inside);  // its height is only the least that it gets
             if (c->rows == 1 && cell_align(c->box) == W_baseline) {
                 const float base = c->box->base == NOTHING ? c->box->natural.inside - c->box->border[BOTTOM] - c->box->padding[BOTTOM] : c->box->base;
                 r->base = max2(r->base, base);
-                r->down = max2(r->down, high - base);
+                r->down = max2(r->down, c->box->natural.inside - base);
                 r->h = max2(r->h, r->base + r->down);
             }
             if (c->rows == 1) {
@@ -519,7 +531,7 @@ float layout_table(struct box *b, float w, float h) {
     float all = rows && columns ? gap_y * (rows + 1) : 0;
     for (int i = 0; i < rows; i++)
         all += t->rows[i].h;
-    if (h != NOTHING && h > all) {
+    if (max2(h, least) > all) {
         int first = 0, last = rows;  // the rows of the body get it, if there are some
         while (first < rows && t->rows[first].group && t->rows[first].group->style->display == W_table_header_group)
             first++;
@@ -527,8 +539,8 @@ float layout_table(struct box *b, float w, float h) {
             last--;
         if (first == last)
             first = 0, last = rows;
-        raise_rows(&t->rows[first], last - first, h - all, 0);
-        all = h;
+        raise_rows(&t->rows[first], last - first, max2(h, least) - all, 0);
+        all = max2(h, least);
     }
     t->h = all + upright(b);
     const float inside = lay_captions(b, t->top + t->h, 1) - upright(b);
@@ -554,7 +566,6 @@ float layout_table(struct box *b, float w, float h) {
 
     // The places of everything. Rows are in their group, and cells in their row.
     const float left = columns ? t->columns[b->style->direction == W_rtl ? columns - 1 : 0].x : b->border[LEFT] + b->padding[LEFT];
-    const float all_wide = columns ? w - 2 * gap_x : 0;
     for (int i = 0; i < rows; i++) {
         struct table_row *r = &t->rows[i];
         struct box *row = r->box, *group = r->group;
@@ -573,10 +584,10 @@ float layout_table(struct box *b, float w, float h) {
         struct box *box = c->box;
         const struct table_row *r = &t->rows[c->row], *last = r + c->rows - 1;
         const float high = last->y + last->h - r->y, wide = cell_width(t, c, gap_x);
-        natural_height(box, wide, w, NOTHING);
+        natural_height(box, wide, all_wide, NOTHING);
         const float base = box->base == NOTHING ? box->natural.inside - box->border[BOTTOM] - box->padding[BOTTOM] : box->base;
         const int counts = h != NOTHING || box->style->height.kind != AUTO || r->box->style->height.kind != AUTO;
-        layout(box, wide, high, counts, w, NOTHING);
+        layout(box, wide, high, counts, all_wide, NOTHING);
         const float free = max2(high - box->known.inside, 0);
         const word align = cell_align(box);
         const float down = align == W_top ? 0 : align == W_middle ? free / 2 : align == W_bottom ? free : c->rows == 1 ? max2(r->base - base, 0) : 0;

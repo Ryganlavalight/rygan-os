@@ -23,30 +23,13 @@ static int is_invisible(uint32_t c) {
            || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0x7f && c < 0xa0);
 }
 
-uint32_t letter_upper(uint32_t c) {
-    if ((c >= 'a' && c <= 'z') || (c >= 0xe0 && c <= 0xfe && c != 0xf7) || (c >= 0x3b1 && c <= 0x3c9 && c != 0x3c2) || (c >= 0x430 && c <= 0x44f))
-        return c - 32;
-    if (c >= 0x450 && c <= 0x45f)
-        return c - 80;
-    if (c == 0xff)
-        return 0x178;
-    if ((c >= 0x100 && c <= 0x137) || (c >= 0x14a && c <= 0x177) || (c >= 0x460 && c <= 0x481) || (c >= 0x48a && c <= 0x4bf) || (c >= 0x1e00 && c <= 0x1eff))
-        return c == 0x131 || c == 0x138 ? c : c & ~1u;
-    if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17e))
-        return c & 1 ? c : c - 1;
-    return c;
-}
+// A letter as a big or a small one. That can be more than one, like "SS" for the German sharp s. Returns how many. QuickJS knows them all.
+enum { TO_BIG, TO_SMALL };
+int lre_case_conv(uint32_t *letters, uint32_t letter, int way);
 
-static uint32_t letter_lower(uint32_t c) {
-    if ((c >= 'A' && c <= 'Z') || (c >= 0xc0 && c <= 0xde && c != 0xd7) || (c >= 0x391 && c <= 0x3a9 && c != 0x3a2) || (c >= 0x410 && c <= 0x42f))
-        return c + 32;
-    if (c >= 0x400 && c <= 0x40f)
-        return c + 80;
-    if ((c >= 0x100 && c <= 0x137) || (c >= 0x14a && c <= 0x177) || (c >= 0x460 && c <= 0x481) || (c >= 0x48a && c <= 0x4bf) || (c >= 0x1e00 && c <= 0x1eff))
-        return c == 0x130 ? 'i' : c == 0x138 ? c : c | 1;
-    if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17e))
-        return c & 1 ? c + 1 : c;
-    return c;
+uint32_t letter_upper(uint32_t c) {
+    uint32_t letters[3];
+    return c - 'a' < 26 ? c - 32 : c < 128 || lre_case_conv(letters, c, TO_BIG) != 1 ? c : letters[0];
 }
 
 struct letter letter_of(const struct style *s, uint32_t c) {
@@ -162,6 +145,15 @@ static int breaks_between(uint32_t a, uint32_t b, uint32_t before_a) {
     return (is_wide(a) && b != '-' && b != '"' && b != '\'') || (is_wide(b) && a != '"' && a != '\'' && a != '/');
 }
 
+// "word-break: break-all" cuts words everywhere, but keeps signs at their words. "line-break: anywhere" doesn't.
+static int cuts_words(const struct style *s) {
+    return s->word_break == W_break_all || s->line_break == W_anywhere;
+}
+
+static int can_tear(const struct style *s, uint32_t a, uint32_t b) {
+    return s->line_break == W_anywhere || (!is_closing(b) && !is_opening(a) && !is_in(a, "\"'") && !is_in(b, "\"'-") && a != 0xa0 && b != 0xa0);
+}
+
 // First, everything in the box is cut into bits.
 struct collector {
     struct lines *l;
@@ -169,6 +161,7 @@ struct collector {
     int starts_word;             // for "text-transform: capitalize"
     uint32_t last, before_last;  // letters
     int may_break;               // between the last letter and the next one, even if that one is in a part without line breaks
+    const struct style *tears;   // of the last text, if its words can be cut everywhere
     size_t solid;                // the number of the last bit that isn't the side of a box, plus 1
 };
 
@@ -222,10 +215,14 @@ static void collect_text(struct collector *c, struct box *t) {
                 add_letter(c, tab, ' ');
                 c->l->bits[tab].can_end = wraps;
                 c->solid = tab + 1;
+                c->after_blank = 0;
+                c->last = letter;
                 continue;
             }
             const int goes_on = keeps && c->solid == c->l->bit_count && c->solid && c->l->bits[c->solid - 1].kind == BLANKS && c->l->bits[c->solid - 1].box == t;
-            const size_t blank = goes_on ? c->solid - 1 : add_bit(c, BLANKS, t);
+            if (s->white_space == W_break_spaces && s->line_break == W_anywhere && c->solid)
+                c->l->bits[c->solid - 1].can_end = 1;
+            const size_t blank = goes_on ? c->solid - 1 : add_bit(c, s->white_space == W_break_spaces ? WORD : BLANKS, t);  // those take their place like letters
             c->l->bits[blank].can_end = wraps;
             c->l->bits[blank].drops = !keeps;
             add_letter(c, blank, ' ');
@@ -240,34 +237,35 @@ static void collect_text(struct collector *c, struct box *t) {
                 c->solid = word = add_bit(c, WORD, t) + 1;
                 c->after_blank = 0;
             }
-            if ((letter == 0xad || letter == 0x200b) && c->solid && wraps) {
+            if (((letter == 0xad && s->hyphens != W_none) || letter == 0x200b) && c->solid && wraps) {
                 if (!c->l->bits[c->solid - 1].can_end)
                     c->l->bits[c->solid - 1].can_end = letter == 0xad ? 2 : 1;
                 word = 0;
             }
             continue;
         }
-        if (s->text_transform == W_uppercase || (s->text_transform == W_capitalize && c->starts_word))
-            letter = letter_upper(letter);
-        if (s->text_transform == W_lowercase)
-            letter = letter_lower(letter);
+        uint32_t letters[3] = { letter };
+        const int gets_big = s->text_transform == W_uppercase || (s->text_transform == W_capitalize && c->starts_word);
+        const int count = gets_big || s->text_transform == W_lowercase ? lre_case_conv(letters, letter, gets_big ? TO_BIG : TO_SMALL) : 1;
+        letter = letters[0];
         c->starts_word = !is_word_letter(letter) && letter != '\'' && letter != 0x2019;
-        const int sharp_s = letter == 0xdf && s->text_transform == W_uppercase;
         if ((wraps || c->may_break) && c->solid && !is_blank_letter(c->last)
-            && (c->l->bits[c->solid - 1].kind == WHOLE || (c->last && breaks_between(c->last, letter, c->before_last)))) {
+            && (c->l->bits[c->solid - 1].kind == WHOLE || (c->last && (breaks_between(c->last, letter, c->before_last)
+                                                                       || (!word && c->tears && can_tear(c->tears, c->last, letter)))))) {
             c->l->bits[c->solid - 1].can_end = 1;
             word = 0;
         }
         if (!word)
             word = add_bit(c, WORD, t) + 1;
-        for (int i = 0; i <= sharp_s; i++)
-            add_letter(c, word - 1, sharp_s ? 'S' : letter);
+        for (int i = 0; i < count; i++)
+            add_letter(c, word - 1, letters[i]);
         c->solid = word;
         c->after_blank = 0;
         c->before_last = c->last;
         c->last = letter;
         c->may_break = wraps;
     }
+    c->tears = wraps && cuts_words(s) ? s : NULL;
 }
 
 static int has_side(const struct box *b, int side) {  // an inline box that takes some space there
@@ -396,7 +394,7 @@ int has_no_lines(struct box *b) {
 }
 
 static int can_split(const struct style *s) {
-    return s->overflow_wrap != W_normal || s->word_break == W_break_all || s->word_break == W_break_word;
+    return s->overflow_wrap != W_normal || cuts_words(s) || s->word_break == W_break_word;
 }
 
 // How wide the letters of a bit are, from the first one to the last one that fits. Returns where the next one starts.
@@ -411,6 +409,34 @@ static uint32_t letters_that_fit(const struct lines *l, const struct bit *bit, u
     return fits - l->text - bit->start;
 }
 
+// Where a word can be cut, at `end` or before that. Returns `from` if that can't be done.
+static uint32_t tear_before(const struct lines *l, const struct bit *bit, uint32_t from, uint32_t end, float *w) {
+    const char *text = l->text + bit->start, *stop = text + bit->length;
+    for (; end > from; end--) {
+        const char *next = text + end, *last = next - 1;
+        while (last > text && (*last & 0xc0) == 0x80)
+            last--;
+        if ((*next & 0xc0) != 0x80 && can_tear(bit->box->style, read_utf8(&last, stop), read_utf8(&next, stop)))
+            break;
+    }
+    struct bit part = *bit;
+    part.length = end;
+    *w = 0;
+    if (end > from)
+        letters_that_fit(l, &part, from, INFINITY, w);
+    return max2(end, from);
+}
+
+static float tab_width(const struct bit *bit, const struct style *s, float used) {  // with the style of the block that it's in
+    const float size = bit->box->style->tab_size, stop = size < 0 ? -size : size * (letter_of(s, ' ').advance + s->letter_spacing + s->word_spacing);
+    const float w = stop > 0 ? stop - fmodf(used, stop) : 0;
+    return w > 0 && w < letter_of(s, '0').advance / 2 ? w + stop : w;
+}
+
+static int hangs(const struct bit *bit) {  // blanks that are kept can stand over the end of a line
+    return !bit->drops && (bit->kind == BLANKS || bit->kind == TAB) && bit->can_end && bit->box->style->white_space == W_preserve;
+}
+
 static float outer_width(const struct box *b) {
     return b->w + b->margin[LEFT] + b->margin[RIGHT];
 }
@@ -418,11 +444,14 @@ static float outer_width(const struct box *b) {
 // How wide the box has to be at least, and how wide it would be with lines that never end.
 void measure_lines(struct box *b) {
     struct lines *l = lines_of(b);
+    int tears = 0;               // whether the last word can be cut everywhere, even at its end
     float least = 0, most = 0, part = 0, blanks = 0, all = length_has_part(b->style->indent) ? 0 : length_of(b->style->indent, 0), sides = 0;
     part = all;
     for (size_t i = 0; i < l->bit_count; i++) {
         const struct bit *bit = &l->bits[i];
         float w = bit->w, w_least = w;
+        if (tears && (bit->kind == STARTS || bit->kind == WORD))
+            part = 0, tears = 0;
         switch (bit->kind) {
         case STARTS: case ENDS: {
             struct box *box = bit->box;
@@ -456,6 +485,10 @@ void measure_lines(struct box *b) {
                 continue;
             }
             break;
+        case TAB:
+            w = tab_width(bit, b->style, all + blanks);
+            w_least = tab_width(bit, b->style, part);
+            break;
         case WHOLE:
             set_sides(bit->box, 0);
             w = bit->box->margin[LEFT] + bit->box->margin[RIGHT];
@@ -463,16 +496,17 @@ void measure_lines(struct box *b) {
             w += content_width(bit->box, 1);
             break;
         case WORD:
-            if (bit->box->style->overflow_wrap == W_anywhere || bit->box->style->word_break == W_break_all || bit->box->style->word_break == W_break_word) {
+            if (bit->box->style->overflow_wrap == W_anywhere || cuts_words(bit->box->style) || bit->box->style->word_break == W_break_word) {
                 float one;
                 letters_that_fit(l, bit, 0, 0, &one);
                 w_least = min2(w, bit->box->style->font_size);
+                tears = !cuts_words(bit->box->style);
             }
             break;
         }
         all += blanks + w;
         blanks = 0;
-        part += w_least;
+        part += hangs(bit) ? 0 : w_least;
         least = max2(least, part);
         if (bit->can_end)
             part = 0;
@@ -527,12 +561,6 @@ static void put_float(struct maker *m, struct box *b) {
     place_float(b, m->flow, m->x, m->y, m->w, m->around_h, m->y + m->top);
     b->x += m->b->border[LEFT] + m->b->padding[LEFT];
     b->y += m->b->border[TOP] + m->b->padding[TOP];
-}
-
-static float tab_width(const struct bit *bit, float used) {
-    const struct style *s = bit->box->style;
-    const float stop = max2(1, s->tab_size * (letter_of(s, ' ').advance + s->letter_spacing + s->word_spacing));
-    return stop - fmodf(used, stop);
 }
 
 static float hyphen_width(const struct bit *bit) {
@@ -596,6 +624,11 @@ static struct stop fill(struct maker *m, size_t start, uint32_t letters, float i
             stop.newline = b;
             return stop;
         }
+        case TAB:
+            w = tab_width(bit, m->b->style, m->left + used + blanks);
+            if (!hangs(bit))
+                break;
+            // fall through
         case BLANKS:
             if (bit->drops && !is_solid)
                 continue;
@@ -607,9 +640,6 @@ static struct stop fill(struct maker *m, size_t start, uint32_t letters, float i
             lay_loose(b, m->w, m->around_h);
             w = outer_width(b);
             break;
-        case TAB:
-            w = tab_width(bit, used + blanks);
-            break;
         }
         if (from)
             letters_that_fit(l, bit, from, INFINITY, &w);
@@ -617,11 +647,12 @@ static struct stop fill(struct maker *m, size_t start, uint32_t letters, float i
         if (used + blanks + w > room + 0.02f) {
             const struct style *s = b->style;
             const int can_wrap = bit->kind == WORD && s->text_wrap == W_wrap;
-            if (stop.is_set && !(can_wrap && s->word_break == W_break_all))
+            if (stop.is_set && !(can_wrap && cuts_words(s)))
                 return stop;
             const int splits = can_wrap && can_split(s);
             float fits = 0;
-            uint32_t end = splits ? letters_that_fit(l, bit, from, room - used - blanks, &fits) : from;
+            uint32_t end = splits ? letters_that_fit(l, bit, from, room - used - blanks + 0.02f, &fits) : from;
+            end = splits && cuts_words(s) && end < bit->length ? tear_before(l, bit, from, end, &fits) : end;
             const float next = !is_solid && end <= from && room < m->w - 0.02f ? flow_next(m->flow, m->y + m->top) : NOTHING;
             if (next != NOTHING) {  // there could be more room further down, below a float
                 m->top = next - m->y;
@@ -632,8 +663,10 @@ static struct stop fill(struct maker *m, size_t start, uint32_t letters, float i
                 continue;
             }
             if (splits) {
-                if (end <= from && stop.is_set)
+                if (stop.is_set && end <= from)
                     return stop;
+                if (is_solid && end <= from && !cuts_words(s))
+                    return stop_at(m, i, used);
                 if (end <= from) {  // at least one, or it would never end
                     const char *at = l->text + bit->start + from;
                     read_utf8(&at, l->text + bit->start + bit->length);
@@ -644,6 +677,14 @@ static struct stop fill(struct maker *m, size_t start, uint32_t letters, float i
                     stop.letters = end;
                     return stop;
                 }
+            }
+        }
+        if (bit->kind == WORD && !bit->can_end && cuts_words(b->style) && b->style->text_wrap == W_wrap) {
+            float fits;              // if what comes next doesn't fit, the last letter goes with it
+            const uint32_t end = tear_before(l, bit, from, bit->length - 1, &fits);
+            if (end > from) {
+                before = stop, stop = stop_at(m, i, used + blanks + fits);
+                stop.letters = end;
             }
         }
         used += blanks + w;
@@ -760,7 +801,10 @@ static void close_level(struct maker *m, float x, int ends) {
 
 static int count_blanks(const struct lines *l, const struct piece *p) {
     int count = 0;
-    for (uint32_t i = 0; i < p->length; i++)
+    uint32_t end = p->length;
+    while (end && p->hangs > 0 && l->text[p->start + end - 1] == ' ')
+        end--;                   // nobody sees these
+    for (uint32_t i = 0; i < end; i++)
         count += l->text[p->start + i] == ' ' || (l->text[p->start + i] == '\xc2' && l->text[p->start + i + 1] == '\xa0');
     return count;
 }
@@ -771,8 +815,6 @@ static void justify(struct maker *m, struct line *line, float room, float used) 
     for (size_t i = line->first; i < l->piece_count; i++) {
         const struct piece *p = &l->pieces[i];
         blanks += p->length ? count_blanks(l, p) : 0;
-        for (uint32_t k = p->length; k && p->hangs > 0 && l->text[p->start + k - 1] == ' '; k--)
-            blanks--;            // nobody sees these
     }
     if (!blanks || room <= used)
         return;
@@ -915,7 +957,7 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
             } else {
                 text->length = bit->start + bit->length - text->start;
                 x += w;
-                kept += b->style->text_wrap == W_wrap && b->style->white_space == W_preserve ? w : 0;
+                kept += hangs(bit) ? w : 0;
                 text->w = x - text->x;
                 is_solid = 1;
             }
@@ -948,7 +990,7 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
             const uint32_t end = stop->letters && i == stop->bit ? stop->letters : bit->length;
             if (bit->kind == TAB) {
                 use_blanks(&l->pieces[blank_text], blank_end, &x, &blanks);
-                w = tab_width(bit, x);
+                w = tab_width(bit, m->b->style, m->left + x);
                 text = NULL;
             } else if (letters || end < bit->length) {
                 struct bit part = *bit;
@@ -966,7 +1008,8 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
                 text->h = letters_up(b->style) + letters_down(b->style);
             }
             x += blanks + w;
-            blanks = kept = 0;
+            blanks = 0;
+            kept = hangs(bit) ? kept + w : 0;
             text->w = x - text->x;
             level->up = max2(level->up, bit->up ? bit->up : level->up);
             level->down = max2(level->down, bit->up ? bit->down : level->down);

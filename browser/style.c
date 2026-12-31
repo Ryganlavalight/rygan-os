@@ -180,7 +180,8 @@ static const struct field fields[] = {
          W__webkit_match_parent, W_match_parent, W__internal_center),
     WORD(W_text_align_last, text_align_last, W_auto, W_start, W_end, W_left, W_right, W_center, W_justify),
     WORD(W_text_transform, text_transform, W_none, W_uppercase, W_lowercase, W_capitalize, W_full_width),
-    WORD(W_word_break, word_break, W_normal, W_break_all, W_keep_all, W_break_word),
+    WORD(W_word_break, word_break, W_normal, W_break_all, W_keep_all, W_break_word), WORD(W_line_break, line_break, W_auto, W_loose, W_normal, W_strict, W_anywhere),
+    WORD(W_hyphens, hyphens, W_none, W_manual, W_auto), WORD(W_text_decoration_skip_ink, skip_ink, W_auto, W_none, W_all),
     WORD(W_overflow_wrap, overflow_wrap, W_normal, W_break_word, W_anywhere),
     WORD(W_visibility, visibility, W_visible, W_hidden, W_collapse),
     WORD(W_direction, direction, W_ltr, W_rtl),
@@ -2069,7 +2070,9 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         read_px(t, c, &s->spacing[1]);
         return 1;
     case W_tab_size:
-        return read_number(t, c, &s->tab_size) || read_px(t, c, &number);
+        if (read_number(t, c, &number))
+            return number >= 0 ? s->tab_size = number, 1 : 0;
+        return read_px(t, c, &number) && number >= 0 ? s->tab_size = -number, 1 : 0;  // so many dots, not blanks
     case W_quotes:
         s->quotes = t->at;
         s->quote_count = t->at < t->end && t->at->kind == STRING ? t->end - t->at : t->at->name == W_none ? -1 : 0;
@@ -2179,7 +2182,7 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         return 1;
     // What this browser knows, but doesn't need: nothing moves in it, and it has its own pointer and bars.
     case W_user_select: case W_resize: case W_touch_action: case W_caret_color:
-    case W_accent_color: case W_scrollbar_color: case W_scrollbar_gutter: case W_hyphens: case W_orphans:
+    case W_accent_color: case W_scrollbar_color: case W_scrollbar_gutter: case W_orphans:
     case W_widows: case W_break_after: case W_break_before: case W_text_rendering: case W_vector_effect: case W_zoom:
     case W_column_span: case W_perspective_origin: case W_font_smooth:
     case W_border_image: case W_writing_mode:
@@ -2204,7 +2207,7 @@ word style_name(word property) {
             W_flex_direction, W_flex_wrap, W_flex_flow, W_flex_grow, W_flex_shrink, W_flex_basis, W_order, W_align_items, W_align_self, W_justify_content,
             W_align_content, W_transform, W_transform_origin, W_border_radius, W_box_shadow, W_filter, W_perspective, W_transform_style, W_backface_visibility, W_user_select, W_clip_path,
             W_background_clip,
-            W_background_size, W_columns, W_column_count, W_column_gap, W_column_width, W_animation, W_animation_name, W_animation_fill_mode, W_hyphens,
+            W_background_size, W_columns, W_column_count, W_column_gap, W_column_width, W_animation, W_animation_name, W_animation_fill_mode, W_hyphens, W_line_break,
             W_text_decoration_line, W_margin_start, W_margin_end, W_padding_start, W_tab_size, W_transition, W_transition_property, W_transition_duration,
             W_transition_delay, W_animation_duration, W_animation_delay, W_animation_iteration_count, 0 };
         const word *n = new;
@@ -2785,6 +2788,15 @@ static int how_far_apart(const struct style *s) {
     return apart;
 }
 
+// The lines of the parts around a block go by the letters of that block.
+static const struct underline *underlines_for(const struct style *s, const struct underline *u) {
+    if (!u)
+        return NULL;
+    struct underline new = *u;
+    new.font_size = s->font_size, new.fonts = s->fonts, new.next = underlines_for(s, u->next);
+    return style_keep(&new, sizeof new);
+}
+
 // The last touches, once everything is applied.
 static void finish(struct making *m, int is_root) {
     struct style *s = m->style;
@@ -2837,9 +2849,13 @@ static void finish(struct making *m, int is_root) {
     if (s->text_align == W__internal_center)  // the headings of a table are in the middle, unless something around them says more
         s->text_align = m->parent->text_align == W_start ? W_center : m->parent->text_align;
     // An underline also goes below the text of other parts in this one, but not below what has a place of its own.
-    if (leaves || s->floats != W_none || s->display == W_inline_block || s->display == W_inline_flex || s->display == W_inline_table || s->display == W_inline_grid)
+    const int is_boxless = s->display == W_contents;
+    if (!is_boxless && (leaves || s->floats != W_none || s->display == W_inline_block || s->display == W_inline_flex || s->display == W_inline_table
+                        || s->display == W_inline_grid))
         s->underlines = NULL;
-    if (s->line_more) {
+    else if (!is_boxless && s->display != W_inline && s->underlines && (s->fonts != m->parent->fonts || s->font_size != m->parent->font_size))
+        s->underlines = underlines_for(s, s->underlines);
+    if (s->line_more && !is_boxless) {
         const struct underline new = { s->line_more, s->line_style, s->line_color, s->font_size, s->line_size, s->line_offset, s->fonts, s->underlines };
         s->underlines = style_keep(&new, sizeof new);
     }
@@ -2939,6 +2955,8 @@ static struct style *make_style(struct node *n, const struct style *around, word
     for (const struct frames *f = NULL;;) {
         new = usual_style;
         memcpy(s, around, OFFSET(own));
+        if (pseudo == W_marker)
+            s->text_transform = W_none;
         if (n->space == SVG && !(n->name == W_svg && n->parent && n->parent->space == HTML))
             s->turn_origin = (struct position){ 0 };
         set_variables(&m);
@@ -3151,9 +3169,9 @@ extern const char browser_css[], browser_css_end[];
 
 // Properties that don't matter here. Scripts still can write them, and see what's usual.
 const struct unused style_unused[] = {
-    { "auto", "alignment-baseline color-rendering dominant-baseline font-optical-sizing forced-color-adjust hyphenate-character image-rendering line-break overflow-anchor "
+    { "auto", "alignment-baseline color-rendering dominant-baseline font-optical-sizing forced-color-adjust hyphenate-character hyphenate-limit-chars image-rendering overflow-anchor "
               "overscroll-behavior overscroll-behavior-block overscroll-behavior-inline overscroll-behavior-x overscroll-behavior-y scroll-behavior "
-              "shape-rendering text-decoration-skip-ink text-justify text-size-adjust "
+              "shape-rendering text-justify text-size-adjust "
               "text-underline-position font-synthesis-weight font-synthesis-style font-synthesis-small-caps page-break-after page-break-before page-break-inside "
               "-webkit-font-smoothing -webkit-locale -webkit-user-drag -webkit-text-size-adjust" },
     { "none", "border-image-source font-size-adjust marker-end marker-mid "
@@ -3236,7 +3254,7 @@ void style_prepare(void) {
     *s = (struct style){
         .color = 0xff000000, .text_fill = CURRENT, .families = families, .font_size = 16, .size_word = 4, .line_height = NOTHING, .line_factor = NOTHING, .tab_size = 8, .weight = 400,
         .text_align = W_start, .text_align_last = W_auto, .text_transform = W_none, .white_space = W_collapse, .text_wrap = W_wrap,
-        .word_break = W_normal, .overflow_wrap = W_normal, .visibility = W_visible, .cursor = W_auto, .direction = W_ltr, .list_type = W_disc,
+        .word_break = W_normal, .line_break = W_auto, .hyphens = W_manual, .skip_ink = W_auto, .overflow_wrap = W_normal, .visibility = W_visible, .cursor = W_auto, .direction = W_ltr, .list_type = W_disc,
         .list_position = W_outside, .border_collapse = W_separate, .caption_side = W_top, .empty_cells = W_show, .pointer_events = W_auto,
         .fill = { .kind = INK, .color = 0xff000000 }, .stroke_width.px = 1, .fill_opacity = 1, .stroke_opacity = 1, .miter = 4, .fill_rule = W_nonzero,
         .clip_rule = W_nonzero, .line_cap = W_butt, .line_join = W_miter, .text_anchor = W_start, .kerning = W_auto, .display = W_inline, .position = W_static,
