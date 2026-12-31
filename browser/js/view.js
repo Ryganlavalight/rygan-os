@@ -159,8 +159,12 @@ show(Element.prototype, {
     requestPointerLock() {},
 });
 show(Document.prototype, {
-    elementFromPoint(x, y) { return native.seenFrom(native.at(x, y), this); },
+    elementFromPoint(x, y) {
+        need(arguments.length, 2, 'elementFromPoint');
+        return native.seenFrom(native.at(x, y), this);
+    },
     elementsFromPoint(x, y) {
+        need(arguments.length, 2, 'elementsFromPoint');
         const all = seenAt(this, x, y);
         if (all.length && !all.includes(document.documentElement))  // it's behind everything, even where it paints nothing
             all.push(document.documentElement);

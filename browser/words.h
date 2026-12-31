@@ -163,4 +163,5 @@
     X(weight) \
     X(initial_only) X(fullscreen) X(paged) X(slow) X(less) X(more) X(custom) X(font_format) X(font_tech) X(at_rule) X(opentype) X(truetype) X(woff) \
     X(woff2) X(features_opentype) X(variations) X(tan) X(asin) X(acos) X(atan) X(atan2) X(log) X(exp) \
-    X(to_zero)
+    X(to_zero) \
+    X(font_width) X(semi_condensed) X(semi_expanded) X(extra_expanded) X(ultra_expanded)

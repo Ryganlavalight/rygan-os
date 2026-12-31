@@ -56,6 +56,8 @@ struct face {                    // and @font-face: a font of the page. Several 
     word family;
     float weight[2];             // from, to
     int is_open;                 // nobody says how bold it is, so it's as bold as the file can be
+    float wide[2];               // its letters: 100 is usual
+    int is_any_width;            // the same for that
     int italic;
     struct tokens all, sources;  // everything that the page says about it, and where to get it, the best place first
     const uint32_t (*ranges)[2]; // the characters that it's for: from, to
@@ -84,6 +86,7 @@ const struct frames *css_frames(const struct node *node, word name);  // that th
 const struct custom *css_custom(word name);
 const struct face *const *css_faces(const struct scope *rules, int *count);  // all fonts in there, in their order. NULL is the page
 int css_is_name(const char *text);                             // so it doesn't need quotes
+float css_font_width(const struct token *t);                 // 75 for "condensed" or 75%, or NOTHING
 word css_family(struct tokens name, int as_written);         // the name of a font, or 0 if it doesn't make sense. In small letters if that doesn't matter
 int css_media(struct tokens query);                          // whether it's true for this screen
 int css_supports(struct tokens condition);                   // or for this browser

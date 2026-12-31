@@ -209,6 +209,7 @@ static struct font *font_add(const uint8_t *data, size_t size, word family, int 
 // What the page wants on each axis of the font: "wght" 500, "FILL" 1
 static void set_axes(struct font *f, const struct face *face, const struct wish *wish) {
     vary_set(f, TAG('w', 'g', 'h', 't'), face->is_open ? wish->weight : max2(face->weight[0], min2(wish->weight, face->weight[1])));
+    vary_set(f, TAG('w', 'd', 't', 'h'), face->is_any_width ? wish->wide : max2(face->wide[0], min2(wish->wide, face->wide[1])));
     vary_set(f, TAG('s', 'l', 'n', 't'), wish->italic && face->italic ? -14 : 0);
     if (wish->size)
         vary_set(f, TAG('o', 'p', 's', 'z'), wish->size);

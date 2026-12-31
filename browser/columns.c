@@ -9,6 +9,7 @@ struct slice {
     int line;                              // -1 if it isn't one
     float ended;                           // if a column has to begin with it: where what's before it ends, with the margin
     uint8_t is_new, is_held, is_empty;     // a column has to begin with it. It should stay with what's before it. It can be cut anywhere
+    uint8_t is_beside;                     // that's true, and it floats, so the text beside it says where it's cut
 };
 static LIST(struct slice) slices;
 static LIST(float) tops;                   // of the columns in one row
@@ -20,7 +21,11 @@ static const struct box *all;              // the box with the columns
 enum { NEW = 1, HELD = 2 };
 
 static int is_whole(const struct box *b) {
-    return b != all && (b->kind != FLOW_BOX || b->style->apart & APART_HEIGHT || (b->own_flow && (b->style->display != W_flow_root || is_loose(b))));
+    if (b == all)
+        return 0;
+    if (b->kind != FLOW_BOX || b->style->apart & APART_HEIGHT)
+        return 1;
+    return b->style->floats != W_none ? cuts_off(b, 1) || (b->node && b->node->name == W_img) : b->own_flow && b->style->display != W_flow_root;
 }
 
 static const struct box *in_flow(const struct box *b, int is_back) {
@@ -47,13 +52,21 @@ static void add_slice(struct slice s, int wishes) {
     ADD(&slices) = s;
 }
 
+static void add_slices(const struct box *b, float y, float from, float ended, int wishes, int is_tight);
+
+static void add_float(const struct box *b, float y, float from, float ended, int wishes, int is_tight) {
+    size_t i = slices.count;
+    for (add_slices(b, y, from, ended, wishes, is_tight); i < slices.count; i++)
+        slices.items[i].is_beside = slices.items[i].is_empty;
+}
+
 static void add_floats_in(const struct box *b, float y, float from, float line, float bottom, int *wishes) {  // those that begin in this line
     for (const struct box *c = b->first; c; c = c->next) {
         if (c->kind == INLINE_BOX)
             add_floats_in(c, y, from, line, bottom, wishes);
         else if (c->style->floats != W_none && c->y + 0.02f >= line && c->y + 0.02f < bottom) {
-            add_slice((struct slice){ .from = from, .bottom = y + c->y + c->h, .line = -1 }, *wishes);
-            *wishes = HELD;
+            add_float(c, y + c->y, from, from, *wishes, 0);
+            *wishes = slices.items[slices.count - 1].is_empty ? 0 : HELD;
         }
     }
 }
@@ -66,11 +79,12 @@ static void add_slices(const struct box *b, float y, float from, float ended, in
     for (size_t i = 0; b->has_lines && b->lines && !is_whole(b) && i < b->lines->count; i++) {
         const struct line *l = &b->lines->items[i];
         const float bottom = i + 1 < b->lines->count ? l[1].y : INFINITY;
+        const size_t had = slices.count;
         int held = i ? is_tight ? HELD : 0 : wishes;
         add_floats_in(b, y, i ? y + l->y : from, i ? l->y : -INFINITY, bottom, &held);
-        add_slice((struct slice){ .from = i ? y + l->y : from, .bottom = y + l->y + l->h, .box = b, .line = i, .ended = ended }, held);
+        add_slice((struct slice){ .from = i || slices.count > had ? y + l->y : from, .bottom = y + l->y + l->h, .box = b, .line = i, .ended = ended }, held);
     }
-    if (b->has_lines && (!b->lines || !b->lines->count))
+    if (b->has_lines && !is_whole(b) && (!b->lines || !b->lines->count))
         add_floats_in(b, y, from, -INFINITY, INFINITY, &wishes);
     for (const struct box *c = b->has_lines || is_whole(b) ? NULL : b->first; c; c = c->next) {
         if (is_out(c))
@@ -78,7 +92,7 @@ static void add_slices(const struct box *b, float y, float from, float ended, in
         const int is_first = slices.count == before;
         const float at = y + c->y, end = last ? y + last->y + last->h + last->margin[BOTTOM] : ended;
         if (c->style->floats != W_none) {
-            add_slice((struct slice){ .from = is_first ? from : at, .bottom = at + c->h, .line = -1, .ended = ended }, is_first ? wishes : is_tight ? HELD : 0);
+            add_float(c, at, is_first ? from : at, ended, is_first ? wishes : is_tight ? HELD : 0, is_tight);
             continue;
         }
         if (c->goes_across) {
@@ -99,7 +113,7 @@ static void add_slices(const struct box *b, float y, float from, float ended, in
     const float inside = bottom - b->border[BOTTOM] - b->padding[BOTTOM];
     if (!end)
         add_slice((struct slice){ .from = from, .bottom = bottom, .line = -1, .ended = ended, .is_empty = !is_whole(b) && !is_tight }, wishes);
-    else if (inside > end->bottom + 0.02f && b->style->height.kind != AUTO && !is_tight)  // there's nothing in the rest of it, so it can be cut anywhere
+    else if (inside > end->bottom + 0.02f && (b->style->height.kind != AUTO || b->has_lines) && !is_tight)  // there's nothing in the rest of it, so it can be cut anywhere
         add_slice((struct slice){ .from = end->bottom, .bottom = bottom, .line = -1, .is_empty = 1 }, 0);
     else if (bottom > end->bottom && end->box && end->box->goes_across)
         add_slice((struct slice){ .from = end->bottom, .bottom = bottom, .line = -1 }, 0);
@@ -133,7 +147,7 @@ static size_t next_start(size_t first, size_t i) {
 // Where the columns of a row begin if they are this high. Returns whether that's enough. `more` is how much higher they have to be
 // for anything to change.
 static int find_tops(size_t first, size_t end, float from, float bottom, float high, int count, float *more) {
-    float top = from;
+    float top = from, beside = from;       // how far floats go that can be cut anywhere
     size_t start = first;                  // the first slice in this column
     int fits = 1;
     *more = INFINITY;
@@ -142,6 +156,12 @@ static int find_tops(size_t first, size_t end, float from, float bottom, float h
     for (size_t i = first; i < end && tops.count < 5000; i++) {
         const struct slice *s = &slices.items[i];
         page_steps(1);
+        if (s->is_beside) {
+            beside = max2(beside, s->bottom);
+            continue;
+        }
+        for (; min2(s->from, beside) > top + high + 0.02f && tops.count < 5000; start = i)
+            ADD(&tops) = top += high;
         if (s->is_new && i > start) {
             ADD(&tops) = top = s->from;
             start = i;
@@ -166,6 +186,8 @@ static int find_tops(size_t first, size_t end, float from, float bottom, float h
             i = at - 1;                    // it starts again from there
         }
     }
+    while (beside > top + high + 0.02f && tops.count < 5000)
+        ADD(&tops) = top += high;
     if ((int)tops.count > count)
         *more = min2(*more, (bottom - tops.items[count]) / count);
     return fits && (int)tops.count <= count;
@@ -202,21 +224,22 @@ static float least_height(size_t first, size_t end, float from, float bottom, in
     return ceilf(max2(high, tallest) * 64 - 0.01f) / 64;
 }
 
+static int known;                          // how many of the columns count. A float stays above what goes across
 static int column_of(float y) {
-    int column = columns.count - 1;
+    int column = known - 1;
     while (column > 0 && (columns.items[column].from > y + 0.02f || columns.items[column].is_across))
         column--;
     return column;
 }
 
+static void move_one(struct box *c, float at, float dx, float dy);
+
 static void move_floats_in(struct box *b, float y, float dx, float dy) {
-    for (struct box *c = b->first; c; c = c->next) {
-        const struct strip *to = &columns.items[column_of(y + c->y)];
+    for (struct box *c = b->first; c; c = c->next)
         if (c->kind == INLINE_BOX)
             move_floats_in(c, y, dx, dy);
         else if (c->style->floats != W_none)
-            c->x += to->x - dx, c->y += to->y - to->from - dy;
-    }
+            move_one(c, y + c->y, dx, dy);
 }
 
 // The box was at `y`, and it's already in its column, which moved it by dx and dy.
@@ -238,36 +261,43 @@ static void move_parts(struct box *b, float y, float dx, float dy) {
                 p->box->x += x_by, p->box->y += y_by;
         }
     }
-    for (struct box *c = b->has_lines ? NULL : b->first; c; c = c->next) {
-        const float at = y + c->y;
-        int first = column_of(at);
-        for (size_t k = 0; c->goes_across && k < columns.count; k++)
-            if (columns.items[k].is_across && fabsf(columns.items[k].from - at) < 0.02f)
-                first = k;
-        while (!c->goes_across && columns.items[first].is_across && first + 1 < (int)columns.count)
-            first++;
-        const struct strip *to = &columns.items[first];
-        const float x_by = to->x, y_by = to->y - to->from;
-        c->x += x_by - dx, c->y += y_by - dy;
-        if (is_out(c) || c->style->floats != W_none || c->goes_across)
+    for (struct box *c = b->has_lines ? NULL : b->first; c; c = c->next)
+        move_one(c, y + c->y, dx, dy);
+}
+
+static void move_one(struct box *c, float at, float dx, float dy) {  // it was at `at`, and what it's in is already in its column
+    const int before = known;
+    int first = column_of(at);
+    for (size_t k = 0; c->goes_across && k < columns.count; k++)
+        if (columns.items[k].is_across && fabsf(columns.items[k].from - at) < 0.02f)
+            first = k;
+    while (!c->goes_across && columns.items[first].is_across && first + 1 < (int)columns.count)
+        first++;
+    const struct strip *to = &columns.items[first];
+    const float x_by = to->x, y_by = to->y - to->from;
+    c->x += x_by - dx, c->y += y_by - dy;
+    if (is_out(c) || c->goes_across)
+        return;
+    if (c->style->floats != W_none)
+        for (known = first + 1; known < before && !columns.items[known].is_across; known++)
+            ;
+    move_parts(c, at, x_by, y_by);
+    const int last = column_of(at + c->h - 0.05f);
+    known = before;
+    if (c->style->floats == W_none && last <= first && !is_whole(c) && first + 1 < (int)columns.count && columns.items[first + 1].is_across)
+        c->h = max2(min2(c->h, columns.items[first + 1].from - at), 0);  // without what goes across
+    if (last <= first || is_whole(c))
+        return;
+    c->part_count = 0;
+    c->parts = pool_take(&layout_pool, (last - first + 1) * sizeof *c->parts);
+    for (int k = first; k <= last; k++) {
+        const struct strip *n = &columns.items[k];
+        if (n->is_across)
             continue;
-        move_parts(c, at, x_by, y_by);
-        const int last = column_of(at + c->h - 0.05f);
-        if (last <= first && !is_whole(c) && first + 1 < (int)columns.count && columns.items[first + 1].is_across)
-            c->h = max2(min2(c->h, columns.items[first + 1].from - at), 0);  // without what goes across
-        if (last <= first || is_whole(c))
-            continue;
-        c->part_count = 0;
-        c->parts = pool_take(&layout_pool, (last - first + 1) * sizeof *c->parts);
-        for (int k = first; k <= last; k++) {
-            const struct strip *n = &columns.items[k];
-            if (n->is_across)
-                continue;
-            const float from = max2(at, n->from), end = k == last ? at + c->h : min2(n->from + n->high, columns.items[k + 1].is_across ? columns.items[k + 1].from : INFINITY);
-            c->parts[c->part_count++] = (struct stretch){ n->x - to->x, n->y - n->from + from - (to->y - to->from + at), max2(end - from, 0) };
-        }
-        c->h = c->parts[0].h;
+        const float from = max2(at, n->from), end = k == last ? at + c->h : min2(n->from + n->high, columns.items[k + 1].is_across ? columns.items[k + 1].from : INFINITY);
+        c->parts[c->part_count++] = (struct stretch){ n->x - to->x, n->y - n->from + from - (to->y - to->from + at), max2(end - from, 0) };
     }
+    c->h = c->parts[0].h;
 }
 
 // What's in the box was already laid out as one column, and it's `inside` high without its floats. Returns how high it is in the end.
@@ -324,6 +354,7 @@ float cut_into_columns(struct box *b, float inside, int count, float wide, float
         at += high;
         i = end;
     }
+    known = columns.count;
     if (columns.count) {
         const struct strip *to = &columns.items[column_of(b->base)], *last = &columns.items[column_of(b->last_base)];
         b->base = b->base == NOTHING ? NOTHING : b->base + to->y - to->from;

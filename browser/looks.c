@@ -38,6 +38,12 @@ static void add_color(chars *to, uint32_t c) {
 static void add_text(chars *to, const char *text, size_t length) {  // in quotes
     ADD(to) = '"';
     for (size_t i = 0; i < length; i++) {
+        char sign[8];
+        if ((uint8_t)text[i] < ' ' || text[i] == 127) {  // like the end of a line
+            snprintf(sign, sizeof sign, "\\%x ", text[i]);
+            add(to, sign);
+            continue;
+        }
         if (text[i] == '"' || text[i] == '\\')
             ADD(to) = '\\';
         ADD(to) = text[i];
@@ -442,8 +448,11 @@ static void write_look(const struct style *s, const struct box *b, word property
     case W_font_style:
         add(to, s->italic ? "italic" : "normal");
         return;
+    case W_font_stretch:
+        add_number(to, s->font_width, "%");
+        return;
     case W_font:                 // nothing if it can't say everything about the letters
-        if (s->joins || s->figures || s->feature_count || s->axis_count || s->kerning != W_auto || s->small_caps == W_all_small_caps)
+        if (s->font_width != 100 || s->joins || s->figures || s->feature_count || s->axis_count || s->kerning != W_auto || s->small_caps == W_all_small_caps)
             return;
         add(to, s->italic ? "italic " : "");
         add(to, s->small_caps ? "small-caps " : "");

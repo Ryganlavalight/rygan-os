@@ -1140,7 +1140,7 @@ static void look_at_size(void) {
 int main(int count, char **words) {
     words_start();
     fonts_start();
-    letters.fonts = fonts_of(&(struct wish){ .families = (word[]){ W_sans_serif, 0 }, .weight = 400 });
+    letters.fonts = fonts_of(&(struct wish){ .families = (word[]){ W_sans_serif, 0 }, .weight = 400, .wide = 100 });
     look_at_size();
     if (setjmp(gave_up)) {
         if (++failures > 3)

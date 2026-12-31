@@ -258,7 +258,11 @@ class CSSRule {
 }
 class CSSStyleRule extends CSSRule {
     get selectorText() { return store(this).text; }
-    set selectorText(text) { store(this).text = `${text}`; ruleChanged(this); }
+    set selectorText(text) {
+        const found = native.rules(`${text}{}`, false);  // nothing if it makes no sense
+        if (found.length === 2 && found[0][0] !== '@')
+            store(this).text = found[0], ruleChanged(this);
+    }
     get styleMap() { return undefined; }
 }
 class CSSGroupingRule extends CSSRule {
@@ -287,7 +291,15 @@ class CSSKeyframesRule extends CSSGroupingRule {
     appendRule(text) { putRule(this, text, itemsOf(this).length); }
     findRule(key) { return Array.prototype.find.call(this.cssRules, rule => rule.keyText === cleanKey(`${key}`)) ?? null; }
 }
-class CSSKeyframeRule extends CSSRule { get keyText() { return store(this).text; } }
+class CSSKeyframeRule extends CSSRule {
+    get keyText() { return store(this).text; }
+    set keyText(text) {
+        const clean = cleanKey(`${text}`);
+        if (!clean.split(', ').every(part => /^[\d.]+%$/.test(part) && parseFloat(part) <= 100))
+            fail('SyntaxError', `The key '${text}' is invalid and cannot be parsed.`);
+        store(this).text = clean, ruleChanged(this);
+    }
+}
 class CSSNamespaceRule extends CSSRule {}
 class CSSPropertyRule extends CSSRule { get name() { return afterName(this); } }
 class CSSCounterStyleRule extends CSSRule {}
@@ -321,7 +333,8 @@ const ruleData = (object, entry) => { assign(store(object), entry); store(object
 // Browsers write a question about the screen their own way: "all and (min-width:5px),(aspect-ratio:1/2" is "(min-width: 5px), (aspect-ratio: 1 / 2)".
 const cleanMedia = text => (text.trim() + ')'.repeat(Math.max(text.split('(').length - text.split(')').length, 0))).replace(/\s+/g, ' ')
     .replace(/ ?, ?/g, ', ').replace(/ ?: ?/g, ': ').replace(/(\d) ?\/ ?(\d)/g, '$1 / $2').replace(/ ?([<>]=?|(?<![<>])=) ?/g, ' $1 ').replace(/\( /g, '(').replace(/ \)/g, ')').replace(/(^|, |^@media )all and /gi, '$1');
-const cleanKey = text => text.replace(/\bfrom\b/gi, '0%').replace(/\bto\b/gi, '100%').replace(/ ?, ?/g, ', ');
+const cleanKey = text => text.split(',').map(part => ({ from: '0%', to: '100%' })[part = part.trim().toLowerCase()]
+    ?? part.replace(/^\+?([\d.]+(?:e[+-]?\d+)?)%$/, (all, number) => `${+number}%`)).join(', ');
 const cleanRule = text => (/^@(media|container)\b/i.test(text) ? cleanMedia(text) : /^@layer\b/i.test(text) ? text.replace(/ ?, ?/g, ', ') : text).replace(/^(@\w+)\(/, '$1 (');
 const readRules = (text, isInFrames) => {
     const found = native.rules(text, isInFrames), list = [];

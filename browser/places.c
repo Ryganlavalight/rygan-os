@@ -246,9 +246,9 @@ static float size_of(struct node *n, const struct box *b, int which) {
     case OFFSET_H:
         return all_of(b, 1).high;
     case OFFSET_X:
-        return left_of(b) + (b->style->position == W_sticky ? paint_stuck(b).x : 0) - (a ? a->page_x + a->border[LEFT] : 0);
+        return left_of(b) + (b->style->position == W_sticky ? paint_stuck(b).x : 0) - (a ? a->page_x + (a->kind == INLINE_BOX ? 0 : a->border[LEFT]) : 0);
     case OFFSET_Y:
-        return all_of(b, 1).y + (b->style->position == W_sticky ? paint_stuck(b).y : 0) - (a ? a->page_y + a->border[TOP] : 0);
+        return all_of(b, 1).y + (b->style->position == W_sticky ? paint_stuck(b).y : 0) - (a ? a->page_y + (a->kind == INLINE_BOX ? 0 : a->border[TOP]) : 0);
     case CLIENT_W:
         return is_window(n) ? screen.wide : inside_w;
     case CLIENT_H:

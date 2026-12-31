@@ -235,7 +235,7 @@ static const struct { word name; uint16_t offset, size; } more_fields[] = {
 #define MORE(name, member) { name, OFFSET(member), sizeof ((struct style *)0)->member }
     MORE(W_color, color), MORE(W_display, display), MORE(W_font_size, font_size), MORE(W_font_size, size_word),
     MORE(W_font_size, size_is_fixed), MORE(W_font_family, fonts), MORE(W_font_family, families),
-    MORE(W_font_weight, weight), MORE(W_font_style, italic), MORE(W_line_height, line_height), MORE(W_line_height, line_factor),
+    MORE(W_font_weight, weight), MORE(W_font_style, italic), MORE(W_font_stretch, font_width), MORE(W_line_height, line_height), MORE(W_line_height, line_factor),
     MORE(W_white_space, white_space), MORE(W_white_space, text_wrap), MORE(W_text_wrap, text_wrap), MORE(W_text_wrap, balances), MORE(W_cursor, cursor), MORE(W_list_style_type, list_type),
     MORE(W_list_style_type, list_mark), MORE(W_list_style_image, list_image), MORE(W_border_spacing, spacing), MORE(W_text_shadow, text_shadow),
     MORE(W_quotes, quotes), MORE(W_quotes, quote_count), MORE(W_fill, fill), MORE(W_stroke, stroke), MORE(W_stroke_dasharray, dashes),
@@ -325,7 +325,7 @@ static const struct { word name; const word *parts; } groups[] = {
 
 // Other names for the same thing. Text only goes from left to right here.
 static const struct { word name, same; } other_names[] = {
-    { W_margin_start, W_margin_left }, { W_margin_end, W_margin_right }, { W_padding_start, W_padding_left },
+    { W_font_width, W_font_stretch }, { W_margin_start, W_margin_left }, { W_margin_end, W_margin_right }, { W_padding_start, W_padding_left },
     { W_margin_block_start, W_margin_top }, { W_margin_block_end, W_margin_bottom }, { W_margin_inline_start, W_margin_left },
     { W_margin_inline_end, W_margin_right }, { W_padding_block_start, W_padding_top }, { W_padding_block_end, W_padding_bottom },
     { W_padding_inline_start, W_padding_left }, { W_padding_inline_end, W_padding_right }, { W_inset_block_start, W_top },
@@ -568,11 +568,11 @@ static void set_font(struct style *s) {
     for (int i = 0; i < s->feature_count && count < 64; i++)
         features[count++] = s->features[i];
     const int no_fakes = (s->fake_weight == W_none) | (s->fake_style == W_none) << 1;
-    s->fonts = fonts_of(&(struct wish){ s->families ? s->families : usual, s->weight, s->italic, no_fakes, s->font_size, s->axes, features, s->axis_count, count });
+    s->fonts = fonts_of(&(struct wish){ s->families ? s->families : usual, s->font_width, s->weight, s->italic, no_fakes, s->font_size, s->axes, features, s->axis_count, count });
 }
 
 static int wants_other_fonts(const struct style *s, const struct style *around) {
-    return s->families != around->families || s->weight != around->weight || s->italic != around->italic || s->axes != around->axes || !s->fonts
+    return s->families != around->families || s->weight != around->weight || s->italic != around->italic || s->font_width != around->font_width || s->axes != around->axes || !s->fonts
            || s->features != around->features || s->joins != around->joins || s->figures != around->figures || s->kerning != around->kerning
            || s->fake_weight != around->fake_weight || s->fake_style != around->fake_style
            || (fonts_go_by_size && s->font_size != around->font_size);
@@ -729,11 +729,12 @@ static int read_axes(struct tokens *t, const struct axis **axes, int *count, int
 
 static int read_font(struct tokens *t, struct making *m) {
     static const word systems[] = { W_caption, W_icon, W_menu, W_message_box, W_small_caption, W_status_bar, 0 };
-    static const word others[] = { W_normal, W_small_caps, W_ultra_condensed, W_extra_condensed, W_condensed, W_expanded, 0 };
+    static const word others[] = { W_normal, W_small_caps, 0 };
     struct style before = *m->style, *s = m->style;
     word w;
     s->weight = 400;
     s->italic = 0;
+    s->font_width = 100;
     s->line_height = s->line_factor = NOTHING;
     s->axes = s->features = NULL;
     s->axis_count = s->feature_count = s->joins = s->figures = s->small_caps = 0;
@@ -747,8 +748,8 @@ static int read_font(struct tokens *t, struct making *m) {
         return keep_line_height(m, &before);
     }
     for (int i = 0; i < 4; i++)
-        if (!read_font_style(t, m) && !read_word(t, others, &w))
-            read_weight(t, m);
+        if (!read_font_style(t, m) && !read_word(t, others, &w) && !read_weight(t, m) && t->at < t->end && t->at->kind == NAME && css_font_width(t->at) != NOTHING)
+            s->font_width = css_font_width(t->at++);
         else if (t->at[-1].name == W_small_caps)
             s->small_caps = W_small_caps;
     // the families decide how big "medium" is, but they come last
@@ -1936,6 +1937,11 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         return read_weight(t, m);
     case W_font_style:
         return read_font_style(t, m);
+    case W_font_stretch:
+        if (css_font_width(t->at) == NOTHING)
+            return 0;
+        s->font_width = css_font_width(t->at++);
+        return 1;
     case W_font_variation_settings:
         return read_axes(t, &s->axes, &s->axis_count, 0);
     case W_font_feature_settings:
@@ -2328,7 +2334,7 @@ word style_name(word property) {
 // Sizes in em go by the font. So these come before the others.
 static uint8_t is_early[WORD_COUNT];
 static const word early_ones[] = { W_font, W_font_size, W_font_family, W_font_weight, W_font_style, W_font_variant, W_font_variant_caps, W_font_variant_ligatures,
-    W_font_variant_numeric, W_font_variation_settings, W_font_feature_settings, W_font_kerning, W_color, W_color_scheme,
+    W_font_variant_numeric, W_font_variation_settings, W_font_feature_settings, W_font_kerning, W_font_stretch, W_color, W_color_scheme,
     W_font_synthesis, W_font_synthesis_weight, W_font_synthesis_style, W_font_synthesis_small_caps, 0 };
 
 // Applies one declaration. Returns 0 if the value makes no sense for it, and then nothing changes.
@@ -3303,7 +3309,7 @@ const struct unused style_unused[] = {
                 "font-variant-position scroll-snap-stop transition-behavior" },
     { "ease", "animation-timing-function -webkit-animation-timing-function transition-timing-function -webkit-transition-timing-function" },
     { "running", "animation-play-state -webkit-animation-play-state" }, { "replace", "animation-composition" }, { "1", "border-image-width" },
-    { "0", "border-image-outset shape-image-threshold" }, { "100%", "font-stretch font-width" }, { "100%", "border-image-slice" }, { "visible", "overflow-block overflow-inline" },
+    { "0", "border-image-outset shape-image-threshold" }, { "100%", "border-image-slice" }, { "visible", "overflow-block overflow-inline" },
     { "stretch", "border-image-repeat" }, { "rgb(0, 0, 0)", "text-emphasis-color -webkit-text-stroke-color" }, { "slice", "box-decoration-break -webkit-box-decoration-break" },
     { "over", "ruby-position text-emphasis-position" }, { "srgb", "color-interpolation" }, { "linearrgb", "color-interpolation-filters" },
     { "from-image", "image-orientation" }, { "rgb(255, 255, 255)", "lighting-color" },
@@ -3383,7 +3389,7 @@ void style_prepare(void) {
         .floats = W_none, .clear = W_none, .box_sizing = W_content_box, .overflow_x = W_visible, .overflow_y = W_visible, .text_overflow = W_clip,
         .unicode_bidi = W_normal, .flex_direction = W_row, .flex_wrap = W_nowrap, .justify_content = W_normal, .align_items = W_normal,
         .align_self = W_auto, .align_content = W_normal, .justify_items = W_normal, .justify_self = W_auto, .auto_flow = W_row, .table_layout = W_auto,
-        .object_fit = W_fill, .break_inside = W_auto, .break_before = W_auto, .break_after = W_auto, .column_span = W_none, .fake_weight = W_auto, .fake_style = W_auto, .fake_caps = W_auto, .column_fill = W_balance, .orphans = 2, .widows = 2, .isolation = W_auto, .column_rule_style = W_none, .content_visibility = W_visible, .appearance = W_none,
+        .object_fit = W_fill, .break_inside = W_auto, .break_before = W_auto, .break_after = W_auto, .column_span = W_none, .font_width = 100, .fake_weight = W_auto, .fake_style = W_auto, .fake_caps = W_auto, .column_fill = W_balance, .orphans = 2, .widows = 2, .isolation = W_auto, .column_rule_style = W_none, .content_visibility = W_visible, .appearance = W_none,
         .container_type = W_normal, .empty_width = none, .empty_height = none, .perspective = none, .transform_style = W_flat, .backface_visibility = W_visible, .mix_blend_mode = W_normal,
         .width = automatic, .height = automatic, .min_width = automatic, .min_height = automatic, .max_width = none, .max_height = none,
         .basis = automatic, .inset = { automatic, automatic, automatic, automatic }, .scroll_padding = { automatic, automatic, automatic, automatic },

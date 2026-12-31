@@ -104,6 +104,7 @@ struct style {
     int balances;                // lines that are all about as long
     struct length indent;
     int weight, italic;
+    float font_width;            // 100 is usual
     const struct axis *axes, *features;  // font-variation-settings and font-feature-settings
     int axis_count, feature_count;
     uint32_t joins, figures;     // font-variant-ligatures and font-variant-numeric: a bit for each word in font_variants[]
@@ -270,6 +271,7 @@ extern float root_font_size;
 // faces.c: which font a letter gets.
 struct wish {                    // what a style says about its letters
     const word *families;
+    float wide;
     int weight, italic, no_fakes;  // the last one: a font that isn't bold (1) or slanted (2) stays that way
     float size;                  // in dots, if some font looks different when it's big. Otherwise 0
     const struct axis *axes, *features;  // its version, and which shapes of letters: all of the "font-variant" and "font-feature-settings"

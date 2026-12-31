@@ -1071,6 +1071,15 @@ int css_is_name(const char *text) {
     return at == end && starts_name(text, end);
 }
 
+float css_font_width(const struct token *t) {
+    static const word names[] = { W_ultra_condensed, W_extra_condensed, W_condensed, W_semi_condensed, W_normal, W_semi_expanded, W_expanded, W_extra_expanded, W_ultra_expanded };
+    static const float widths[] = { 50, 62.5f, 75, 87.5f, 100, 112.5f, 125, 150, 200 };
+    for (int i = 0; i < 9; i++)
+        if (t->kind == NAME && t->name == names[i])
+            return widths[i];
+    return t->kind == PERCENT && t->number >= 0 ? t->number : NOTHING;
+}
+
 word css_family(struct tokens t, int as_written) {  // names with blanks don't need quotes
     static const word wide[] = { W_inherit, W_initial, W_unset, W_revert, W_revert_layer, W_default, 0 };
     char name[200];
@@ -1118,7 +1127,7 @@ static float weight_of(const struct token *t) { return t->kind == NUMBER ? t->nu
 
 static void read_face(struct tokens t) {
     struct face *f = pool_take(read_pool(), sizeof *f);
-    *f = (struct face){ .all = t, .weight = { 400, 400 }, .is_open = 1, .scale = 1, .up = NOTHING, .down = NOTHING, .gap = NOTHING };
+    *f = (struct face){ .all = t, .weight = { 400, 400 }, .is_open = 1, .wide = { 100, 100 }, .is_any_width = 1, .scale = 1, .up = NOTHING, .down = NOTHING, .gap = NOTHING };
     while (t.at < t.end) {
         const struct declaration *d = read_declaration(css_split(&t, ';'));
         if (!d || d->value.at >= d->value.end)
@@ -1139,6 +1148,12 @@ static void read_face(struct tokens t) {
             f->weight[1] = max2(weight_of(v), weight_of(d->value.end - 1));
             f->is_open = 0;
             break;
+        case W_font_stretch: case W_font_width: {
+            const float from = css_font_width(v), to = css_font_width(d->value.end - 1);
+            if (from != NOTHING && to != NOTHING)
+                f->wide[0] = min2(from, to), f->wide[1] = max2(from, to), f->is_any_width = 0;
+            break;
+        }
         case W_font_style:
             f->italic = v->name == W_italic || v->name == W_oblique;
             break;

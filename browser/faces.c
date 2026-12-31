@@ -130,12 +130,15 @@ static void look_for(struct choice *c, const struct fonts *f, int is_needed) {
         fonts_go_by_size = 1;
         news |= LOOKS;
     }
-    c->font = font_like(font, c->face, file ? &f->wish : &(struct wish){ .weight = 400 });
+    c->font = font_like(font, c->face, file ? &f->wish : &(struct wish){ .weight = 400, .wide = 100 });
 }
 
 // How far a font is from what the style asks for. The closest one is taken.
-static float distance(const struct face *f, const struct wish *w) {
-    const float from = f->weight[0], to = f->weight[1], weight = w->weight, wrong = f->italic != w->italic ? 10000 : 0;
+static double distance(const struct face *f, const struct wish *w) {
+    const float from = f->weight[0], to = f->weight[1], weight = w->weight, narrower = w->wide - f->wide[1], wider = f->wide[0] - w->wide;
+    const int is_narrow = w->wide <= 100;  // then narrower ones are better than wider ones
+    const double width = narrower > 0 ? narrower + 1000 * !is_narrow : wider > 0 ? wider + 1000 * is_narrow : 0;
+    const double wrong = 1e6 * width + (f->italic != w->italic ? 10000 : 0);
     if (weight >= from && weight <= to)
         return wrong;
     if (weight < 400 || (weight <= 500 && from > 500))  // those that aren't as bold are better
@@ -161,7 +164,8 @@ static void add_faces(struct fonts *f, word family) {
         if (faces[i]->family == family && (!best || distance(faces[i], &f->wish) < distance(best, &f->wish)))
             best = faces[i];
     for (int i = face_count; best && i--;)
-        if (faces[i]->family == family && faces[i]->italic == best->italic && !memcmp(faces[i]->weight, best->weight, sizeof best->weight))
+        if (faces[i]->family == family && faces[i]->italic == best->italic && !memcmp(faces[i]->weight, best->weight, sizeof best->weight)
+            && !memcmp(faces[i]->wide, best->wide, sizeof best->wide))
             add_choice(f, (struct choice){ .face = faces[i] });
 }
 
@@ -208,7 +212,7 @@ const struct fonts *fonts_of(const struct wish *wish) {
     const float size = fonts_go_by_size ? wish->size : 0;
     int count = 0;
     for (struct fonts *f = all; f; f = f->next)
-        if (f->wish.weight == wish->weight && f->wish.italic == wish->italic && f->wish.no_fakes == wish->no_fakes && f->wish.size == size && same_families(f->wish.families, wish->families)
+        if (f->wish.weight == wish->weight && f->wish.wide == wish->wide && f->wish.italic == wish->italic && f->wish.no_fakes == wish->no_fakes && f->wish.size == size && same_families(f->wish.families, wish->families)
             && same_axes(f->wish.axes, f->wish.axis_count, wish->axes, wish->axis_count)
             && same_axes(f->wish.features, f->wish.feature_count, wish->features, wish->feature_count))
             return f;
