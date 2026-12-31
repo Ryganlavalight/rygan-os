@@ -605,7 +605,7 @@ const struct functions live_functions[] = {
     FUNCTIONS("Element Document DocumentFragment", JS_CGETSET_MAGIC_DEF("children", get_list, NULL, LIST_PARTS)),
     FUNCTIONS("Element Document", JS_CFUNC_MAGIC_DEF("getElementsByTagName", 1, find_list, LIST_TAGS),
               JS_CFUNC_MAGIC_DEF("getElementsByClassName", 1, find_list, LIST_CLASSES)),
-    FUNCTIONS("Element", JS_CGETSET_MAGIC_DEF("classList", get_word_list, set_word_list, W_class)),
+    FUNCTIONS("Element", JS_CGETSET_MAGIC_DEF("classList", get_word_list, set_word_list, W_class), JS_CGETSET_MAGIC_DEF("part", get_word_list, set_word_list, W_part)),
     FUNCTIONS("HTMLElement SVGElement MathMLElement", JS_CGETSET_DEF("dataset", get_data, NULL)),
     FUNCTIONS("HTMLAnchorElement HTMLLinkElement", JS_CGETSET_MAGIC_DEF("relList", get_word_list, set_word_list, W_rel)),
     FUNCTIONS("HTMLIFrameElement", JS_CGETSET_MAGIC_DEF("sandbox", get_word_list, set_word_list, W_sandbox)),

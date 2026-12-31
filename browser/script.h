@@ -26,7 +26,7 @@ void scripts_leave(void);        // another page comes now, so this one's script
 
 // Functions in js/end.js that the browser calls.
 #define HOOKS(X) X(error) X(make_error) X(fire) X(tick) X(frame) X(look) X(resolve) X(changed) X(custom) X(moved) X(sheet) X(input) X(details) \
-                 X(answered) X(leave) X(motion)
+                 X(answered) X(leave) X(motion) X(slots)
 enum hook {
 #define X(name) HOOK_##name,
     HOOKS(X)
@@ -38,7 +38,7 @@ JSValue script_ask(enum hook hook, int count, JSValue *args);   // the same with
 void script_tell(enum hook hook, int count, JSValue *args);
 JSValue script_error(JSContext *ctx, const char *name, const char *message);  // throws a DOMException
 void looks_watch(int is_on);      // tells scripts when parts look different
-char *script_sheet(struct node *n, size_t *length);  // the rules that scripts have made of it. NULL is for those that don't belong to a part
+char *script_sheet(struct node *n, int which, size_t *length);  // the rules that scripts have made of it. A document and an inside can have several, and after the last one comes NULL
 void script_failed(void);        // nobody caught the error that just happened, so the page gets to know
 
 // main.c: what scripts want from the window. Tests have their own. All addresses can have a part of the page behind a #.
@@ -89,12 +89,21 @@ void loads_look(struct node *top);  // and all that are in this one
 int loads_tell(void);            // returns 0 if there's nothing new
 void loads_forget(void);
 
+// slots.c: scripts get to know when a slot shows something else
+void slots_look_at(struct node *parent);  // something in there has changed
+void slots_look_everywhere(void);
+void slot_filled(struct node *slot);  // its own content is another one, which it shows as long as it has nothing else
+void slot_left(struct node *slot);  // it isn't in its inside any more
+void slots_rest(void);           // nothing runs any more
+void slots_forget(void);
+
 // Functions in C that objects of a certain kind have. The name says which: the ones that websites know, like "Node Element".
 struct functions { const char *for_what; const JSCFunctionListEntry *items; int count; };
 #define FUNCTIONS(for_what, ...) { for_what, (const JSCFunctionListEntry[]){ __VA_ARGS__ }, \
                                    sizeof (const JSCFunctionListEntry[]){ __VA_ARGS__ } / sizeof(JSCFunctionListEntry) }
+#define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 extern const struct functions script_functions[], object_functions[], live_functions[], value_functions[], place_functions[], look_functions[], window_functions[],
-                              load_functions[], event_functions[], net_functions[];  // the last one in each is empty
+                              load_functions[], event_functions[], net_functions[], slot_functions[];  // the last one in each is empty
 
 // objects.c: an object for each part of the page
 void objects_start(JSContext *ctx);
@@ -121,6 +130,7 @@ void change_place(struct node *old, struct node *new);       // puts one where t
 void change_inside(struct node *node, struct node *inside);  // everything in it goes, and this comes. NULL is nothing
 void change_attribute(struct node *node, word name, const char *value, size_t length);  // NULL takes it away
 void change_text(struct node *node, const char *text, size_t length);
+void change_rules(struct node *top);  // the style sheets of a document or an inside are other ones now
 void change_define(word name);    // from now on, the page has a class of its own for parts with this name
 void change_give_classes(struct node *top);  // everything in it that should have one of those gets it
 void changes_forget(void);       // the page is gone

@@ -318,7 +318,7 @@ static void find(const struct box *b, struct area area) {
         return;
     if (layer->mask && layer->mask->cover[(size_t)(here.y - layer->mask->at.y) * layer->mask->at.wide + here.x - layer->mask->at.x] < 128)
         return;
-    found = b->node->kind == ELEMENT ? b->node : b->node->parent;
+    found = b->node->kind == ELEMENT ? b->node : shown_parent(b->node);
     ADD(&paint_all_there) = found;
 }
 

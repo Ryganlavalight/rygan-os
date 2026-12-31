@@ -78,7 +78,7 @@ static JSValue run_prelude(JSContext *ctx) {
 
 static void install(JSContext *ctx, const char *name, size_t length, JSValueConst object) {
     static const struct functions *const files[] = { script_functions, object_functions, live_functions, value_functions, place_functions, look_functions, window_functions,
-                                                  load_functions, event_functions, net_functions };
+                                                  load_functions, event_functions, net_functions, slot_functions };
     for (size_t i = 0; i < sizeof files / sizeof *files; i++)
         for (const struct functions *f = files[i]; f->for_what; f++)
             for (const char *at = f->for_what; *at; at += strcspn(at, " "), at += *at == ' ')
@@ -145,6 +145,7 @@ void scripts_stop(void) {
     modules_stop();
     net_forget();
     loads_forget();
+    slots_forget();
     scripts = NULL;
     runtime = NULL;
     reader = NULL;
@@ -169,6 +170,7 @@ static void work(void) {
             script_tell(HOOK_error, 3, (JSValue[]){ JS_NewString(scripts, "unhandledrejection"), reason, promise });
         }
     } while (!is_off && engine_work(scripts));
+    slots_rest();
     depth--;
 }
 
@@ -183,6 +185,10 @@ static void end(void) {
         work();
     depth--;
 }
+
+// What waits for its turn can come after each function that an event calls, but never in the middle of a script of the page.
+static void begin_script(void) { begin(), depth++; }
+static void end_script(void) { depth--, end(); }
 
 void script_failed(void) {
     JSValue error = JS_GetException(scripts);
@@ -221,14 +227,12 @@ JSValue script_error(JSContext *ctx, const char *name, const char *message) {
     return JS_Throw(ctx, error);
 }
 
-char *script_sheet(struct node *n, size_t *length) {
-    JSValueConst args[] = { object_of(scripts, n) };
-    const JSValue result = JS_Call(scripts, hooks[HOOK_sheet], JS_UNDEFINED, 1, args);
-    const char *text = JS_ToCStringLen(scripts, length, result);
-    char *copy = pool_copy(read_pool(), text ? text : "", text ? *length : (*length = 0));
+char *script_sheet(struct node *n, int which, size_t *length) {
+    const JSValue result = script_ask(HOOK_sheet, 2, (JSValue[]){ object_of(scripts, n), JS_NewInt32(scripts, which) });
+    const char *text = JS_IsUndefined(result) ? NULL : JS_ToCStringLen(scripts, length, result);
+    char *copy = text ? pool_copy(read_pool(), text, *length) : NULL;
     JS_FreeCString(scripts, text);
     JS_FreeValue(scripts, result);
-    JS_FreeValue(scripts, args[0]);
     return copy;
 }
 
@@ -245,14 +249,14 @@ static void run_text(const struct run *r, const char *text, size_t length, const
     struct input *place = reader ? html_stop(reader, NULL) : NULL;
     running = r->node;
     can_write = r->can_write;
-    begin();
+    begin_script();
     const JSValue result = is_off ? JS_UNDEFINED : JS_Eval(scripts, text, length, address, JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(result))
         script_failed();
     JS_FreeValue(scripts, result);
     running = before;
     can_write = could_write;
-    end();
+    end_script();
     if (reader)
         html_stop(reader, place);
 }
@@ -260,10 +264,10 @@ static void run_text(const struct run *r, const char *text, size_t length, const
 static void run(struct run r) {
     scripts_start();
     if (r.module) {
-        begin();
+        begin_script();
         if (!is_off)
             module_run(r.module);
-        end();
+        end_script();
     } else if (r.file && r.file->state == HERE) {
         size_t length;                       // it can be written with other characters than UTF-8
         struct chunk *chunk = chunk_new(r.file->size), *before = read_into(chunk);
@@ -309,7 +313,7 @@ void script_found(struct node *n, int by_page) {
     if (!type && language && *language)
         snprintf(written, sizeof written, "text/%s", language), type = written;
     const int is_module = type && !strcasecmp(type, "module"), is_map = type && !strcasecmp(type, "importmap");
-    if (!scripts_are_wanted || n->state & HAS_RUN || node_root(n) != now.page.root || (!src && !node_first(n)) || (type && !is_module && !is_map && !is_javascript(type)))
+    if (!scripts_are_wanted || n->state & HAS_RUN || node_top(n) != now.page.root || (!src && !node_first(n)) || (type && !is_module && !is_map && !is_javascript(type)))
         return;
     n->state |= HAS_RUN;
     if (node_has(n, W_nomodule) && !is_module)
@@ -378,6 +382,12 @@ void scripts_leave(void) {
 
 int scripts_are_reading(void) { return reader != NULL; }
 
+static void look_at_new(void) {  // everything that has been read since the last time
+    change_give_classes(now.page.root);
+    loads_look(now.page.root);
+    slots_look_everywhere();
+}
+
 // document.write(). What a script writes is there right away. Once the page is complete, that makes a new one.
 void script_write(const char *text, size_t length) {
     if (!can_write && (reader || running))
@@ -392,8 +402,7 @@ void script_write(const char *text, size_t length) {
         struct node *script = html_go_on(reader);
         now.page = *html_page(reader);
         news |= STYLES_TOO | PLACES | TITLE;
-        change_give_classes(now.page.root);
-        loads_look(now.page.root);
+        look_at_new();
         if (!script)
             return;
         script_found(script, 1);
@@ -437,8 +446,9 @@ static void read_on(void) {
     if (!script && !scripts && scripts_are_wanted && has_handlers())
         scripts_start();
     if (scripts) {
-        change_give_classes(now.page.root);
-        loads_look(now.page.root);
+        begin();
+        look_at_new();
+        end();
     }
     if (script) {
         script_found(script, 1);
@@ -458,9 +468,9 @@ void scripts_rest(void) {
 
 // An import() can go on once its module is here.
 static void look_at_imports(void) {
-    begin();
+    begin_script();
     engine_imports(scripts);
-    end();
+    end_script();
 }
 
 int scripts_go_on(void) {
@@ -538,7 +548,6 @@ void scripts_waited(void) { started = clock_now(); }
 int scripts_are_busy(void) { return scripts && !is_off && clock_now() - opened >= next_tick; }
 
 // What prelude.js needs to know, or can't do itself.
-#define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 #define UNUSED (void)ctx, (void)this, (void)argc, (void)argv
 
 FUNCTION(say) {
@@ -618,7 +627,7 @@ FUNCTION(get_focused) {
     return object_of(ctx, now.focused);
 }
 
-FUNCTION(get_root) {
+FUNCTION(get_page) {
     UNUSED;
     return object_of(ctx, now.page.root);
 }
@@ -656,7 +665,7 @@ const struct functions script_functions[] = {
     FUNCTIONS("native", JS_CFUNC_DEF("say", 1, say), JS_CFUNC_DEF("clock", 0, get_clock), JS_CFUNC_DEF("breathe", 0, breathe), JS_CFUNC_DEF("wake", 1, wake),
               JS_CFUNC_DEF("wantsFrame", 0, want_frame), JS_CFUNC_DEF("wantsLook", 0, want_look), JS_CFUNC_DEF("watch", 1, set_watched),
               JS_CFUNC_DEF("noNodes", 0, get_no_nodes), JS_CFUNC_DEF("base", 0, get_base), JS_CFUNC_DEF("age", 0, get_age), JS_CFUNC_DEF("state", 0, get_state),
-              JS_CFUNC_DEF("script", 0, get_script), JS_CFUNC_DEF("focused", 0, get_focused), JS_CFUNC_DEF("root", 0, get_root),
+              JS_CFUNC_DEF("script", 0, get_script), JS_CFUNC_DEF("focused", 0, get_focused), JS_CFUNC_DEF("page", 0, get_page),
               JS_CFUNC_DEF("write", 1, write_page), JS_CFUNC_DEF("inOrder", 1, in_order), JS_CFUNC_DEF("whole", 2, whole_address)),
     { 0 }
 };

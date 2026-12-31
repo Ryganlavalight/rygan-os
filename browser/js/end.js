@@ -41,7 +41,7 @@ defineProperty(window, 'document', { get() { return document; }, enumerable: tru
 return {
     error: (type, error, promise) => report(error, type, promise),
     make_error: (message, name) => new DOMException(message, name),
-    fire: (node, type) => {
+    fire: (node, type, bubbles = false) => {
         if (type === 'DOMContentLoaded') {
             times.domInteractive = times.domContentLoadedEventStart = native.clock();
             fire(document, 'readystatechange');
@@ -54,7 +54,7 @@ return {
             times.loadEventEnd = native.clock();
             fire(window, 'pageshow', { persisted: false }, window.PageTransitionEvent);
         } else {
-            fire(node ?? window, type);
+            fire(node ?? window, type, { bubbles });
         }
     },
     tick: now => {
@@ -84,11 +84,15 @@ return {
         history_state = JSON.parse(state ?? 'null');
         tellPart(from, to);
     },
-    sheet: node => node ? sourceOfSheet(store(node).sheet) : document.adoptedStyleSheets.map(sourceOfSheet).join('\n'),
+    sheet: (node, which) => {
+        const sheet = nodeKind(node) === 1 ? store(node).sheet : store(node).adopted[which];
+        return sheet && sourceOfSheet(sheet);
+    },
     input: (what, ...args) => inputs[what](...args),
     details: tellDetails,
     answered,
     leave,
     motion,
+    slots: planTelling,
 };
 })

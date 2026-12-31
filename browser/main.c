@@ -92,7 +92,7 @@ static void order(int number, const char *address, const char *from) {
 static void set_name(void) {
     char title[200] = "", name[100] = "";
     size_t length = 0;
-    for (const struct node *n = now.page.root; n; n = node_next(n, NULL))
+    for (const struct node *n = now.page.root; n; n = node_next_seen(n, NULL))
         if (node_is(n, W_title)) {
             node_text(n, title, sizeof title);
             break;
@@ -109,7 +109,7 @@ static void set_name(void) {
 // Finds out whether the page leads to another one by itself: <meta http-equiv="refresh" content="5; url=/there">.
 static void look_where_it_goes_on(void) {
     goes_on_at = 0;
-    for (const struct node *n = now.page.root; n && !goes_on_at; n = node_next(n, NULL)) {
+    for (const struct node *n = now.page.root; n && !goes_on_at; n = node_next_seen(n, NULL)) {
         const char *kind = node_is(n, W_meta) ? node_value(n, W_http_equiv) : NULL, *to = kind ? node_value(n, W_content) : NULL;
         if (!to || strcasecmp(kind, "refresh"))
             continue;
@@ -126,6 +126,14 @@ static void look_where_it_goes_on(void) {
         goes_on_at = now_is() + seconds * TICKS_PER_SECOND + 1;
         goes_on_soon = seconds < 2;
     }
+}
+
+static void set_target(void) {   // what :target means in the page's styles
+    const word target = word_of(part, strlen(part));
+    if (target == css_target)
+        return;
+    css_target = target;
+    news |= css_asks_for_target ? LOOKS : 0;
 }
 
 static void show_page(const uint8_t *data, size_t size, const char *address) {
@@ -145,6 +153,7 @@ static void show_page(const uint8_t *data, size_t size, const char *address) {
     goes_on_at = 0;
     opened_at = now_is();
     page_open(data, size, address);
+    set_target();
 }
 
 // A page of the browser's own. The arguments may have anything in them.
@@ -189,11 +198,11 @@ static void set_part(const char *address) {
 // If there's no part with this name, everything stays where it is.
 static void show_part(void) {
     struct node *n = *part ? node_by_id(now.page.html, part, strlen(part)) : NULL;
-    for (struct node *a = *part && !n ? now.page.root : NULL; a && !n; a = node_next(a, NULL))
+    for (struct node *a = *part && !n ? now.page.root : NULL; a && !n; a = node_next_seen(a, NULL))
         if (node_is(a, W_a) && node_value(a, W_name) && !strcmp(node_value(a, W_name), part))
             n = a;
     while (n && !n->box)
-        n = n->parent;
+        n = shown_parent(n);
     if (n)
         page_scroll_to(now.scroll_x, n->box->page_y);
 }
@@ -336,6 +345,7 @@ static void arrive(const char *from) {
 }
 
 static void show_other_part(void) {  // or the start of the page
+    set_target();
     page_settle();
     if (*part && strcasecmp(part, "top"))
         show_part();

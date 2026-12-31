@@ -178,6 +178,7 @@ static void close_page(void) {
     pool_empty(&style_pool);
     pool_empty(&drawing_pool);
     nodes_forget();
+    css_forget();
     chunks_empty();
     heap_empty();
     pool_empty(&page_pool);
@@ -201,23 +202,25 @@ static int for_this_screen(const struct node *n) {
     return !media || css_media(css_tokens(media, strlen(media)));
 }
 
+static LIST(struct sheet *) sheets;  // those that count, in their order
+
 // A style sheet can begin with others. Their rules come before its own.
-static void add_sheet(const char *text, size_t length, const char *address, int depth) {
+static void add_sheet(const char *text, size_t length, const char *address, int stays, int depth) {
     char base[ADDRESS_ROOM];
     memcpy(base, now.base, sizeof base);
     if (address)
         memcpy(now.base, address, strlen(address) + 1);
     css_look_for_imports(text, length);
     const size_t count = css_imports.count;
-    struct tokens *imports = pool_take(&page_pool, count * sizeof *imports + 1);
+    struct tokens *imports = pool_take(read_pool(), count * sizeof *imports + 1);
     if (count)
         memcpy(imports, css_imports.items, count * sizeof *imports);
     for (size_t i = 0; i < count && depth < 8; i++) {
         struct file *f = page_file(imports[i].at->text, imports[i].at->length, STYLES);
         if (f && f->state == HERE)
-            add_sheet((const char *)f->data, f->size, f->address, depth + 1);
+            add_sheet((const char *)f->data, f->size, f->address, 1, depth + 1);
     }
-    css_add(text, length, FROM_PAGE);
+    ADD(&sheets) = css_sheet(text, length, now.base, stays);
     memcpy(now.base, base, sizeof base);
 }
 
@@ -229,45 +232,57 @@ struct file *page_sheet(const struct node *n) {
 }
 
 void page_look_for_sheets(void) {
-    for (const struct node *n = now.page.root; n; n = node_next(n, NULL))
+    for (const struct node *n = now.page.root; n; n = node_next_whole(n, NULL))
         if (n->kind == ELEMENT && n->name == W_link)
             page_sheet(n);
 }
 
-static void add_sheets(void) {
+static void add_sheets(struct node *top) {
+    const char *text;
     size_t size;
-    for (struct node *n = now.page.root; n; n = node_next(n, NULL)) {
+    for (struct node *n = top; n; n = node_next_seen(n, top)) {
         const int is_link = n->kind == ELEMENT && n->name == W_link;
         if (n->state & OWN_RULES && scripts) {
-            const char *text = !is_link || page_sheet(n) ? script_sheet(n, &size) : "";
-            if (*text && for_this_screen(n))
-                add_sheet(text, size, is_link ? page_sheet(n)->address : NULL, 0);
+            text = !is_link || page_sheet(n) ? script_sheet(n, 0, &size) : NULL;
+            if (text && for_this_screen(n))
+                add_sheet(text, size, is_link ? page_sheet(n)->address : NULL, 0, 0);
             continue;
         }
         if (n->kind == ELEMENT && n->name == W_style && n->first && for_this_screen(n)) {
             const size_t length = node_text_length(n);
             char *text = pool_take(read_pool(), length + 1);
             node_text(n, text, length + 1);
-            add_sheet(text, length, NULL, 0);
+            add_sheet(text, length, NULL, 0, 0);
         }
         const struct file *f = is_link ? page_sheet(n) : NULL;
         if (f && f->state == HERE)
-            add_sheet((const char *)f->data, f->size, f->address, 0);
+            add_sheet((const char *)f->data, f->size, f->address, 1, 0);
     }
-    if (now.has_more_rules && scripts) {
-        const char *text = script_sheet(NULL, &size);
-        add_sheet(text, size, NULL, 0);
-    }
+    for (int i = 0; top->state & HAS_SHEETS && scripts && (text = script_sheet(top, i, &size)); i++)
+        add_sheet(text, size, NULL, 0, 0);
+}
+
+struct scope *page_rules_in(struct node *top) {
+    struct chunk *moment = chunk_new(4096), *before = read_into(moment);
+    sheets.count = 0;
+    add_sheets(top);
+    struct scope *rules = css_scope_of(sheets.items, sheets.count);
+    read_into(before);
+    chunk_leave(moment);
+    return rules;
 }
 
 // Puts all rules together again. What's still missing gets onto the list of files.
 void page_restyle(void) {
-    struct chunk *old = now.rules, *before = read_into(now.rules = chunk_new(64 << 10));
-    style_start();
-    add_sheets();
-    read_into(before);
+    struct scope *browser = style_start();
+    css_use(browser, page_rules_in(now.page.root));
+    for (struct node *n = page_insides ? now.page.root : NULL; n; n = node_next_whole(n, NULL))
+        if (n->state & IS_SHADOW) {
+            struct scope *old = n->rules;
+            n->rules = page_rules_in(n);
+            css_scope_leave(old);
+        }
     style_page(&now.page);
-    chunk_leave(old);            // it stays until nothing looks like that any more
 }
 
 typeof(scrolled) scrolled;
@@ -317,7 +332,7 @@ static struct node *middle_of_window(void) {
     const struct dots v = paint_view;
     struct node *middle = page_box && now.scroll_y > 0 ? paint_find(v, now.scroll_x, now.scroll_y, v.wide / 2, v.y + v.high / 2) : NULL;
     while (middle && !middle->box)
-        middle = middle->parent;
+        middle = shown_parent(middle);
     for (const struct box *b = middle ? middle->box : NULL; b; b = b->parent)
         if (b->style->position == W_fixed || b->style->position == W_sticky)
             return NULL;
@@ -361,7 +376,7 @@ void page_rescue(void) {
 
 const char *page_link(const struct node *on) {
     while (on && !(on->kind == ELEMENT && on->name == W_a && node_has(on, W_href)))
-        on = on->parent;
+        on = shown_parent(on);
     return on ? node_value(on, W_href) : NULL;
 }
 
@@ -372,7 +387,7 @@ static int moves(float *place, float by, float most) {
 }
 
 int page_scroll(struct node *on, float right, float down) {
-    for (struct node *n = on; n; n = n->parent) {
+    for (struct node *n = on; n; n = shown_parent(n)) {
         const struct style *s = n->box && n->kind == ELEMENT ? n->style : NULL;
         float most_right, most_down;
         if (!s || n == now.page.html || n == now.page.body)

@@ -38,7 +38,7 @@ class Document extends Node {
     get applets() { return this.getElementsByTagName('applet'); }
     get plugins() { return this.embeds; }
     get scrollingElement() { return native.age() === 2 ? this.body : this.documentElement; }
-    get activeElement() { return this === document ? native.focused() ?? this.body ?? this.documentElement : this.body; }
+    get activeElement() { return this === document ? native.seenFrom(native.focused(), this) ?? this.body ?? this.documentElement : this.body; }
     get implementation() { return implementation; }
     get fullscreenElement() { return null; }
     get fullscreenEnabled() { return false; }
@@ -103,7 +103,7 @@ share({ Document, HTMLDocument, XMLDocument, DOMImplementation });
 giveHandlers(Document.prototype, [...handlerNames, 'readystatechange']);
 for (const [kind, made] of [['document', HTMLDocument], ['text', Text], ['comment', Comment], ['doctype', DocumentType], ['fragment', DocumentFragment]])
     native.looks(kind, '', made.prototype);
-const document = native.root();
+const document = native.page();
 
 // The window is the global object. What it doesn't have itself, it finds in here: first the names of parts of the page.
 class Window extends EventTarget {

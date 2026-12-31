@@ -4,13 +4,13 @@
 
 int field_is(const struct node *n) {
     return n->kind == ELEMENT && n->space == HTML && (n->name == W_input || n->name == W_button || n->name == W_select || n->name == W_textarea
-                                                      || n->name == W_option || n->name == W_optgroup || n->name == W_fieldset);
+                                                      || n->name == W_option || n->name == W_optgroup || n->name == W_fieldset || n->state & IS_FIELD);
 }
 
 int field_is_off(const struct node *n) {
     if (!field_is(n))
         return 0;
-    for (const struct node *p = n; p; p = p->parent)  // a group turns off everything in it
+    for (const struct node *p = n; p && p->kind != FRAGMENT; p = p->parent)  // a group turns off everything in it
         if (node_has(p, W_disabled) && (p == n || node_is(p, n->name == W_option ? W_optgroup : W_fieldset)))
             return 1;
     return 0;
@@ -472,7 +472,7 @@ void field_write(struct node *n, const char *text, size_t length) {
 // Radio buttons with the same name belong together, and only one of them can be on.
 int is_same_group(const struct node *a, const struct node *b) {
     const char *name = field_kind(a) == RADIO_FIELD ? node_value(a, W_name) : NULL, *other = node_value(b, W_name);
-    return a == b || (name && *name && other && field_kind(b) == RADIO_FIELD && !strcmp(name, other) && form_of(a) == form_of(b));
+    return a == b || (name && *name && other && field_kind(b) == RADIO_FIELD && !strcmp(name, other) && form_of(a) == form_of(b) && node_root(a) == node_root(b));
 }
 
 static struct node *select_of(const struct node *option) {
@@ -490,7 +490,8 @@ void option_joins(struct node *option) {
 void field_check(struct node *n, int is_on) {
     struct node *select = node_is(n, W_option) ? select_of(n) : NULL;
     const int is_radio = field_kind(n) == RADIO_FIELD && is_on, is_only = select && is_on && !node_has(select, W_multiple);
-    for (struct node *other = is_radio ? node_root(n) : is_only ? select->first : NULL; other; other = node_next(other, is_only ? select : NULL))
+    struct node *const top = is_radio ? node_root(n) : is_only ? select : NULL;
+    for (struct node *other = top; other; other = node_next_seen(other, top))
         if (other != n && (is_only ? node_is(other, W_option) : is_same_group(other, n)))
             other->state &= ~CHECKED;
     set_checked(n, is_on);

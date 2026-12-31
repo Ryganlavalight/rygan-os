@@ -1,5 +1,5 @@
 // The tree that a page is: its parts, and what can be done with them.
-#include "dom.h"
+#include "css.h"
 
 uint32_t page_version;
 
@@ -26,7 +26,7 @@ void node_take_out(struct node *node) {
     page_version++;
     *(node->before ? &node->before->after : &parent->first) = node->after;
     *(node->after ? &node->after->before : &parent->last) = node->before;
-    node->parent = node->before = node->after = NULL;
+    node->parent = node->before = node->after = node->slot = NULL;
     if (node->object)
         object_left(node, parent);
 }
@@ -66,8 +66,21 @@ struct node *node_next_seen(const struct node *node, const struct node *top) {
     return inside ? inside : node_behind(node, top);
 }
 
+struct node *node_shadow(const struct node *node) { return node->first && node->first->state & IS_SHADOW ? node->first : NULL; }
+
+struct node *node_next_whole(const struct node *node, const struct node *top) {
+    struct node *inside = node_shadow(node);
+    return inside ? inside : node_next_seen(node, top);
+}
+
 struct node *node_root(const struct node *node) {
-    while (node->parent)
+    while (node->parent && node->kind != FRAGMENT)
+        node = node->parent;
+    return (struct node *)node;
+}
+
+struct node *node_top(const struct node *node) {
+    while (node->parent && (node->kind != FRAGMENT || node->state & IS_SHADOW))
         node = node->parent;
     return (struct node *)node;
 }
@@ -88,7 +101,7 @@ struct node *node_by_id(const struct node *near, const char *id, size_t length) 
     if (f->top == top && f->id == name && f->version == page_version)
         return f->node;
     while (n && !(n->kind == ELEMENT && n->id == name))
-        n = node_next_seen(n, NULL);
+        n = node_next_seen(n, top);
     f->top = top, f->id = name, f->version = page_version, f->node = (struct node *)n;
     return f->node;
 }
@@ -253,7 +266,7 @@ static struct node *copy_one(const struct node *node) {
 struct node *node_copy(const struct node *top, int is_deep) {
     struct node *copy = copy_one(top), *c = copy;
     for (const struct node *n = top;;) {
-        const struct node *inside = n->first && !(n->first->state & IS_COPY) ? n->first : NULL;
+        const struct node *inside = n->first && n->first->state & (IS_COPY | IS_SHADOW) ? node_first(n) : n->first;
         if (inside && (is_deep || inside->kind == FRAGMENT)) {  // a <template> always has one of those
             n = inside;
             node_put(c, NULL, copy_one(n));
@@ -289,7 +302,9 @@ static void free_node(struct node *n) {
         heap_give_back(n->classes, n->class_room * sizeof *n->classes);
     if (n->room)
         heap_give_back(n->text, n->room);
-    if (n->edit) {
+    if (n->state & IS_SHADOW) {
+        css_scope_leave(n->rules);
+    } else if (n->edit) {
         heap_give_back(n->edit->text, n->edit->room);
         heap_give_back(n->edit, sizeof *n->edit);
     }
@@ -413,8 +428,9 @@ void node_html(const struct node *top, int only_inside, chars *to) {
             add(to, n->kind == REMARK ? "-->" : ">");
         }
         // The next one, and on the way the ends of all that it isn't in any more.
-        if (n->first && !(n->first->state & IS_COPY) && !(is_html && is_among(n->name, never_closed))) {
-            n = n->first;
+        const struct node *inside = n->first && n->first->state & (IS_COPY | IS_SHADOW) ? node_first(n) : n->first;
+        if (inside && !(is_html && is_among(n->name, never_closed))) {
+            n = inside;
             continue;
         }
         for (;; n = n->parent) {

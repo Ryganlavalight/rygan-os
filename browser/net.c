@@ -400,7 +400,6 @@ int net_tell(void) {
     return 1;
 }
 
-#define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 #define UNUSED (void)ctx, (void)this, (void)argc, (void)argv
 
 static int number_in(JSContext *ctx, JSValueConst value, int most) {  // from 0 on

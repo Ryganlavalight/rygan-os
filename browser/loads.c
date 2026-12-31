@@ -27,14 +27,14 @@ void load_watch(struct node *n) {
 }
 
 void loads_look(struct node *top) {
-    for (struct node *n = top; n; n = node_next_seen(n, top))
+    for (struct node *n = top; n; n = node_next_whole(n, top))
         if (n->kind == ELEMENT && (n->name == W_img || n->name == W_link))
             load_watch(n);
 }
 
 // Pictures on the page are up to the layout, because those that are far away can wait. All others are needed right now.
 static struct file *file_of(struct node *n) {
-    const int is_on_page = node_root(n) == now.page.root;
+    const int is_on_page = node_top(n) == now.page.root;
     if (node_is(n, W_link))
         return is_on_page ? page_sheet(n) : NULL;
     return n->file || (is_on_page && (news & (STYLES_TOO | LOOKS | PLACES) || n->box)) ? n->file : picture_file(n);
@@ -45,9 +45,9 @@ static const char *what_happened(struct node *n) {  // NULL if that's still open
     const int is_link = node_is(n, W_link);
     struct file *f = file_of(n);
     if (!f && is_link)           // it's for another screen, or for later. Scripts often only wait for this to use it then
-        return node_root(n) == now.page.root ? "load" : NULL;
+        return node_top(n) == now.page.root ? "load" : NULL;
     if (!f)
-        return node_root(n) == now.page.root && news & (STYLES_TOO | LOOKS | PLACES) ? NULL : "error";
+        return node_top(n) == now.page.root && news & (STYLES_TOO | LOOKS | PLACES) ? NULL : "error";
     return f->state == MISSING ? "error" : f->state != HERE ? NULL : is_link || picture_size(f, &w, &h, &ratio) ? "load" : "error";
 }
 

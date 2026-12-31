@@ -186,6 +186,13 @@ class FormData {
         if (!(form instanceof HTMLFormElement))
             throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
         for (const field of form.elements) {
+            const { internals } = store(field), made = internals && !native.isOff(field) ? store(internals).value : null;
+            if (made instanceof FormData)
+                list.push(...store(made).list);
+            else if (made !== null && made !== undefined && getAttribute(field, 'name'))
+                list.push([getAttribute(field, 'name'), formValue(made)]);
+            if (store(field).custom?.isField)
+                continue;
             const { name, type } = field;
             if (!name || native.isOff(field) || field.closest('datalist') || (/^(submit|image|reset|button)$/.test(type) && field !== submitter) || (/^(checkbox|radio)$/.test(type) && !field.checked)
                 || /^(fieldset|output)$/.test(type) || field instanceof HTMLObjectElement)

@@ -48,6 +48,7 @@ prelude_js:
     .incbin "js/trees.js"
     .incbin "js/data.js"
     .incbin "js/parts.js"
+    .incbin "js/shadow.js"
     .incbin "js/xpath.js"
     .incbin "js/motion.js"
     .incbin "js/input.js"

@@ -66,6 +66,7 @@ struct box {
     uint8_t on_line;             // it's in a line itself
     uint8_t part;                // of a node: 0 for the node itself, 1 for ::before, 2 for ::after, 3 for a marker
     uint8_t cut_left, cut_right; // an inline box with a block in the middle gets a box for each part around that
+    struct box *goes_on;         // and this is the next one
     uint8_t own_flow;            // floats and margins in it have nothing to do with those outside
     uint8_t centers;             // like in a button, what's in it is in the middle
     uint8_t is_anonymous;
@@ -108,6 +109,7 @@ struct box {
 
 // box.c
 struct box *boxes_make(struct node *root);            // for everything in it. The old ones are gone
+int is_loose(const struct box *b);                    // it floats or has its own place, so it doesn't stand between the others
 extern uint32_t letter_upper(uint32_t character);
 
 // layout.c

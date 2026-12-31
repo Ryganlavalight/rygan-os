@@ -49,7 +49,7 @@ int is_out(const struct box *b) {
     return b->kind != TEXT_BOX && (b->style->position == W_absolute || b->style->position == W_fixed);
 }
 
-static int is_loose(const struct box *b) {  // it doesn't stand between the others
+int is_loose(const struct box *b) {
     return is_out(b) || (b->kind != TEXT_BOX && b->style->floats != W_none);
 }
 
@@ -66,7 +66,7 @@ static void reopen(struct builder *b, struct open *open) {
     again->part = open->box->part;
     again->cut_left = 1;
     open->box->cut_right = 1;
-    open->box = again;
+    open->box = open->box->goes_on = again;
     append(b->inner, again);
     b->inner = again;
 }
@@ -503,7 +503,7 @@ static void add_inside(struct builder *b, struct node *n) {
         add_marker(b, n);
     if (n->before_style)
         add_box(b, n, n->before_style, 1);
-    for (struct node *c = n->first; c; c = c->after)
+    for (struct node *c = shown_first(n); c; c = shown_after(c))
         if (!is_closed || c->kind == ELEMENT)  // the style sheet only knows how to hide these
             add_node(b, c);
     if (n->after_style)
@@ -522,7 +522,7 @@ static int must_stay_whole(const struct node *n) {
     const struct style *s = n->style;
     if (s->opacity >= 1 && !s->filter_count && !(s->position == W_relative && (s->has_z || s->inset[TOP].kind == FIXED || s->inset[LEFT].kind == FIXED)))
         return 0;
-    for (const struct node *c = n->first; c; c = node_next(c, n))
+    for (const struct node *c = shown_first(n); c; c = shown_next(c, n))
         if (c->kind == ELEMENT && c->style && (c->style->display == W_block || c->style->display == W_flex || c->style->display == W_grid
                                                || c->style->display == W_table) && c->style->floats == W_none && c->style->position != W_absolute)
             return 1;
@@ -582,7 +582,7 @@ static void put(struct builder *b, struct box *box) {
 static void add_box(struct builder *b, struct node *n, const struct style *s, int part) {
     if (part && (s->has_content <= 0 || s->display == W_none))
         return;
-    count(n, s, part ? n : n->parent, part);
+    count(n, s, part ? n : shown_parent(n), part);
     if (!part && s->display == W_contents) {
         add_inside(b, n);
         return;
@@ -612,9 +612,9 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
             add_content(b, n, s, part);
         else
             add_inside(b, n);
+        line_place(b);           // it also goes on behind the last block in it
         b->open = open.around;
-        if (b->lines)
-            b->inner = open.box->parent;
+        b->inner = open.box->parent;
         return;
     }
     if (is_made)
@@ -632,8 +632,9 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
 
 static void add_node(struct builder *b, struct node *n) {
     if (n->kind == TEXT) {
-        if (n->parent && n->parent->style)
-            add_text(b, n->text, n->length, n->parent->style, n, 0);
+        const struct node *around = shown_parent(n);
+        if (around && around->style)
+            add_text(b, n->text, n->length, around->style, n, 0);
         return;
     }
     if (n->kind != ELEMENT || !n->style || n->style->display == W_none)

@@ -3,12 +3,7 @@
 class Node extends EventTarget {
     constructor() { super(); illegal(); }
     get baseURI() { return document.baseURI; }
-    getRootNode() {
-        let node = this;
-        for (let up = node; (up = parentOf(up));)
-            node = up;
-        return node;
-    }
+    getRootNode({ composed = false } = {}) { return native.root(this, composed) ?? this; }
     isSameNode(other) { return this === other; }
     isEqualNode(other) {
         if (!other || this.nodeType !== other.nodeType || this.nodeName !== other.nodeName || this.nodeValue !== other.nodeValue)
@@ -198,9 +193,6 @@ class Element extends Node {
     insertAdjacentElement(place, element) { return insertAt(this, place, element); }
     insertAdjacentText(place, text) { insertAt(this, place, document.createTextNode(text)); }
     webkitMatchesSelector(selector) { return this.matches(selector); }
-    get shadowRoot() { return null; }
-    get assignedSlot() { return null; }
-    get part() { return store(this).part ||= []; }
     get className() { return getAttribute(this, 'class') ?? ''; }
     set className(value) { setAttribute(this, 'class', value); }
 }
@@ -263,7 +255,7 @@ const madeBy = new Map();        // the class of an element like <my-menu>, and 
 class HTMLElement extends Element {
     constructor() {              // an element that's being made already, or a new one
         const definition = madeBy.get(new.target) ?? illegal(), { making } = definition, last = making.length - 1;
-        const element = last >= 0 ? making[last] : native.custom(definition.tag);
+        const element = last >= 0 ? making[last] : native.custom(definition.tag, definition.isField);
         if (!element)
             throw new TypeError('This instance is already constructed');
         if (last >= 0) {
@@ -313,16 +305,9 @@ class HTMLElement extends Element {
         if (!this.disabled)
             dispatch(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: window, detail: 0 }), false);
     }
-    attachInternals() { return create(ElementInternals.prototype); }
 }
 class HTMLUnknownElement extends HTMLElement {}
-class ElementInternals {
-    setFormValue() {}
-    setValidity() {}
-    checkValidity() { return true; }
-    reportValidity() { return true; }
-}
-share({ HTMLElement, HTMLUnknownElement, ElementInternals });
+share({ HTMLElement, HTMLUnknownElement });
 native.reflect(HTMLElement.prototype, 'string', 'title lang dir accessKey=accesskey nonce inputMode=inputmode enterKeyHint=enterkeyhint autocapitalize');
 native.reflect(HTMLElement.prototype, 'switch', 'autofocus inert');
 giveHandlers(HTMLElement.prototype, handlerNames);
@@ -426,7 +411,7 @@ const htmlKinds = {
                   removeAttribute(this, 'async');
           } }],
     HTMLTemplateElement: ['template'],
-    HTMLSlotElement: ['slot', { string: 'name' }, { assignedNodes() { return []; }, assignedElements() { return []; } }],
+    HTMLSlotElement: ['slot', { string: 'name' }],
     HTMLCanvasElement: ['canvas'],
     HTMLMarqueeElement: ['marquee', { string: 'behavior bgColor=bgcolor direction height width', switch: 'trueSpeed=truespeed' }],
     HTMLFontElement: ['font', { string: 'color face size' }],

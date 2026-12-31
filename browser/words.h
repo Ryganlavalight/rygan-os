@@ -100,7 +100,7 @@
     X(container) X(document) X(font_face) X(import) X(keyframes) X(_webkit_keyframes) X(layer) X(namespace) X(page) X(property) \
     X(scope) X(starting_style) X(supports) X(active) X(after) X(any_link) X(autofill) X(before) X(empty) X(enabled) X(first_child) \
     X(first_letter) X(first_line) X(first_of_type) X(focus) X(focus_visible) X(focus_within) X(has) X(host) X(hover) X(in_range) \
-    X(indeterminate) X(invalid) X(is) X(last_child) X(last_of_type) X(matches) X(_webkit_any) X(_moz_any) X(not) X(nth_child) \
+    X(indeterminate) X(invalid) X(is) X(last_child) X(last_of_type) X(_webkit_any) X(_webkit_any_link) X(not) X(nth_child) \
     X(nth_last_child) X(nth_last_of_type) X(nth_of_type) X(only_child) X(only_of_type) X(optional) X(placeholder_shown) \
     X(popover_open) X(read_only) X(read_write) X(root) X(selection) X(valid) X(visited) X(where) X(_webkit_scrollbar) \
     X(_webkit_input_placeholder) X(_webkit_details_marker) X(_webkit_autofill) X(_moz_placeholder) X(_ms_input_placeholder) \
@@ -135,6 +135,7 @@
     X(paused) X(reverse) X(step_end) X(step_start) X(textfield) X(searchfield) X(menulist) X(menulist_button) \
     X(margin_start) X(margin_end) X(padding_start) X(inline_start) X(inline_end) X(padding_box) X(flow_start) X(flow_end) \
     X(_internal_center) X(_internal_old) X(_webkit_link) X(captiontext) X(infobackground) X(infotext) X(marktext) X(menutext) \
+    X(slotted) X(part) X(state) X(exportparts) X(host_context) X(shadowrootmode) X(shadowrootdelegatesfocus) \
     X(defined) X(modal) X(threeddarkshadow) X(threedface) X(threedhighlight) X(threedlightshadow) X(threedshadow) X(window) X(windowtext) X(_webkit_flex) X(_webkit_inline_flex) \
     X(close_quote) X(open_quote) \
     X(patterncontentunits) X(textlength) X(dominant_baseline) X(mask_type) X(clippathunits) X(maskcontentunits) X(requiredextensions) X(low) X(high) X(optimum)

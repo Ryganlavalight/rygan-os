@@ -3,7 +3,6 @@
 #include <stdio.h>
 #include <strings.h>
 
-#define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 
 static void add(chars *to, const char *text) {
     while (*text)
@@ -686,9 +685,14 @@ FUNCTION(get_look) {             // a part, "" or "::before" and the like, and a
     const char *pseudo = JS_ToCString(ctx, argv[1]), *name = JS_ToCString(ctx, argv[2]);
     chars text = { 0 };
     page_settle();
-    const struct style *s = !n || n->kind != ELEMENT || node_root(n) != now.page.root ? NULL : !*pseudo ? n->style
-                            : strstr(pseudo, "before") ? n->before_style : strstr(pseudo, "after") ? n->after_style : n->style;
-    if (s && is_custom(name)) {
+    const struct style *s = !n || n->kind != ELEMENT || node_top(n) != now.page.root ? NULL : !*pseudo ? n->style
+                            : strstr(pseudo, "before") ? n->before_style : strstr(pseudo, "after") ? n->after_style : strstr(pseudo, "marker") ? n->marker_style : n->style;
+    const int is_nothing = n && n->style && !s && *pseudo;  // no rule is for it. It still has the colors and so on of the part
+    if (is_nothing)
+        s = style_plain(n->style);
+    if (is_nothing && !strcmp(name, "content")) {
+        add(&text, strstr(pseudo, "marker") ? "normal" : "none");
+    } else if (s && is_custom(name)) {
         const word w = word_known(name, strlen(name));
         write_tokens(w ? style_variable(s, w) : (struct tokens){ 0 }, W_NONE, &text);
     } else if (s) {
@@ -699,8 +703,6 @@ FUNCTION(get_look) {             // a part, "" or "::before" and the like, and a
         else
             write_look(s, *pseudo ? NULL : n->box, style_name(property), &text);
     }
-    if (n && !s && *pseudo && !strcmp(name, "content"))
-        add(&text, "none");
     JS_FreeCString(ctx, pseudo);
     JS_FreeCString(ctx, name);
     return text_from(ctx, &text);
@@ -790,7 +792,7 @@ static void looks_changed(const struct looked *seen, size_t count, int has_anima
             if (n->style && n->style->display != W_none && n->style->act.name_count) {
                 change.part = object_of(scripts, n);
                 for (int i = 0; i < n->style->act.name_count; i++)
-                    if (n->style->act.names[i] != W_none && css_frames(n->style->act.names[i]))
+                    if (n->style->act.names[i] != W_none && css_frames(n, n->style->act.names[i]))
                         add_motion(&n->style->act, i, n->style->act.names[i]);
                 JS_FreeValue(scripts, change.part);
             }
@@ -916,14 +918,15 @@ FUNCTION(get_sheet) {            // of a <style> or a <link>: [text, address or 
     return result;
 }
 
-FUNCTION(change_sheet) {         // null stands for those that don't belong to a part of the page
+FUNCTION(change_sheet) {         // of a <style> or a <link>, or one that only a document or an inside has. null if more of them can have it
     (void)ctx, (void)this, (void)argc;
     struct node *n = node_of(argv[0]);
     if (n)
-        n->state |= OWN_RULES;
-    else
-        now.has_more_rules = 1;
-    news |= STYLES_TOO;
+        n->state |= n->kind == ELEMENT ? OWN_RULES : HAS_SHEETS;
+    if (!n)
+        news |= STYLES_TOO;
+    else if (node_top(n) == now.page.root)
+        change_rules(node_root(n));
     return JS_UNDEFINED;
 }
 
@@ -949,28 +952,36 @@ static size_t skip(const char *text, size_t at, size_t length) {  // a letter, o
     return at;
 }
 
-static JSValue clean_text(JSContext *ctx, const char *text, size_t length) {  // without comments, and with one blank instead of many
+static JSValue clean_text(JSContext *ctx, const char *text, size_t length, int is_selector) {  // without comments, and with one blank instead of many
     chars clean = { 0 };
     for (size_t i = 0, next; i < length; i = next) {
         next = skip(text, i, length);
         const int is_comment = text[i] == '/' && next > i + 1, is_gap = is_comment || is_blank(text[i]);
         if (is_gap && clean.count && clean.items[clean.count - 1] != ' ')
             ADD(&clean) = ' ';
+        const int is_joint = is_selector && next == i + 1 && strchr(",>+~", text[i]);
+        if (is_joint && clean.count && (clean.items[clean.count - 1] == ' ') == (text[i] == ','))
+            clean.count += text[i] == ',' ? -1 : (ADD(&clean) = ' ', 0);
         for (size_t k = i; !is_gap && k < next; k++)
             ADD(&clean) = text[k];
+        if (is_joint)
+            ADD(&clean) = ' ';
     }
     clean.count -= clean.count && clean.items[clean.count - 1] == ' ';
     return text_from(ctx, &clean);
 }
 
-FUNCTION(split_rules) {          // [selector or @name and the rest, what's inside or nothing, the next one, ...]
+// native.rules(text, isInFrames): [selector or @name and the rest, what's inside or nothing, the next one, ...]
+FUNCTION(split_rules) {
     (void)this, (void)argc;
     size_t length;
     uint32_t count = 0;
+    const int has_selectors = !JS_ToBool(ctx, argv[1]);
     const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
     if (!text)
         return JS_EXCEPTION;
     const JSValue list = JS_NewArray(ctx);
+    struct chunk *memory = chunk_new(length), *before = read_into(memory);
     for (size_t at = 0; at < length;) {
         if (is_blank(text[at]) || text[at] == ';' || text[at] == '}' || (text[at] == '/' && at + 1 < length && text[at + 1] == '*')) {
             at = skip(text, at, length);
@@ -979,13 +990,17 @@ FUNCTION(split_rules) {          // [selector or @name and the rest, what's insi
         const size_t from = at;
         while (at < length && text[at] != '{' && text[at] != ';')
             at = skip(text, at, length);
-        const JSValue start = clean_text(ctx, text + from, at - from);
         const size_t end = at < length ? skip(text, at, length) : length;
-        const int has_body = at < length && text[at] == '{', is_closed = has_body && end > at + 1 && text[end - 1] == '}';
-        JS_DefinePropertyValueUint32(ctx, list, count++, start, JS_PROP_C_W_E);
-        JS_DefinePropertyValueUint32(ctx, list, count++, has_body ? new_text(ctx, text + at + 1, end - at - 1 - is_closed) : JS_UNDEFINED, JS_PROP_C_W_E);
+        const int has_body = at < length && text[at] == '{', is_closed = has_body && end > at + 1 && text[end - 1] == '}', is_selector = has_selectors && text[from] != '@';
+        int selectors;
+        if (!is_selector || (has_body && css_selectors(css_tokens(text + from, at - from), &selectors))) {
+            JS_DefinePropertyValueUint32(ctx, list, count++, clean_text(ctx, text + from, at - from, is_selector), JS_PROP_C_W_E);
+            JS_DefinePropertyValueUint32(ctx, list, count++, has_body ? new_text(ctx, text + at + 1, end - at - 1 - is_closed) : JS_UNDEFINED, JS_PROP_C_W_E);
+        }
         at = end;
     }
+    read_into(before);
+    chunk_drop(memory);
     JS_FreeCString(ctx, text);
     return list;
 }
@@ -994,6 +1009,6 @@ const struct functions look_functions[] = {
     FUNCTIONS("native", JS_CFUNC_DEF("cleanStyle", 2, clean_value), JS_CFUNC_DEF("declarations", 1, read_declarations), JS_CFUNC_DEF("look", 3, get_look),
               JS_CFUNC_DEF("styleParts", 1, get_parts), JS_CFUNC_DEF("partValue", 3, get_part_value), JS_CFUNC_DEF("fitsScreen", 1, fits_screen),
               JS_CFUNC_DEF("supports", 1, is_supported), JS_CFUNC_DEF("properties", 0, get_properties), JS_CFUNC_DEF("sheet", 1, get_sheet),
-              JS_CFUNC_DEF("sheetChanged", 1, change_sheet), JS_CFUNC_DEF("rules", 1, split_rules)),
+              JS_CFUNC_DEF("sheetChanged", 1, change_sheet), JS_CFUNC_DEF("rules", 2, split_rules)),
     { 0 }
 };

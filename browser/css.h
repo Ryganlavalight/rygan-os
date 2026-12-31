@@ -22,13 +22,16 @@ struct declaration {
 struct body { struct declaration *items; int count, important, custom; };  // how many are important, or have names like --color
 
 struct test {                    // one thing that a selector asks for
-    enum { ANY_TAG, TAG, ID, CLASS, ATTRIBUTE, STATE, NTH, LIST_, NEVER } kind : 8;
+    enum { ANY_TAG, TAG, ID, CLASS, ATTRIBUTE, STATE, NTH, LIST_, HOST, SLOTTED, PART, ALWAYS, NEVER } kind : 8;
     uint8_t how;                 // for attributes: =, ~, |, ^, $ or *, or 0 if it only has to be there
     uint8_t any_case;
-    word name;                   // for lists: W_is, W_not or W_has
+    word name;                   // for lists: W_is, W_not or W_has. For HOST: W_host or W_host_context
     const char *value;
     size_t length;
-    struct selector **list;
+    union {
+        struct selector **list;
+        const word *names;       // for ::part()
+    };
     int count, step, offset;     // for :nth-child(2n+1)
 };
 struct compound {                // like a.button:hover
@@ -41,43 +44,42 @@ struct selector {
     int count;
     uint32_t weight;             // which rule wins
     word pseudo;                 // for ::before and ::after
+    int across;                  // SLOTTED or PART if it's for something in another tree: a.x::part(b) means an a here, and a b in its inside
     uint32_t around[4];          // names that must be on the way up, for a quick no
-};
-struct rule {
-    const struct selector *selector;
-    const struct body *body;
-    uint64_t order;              // where it comes from, its layer, its weight and its place, so that comparing this is enough
-    struct rule *next;
 };
 enum { FROM_BROWSER, FROM_HINTS, FROM_PAGE };
 
 struct frames { word name; const struct body *last; struct frames *next; };      // an animation, and how it ends
 struct custom { word name; struct tokens value; struct custom *next; };          // what @property says
-struct face { word family; int weight, italic; const char *address; size_t length; struct face *next; };  // a font to download
 
 struct screen { float wide, high; int dark, no_scripts; };  // the window that the page gets
 extern struct screen screen;
 
-void css_start(void);            // forgets all rules
-void css_aside(int is_drawing);  // drawings have rules of their own. 1 keeps those of the page, and 0 brings them back
-void css_add(const char *text, size_t length, int origin);  // the text has to stay
+// A style sheet is only read once for a screen. Its rules stay as long as a scope has them: that's all rules that count in one place.
+struct sheet *css_sheet(const char *text, size_t length, const char *base, int stays);  // links go by the base. If the text doesn't stay, it's copied
+struct scope *css_scope_of(struct sheet *const *sheets, int count);  // with one user more
+void css_scope_leave(struct scope *scope);                   // one less. NULL is fine, too
+void css_use(struct scope *browser, struct scope *page);     // from now on, and leaves those before
+void css_aside(struct scope *drawing);                       // drawings only have their own. NULL brings those of the page back
+void css_forget(void);                                       // the page is gone with all of them
 void css_look_for_imports(const char *text, size_t length);
 extern LIST(struct tokens) css_imports;                      // what it found: the addresses of those that are for this screen
 const struct body *css_body(const char *text, size_t length);  // of a style attribute
 struct tokens css_tokens(const char *text, size_t length);
 struct tokens css_split(struct tokens *rest, char mark);     // what's before the next one of these marks. It's not in brackets
 void css_match(struct tokens *tokens);                       // counts what's in each bracket, for tokens in a new order
-const struct frames *css_frames(word name);
+const struct frames *css_frames(const struct node *node, word name);  // that this part can use
 const struct custom *css_custom(word name);
-extern struct face *css_faces;
 int css_media(struct tokens query);                          // whether it's true for this screen
 int css_supports(struct tokens condition);                   // or for this browser
 struct selector **css_selectors(struct tokens tokens, int *count);  // NULL if they don't make sense
 
-struct match { const struct rule *rule; };
+struct match { const struct body *body; uint64_t order; };  // below 1 << 61, it's one of the browser's own rules
 size_t css_find(struct node *node, word pseudo, struct match **matches);  // all rules for it, from the weakest to the strongest
 int css_matches(const struct selector *selector, struct node *node);
-extern struct node *css_scope;             // what :scope means while a script looks for something
+extern word css_target;                    // the id that the page's address ends with, for :target
+extern int css_asks_for_target;            // whether any rule does
+extern struct node *css_scope, *css_host;  // what :scope and :host mean while a script looks for something
 void css_enter(const struct node *node);  // the parts in this one come next, and css_find() needs to know what's around them
 void css_leave(const struct node *node);
 const char *css_address(const char *link, size_t *length);  // in page.c: the whole address of something that a style sheet needs

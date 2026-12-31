@@ -190,7 +190,8 @@ int length_parts(struct length length, float *px, float *part);  // for writing 
 
 static inline uint32_t real_color(uint32_t color, const struct style *s) { return color == CURRENT ? s->color : color; }
 
-void style_start(void);                                  // the colors' names and the browser's own rules
+const struct style *style_plain(const struct style *around);  // of something in there that no rule is for
+struct scope *style_start(void);                         // the colors' names, and returns the browser's own rules
 void style_page(struct page *page);                      // works out the style of everything
 struct style *style_part(struct node *node, const struct style *around);  // of this one and all in it
 void style_drawing(struct node *svg);                    // of a file. It only goes by its own rules
@@ -204,6 +205,7 @@ void style_rescue(void);                                // after a page has fail
 void style_forget(struct node *node);                   // it isn't on the page any more
 void style_attributes_changed(struct node *node);       // so what they say about its look has to be read again
 const struct node *picture_sizes(const struct node *n);  // in picture.c: the part of the page that says how big this picture is
+struct scope *page_rules_in(struct node *top);           // in page.c
 int style_differs(const struct style *a, const struct style *b);  // 0 if not, 1 if it only has other colors, 2 if its place changes
 extern float root_font_size;
 

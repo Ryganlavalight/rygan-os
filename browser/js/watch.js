@@ -6,12 +6,12 @@ for (const [name, usual] of [['type', ''], ['target', null], ['addedNodes', null
     defineProperty(MutationRecord.prototype, name, { get() { return store(this)[name] ?? (name.endsWith('Nodes') ? store(this)[name] = native.noNodes() : usual); }, enumerable: true, configurable: true });
 
 const waiting = new Set();       // observers that have something to tell
-let watchCount = 0;
+let watchCount = 0, observerCount = 0, isPlanned = false;
 class MutationObserver {
     constructor(callback) {
         if (typeof callback !== 'function')
             throw new TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'.");
-        assign(store(this), { callback, records: [], nodes: new Set() });
+        assign(store(this), { callback, number: ++observerCount, records: [], nodes: new Set() });
     }
     observe(node, options = {}) {
         if (!nodeKind(node))
@@ -62,19 +62,25 @@ function changed(type, target, a, b, previousSibling, nextSibling) {
         assign(store(record), type === 'childList' ? { type, target, addedNodes: a, removedNodes: b, previousSibling, nextSibling }
             : { type, target, attributeName: type === 'attributes' ? a : null, oldValue: needsOld ? b : null });
         store(observer).records.push(record);
-        if (!waiting.size)
-            Promise.resolve().then(tellObservers);
         waiting.add(observer);
+        planTelling();
     }
 }
+function planTelling() {
+    if (!isPlanned)
+        Promise.resolve().then(tellObservers);
+    isPlanned = true;
+}
 function tellObservers() {
-    const all = [...waiting];
+    const all = [...waiting].sort((a, b) => store(a).number - store(b).number);
+    isPlanned = false;
     waiting.clear();
     for (const observer of all) {
         const records = observer.takeRecords();
         if (records.length)
             call(store(observer).callback, observer, [records, observer]);
     }
+    native.tellSlots();
 }
 
 // Elements like <my-menu>. The browser says when one of them comes, goes or changes, see changes.c.
@@ -96,14 +102,13 @@ class CustomElementRegistry {
         if (typeof prototype !== 'object' || prototype === null)
             throw new TypeError("Failed to execute 'define' on 'CustomElementRegistry': constructor prototype is not an object");
         const definition = { name, constructor, tag: options.extends ? `${options.extends}`.toLowerCase() : name, making: [] };
-        for (const callback of ['connectedCallback', 'disconnectedCallback', 'adoptedCallback', 'attributeChangedCallback'])
+        for (const callback of ['connectedCallback', 'disconnectedCallback', 'adoptedCallback', 'attributeChangedCallback', 'formAssociatedCallback', 'formDisabledCallback', 'formResetCallback'])
             definition[callback] = prototype[callback];
         definition.observed = definition.attributeChangedCallback ? [...constructor.observedAttributes ?? []].map(attribute => `${attribute}`.toLowerCase()) : [];
+        definition.isField = !!constructor.formAssociated;
         definitions.set(name, definition);
         madeBy.set(constructor, definition);
-        native.define(definition.tag);
-        for (const element of document.querySelectorAll(definition.tag === name ? name : `${definition.tag}[is="${name}"]`))
-            upgrade(element);
+        native.define(definition.tag);  // that also makes one of these of each element with this name on the page
         awaited.get(name)?.done(constructor);
         awaited.delete(name);
     }
@@ -137,7 +142,7 @@ function upgrade(element) {
     if (!definition || known.custom !== undefined || definition.tag !== element.localName)
         return;
     known.custom = definition;
-    native.custom(element);
+    native.custom(element, definition.isField);
     definition.making.push(element);
     try {
         if (new definition.constructor() !== element)
@@ -157,7 +162,18 @@ function upgrade(element) {
 }
 function tellElement(element, callback, ...args) {
     const definition = store(element).custom;
-    if (!definition || !definition[callback] || (callback === 'attributeChangedCallback' && !definition.observed.includes(args[0])))
+    if (!definition)
         return;
-    call(definition[callback], element, args);
+    if (callback === 'formDisabledCallback') {
+        if (args[0] === !!store(element).isOff)
+            return;
+        store(element).isOff = args[0];
+    }
+    if (definition.isField && callback === 'connectedCallback') {
+        if (native.form(element))
+            tellElement(element, 'formAssociatedCallback', native.form(element));
+        tellElement(element, 'formDisabledCallback', native.isOff(element));
+    }
+    if (definition[callback] && (callback !== 'attributeChangedCallback' || definition.observed.includes(args[0])))
+        call(definition[callback], element, args);
 }

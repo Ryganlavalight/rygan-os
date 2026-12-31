@@ -1,13 +1,12 @@
 // How big the parts of a page are and where they are, for scripts, and scrolling them.
 #include "script.h"
 
-#define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 #define THIS struct node *n = node_this(ctx, this); if (!n) return JS_EXCEPTION
 
 // Everything in here first gives the page its new places, if scripts have changed something.
 static struct box *box_of(struct node *n) {
     page_settle();
-    return n && n->kind == ELEMENT && node_root(n) == now.page.root ? n->box : NULL;
+    return n && n->kind == ELEMENT && node_top(n) == now.page.root ? n->box : NULL;
 }
 
 static JSValue list_of_numbers(JSContext *ctx, const float *numbers, int count) {
@@ -26,19 +25,59 @@ static struct area on_page(const struct box *b) {  // with the parts of it that 
     return (struct area){ e.left, e.top, e.right - e.left, e.bottom - e.top };
 }
 
+static const struct box *lines_around(const struct box *b) {  // the box with the lines that it's in, if it's in some
+    const struct box *in = b->kind == TEXT_BOX || b->kind == INLINE_BOX ? b->parent : NULL;
+    while (in && !in->has_lines)
+        in = in->parent;
+    return in;
+}
+
+static struct area blocks_in(const struct box *b) {  // everything between an inline box and the one that it goes on in
+    const struct box *in = lines_around(b), *end = lines_around(b->goes_on);
+    struct area a = { in->page_x, in->page_y, in->w, 0 };
+    int is_first = 1;
+    for (const struct box *c = in->next; c && c != end; c = c->next) {
+        if (is_loose(c))
+            continue;
+        a.y = is_first ? c->page_y : a.y;
+        a.high = max2(a.high, c->page_y + c->h - a.y);
+        is_first = 0;
+    }
+    return a;
+}
+
+static void unite(struct area *all, struct area a, int counts_lines) {  // a line is an area that has no width, or no height
+    if (counts_lines ? !a.wide && !a.high : !a.wide || !a.high)
+        return;
+    const float right = max2(all->x + all->wide, a.x + a.wide), bottom = max2(all->y + all->high, a.y + a.high);
+    if (counts_lines ? !all->wide && !all->high : !all->wide || !all->high)
+        *all = a;
+    else
+        *all = (struct area){ min2(all->x, a.x), min2(all->y, a.y), right - min2(all->x, a.x), bottom - min2(all->y, a.y) };
+}
+
+static struct area all_of(const struct box *b, int counts_lines) {
+    struct area all = on_page(b);
+    for (; b->goes_on; b = b->goes_on) {
+        unite(&all, blocks_in(b), counts_lines);
+        unite(&all, on_page(b->goes_on), counts_lines);
+    }
+    return all;
+}
+
 FUNCTION(get_place) {            // [left, top, width, height] in the window, or nothing if it can't be seen
     (void)this, (void)argc;
     const struct node *n = node_of(argv[0]);
     const struct box *b = box_of(node_of(argv[0]));
     struct area a;
     struct matrix m;
-    if (!b && n && n->space == SVG && node_root(n) == now.page.root && svg_measure(n, &a, &m)) {
+    if (!b && n && n->space == SVG && node_top(n) == now.page.root && svg_measure(n, &a, &m)) {
         const struct edges e = turned_edges((struct edges){ a.x, a.y, a.x + a.wide, a.y + a.high }, m);
         for (b = NULL; !b; n = n->parent)
             b = n->box;
         a = turned_window(b, (struct area){ e.left, e.top, e.right - e.left, e.bottom - e.top });
     } else if (b) {
-        a = turned_window(b, on_page(b));
+        a = turned_window(b, all_of(b, 0));
     } else {
         return JS_UNDEFINED;
     }
@@ -51,7 +90,7 @@ FUNCTION(measure_svg) {          // [left, top, width, height] of a part of a dr
     struct area a;
     struct matrix m;
     page_settle();
-    if (!n || n->space != SVG || node_root(n) != now.page.root || !svg_measure(n, &a, &m))
+    if (!n || n->space != SVG || node_top(n) != now.page.root || !svg_measure(n, &a, &m))
         return JS_UNDEFINED;
     while (!n->box)
         n = n->parent;
@@ -84,7 +123,7 @@ FUNCTION(get_visible) {          // the same without what's cut off: by the part
             return JS_EXCEPTION;
     if (!b)
         return JS_UNDEFINED;
-    const struct area a = turned_window(b, on_page(b));
+    const struct area a = turned_window(b, all_of(b, 0));
     struct edges e = { a.x, a.y, a.x + a.wide, a.y + a.high };
     for (const struct box *f = b->frame; f && !(root && f->node == root); f = f->frame) {
         const struct area in = look_inside(f);
@@ -119,18 +158,25 @@ static float width_up_to(const struct piece *p, const char *text, uint32_t place
     return l.x + l.wide;
 }
 
+static uint32_t add_rectangle(JSContext *ctx, JSValueConst list, uint32_t count, struct area a) {
+    const float numbers[] = { a.x - paint_view.x, a.y - paint_view.y, a.wide, a.high };
+    for (int k = 0; k < 4; k++)
+        JS_DefinePropertyValueUint32(ctx, list, count++, JS_NewFloat64(ctx, numbers[k]), JS_PROP_C_W_E);
+    return count;
+}
+
 FUNCTION(get_rectangles) {       // one for each line that a part goes over: left, top, width, height, ... For a text, also from which letter to which
     (void)this;
     struct node *n = node_of(argv[0]);
     page_settle();
-    const struct box *b = n && node_root(n) == now.page.root ? n->box : NULL, *in = b && (b->kind == TEXT_BOX || b->kind == INLINE_BOX) ? b->parent : NULL;
+    const struct box *b = n && node_top(n) == now.page.root ? n->box : NULL;
     const JSValue list = JS_NewArray(ctx);
     int32_t from = 0, to = INT32_MAX;
     uint32_t count = 0;
     if (argc > 2 && (JS_ToInt32(ctx, &from, argv[1]) || JS_ToInt32(ctx, &to, argv[2])))
         return JS_EXCEPTION;
-    while (in && !in->has_lines)
-        in = in->parent;
+another:;
+    const struct box *in = b ? lines_around(b) : NULL;
     const struct lines *lines = in ? in->lines : NULL;
     uint32_t first = -1, last = 0;   // the letters of this text
     for (size_t i = 0; lines && i < lines->piece_count; i++)
@@ -154,10 +200,12 @@ FUNCTION(get_rectangles) {       // one for each line that a part goes over: lef
             a.x += left;
             a.wide = width_up_to(p, lines->text, end) - left;
         }
-        a = turned_window(p ? in : b, a);
-        const float numbers[] = { a.x - paint_view.x, a.y - paint_view.y, a.wide, a.high };
-        for (int k = 0; k < 4; k++)
-            JS_DefinePropertyValueUint32(ctx, list, count++, JS_NewFloat64(ctx, numbers[k]), JS_PROP_C_W_E);
+        count = add_rectangle(ctx, list, count, turned_window(p ? in : b, a));
+    }
+    if (b && b->goes_on) {
+        count = add_rectangle(ctx, list, count, turned_window(in, blocks_in(b)));
+        b = b->goes_on;
+        goto another;
     }
     return list;
 }
@@ -172,9 +220,10 @@ enum { OFFSET_W, OFFSET_H, OFFSET_X, OFFSET_Y, CLIENT_W, CLIENT_H, CLIENT_X, CLI
 static struct node *around_of(const struct node *n) {  // offsetParent
     if (!n->box || n == now.page.body || n == now.page.html || n->box->style->position == W_fixed)
         return NULL;
-    for (struct node *p = n->parent; p; p = p->parent)
-        if (p == now.page.body || (p->style && (p->style->position != W_static || p->style->turn_count))
-            || (n->box->style->position == W_static && (node_is(p, W_td) || node_is(p, W_th) || node_is(p, W_table))))
+    for (struct node *p = shown_parent(n); p; p = shown_parent(p))
+        if ((p == now.page.body || (p->style && (p->style->position != W_static || p->style->turn_count))
+             || (n->box->style->position == W_static && (node_is(p, W_td) || node_is(p, W_th) || node_is(p, W_table))))
+            && node_contains(node_root(p), n))  // or it's in an inside that the part doesn't know
             return p->kind == ELEMENT ? p : NULL;
     return NULL;
 }
@@ -196,13 +245,13 @@ static float size_of(struct node *n, const struct box *b, int which) {
     const float inside_w = is_inline ? 0 : max2(0, b->w - b->border[LEFT] - b->border[RIGHT]), inside_h = is_inline ? 0 : max2(0, b->h - b->border[TOP] - b->border[BOTTOM]);
     switch (which) {
     case OFFSET_W:
-        return on_page(b).wide;
+        return all_of(b, 1).wide;
     case OFFSET_H:
-        return on_page(b).high;
+        return all_of(b, 1).high;
     case OFFSET_X:
         return left_of(b) - (a ? a->page_x + a->border[LEFT] : 0);
     case OFFSET_Y:
-        return on_page(b).y - (a ? a->page_y + a->border[TOP] : 0);
+        return all_of(b, 1).y - (a ? a->page_y + a->border[TOP] : 0);
     case CLIENT_W:
         return is_window(n) ? screen.wide : inside_w;
     case CLIENT_H:
@@ -389,7 +438,7 @@ static void see_text(struct seen *s, const struct node *n, const struct style *s
     }
 }
 
-static int lines_around(const struct node *n) {  // 1 for a block, and 2 for a paragraph
+static int breaks_around(const struct node *n) {  // 1 for a block, and 2 for a paragraph
     const word d = n->style->display;
     if (node_is(n, W_p))
         return 2;
@@ -409,7 +458,7 @@ static void see_part(struct seen *s, const struct node *top) {
         }
         if (field_is(n) && !node_is(n, W_button) && !node_is(n, W_fieldset))
             continue;
-        const int around = lines_around(n), is_cell = n->style->display == W_table_cell;
+        const int around = breaks_around(n), is_cell = n->style->display == W_table_cell;
         if (around)
             s->lines = s->lines > around ? s->lines : around, s->blank = 0;
         see_part(s, n);
@@ -434,6 +483,12 @@ FUNCTION(get_seen) {
     return text;
 }
 
+FUNCTION(is_on_line) {           // like a part of a text, so it has no size of its own
+    (void)this, (void)argc;
+    const struct box *b = box_of(node_of(argv[0]));
+    return JS_NewBool(ctx, b && b->kind == INLINE_BOX);
+}
+
 FUNCTION(is_shown) {
     (void)this, (void)argc;
     return JS_NewBool(ctx, box_of(node_of(argv[0])) != NULL);
@@ -448,6 +503,6 @@ const struct functions place_functions[] = {
               JS_CGETSET_MAGIC_DEF("scrollLeft", get_scroll, set_scroll, 0), JS_CGETSET_MAGIC_DEF("scrollTop", get_scroll, set_scroll, 1)),
     FUNCTIONS("native", JS_CFUNC_DEF("place", 1, get_place), JS_CFUNC_DEF("visible", 6, get_visible), JS_CFUNC_DEF("rectangles", 1, get_rectangles), JS_CFUNC_DEF("around", 1, get_around), JS_CFUNC_DEF("window", 0, get_window),
               JS_CFUNC_DEF("scroll", 2, scroll_window), JS_CFUNC_DEF("at", 2, find_at), JS_CFUNC_DEF("allAt", 2, find_all_at), JS_CFUNC_DEF("showPart", 3, show_part),
-              JS_CFUNC_DEF("seen", 1, get_seen), JS_CFUNC_DEF("isShown", 1, is_shown), JS_CFUNC_DEF("svg", 1, measure_svg), JS_CFUNC_DEF("svgLine", 2, measure_line)),
+              JS_CFUNC_DEF("seen", 1, get_seen), JS_CFUNC_DEF("isShown", 1, is_shown), JS_CFUNC_DEF("isOnLine", 1, is_on_line), JS_CFUNC_DEF("svg", 1, measure_svg), JS_CFUNC_DEF("svgLine", 2, measure_line)),
     { 0 }
 };

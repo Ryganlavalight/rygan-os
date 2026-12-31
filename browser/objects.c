@@ -4,12 +4,14 @@
 #include "script.h"
 
 static JSClassID node_class, named_class;
-static JSValue protos[OTHER + 1][WORD_COUNT], usual_protos[OTHER + 1], kind_protos[FRAGMENT + 1], custom_proto;
+static JSValue protos[OTHER + 1][WORD_COUNT], usual_protos[OTHER + 1], kind_protos[FRAGMENT + 1], custom_proto, shadow_proto;
 static LIST(JSValue) leaving;    // objects of parts that were just taken out
 
 static JSValue value_of(void *object) { return JS_MKPTR(JS_TAG_OBJECT, object); }
 
 static JSValue proto_of(const struct node *n) {
+    if (n->state & IS_SHADOW)
+        return shadow_proto;
     if (n->kind != ELEMENT)
         return kind_protos[n->kind];
     if (n->name < WORD_COUNT && JS_IsObject(protos[n->space][n->name]))
@@ -141,7 +143,8 @@ static JSValue get_relative(JSContext *ctx, JSValueConst this, int which) {
         to = n->kind == FRAGMENT ? NULL : which == AFTER ? n->after : element_from(n->after, 0);
         break;
     case OWNER:
-        to = n->kind == DOCUMENT ? NULL : node_root(n);
+        for (to = n->kind == DOCUMENT ? NULL : n; to && to->parent;)
+            to = to->parent;
         to = to && to->kind != DOCUMENT ? now.page.root : to;
         break;
     case CONTENT:
@@ -180,7 +183,7 @@ static JSValue get_space(JSContext *ctx, JSValueConst this) {
 
 static JSValue is_connected(JSContext *ctx, JSValueConst this) {
     THIS;
-    return JS_NewBool(ctx, node_root(n) == now.page.root);
+    return JS_NewBool(ctx, node_top(n) == now.page.root);
 }
 
 static JSValue has_children(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
@@ -193,7 +196,7 @@ static JSValue contains(JSContext *ctx, JSValueConst this, int argc, JSValueCons
     (void)argc;
     THIS;
     const struct node *other = node_of(argv[0]);
-    return JS_NewBool(ctx, other && node_contains(n, other));
+    return JS_NewBool(ctx, other && node_root(n) == node_root(other) && node_contains(n, other));
 }
 
 static JSValue compare(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
@@ -403,13 +406,15 @@ static JSValue put_beside(JSContext *ctx, JSValueConst this, int argc, JSValueCo
 }
 
 static int is_in_template(const struct node *n) {
-    while (n && !(n->kind == FRAGMENT && n->parent))
+    while (n && !(n->kind == FRAGMENT && n->parent && !(n->state & IS_SHADOW)))
         n = n->parent;
     return n != NULL;
 }
 
 static JSValue clone(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
     THIS;
+    if (n->state & IS_SHADOW)
+        return script_error(ctx, "NotSupportedError", "Failed to execute 'cloneNode' on 'Node': ShadowRoot nodes are not clonable.");
     struct node *copy = node_copy(n, argc > 0 && JS_ToBool(ctx, argv[0]));
     const JSValue value = object_of(ctx, copy);
     if (!is_in_template(n))      // those only come alive once they're on the page
@@ -642,10 +647,12 @@ static JSValue create_document(JSContext *ctx, JSValueConst this, int argc, JSVa
 }
 
 // HTML as a text.
+static struct node *content_of(struct node *n) { return node_is(n, W_template) && n->first && n->first->kind == FRAGMENT ? n->first : n; }
+
 static JSValue get_html(JSContext *ctx, JSValueConst this, int with_itself) {
     THIS;
     chars text = { 0 };
-    const struct node *inside = node_is(n, W_template) && n->first && n->first->kind == FRAGMENT ? n->first : n;
+    const struct node *inside = content_of(n);
     if (n->kind != TEXT || with_itself)
         node_html(with_itself ? n : inside, !with_itself, &text);
     const JSValue result = new_text(ctx, text.items ? text.items : "", text.count);
@@ -653,13 +660,13 @@ static JSValue get_html(JSContext *ctx, JSValueConst this, int with_itself) {
     return result;
 }
 
-static struct node *read_html(JSContext *ctx, struct node *around, JSValueConst value) {  // as if it were in that part. NULL and an exception, or a FRAGMENT
+static struct node *read_html(JSContext *ctx, struct node *around, JSValueConst value, int insides) {  // as if it were in that part. NULL and an exception, or a FRAGMENT
     static const JSValue none = JS_MKVAL(JS_TAG_NULL, 0);
     size_t length = 0;
     const char *text = JS_VALUE_GET_TAG(value) == JS_VALUE_GET_TAG(none) ? "" : JS_ToCStringLen(ctx, &length, value);
     struct node context = { .kind = ELEMENT, .name = W_body }, *result = NULL;
     if (text)
-        result = html_read_part(around && around->kind == ELEMENT && !node_is(around, W_html) ? around : &context, text, length, 1, now.page.age);
+        result = html_read_part(around && around->kind == ELEMENT && !node_is(around, W_html) ? around : &context, text, length, insides, now.page.age);
     if (text && length)
         JS_FreeCString(ctx, text);
     return result;
@@ -670,16 +677,16 @@ static JSValue set_html(JSContext *ctx, JSValueConst this, JSValueConst value, i
     THIS;
     if (with_itself)
         return set_whole(ctx, this, value);
-    struct node *inside = read_html(ctx, n, value);
+    struct node *inside = read_html(ctx, n->state & IS_SHADOW ? n->parent : n, value, 0);
     if (!inside)
         return JS_EXCEPTION;
-    change_inside(node_is(n, W_template) && n->first && n->first->kind == FRAGMENT ? n->first : n, inside);
+    change_inside(content_of(n), inside);
     return JS_UNDEFINED;
 }
 
 static JSValue set_whole(JSContext *ctx, JSValueConst this, JSValueConst value) {
     THIS;
-    struct node *parent = seen_parent(n), *inside = parent ? read_html(ctx, parent, value) : NULL;
+    struct node *parent = seen_parent(n), *inside = parent ? read_html(ctx, parent, value, 0) : NULL;
     if (!parent)
         return JS_UNDEFINED;
     if (!inside)
@@ -703,16 +710,16 @@ static JSValue insert_html(JSContext *ctx, JSValueConst this, int argc, JSValueC
         return script_error(ctx, "SyntaxError", "The value provided is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'.");
     if (!parent || parent->kind == DOCUMENT)
         return script_error(ctx, "NoModificationAllowedError", "The element has no parent.");
-    struct node *inside = read_html(ctx, parent, argv[1]);
+    struct node *inside = read_html(ctx, parent, argv[1], 0);
     if (!inside)
         return JS_EXCEPTION;
     change_put(parent, at == 0 ? n : at == 1 ? node_first(n) : at == 2 ? NULL : n->after, inside);
     return JS_UNDEFINED;
 }
 
-static JSValue make_fragment(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {  // native.fragment(around, html)
-    (void)this, (void)argc;
-    struct node *inside = read_html(ctx, node_of(argv[0]), argv[1]);
+static JSValue make_fragment(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {  // native.fragment(around, html, with insides)
+    (void)this;
+    struct node *inside = read_html(ctx, node_of(argv[0]), argv[1], argc > 2 && JS_ToBool(ctx, argv[2]));
     return inside ? object_of(ctx, inside) : JS_EXCEPTION;
 }
 
@@ -750,12 +757,19 @@ static int fits(const struct known *k, struct node *n) {
     return 0;
 }
 
+static struct node *look_from(struct node *n) {  // returns css_scope as it was before
+    struct node *before = css_scope, *root = node_root(n);
+    css_scope = n;
+    css_host = root->state & IS_SHADOW ? root->parent : NULL;
+    return before;
+}
+
 static JSValue query(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv, int wants_all) {
     THIS;
     const struct known *k = argc ? read_selector(ctx, argv[0]) : NULL;
     if (!k)
         return argc ? JS_EXCEPTION : JS_ThrowTypeError(ctx, "1 argument required, but only 0 present.");
-    struct node *before = css_scope;
+    struct node *before = look_from(n);
     LIST(struct node *) found = { 0 };
     css_scope = n->kind == ELEMENT ? n : NULL;
     for (struct node *p = n; (p = node_next_seen(p, n));) {
@@ -766,7 +780,7 @@ static JSValue query(JSContext *ctx, JSValueConst this, int argc, JSValueConst *
         if (!wants_all)
             break;
     }
-    css_scope = before;
+    css_scope = before, css_host = NULL;
     const JSValue result = wants_all ? list_fixed(ctx, found.items, found.count) : object_of(ctx, found.count ? found.items[0] : NULL);
     free(found.items);
     return result;
@@ -778,11 +792,10 @@ static JSValue matches(JSContext *ctx, JSValueConst this, int argc, JSValueConst
     const struct known *k = read_selector(ctx, argv[0]);
     if (!k)
         return JS_EXCEPTION;
-    struct node *before = css_scope, *found = n;
-    css_scope = n;
+    struct node *before = look_from(n), *found = n;
     while (found && !(found->kind == ELEMENT && fits(k, found)))
-        found = looks_around ? found->parent : NULL;
-    css_scope = before;
+        found = looks_around && found->kind != FRAGMENT ? found->parent : NULL;
+    css_scope = before, css_host = NULL;
     return looks_around ? object_of(ctx, found) : JS_NewBool(ctx, found != NULL);
 }
 
@@ -865,18 +878,19 @@ static JSValue get_kind_of(JSContext *ctx, JSValueConst this, int argc, JSValueC
 static JSValue define(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {  // native.define("my-menu")
     (void)this, (void)argc;
     change_define(name_argument(ctx, argv[0]));
+    change_give_classes(now.page.root);
     return JS_UNDEFINED;
 }
 
 static JSValue make_custom(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {  // a new one with that name, or one that's there already
-    (void)this, (void)argc;
+    (void)this;
     struct node *n = node_of(argv[0]);
     if (!n) {
         n = node_make(ELEMENT);
         n->name = name_argument(ctx, argv[0]);
     }
-    n->state |= IS_CUSTOM;
-    news |= node_root(n) == now.page.root ? LOOKS : 0;  // because of :defined
+    n->state |= IS_CUSTOM | (argc > 1 && JS_ToBool(ctx, argv[1]) ? IS_FIELD : 0);
+    news |= node_top(n) == now.page.root ? LOOKS : 0;  // because of :defined
     return object_of(ctx, n);
 }
 
@@ -893,7 +907,7 @@ static JSValue set_proto(JSContext *ctx, JSValueConst this, int argc, JSValueCon
     for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++)
         if (!strcmp(kind, kinds[i].name)) {
             const word w = word_small(name, strlen(name));
-            JSValue *place = kinds[i].kind != ELEMENT ? &kind_protos[kinds[i].kind] : !*name ? &usual_protos[kinds[i].space]
+            JSValue *place = *name == '#' ? &shadow_proto : kinds[i].kind != ELEMENT ? &kind_protos[kinds[i].kind] : !*name ? &usual_protos[kinds[i].space]
                              : *name == '-' ? &custom_proto : w < WORD_COUNT ? &protos[kinds[i].space][w] : NULL;
             if (place)
                 *place = JS_DupValue(ctx, argv[2]);
@@ -926,6 +940,14 @@ void objects_stop(void) {
     changes_forget();
 }
 
+FUNCTION(set_wrong) {            // for :invalid in style sheets
+    (void)this, (void)argc;
+    struct node *n = node_of(argv[0]);
+    n->state = JS_ToBool(ctx, argv[1]) ? n->state | IS_WRONG : n->state & ~IS_WRONG;
+    news |= LOOKS;
+    return JS_UNDEFINED;
+}
+
 const struct functions object_functions[] = {
     FUNCTIONS("Node", JS_CGETSET_MAGIC_DEF("parentNode", get_relative, NULL, PARENT), JS_CGETSET_MAGIC_DEF("parentElement", get_relative, NULL, PARENT_ELEMENT),
               JS_CGETSET_MAGIC_DEF("firstChild", get_relative, NULL, FIRST), JS_CGETSET_MAGIC_DEF("lastChild", get_relative, NULL, LAST),
@@ -952,9 +974,10 @@ const struct functions object_functions[] = {
               JS_CFUNC_MAGIC_DEF("removeAttribute", 1, remove_attribute, 0), JS_CFUNC_MAGIC_DEF("getAttributeNS", 2, get_attribute, 1),
               JS_CFUNC_MAGIC_DEF("setAttributeNS", 3, set_attribute, 1), JS_CFUNC_MAGIC_DEF("hasAttributeNS", 2, has_attribute, 1),
               JS_CFUNC_MAGIC_DEF("removeAttributeNS", 2, remove_attribute, 1), JS_CFUNC_DEF("toggleAttribute", 1, toggle_attribute),
-              JS_CFUNC_DEF("getAttributeNames", 0, attribute_names), JS_CGETSET_MAGIC_DEF("innerHTML", get_html, set_html, 0),
+              JS_CFUNC_DEF("getAttributeNames", 0, attribute_names),
               JS_CGETSET_MAGIC_DEF("outerHTML", get_html, set_html, 1), JS_CFUNC_DEF("insertAdjacentHTML", 2, insert_html),
               JS_CFUNC_MAGIC_DEF("matches", 1, matches, 0), JS_CFUNC_MAGIC_DEF("closest", 1, matches, 1)),
+    FUNCTIONS("Element ShadowRoot", JS_CGETSET_MAGIC_DEF("innerHTML", get_html, set_html, 0)),
     FUNCTIONS("HTMLTemplateElement", JS_CGETSET_MAGIC_DEF("content", get_relative, NULL, CONTENT)),
     FUNCTIONS("Document", JS_CGETSET_MAGIC_DEF("documentElement", get_part, NULL, W_html), JS_CGETSET_MAGIC_DEF("body", get_part, set_body, W_body),
               JS_CGETSET_MAGIC_DEF("head", get_part, NULL, W_head), JS_CGETSET_MAGIC_DEF("doctype", get_part, NULL, W_NONE),
@@ -963,6 +986,7 @@ const struct functions object_functions[] = {
               JS_CFUNC_DEF("createDocumentFragment", 0, create_fragment)),
     FUNCTIONS("native", JS_CFUNC_DEF("reflect", 3, reflect), JS_CFUNC_DEF("fragment", 2, make_fragment), JS_CFUNC_DEF("document", 1, create_document),
               JS_CFUNC_DEF("looks", 3, set_proto), JS_CFUNC_DEF("kind", 1, get_kind_of), JS_CFUNC_DEF("names", 0, make_names),
-              JS_CFUNC_DEF("define", 1, define), JS_CFUNC_DEF("custom", 1, make_custom)),
+              JS_CFUNC_DEF("define", 1, define), JS_CFUNC_DEF("custom", 2, make_custom),
+              JS_CFUNC_DEF("setWrong", 2, set_wrong)),
     { 0 }
 };

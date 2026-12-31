@@ -6,20 +6,20 @@ const mouseInit = (x, y, buttons, more) => ({ bubbles: true, cancelable: true, c
     movementX: x - mouse.x, movementY: y - mouse.y, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: buttons ? 0.5 : 0, ...more });
 
 // The mouse leaves one part and comes to another. Everything around them only gets to know if it isn't around both.
+const allAround = node => node ? native.path(node, true)[0].filter(one => nodeKind(one) === 1) : [];
 function tellCrossing(prefix, kind, from, to, init) {
-    const edge = { ...init, bubbles: false, cancelable: false, composed: false };
+    const edge = { ...init, bubbles: false, cancelable: false, composed: false }, left = allAround(from), entered = allAround(to);
     if (from) {
         fire(from, `${prefix}out`, { ...init, relatedTarget: to }, kind);
-        for (let node = from; nodeKind(node) === 1 && !(to && node.contains(to)); node = parentOf(node))
-            fire(node, `${prefix}leave`, { ...edge, relatedTarget: to }, kind);
+        for (const node of left)
+            if (!entered.includes(node))
+                fire(node, `${prefix}leave`, { ...edge, relatedTarget: to }, kind);
     }
     if (to) {
         fire(to, `${prefix}over`, { ...init, relatedTarget: from }, kind);
-        const entered = [];
-        for (let node = to; nodeKind(node) === 1 && !(from && node.contains(from)); node = parentOf(node))
-            entered.unshift(node);
-        for (const node of entered)
-            fire(node, `${prefix}enter`, { ...edge, relatedTarget: from }, kind);
+        for (const node of entered.reverse())
+            if (!left.includes(node))
+                fire(node, `${prefix}enter`, { ...edge, relatedTarget: from }, kind);
     }
 }
 function moveMouse(target, x, y, buttons, isReal) {  // it isn't real if only the page has moved
@@ -104,10 +104,8 @@ const inputs = {
         const isOff = !to || native.isOff(to);
         if (!isQuiet && !isOff)
             fire(to, 'mouseup', { ...init, detail: clicks }, MouseEvent);
-        let node = captured ?? pressed;
-        while (node && !(to && node.contains(to)))
-            node = parentOf(node);
-        if (nodeKind(node) === 1 && !isOff && !native.isOff(node)) {
+        const reached = allAround(to), node = allAround(captured ?? pressed).find(one => reached.includes(one));
+        if (node && !isOff && !native.isOff(node)) {
             click(node, { ...init, detail: clicks });
             if (clicks % 2 === 0)
                 fire(node, 'dblclick', { ...init, detail: clicks }, MouseEvent);
@@ -122,7 +120,7 @@ const inputs = {
             && (!isTyped || fire(target, 'keypress', { ...init, charCode: number === 10 ? 13 : number, keyCode: number === 10 ? 13 : number }, KeyboardEvent));
         // A letter that isn't for a field starts an address in the window, but not if the page wants to know about keys.
         return goesOn && !(isTyped && number > 32 && !/^(input|textarea|select)$/.test(target.localName)
-                           && pathOf(target).some(node => ['keydown', 'keypress', 'keyup'].some(type => listenersOf(node, type).length)));
+                           && pathOf(target, 'keydown', true)[0].some(node => ['keydown', 'keypress', 'keyup'].some(type => listenersOf(node, type).length)));
     },
     keyup(target, number) { return fire(target, 'keyup', keyInit(number), KeyboardEvent); },
     beforeinput(field, inputType, data) {

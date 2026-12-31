@@ -10,7 +10,7 @@ uint64_t page_time;
 static int restyle(struct node *top) {
     if (!top || !now.page.html->style)
         return 0;
-    if (++now.restyle_count % 200 && top->kind == ELEMENT && top->parent->style)
+    if (++now.restyle_count % 200 && top->kind == ELEMENT && shown_parent(top) && shown_parent(top)->style)
         style_again(top);
     else
         style_page(&now.page);  // the old styles only go away when all of them do
@@ -21,15 +21,15 @@ static int restyle(struct node *top) {
 // with what's next to them and in them.
 static int move_state(struct node *from, struct node *to, int state, int matters) {
     struct node *highest[2] = { 0 }, *both = to;
-    for (; both && !(both->state & state); both = both->parent) {
+    for (; both && !(both->state & state); both = shown_parent(both)) {
         both->state |= state;
         highest[0] = both->state & matters ? both : highest[0];
     }
-    for (struct node *n = from; n != both; n = n->parent) {
+    for (struct node *n = from; n && n != both; n = shown_parent(n)) {
         n->state &= ~state;
         highest[1] = n->state & matters ? n : highest[1];
     }
-    return restyle(highest[0] && highest[1] ? both : highest[0] ? highest[0]->parent : highest[1] ? highest[1]->parent : NULL);
+    return restyle(highest[0] && highest[1] ? both : highest[0] ? shown_parent(highest[0]) : highest[1] ? shown_parent(highest[1]) : NULL);
 }
 
 int page_hover(struct node *on) {
@@ -57,7 +57,7 @@ static int is_reachable(const struct node *n) {
     while (first && !node_is(page_above.items[first - 1], W_dialog))
         first--;
     int is_in = !first;
-    for (; n; n = n->parent) {
+    for (; n; n = shown_parent(n)) {
         if (n->kind == ELEMENT && node_has(n, W_inert))
             return 0;
         for (size_t i = first - 1; !is_in && i < page_above.count; i++)
@@ -66,13 +66,41 @@ static int is_reachable(const struct node *n) {
     return is_in;
 }
 
+static int gives_keys_away(const struct node *n) { return node_shadow(n) && node_shadow(n)->state & TAKES_KEYS; }
+
 static int can_have_keys(const struct node *n) {
-    return n->kind == ELEMENT && !field_is_off(n) && (does_something(n) || node_has(n, W_tabindex) || node_is(n, W_dialog)) && is_reachable(n);
+    return n->kind == ELEMENT && !gives_keys_away(n) && !field_is_off(n) && (does_something(n) || node_has(n, W_tabindex) || node_is(n, W_dialog)) && is_reachable(n);
 }
 
 int page_can_focus(struct node *n) {
     page_settle();
-    return can_have_keys(n) && n->box && node_root(n) == now.page.root;
+    return can_have_keys(n) && n->box && node_top(n) == now.page.root;
+}
+
+struct node *page_first_field(struct node *host) {
+    struct node *shadow = gives_keys_away(host) ? node_shadow(host) : NULL;
+    page_settle();
+    if (shadow && now.focused && node_contains(shadow, now.focused))
+        return now.focused;
+    for (struct node *n = shadow; n; n = node_next_seen(n, shadow)) {
+        struct node *found = can_have_keys(n) && n->box ? n : page_first_field(n);
+        if (found)
+            return found;
+    }
+    return NULL;
+}
+
+// A part that gives the keys to a field in its inside looks as if it had them itself. Returns the outermost one with a rule for that.
+static struct node *mark_focus(struct node *n, uint32_t state) {
+    struct node *top = NULL;
+    for (int has_it = 1; n;) {
+        n->state = has_it ? (n->state & ~(FOCUSED | FOCUS_SEEN)) | state : n->state;
+        top = has_it && n->state & FOCUS_MATTERS ? n : top;
+        const struct node *root = node_root(n);
+        n = root->state & IS_SHADOW ? root->parent : NULL;
+        has_it = root->state & TAKES_KEYS;
+    }
+    return top;
 }
 
 static int move_keys(struct node *n, int is_seen) {
@@ -81,18 +109,16 @@ static int move_keys(struct node *n, int is_seen) {
     if (n == before && (!n || (n->state & (FOCUSED | FOCUS_SEEN)) == new))
         return 0;
     now.focused = n;
+    now.left_at = n ? n : now.left_at;
     now.list.select = NULL;
-    if (before) {
-        before->state &= ~(FOCUSED | FOCUS_SEEN);
+    if (before)
         before->scroll_x = is_typed(before) ? 0 : before->scroll_x;
-    }
-    if (n)
-        n->state |= new;
+    struct node *old_top = mark_focus(before, 0), *new_top = mark_focus(n, new);
     int result = PAINT;
-    if (before && before->state & FOCUS_MATTERS)
-        result |= restyle(before->parent);
-    if (n && n->state & FOCUS_MATTERS && !(result & PLACES && before->parent == n->parent))
-        result |= restyle(n->parent);
+    if (old_top)
+        result |= restyle(shown_parent(old_top));
+    if (new_top && !(result & PLACES && shown_parent(old_top) == shown_parent(new_top)))
+        result |= restyle(shown_parent(new_top));
     return result | move_state(before, n, FOCUS_IN, FOCUS_IN_MATTERS);
 }
 
@@ -104,7 +130,7 @@ int page_focus(struct node *n, int is_seen) {
     int result = before ? move_keys(NULL, 0) : 0;
     news |= result & (PAINT | PLACES);
     scripts_hear_both("blur", before, n);
-    if (n && !now.focused && node_root(n) == now.page.root) {
+    if (n && !now.focused && node_top(n) == now.page.root) {
         result |= move_keys(n, is_seen);
         news |= result & (PAINT | PLACES);
         scripts_hear_both("focus", n, before);
@@ -113,7 +139,7 @@ int page_focus(struct node *n, int is_seen) {
 }
 
 int page_start_focus(void) {
-    for (struct node *n = now.page.root; n; n = node_next(n, NULL))
+    for (struct node *n = now.page.root; n; n = shown_next(n, NULL))
         if (n->kind == ELEMENT && node_has(n, W_autofocus) && can_have_keys(n))
             return page_focus(n, 1);
     return 0;
@@ -133,7 +159,7 @@ static int use(struct node *n, float x, float y);
 static int check_next(struct node *n, int back) {
     struct node *next = NULL, *edge = NULL;  // after the last one comes the first one
     int is_behind = 0;
-    for (struct node *o = now.page.root; o; o = node_next(o, NULL)) {
+    for (struct node *o = now.page.root; o; o = shown_next(o, NULL)) {
         is_behind |= o == n;
         if (o == n || !is_same_group(o, n) || !can_have_keys(o) || !o->box)
             continue;
@@ -157,18 +183,18 @@ static int has_turn(const struct node *n) {
     if (!can_have_keys(n) || !n->box || n->box->style->visibility != W_visible || turn_of(n) < 0)
         return 0;
     if (field_kind(n) == RADIO_FIELD && !(n->state & CHECKED))  // the arrow keys get you from one to the next
-        for (const struct node *o = now.page.root; o; o = node_next(o, NULL))
+        for (const struct node *o = now.page.root; o; o = shown_next(o, NULL))
             if (o->state & CHECKED && is_same_group(o, n))
                 return 0;
     return 1;
 }
 
 int page_tab(int back) {
-    const struct node *from = now.focused;
-    const int turn = from && turn_of(from) > 0 ? turn_of(from) : from || back ? INT_MAX : 0;
+    const struct node *from = now.focused ? now.focused : now.left_at;
+    const int turn = now.focused && turn_of(from) > 0 ? turn_of(from) : from || back ? INT_MAX : 0;
     struct node *best = NULL;
     int best_turn = 0, is_behind = 0;
-    for (struct node *n = now.page.root; n; n = node_next(n, NULL)) {
+    for (struct node *n = now.page.root; n; n = shown_next(n, NULL)) {
         is_behind |= n == from;
         if (n == from || (from && is_same_group(from, n)) || !has_turn(n))
             continue;
@@ -211,7 +237,7 @@ struct edit *page_typing(void) {
 // Some pages change as soon as a field isn't empty any more.
 int page_text_changed(struct node *field) {
     const int was_empty = (field->state & IS_EMPTY) != 0, is_empty = field_is_empty(field) != 0;
-    return field->state & TEXT_MATTERS && was_empty != is_empty ? restyle(field->parent) : 0;
+    return field->state & TEXT_MATTERS && was_empty != is_empty ? restyle(shown_parent(field)) : 0;
 }
 
 static int has_typed(struct node *n, const char *change, const char *text, size_t length) {  // the change is NULL if only the cursor has moved
@@ -331,7 +357,7 @@ static struct node *labeled(struct node *label) {
 }
 
 int page_click(struct node *on, float x, float y) {
-    for (struct node *n = on; n; n = n->parent) {
+    for (struct node *n = on; n; n = shown_parent(n)) {
         struct node *target = node_is(n, W_label) ? labeled(n) : n;
         if (target && field_is_off(target))
             break;
@@ -346,6 +372,7 @@ int page_click(struct node *on, float x, float y) {
         }
         return result | use(target, x, y);
     }
+    now.left_at = on;
     return page_focus(NULL, 0);
 }
 
@@ -355,9 +382,10 @@ int page_press(struct node *on, float x, float y) {
         return USED;
     struct node *n = now.hovered;
     while (n && !can_have_keys(n) && !field_is_off(n))
-        n = n->parent;
+        n = page_first_field(n) ? page_first_field(n) : shown_parent(n);
     if (n && !can_have_keys(n))
         return USED;
+    now.left_at = n ? n : on;
     const int result = page_focus(n, n && is_typed(n));
     if (!n || !n->box || now.focused != n)
         return result;

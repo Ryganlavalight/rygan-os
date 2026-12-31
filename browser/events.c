@@ -23,12 +23,12 @@ int scripts_hear_text(const char *what, struct node *n, const char *kind, const 
     return !scripts || !n || wants_usual(4, (JSValue[]){ JS_NewString(scripts, what), object_of(scripts, n), JS_NewString(scripts, kind), new_text(scripts, text, length) });
 }
 
-#define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 #define UNUSED (void)ctx, (void)this, (void)argc, (void)argv
 
 FUNCTION(give_focus) {           // to a part or null, and whether there's a line around it. Returns whether it has that now
     UNUSED;
     struct node *n = node_of(argv[0]);
+    n = n && page_first_field(n) ? page_first_field(n) : n;
     if (n && !page_can_focus(n))
         return JS_FALSE;
     news |= page_focus(n, JS_ToBool(ctx, argv[1])) & (PAINT | FIELD | PLACES);

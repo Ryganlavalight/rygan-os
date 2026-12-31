@@ -292,31 +292,35 @@ for (const kind of [CSSStyleRule, CSSFontFaceRule, CSSPageRule, CSSKeyframeRule]
     });
 const ruleKinds = { media: [CSSMediaRule, 4], supports: [CSSSupportsRule, 12], container: [CSSContainerRule, 0], layer: [CSSLayerBlockRule, 0], import: [CSSImportRule, 3],
     'font-face': [CSSFontFaceRule, 5], page: [CSSPageRule, 6], keyframes: [CSSKeyframesRule, 7], '-webkit-keyframes': [CSSKeyframesRule, 7], namespace: [CSSNamespaceRule, 10],
-    property: [CSSPropertyRule, 0], 'counter-style': [CSSCounterStyleRule, 11], charset: [CSSRule, 2] };
+    property: [CSSPropertyRule, 0], 'counter-style': [CSSCounterStyleRule, 11], 'starting-style': [CSSGroupingRule, 0], scope: [CSSGroupingRule, 0], 'position-try': [CSSRule, 0],
+    'view-transition': [CSSRule, 0], 'font-feature-values': [CSSRule, 14], 'font-palette-values': [CSSRule, 0] };
 [['STYLE_RULE', 1], ['CHARSET_RULE', 2], ['IMPORT_RULE', 3], ['MEDIA_RULE', 4], ['FONT_FACE_RULE', 5], ['PAGE_RULE', 6], ['KEYFRAMES_RULE', 7], ['KEYFRAME_RULE', 8],
  ['NAMESPACE_RULE', 10], ['COUNTER_STYLE_RULE', 11], ['SUPPORTS_RULE', 12]].forEach(([name, value]) => {
     for (const place of [CSSRule, CSSRule.prototype])
         defineProperty(place, name, { value, enumerable: true });
 });
 
+const atName = text => /^@([\w-]+)/.exec(text)?.[1].toLowerCase();
 function objectOfRule(entry, around) {
     if (entry.object)
         return entry.object;
-    const at = /^@([\w-]+)/.exec(entry.text)?.[1].toLowerCase();
-    const kind = store(around).kind?.[1] === 7 ? [CSSKeyframeRule, 8] : !at ? [CSSStyleRule, 1] : at === 'layer' && entry.body === undefined ? [CSSLayerStatementRule, 0] : ruleKinds[at] ?? [CSSRule, 0];
+    const at = atName(entry.text);
+    const kind = isFrames(around) ? [CSSKeyframeRule, 8] : !at ? [CSSStyleRule, 1] : at === 'layer' && entry.body === undefined ? [CSSLayerStatementRule, 0] : ruleKinds[at] ?? [CSSRule, 0];
     entry.object = create(kind[0].prototype);
     assign(entry, { kind, around });
     ruleData(entry.object, entry);
     return entry.object;
 }
 const ruleData = (object, entry) => { assign(store(object), entry); store(object).entry = entry; };
-const readRules = text => {
-    const found = native.rules(text), list = [];
+const readRules = (text, isInFrames) => {
+    const found = native.rules(text, isInFrames), list = [];
     for (let i = 0; i < found.length; i += 2)
-        list.push({ text: found[i], body: found[i + 1] });
+        if (found[i][0] !== '@' || ruleKinds[atName(found[i])])
+            list.push({ text: found[i], body: found[i + 1] });
     return list;
 };
-const itemsOf = owner => store(owner).items ||= readRules(store(owner).body ?? '');
+const isFrames = owner => store(owner).kind?.[1] === 7;
+const itemsOf = owner => store(owner).items ||= readRules(store(owner).body ?? '', isFrames(owner));
 class CSSRuleList {
     constructor() { illegal(); }
     item(index) { return this[index] ?? null; }
@@ -332,9 +336,10 @@ function textOfRule(rule) {       // for scripts, so without what makes no sense
     const data = store(rule);
     if (rule instanceof CSSGroupingRule)
         return `${data.text} {\n${itemsOf(rule).map(entry => `  ${textOfRule(objectOfRule(entry, rule))}\n`).join('')}}`;
-    if (data.style)
-        return `${data.text} { ${writeDeclarations(store(data.style).list)} }`;
-    return data.body === undefined ? `${data.text};` : `${data.text} { ${data.kind[1] === 1 ? writeDeclarations(readDeclarations(data.body)) : data.body.trim()} }`;
+    if (!data.style && data.body === undefined)
+        return `${data.text};`;
+    const body = data.style ? writeDeclarations(store(data.style).list) : data.kind[1] === 1 ? writeDeclarations(readDeclarations(data.body)) : data.body.trim();
+    return body ? `${data.text} { ${body} }` : `${data.text} { }`;
 }
 const sourceOf = entry => {       // for the browser
     const data = entry.object ? store(entry.object) : {};
@@ -356,7 +361,7 @@ function ruleChanged(rule) {
         sheetChanged(owner);
 }
 function putRule(owner, text, index) {
-    const list = itemsOf(owner), found = readRules(`${text}`);
+    const list = itemsOf(owner), found = readRules(`${text}`, isFrames(owner));
     if (found.length !== 1 || (found[0].body === undefined && found[0].text[0] !== '@'))
         fail('SyntaxError', `Failed to parse the rule '${text}'.`);
     if (index > list.length || index < 0)
@@ -453,7 +458,11 @@ const sourceOfSheet = sheet => {
     const { items, body, isOff, isMade, mediaText } = store(sheet), text = isOff ? '' : items ? items.map(sourceOf).join('\n') : body;
     return isMade && mediaText ? `@media ${mediaText} {${text}}` : text;
 };
-const sheetChanged = sheet => native.sheetChanged(store(sheet).node ?? null);
+const sheetChanged = sheet => {
+    const { node, isUsed } = store(sheet);
+    if (node || isUsed)
+        native.sheetChanged(node ?? null);
+};
 
 // The style sheet of a <style> or a <link>. When the text in there is another one, that's another sheet.
 function sheetOf(node) {
@@ -480,22 +489,24 @@ const checkAdopted = sheets => {
         if (!(sheet instanceof CSSStyleSheet) || !store(sheet).isMade)
             fail('NotAllowedError', "Can't adopt non-constructed stylesheets.");
 };
-show(Document.prototype, {
+const withSheets = {             // a document, and an inside of a part
     get styleSheets() {
         return store(this).styleSheets ||= listOf(StyleSheetList.prototype, () => Array.prototype.map.call(this.querySelectorAll('style, link[rel~="stylesheet" i]'), sheetOf).filter(Boolean));
     },
     get adoptedStyleSheets() {
-        const data = store(this);
+        const data = store(this), changed = () => native.sheetChanged(this);
         return data.adopted ||= new Proxy([], {  // pages push new ones into it
             set(list, key, value) {
-                if (isIndex(key))
+                if (isIndex(key)) {
                     checkAdopted([value]);
+                    store(value).isUsed = true;
+                }
                 list[key] = value;
-                native.sheetChanged(null);
+                changed();
                 return true;
             },
             deleteProperty(list, key) {
-                native.sheetChanged(null);
+                changed();
                 return delete list[key];
             },
         });
@@ -505,7 +516,8 @@ show(Document.prototype, {
         checkAdopted(all);
         this.adoptedStyleSheets.splice(0, Infinity, ...all);
     },
-});
+};
+show(Document.prototype, withSheets);
 share({ CSSRule, CSSStyleRule, CSSGroupingRule, CSSConditionRule, CSSMediaRule, CSSSupportsRule, CSSContainerRule, CSSLayerBlockRule, CSSLayerStatementRule, CSSImportRule,
     CSSFontFaceRule, CSSPageRule, CSSKeyframesRule, CSSKeyframeRule, CSSNamespaceRule, CSSPropertyRule, CSSCounterStyleRule, CSSRuleList, MediaList, StyleSheet, CSSStyleSheet, StyleSheetList });
 

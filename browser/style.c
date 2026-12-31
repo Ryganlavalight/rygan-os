@@ -292,8 +292,8 @@ static void reset(struct making *m, word property, word how) {
     if (how == W_revert || how == W_revert_layer) {  // back to the browser's own rules
         reset(m, property, W_unset);
         for (size_t i = 0; i < m->match_count; i++)
-            for (int j = 0; j < m->matches[i].rule->body->count && m->matches[i].rule->order >> 62 == FROM_BROWSER; j++) {
-                const struct declaration *d = &m->matches[i].rule->body->items[j];
+            for (int j = 0; j < m->matches[i].body->count && !(m->matches[i].order >> 61); j++) {
+                const struct declaration *d = &m->matches[i].body->items[j];
                 int covers = d->property == property;
                 for (const word *part = group_of[d->property] ? groups[group_of[d->property] - 1].parts : NULL; part && *part; part++)
                     covers |= *part == property;
@@ -2569,8 +2569,8 @@ static struct style *make_style(struct node *n, const struct style *around, word
     struct source list[256], *sources = count + 3 <= 256 ? list : pool_take(&style_pool, (count + 3) * sizeof *sources);
     int sources_count = 0;
     size_t i = 0;
-    for (; i < count && matches[i].rule->order >> 62 == FROM_BROWSER; i++)
-        sources[sources_count++] = (struct source){ matches[i].rule->body, FROM_BROWSER };
+    for (; i < count && !(matches[i].order >> 61); i++)
+        sources[sources_count++] = (struct source){ matches[i].body, FROM_BROWSER };
     if (!pseudo) {
         if (!n->hints)
             n->hints = hints_of(n);
@@ -2578,7 +2578,7 @@ static struct style *make_style(struct node *n, const struct style *around, word
             sources[sources_count++] = (struct source){ n->hints, FROM_HINTS };
     }
     for (; i < count; i++)
-        sources[sources_count++] = (struct source){ matches[i].rule->body, FROM_PAGE };
+        sources[sources_count++] = (struct source){ matches[i].body, FROM_PAGE };
     const char *own = pseudo ? NULL : node_value(n, W_style);
     if (own && !n->own_style) {
         struct chunk *before = read_into(looks_of(n));
@@ -2599,7 +2599,7 @@ static struct style *make_style(struct node *n, const struct style *around, word
     if (s->families != around->families || s->weight != around->weight || s->italic != around->italic || !s->font)
         set_font(s);
     // Nothing moves here. So what an animation leads to is there right away. shortcut: only for the first one of several
-    const struct frames *f = s->act.name_count && s->animation_stays ? css_frames(s->act.names[0]) : NULL;
+    const struct frames *f = s->act.name_count && s->animation_stays ? css_frames(n, s->act.names[0]) : NULL;
     if (f && f->last)
         use_all(&m, &(struct source){ f->last, FROM_PAGE }, 1, 0);
     if (n->state & IS_ABOVE && !pseudo && s->position != W_fixed)
@@ -2613,18 +2613,26 @@ void style_forget(struct node *n) {
     n->style = n->before_style = n->after_style = n->marker_style = n->placeholder_style = n->letter_style = NULL;
 }
 
+const struct style *style_plain(const struct style *around) {
+    struct style new = usual_style;
+    memcpy(&new, around, OFFSET(own));
+    return share_style(&new);
+}
+
 // What the parts in this one get their styles from.
 static const struct style *inner_style(const struct node *n) {
     if (!node_is(n, W_details))
         return n->style;
-    struct style block = usual_style;      // there's another box around what's in it
-    memcpy(&block, n->style, OFFSET(own));
+    struct style block = *style_plain(n->style);  // there's another box around what's in it
     block.display = W_block;
     return share_style(&block);
 }
 
 struct style *style_part(struct node *top, const struct style *around) {
     static int FLEETING depth;
+    struct node *shadow = node_shadow(top);
+    if (shadow && !shadow->rules)
+        shadow->rules = page_rules_in(shadow);
     top->state &= ~ALL_MATTER;
     style_forget(top);
     struct style *s = top->style = make_style(top, around, 0);
@@ -2647,7 +2655,7 @@ struct style *style_part(struct node *top, const struct style *around) {
         svg_copy(top);
     css_enter(top);
     const struct style *inner = inner_style(top);
-    for (struct node *n = top->first; n; n = n->after)
+    for (struct node *n = shown_first(top); n; n = shown_after(n))
         if (n->kind == ELEMENT)
             style_part(n, inner);
     css_leave(top);
@@ -2657,16 +2665,17 @@ struct style *style_part(struct node *top, const struct style *around) {
 
 // Gives this part and all in it new styles, for when it has another state. What's around it keeps its own.
 void style_again(struct node *top) {
-    if (!top->parent || !top->parent->style)
+    const struct node *around = shown_parent(top);
+    if (!around || !around->style)
         return;
     seen.count = 0;
-    for (struct node *n = top; style_watcher && n; n = node_next(n, top))
+    for (struct node *n = top; style_watcher && n; n = shown_next(n, top))
         if (n->style)
             ADD(&seen) = (struct looked){ n, n->style };
-    for (const struct node *n = top->parent; n && n->kind == ELEMENT; n = n->parent)
+    for (const struct node *n = around; n && n->kind == ELEMENT; n = shown_parent(n))
         css_enter(n);
-    style_part(top, inner_style(top->parent));
-    for (const struct node *n = top->parent; n && n->kind == ELEMENT; n = n->parent)
+    style_part(top, inner_style(around));
+    for (const struct node *n = around; n && n->kind == ELEMENT; n = shown_parent(n))
         css_leave(n);
     if (style_watcher)
         style_watcher(seen.items, seen.count, has_animations);
@@ -2705,7 +2714,7 @@ static void go_back_to_page(void) {
     forget_shared();
     root_font_size = waiting.font_size;
     page_age = waiting.age;
-    css_aside(0);
+    css_aside(NULL);
     drawing_pool = style_pool;
     style_pool = waiting.styles;
     is_waiting = 0;
@@ -2720,7 +2729,7 @@ void style_drawing(struct node *svg) {
     waiting = (typeof(waiting)){ style_pool, root_font_size, page_age };
     is_waiting = 1;
     style_pool = drawing_pool;
-    css_aside(1);
+    LIST(struct sheet *) sheets = { 0 };
     for (struct node *n = svg; n; n = node_next(n, svg)) {
         size_t length = 0;
         for (const struct node *t = n->kind == ELEMENT && n->name == W_style ? n->first : NULL; t; t = t->after)
@@ -2729,8 +2738,10 @@ void style_drawing(struct node *svg) {
             continue;
         char *text = pool_take(read_pool(), length + 1);
         node_text(n, text, length + 1);
-        css_add(text, length, FROM_PAGE);
+        ADD(&sheets) = css_sheet(text, length, "", 1);
     }
+    css_aside(css_scope_of(sheets.items, sheets.count));  // it stays as long as the page
+    free(sheets.items);
     forget_shared();
     root_font_size = 16;
     page_age = MODERN;
@@ -2765,12 +2776,9 @@ const struct unused style_unused[] = {
 };
 
 const char *style_usual(word property) {
-    const char *name = word_text(property);
-    const size_t length = strlen(name);
-    for (const struct unused *u = style_unused; length && u->names; u++)
-        for (const char *at = u->names; (at = strstr(at, name)); at += length)
-            if ((at == u->names || at[-1] == ' ') && (at[length] == ' ' || !at[length]))
-                return u->usual;
+    for (const struct unused *u = style_unused; u->names; u++)
+        if (is_listed(u->names, word_text(property)))
+            return u->usual;
     return NULL;
 }
 
@@ -2853,10 +2861,10 @@ void style_prepare(void) {
     }
 }
 
-void style_start(void) {
+struct scope *style_start(void) {
     style_prepare();
-    css_start();
-    css_add(browser_css, browser_css_end - browser_css, FROM_BROWSER);
+    struct sheet *own = css_sheet(browser_css, browser_css_end - browser_css, "", 1);
+    return css_scope_of(&own, 1);
 }
 
 // 0 if they look the same, 1 if only colors are different, and 2 if things could change their place.

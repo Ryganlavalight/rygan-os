@@ -72,7 +72,7 @@ struct node *form_of(const struct node *field) {
         struct node *form = node_by_id(field, name, strlen(name));
         return form && node_is(form, W_form) ? form : NULL;
     }
-    for (struct node *n = field->parent; n; n = n->parent)
+    for (struct node *n = field->parent; n && n->kind != FRAGMENT; n = n->parent)
         if (node_is(n, W_form))
             return n;
     return field->form && node_root(field->form) == node_root(field) ? field->form : NULL;

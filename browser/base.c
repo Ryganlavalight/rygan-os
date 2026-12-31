@@ -19,7 +19,7 @@ static int is_there(size_t room) { return room < MOST && taken + room < MOST; }
 void *pool_take(struct pool *pool, size_t size) {
     size = (size + 15) & ~(size_t)15;
     if (size > pool->left) {
-        const size_t step = pool->step ? pool->step : BLOCK, room = size > step / 4 ? size : step;
+        const size_t step = pool->step ? (pool->step + 15) & ~(size_t)15 : BLOCK, room = size > step / 4 ? size : step;
         struct block *block = is_there(room) ? calloc(1, sizeof *block + room) : NULL;
         if (!block)
             page_failed("This page is too big for RYGAN.");
@@ -338,6 +338,14 @@ int same(const char *a, size_t length, const char *b) {
         if (!b[i] || small(a[i]) != small(b[i]))
             return 0;
     return !b[length];
+}
+
+int is_listed(const char *names, const char *name) {
+    const size_t length = strlen(name);
+    for (const char *at = names; length && (at = strstr(at, name)); at += length)
+        if ((at == names || at[-1] == ' ') && (at[length] == ' ' || !at[length]))
+            return 1;
+    return 0;
 }
 
 float read_float(const char **from, const char *end) {

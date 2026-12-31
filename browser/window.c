@@ -4,7 +4,6 @@
 
 #define COOKIES 65536            // so long all of a page's cookies together can be
 
-#define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 #define UNUSED (void)ctx, (void)this, (void)argc, (void)argv
 
 static JSValue text_or_null(JSContext *ctx, const char *text) { return text ? JS_NewString(ctx, text) : JS_NULL; }

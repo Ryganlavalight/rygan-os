@@ -27,7 +27,7 @@ struct reader {
     char *ahead;                 // how far someone has looked for files that will be needed
     struct node *script;         // the one that has just come to its end
     int is_finished;
-    int scripts;
+    int scripts, insides;        // whether there are any, and whether parts can bring their insides, see slots.c
     word raw;                    // everything up to the end of this tag is text
     int raw_codes;               // and has codes like &amp; in it
     struct token token;
@@ -392,7 +392,7 @@ static int in_scope(const struct reader *r, const word *names, int kind) {
 
 static int is_open(const struct reader *r, word name) {
     for (int i = 0; i < r->depth; i++)
-        if (node_is(r->open[i], name))
+        if (r->open[i]->space == HTML && r->open[i]->name == name)
             return 1;
     return 0;
 }
@@ -432,8 +432,8 @@ static struct spot spot_in(struct reader *r, struct node *target) {
     if (r->foster && target->space == HTML && IS(target->name, W_table, W_tbody, W_tfoot, W_thead, W_tr)) {
         for (int i = r->depth - 1; i >= 0; i--) {
             struct node *n = r->open[i];
-            if (node_is(n, W_template))
-                return (struct spot){ n->first, NULL };
+            if (n->space == HTML && n->name == W_template)
+                return (struct spot){ n->kind == FRAGMENT ? n : n->first, NULL };
             if (node_is(n, W_table))
                 return n->parent ? (struct spot){ n->parent, n } : (struct spot){ r->open[i - 1], NULL };
         }
@@ -766,6 +766,25 @@ static void close_template(struct reader *r) {
     reset_mode(r);
 }
 
+// <template shadowrootmode="open"> isn't a part itself: what's in it is the inside of the part around it. Until that's complete,
+// it takes the place of the <template>.
+static int open_inside(struct reader *r, const struct token *t) {
+    struct node *host = top(r);
+    const char *mode = NULL;
+    uint32_t ways = FROM_PAGE_ITSELF;
+    for (int i = 0; i < t->count; i++) {
+        mode = t->attributes[i].name == W_shadowrootmode ? t->attributes[i].value : mode;
+        ways |= t->attributes[i].name == W_shadowrootdelegatesfocus ? TAKES_KEYS : 0;
+    }
+    if (!r->insides || !mode || (strcasecmp(mode, "open") && strcasecmp(mode, "closed")) || !can_have_inside(host) || node_shadow(host))
+        return 0;
+    struct node *shadow = node_new(FRAGMENT);
+    shadow->name = W_template;
+    slots_open(host, shadow, ways | (strcasecmp(mode, "open") ? IS_CLOSED : 0));
+    push(r, shadow);
+    return 1;
+}
+
 static void in_head(struct reader *r, struct token *t) {
     const word name = t->name;
     if (t->kind == LETTERS) {
@@ -809,7 +828,8 @@ static void in_head(struct reader *r, struct token *t) {
             return;
         }
         if (name == W_template) {
-            add_element(r, t, HTML);
+            if (!open_inside(r, t))
+                add_element(r, t, HTML);
             styled_insert(r, r->styled_count, NULL);
             r->frames_ok = 0;
             r->mode = IN_TEMPLATE;
@@ -1812,7 +1832,7 @@ struct reader *html_start(struct node *root, char *text, size_t length, int scri
     r->at = text;
     r->end = text + length;
     r->scripts = scripts;
-    r->frames_ok = 1;
+    r->insides = r->frames_ok = 1;
     r->page.root = root ? root : node_new(DOCUMENT);
     return r;
 }
@@ -1831,20 +1851,24 @@ struct page html_read(char *text, size_t length, int scripts) {
 
 struct node *html_read_whole(const char *text, size_t length) {
     struct chunk *chunk = chunk_new(length * 8), *before = read_into(chunk);
-    struct node *root = html_read(pool_copy(&chunk->pool, text, length), length, 0).root;
+    struct reader *r = html_start(NULL, pool_copy(&chunk->pool, text, length), length, 0);
+    r->insides = 0;
+    while (html_go_on(r))
+        ;
     read_into(before);
     chunk_leave(chunk);
-    return root;
+    return r->page.root;
 }
 
-struct node *html_read_part(struct node *context, const char *text, size_t length, int scripts, int age) {
+struct node *html_read_part(struct node *context, const char *text, size_t length, int insides, int age) {
     static struct reader reader;  // that's more memory than most of these need for everything else
     struct reader *r = &reader;
     struct chunk *chunk = chunk_new(length * 8), *before = read_into(chunk);
     memset(r, 0, sizeof *r);
     r->at = pool_copy(&chunk->pool, text, length);
     r->end = r->at + length;
-    r->scripts = scripts;
+    r->scripts = 1;
+    r->insides = insides;
     r->page.root = node_new(DOCUMENT);
     r->page.age = age;
     r->context = context;
@@ -1855,7 +1879,7 @@ struct node *html_read_part(struct node *context, const char *text, size_t lengt
     if (context->space == HTML) {
         const word name = context->name;
         r->raw_codes = name == W_title || name == W_textarea;
-        if (r->raw_codes || IS(name, W_style, W_xmp, W_iframe, W_noembed, W_noframes, W_script, W_plaintext) || (name == W_noscript && scripts))
+        if (r->raw_codes || IS(name, W_style, W_xmp, W_iframe, W_noembed, W_noframes, W_script, W_plaintext) || name == W_noscript)
             r->raw = W_plaintext;  // nothing in it can end it
         if (name == W_template)
             r->templates[r->template_count++] = IN_TEMPLATE;

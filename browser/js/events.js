@@ -31,7 +31,10 @@ class Event {
     }
     get cancelBubble() { return this.#data.stops > 0; }
     set cancelBubble(value) { this.#data.stops ||= value ? 1 : 0; }
-    composedPath() { return this.#data.isGoing ? this.#data.path.slice() : []; }
+    composedPath() {
+        const { isGoing, path, current, hasInsides } = this.#data;
+        return !isGoing ? [] : hasInsides ? path.filter(node => canSee(current, node)) : path.slice();
+    }
     stopPropagation() { this.#data.stops ||= 1; }
     stopImmediatePropagation() { this.#data.stops = 2; }
     preventDefault() { this.#data.isCanceled ||= this.#data.cancelable && !this.#data.isPassive; }
@@ -124,6 +127,8 @@ named(WheelEvent, 'DOM_DELTA_PIXEL DOM_DELTA_LINE DOM_DELTA_PAGE');
 // Who listens. A listener is { callback, isCapture, isOnce, isPassive, isGone, handler }, where handler is true for what's in onclick and so on.
 function listenersOf(target, type) {
     const all = store(target).listeners ||= create(null);
+    if (type === 'slotchange' && !all[type])
+        native.listenToSlots(target);
     return all[type] ||= [];
 }
 
@@ -231,16 +236,24 @@ function giveHandlers(object, names) {
             set(callback) { setHandler(ownerOf(this, type), type, callback); } });
 }
 
-// Where an event goes: from a part of the page up to the window, or only to other things like a timer that ran out.
-function pathOf(target, type) {
-    const path = [target];
+// Where an event goes: from a part of the page up to the window, or only to other things like a timer that ran out. If it can come
+// through parts with an inside of their own, there are two more lists: what each of them sees as its target and its related target.
+function pathOf(target, type, isComposed, related) {
     if (!nodeKind(target))
-        return path;
-    for (let node = target; (node = parentOf(node));)
-        path[path.length] = node;
-    if (path[path.length - 1] === document && type !== 'load')
-        path[path.length] = window;
-    return path;
+        return [[target]];
+    const lists = native.path(target, isComposed, related), last = lists[0].length - 1;
+    if (lists[0][last] === document && type !== 'load') {
+        lists[0][last + 1] = window;
+        if (lists[1])
+            lists[1][last + 1] = lists[1][last], lists[2][last + 1] = lists[2][last];
+    }
+    return lists;
+}
+function canSee(viewer, node) {  // or whether a closed inside is in the way
+    for (let root; (root = native.root(node)) && native.host(root); node = native.host(root))
+        if (native.shadowWays(root) & 1 && native.seenFrom(node, viewer === window ? document : viewer) !== node)
+            return false;
+    return true;
 }
 
 const oldNames = { animationstart: 'webkitAnimationStart', animationiteration: 'webkitAnimationIteration', animationend: 'webkitAnimationEnd', transitionend: 'webkitTransitionEnd' };
@@ -293,21 +306,34 @@ function tellListeners(target, event, data, isCapture) {
 }
 
 function dispatch(target, event, isTrusted) {  // returns whether the browser should do what it usually does
-    const data = eventData(event), path = pathOf(target, data.type);
+    const data = eventData(event), related = data.relatedTarget, [path, targets, others] = pathOf(target, data.type, data.composed, related), last = path.length - 1;
+    const tell = (i, isCapture) => {
+        const isTarget = !i || (targets && targets[i] !== targets[i - 1]);
+        if (!isTarget && !isCapture && !data.bubbles)
+            return;
+        data.phase = isTarget ? 2 : isCapture ? 1 : 3;
+        if (targets) {
+            data.target = targets[i];
+            if (related)
+                data.relatedTarget = others[i];
+        }
+        tellListeners(path[i], event, data, isCapture);
+    };
     data.target = target;
     data.path = path;
+    data.hasInsides = !!targets;
     data.isTrusted = isTrusted;
     data.isGoing = true;
-    const undo = data.type === 'click' ? beforeClick(target, event) : null;
-    for (let i = path.length - 1; i >= 0 && !data.stops; i--) {
-        data.phase = i ? 1 : 2;
-        tellListeners(path[i], event, data, true);
-    }
-    for (let i = 0; i < path.length && !data.stops; i++) {
-        data.phase = i ? 3 : 2;
-        tellListeners(path[i], event, data, false);
-        if (!data.bubbles)
-            break;
+    const undo = data.type === 'click' ? beforeClick(path, event) : null;
+    for (let i = last; i >= 0 && !data.stops; i--)
+        tell(i, true);
+    for (let i = 0; i <= last && !data.stops; i++)
+        tell(i, false);
+    if (targets && last >= 0) {  // what happens in an inside stays there
+        const isOver = node => node && native.host(native.root(node)) ? null : node;
+        data.target = isOver(targets[last]);
+        if (related)
+            data.relatedTarget = isOver(others[last]);
     }
     data.isGoing = false;
     data.phase = data.stops = 0;

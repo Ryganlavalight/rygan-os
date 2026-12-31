@@ -39,7 +39,11 @@ struct node {
     struct box *box;             // the first one that shows it
     struct file *file;           // the picture that it shows
     float scroll_x, scroll_y;    // how far its content was moved
-    struct edit *edit;           // what's in a field, once someone has been there. Until then, that's what the page says
+    union {
+        struct edit *edit;       // what's in a field, once someone has been there. Until then, that's what the page says
+        struct scope *rules;     // of an inside, see slots.c. NULL as long as nobody has looked for them
+    };
+    struct node *slot;           // the one that shows it, if the part around it has an inside of its own
     struct node *form;           // the one that was open when this field came. In tables, it isn't always around it
     struct chunk *chunk;         // the memory that it's in, or NULL if that's the page's own, or see IS_OWN
     struct chunk *looks;         // the one for hints and own_style, once a script has changed them. NULL if they're where the part is
@@ -63,7 +67,15 @@ enum { HOVERED = 1, CHECKED = 2, VISITED = 4, FOCUSED = 8,  // it gets the keys
        OWN_RULES = 524288,       // a script has changed the rules in its style sheet, so script_sheet() knows them
        IS_CUSTOM = 1048576,      // it's one of those that the page has made itself, like <my-menu>, see js/watch.js
        LOADS = 2097152,          // scripts get to know when its file is here, see loads.c
-       IS_ABOVE = 4194304 };     // the whole page, like a dialog
+       IS_ABOVE = 4194304,       // the whole page, like a dialog
+       IS_SHADOW = 8388608,      // it's the inside of the part around it, see slots.c
+       TAKES_KEYS = 16777216,    // and if someone clicks there, its first field gets the keys
+       IS_CLOSED = 33554432,     // and the scripts of the page don't get to see it
+       FROM_PAGE_ITSELF = 67108864,  // and it was written into the page, in a <template>
+       HAS_SHEETS = 134217728,   // scripts gave it style sheets that don't belong to any part. It's an inside, or the document
+       IS_FIELD = 268435456,     // it's an element that the page has made itself, and wants to be a field of a form
+       IS_NOTED = 536870912,     // it's on one of the lists in slots.c
+       IS_WRONG = 1073741824 };  // a script says that what's in this field isn't right
 
 // Pages that are OLD count on what browsers did before 2000. With those that are HALF_OLD, that's only how high a line is.
 enum { MODERN, HALF_OLD, OLD };
@@ -79,7 +91,7 @@ void page_find_parts(struct page *page);  // <html> and <body>, after something 
 
 // html.c. The text changes while it's read, and has to stay as long as the page does.
 struct page html_read(char *text, size_t length, int scripts);
-struct node *html_read_part(struct node *context, const char *text, size_t length, int scripts, int age);  // returns a FRAGMENT. This text can go
+struct node *html_read_part(struct node *context, const char *text, size_t length, int insides, int age);  // returns a FRAGMENT. This text can go. With 1, parts in it can bring their insides
 
 // The same step by step, because scripts run as soon as they're complete, and only see what's in front of them.
 struct reader *html_start(struct node *root, char *text, size_t length, int scripts);  // the root is an empty DOCUMENT, or NULL for a new one
@@ -106,7 +118,10 @@ const char *node_value(const struct node *node, word name);                  // 
 int node_has(const struct node *node, word name);
 const struct attribute *node_attribute(const struct node *node, word name);  // the whole thing, or NULL
 struct node *node_copy(const struct node *node, int is_deep);                // for scripts. If it's deep, with all that's in it
-struct node *node_root(const struct node *node);
+struct node *node_next_whole(const struct node *node, const struct node *top);  // also with the insides of parts, see slots.c
+struct node *node_root(const struct node *node);                             // of the tree that scripts see: the document, an inside, ...
+struct node *node_top(const struct node *node);                              // the same, but on through all insides
+struct node *node_shadow(const struct node *node);                           // its own inside, or NULL
 int node_contains(const struct node *around, const struct node *node);       // or whether it's the same one
 struct node *node_by_id(const struct node *near, const char *id, size_t length);  // on the same page, or NULL
 void node_set(struct node *node, word name, const char *value, size_t length);  // NULL takes the attribute away
@@ -121,6 +136,18 @@ const char *node_proper_name(const struct node *in, word name);              // 
 void node_drop(struct node *top);                                            // this tree isn't needed any more
 void nodes_clean(void);                                                      // and now nobody looks at such trees any more
 void nodes_forget(void);                                                     // the page is gone with all of them
+
+// slots.c. How the page is shown: with the insides of parts, and with what belongs into the slots in there.
+extern int page_insides;                                                     // how many there are
+int is_slot(const struct node *node);
+struct node *slot_of(const struct node *node);                               // where its host shows it, or NULL
+struct node *shown_first(const struct node *node);
+struct node *shown_after(const struct node *node);
+struct node *shown_parent(const struct node *node);                          // NULL if nobody shows it
+struct node *shown_next(const struct node *node, const struct node *top);
+void slots_settle(struct node *shadow);                                      // finds out which slot shows what
+void slots_open(struct node *host, struct node *shadow, uint32_t ways);      // this FRAGMENT is its inside now, with states like IS_CLOSED
+int can_have_inside(const struct node *node);                                // only some kinds of parts can
 
 // objects.c. Scripts hold on to parts of the page through their objects.
 void object_joins(struct node *node);                                        // it has one, and is in another part now

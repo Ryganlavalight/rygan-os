@@ -2,8 +2,8 @@
 // What parts of a page can do: links, buttons and boxes when they're clicked, dialogs, and stand-ins for videos and pictures that scripts paint.
 const { HTMLAnchorElement, HTMLDetailsElement, HTMLDialogElement, HTMLCanvasElement, HTMLIFrameElement } = html;
 
-function activeAround(target) {  // the closest part that does something when it's clicked
-    for (let node = target; nodeKind(node) === 1; node = parentOf(node)) {
+function activeAround(path) {    // the closest part that does something when it's clicked
+    for (const node of path) {
         if (!(node instanceof HTMLElement))
             continue;
         const tag = node.localName, type = tag === 'button' || tag === 'input' ? node.type : '';
@@ -17,8 +17,8 @@ function activeAround(target) {  // the closest part that does something when it
 }
 
 // Boxes get their check mark before scripts know about the click, and lose it again if one of them says no.
-function beforeClick(target, event) {
-    const node = activeAround(target);
+function beforeClick(path, event) {
+    const node = activeAround(path);
     if (!node || native.isOff(node))
         return null;
     const type = node.localName === 'input' ? node.type : '', isBox = type === 'checkbox' || type === 'radio';
@@ -49,8 +49,7 @@ function activate(node, event, type, hasChanged) {
         const { control } = node;
         if (!control || native.isOff(control) || control.contains(event.target))
             return;
-        if (event.isTrusted)
-            native.focus(control, false);
+        native.focus(control, false);
         const { clientX, clientY, screenX, screenY, detail, pointerId, pointerType } = event;
         dispatch(control, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: window, clientX, clientY, screenX, screenY, detail, pointerId, pointerType }), event.isTrusted);
     } else if (tag === 'summary') {
@@ -85,7 +84,7 @@ for (const kind of [HTMLElement, SVGElement, MathMLElement])
                 native.showPart(this, 3, 3);
         },
         blur() {
-            if (native.focused() === this)
+            if (native.seenFrom(native.focused(), this) === this)
                 native.focus(null, false);
         },
     });
@@ -101,7 +100,7 @@ function focusFirst(around, isDialog) {
 }
 function goBackTo(around, before, isAlways) {  // the part that had the keys before gets them again
     const now = native.focused();
-    if (before && (isAlways || (now && around.contains(now))))
+    if (before && (isAlways || (now && around.contains(native.seenFrom(now, around)))))
         before.focus({ preventScroll: true });
 }
 function openDialog(dialog, isModal) {
@@ -139,7 +138,7 @@ show(HTMLDialogElement.prototype, {
         native.isAbove(this, false);
         if (value !== undefined)
             this.returnValue = value;
-        if (native.focused() && this.contains(native.focused()) && !before)
+        if (native.focused() && this.contains(native.seenFrom(native.focused(), this)) && !before)
             native.focus(null, false);
         goBackTo(this, before, wasModal);
         store(this).before = null;

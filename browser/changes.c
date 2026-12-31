@@ -40,20 +40,35 @@ static void tell_elements(void) {
 }
 
 void change_give_classes(struct node *top) {
-    for (struct node *n = own_names.count ? top : NULL; n; n = node_next_seen(n, top))
+    for (struct node *n = own_names.count ? top : NULL; n; n = node_next_whole(n, top))
         if (needs_class(n))
             react(n, NULL);
     tell_elements();
 }
 
-static int is_on_page(const struct node *n) { return node_root(n) == now.page.root; }
+static int is_on_page(const struct node *n) { return node_top(n) == now.page.root; }
 
 // It belongs to a <style> or is a <link>, so the rules change with it.
 static int has_rules(const struct node *n) { return n->kind == ELEMENT && (n->name == W_style || n->name == W_link); }
 
+void change_rules(struct node *top) {
+    if (top->state & IS_SHADOW) {    // the next one who needs them gets new ones
+        css_scope_leave(top->rules);
+        top->rules = NULL;
+    }
+    news |= top->state & IS_SHADOW ? LOOKS : STYLES_TOO;
+}
+
+static void look_at(struct node *n) {  // what else changes when it comes or goes
+    if (has_rules(n) || n->state & IS_SHADOW)
+        change_rules(node_root(n));
+    if (node_is(n, W_title))
+        news |= TITLE;
+}
+
 static void enter(struct node *top) {
-    for (struct node *n = top; n; n = node_next_seen(n, top)) {
-        news |= has_rules(n) ? STYLES_TOO : node_is(n, W_title) ? TITLE : 0;
+    for (struct node *n = top; n; n = node_next_whole(n, top)) {
+        look_at(n);
         if (n->kind == ELEMENT && n->name == W_script)
             ADD(&new_scripts) = n;
         load_watch(n);
@@ -63,10 +78,12 @@ static void enter(struct node *top) {
 
 // Nobody is left with a part that's gone.
 static void leave(struct node *top) {
+    if (now.left_at && node_contains(top, now.left_at))
+        now.left_at = top->before ? top->before : top->parent;
     if (now.hovered && node_contains(top, now.hovered))
-        now.hovered = top->parent;
+        now.hovered = shown_parent(top);
     if (now.focused && node_contains(top, now.focused)) {
-        for (struct node *n = top->parent; n; n = n->parent)
+        for (struct node *n = shown_parent(top); n; n = shown_parent(n))
             n->state &= ~FOCUS_IN;
         now.focused = NULL;
     }
@@ -76,8 +93,10 @@ static void leave(struct node *top) {
         if (scrolled.items[i] && node_contains(top, scrolled.items[i]))
             scrolled.items[i--] = scrolled.items[--scrolled.count];
     for (struct node *n = top; n; n = node_next(n, top)) {
-        news |= has_rules(n) ? STYLES_TOO : node_is(n, W_title) ? TITLE : 0;
+        look_at(n);
         react(n, "disconnectedCallback");
+        if (is_slot(n) && node_root(n) == node_root(top))
+            slot_left(n);
         n->state &= ~(HOVERED | FOCUSED | FOCUS_SEEN | FOCUS_IN);
         n->box = NULL;
         if (n->state & IS_ABOVE)
@@ -114,7 +133,11 @@ static void run_new_scripts(void) {
 static void look_at_parent(struct node *parent) {
     struct node *select = node_is(parent, W_optgroup) ? parent->parent : parent;
     parent->state &= ~OWN_RULES;
-    news |= has_rules(parent) ? STYLES_TOO : node_is(parent, W_title) ? TITLE : 0;
+    if (is_on_page(parent))
+        look_at(parent);
+    slots_look_at(parent);
+    if (is_slot(parent))
+        slot_filled(parent);
     if (parent == now.page.root || parent == now.page.html)
         page_find_parts(&now.page);
     if (node_is(select, W_select))
@@ -127,13 +150,19 @@ static void look_at_parent(struct node *parent) {
 
 // Takes out everything from one part on up to another, and puts the new one there. A FRAGMENT stands for everything that's in it.
 static void replace(struct node *parent, struct node *from, struct node *until, struct node *new) {
-    if (new && new->parent) {
+    if (new && new->state & IS_SHADOW) {  // it stays where it is, and only what's in it comes
+        struct node *inside = node_make(FRAGMENT);
+        while (new->first)
+            change_put(inside, NULL, new->first);
+        new = inside;
+    } else if (new && new->parent) {
         from = from == new ? new->after : from;
         until = until == new ? new->after : until;
         change_take_out(new);
     }
     const int is_shown = is_on_page(parent);
     struct node *before = from ? from->before : parent->last;
+    before = before && before->kind == FRAGMENT ? NULL : before;
     const JSValue removed = objects_from(from, until);
     for (struct node *n = from, *next; n != until; n = next) {
         next = n->after;
@@ -190,6 +219,12 @@ static void look_at_attribute(struct node *n, word name, const char *value) {
         ADD(&new_scripts) = n;
 }
 
+static void tell_fields(struct node *top) {  // those that a page has made itself: whether they are switched off
+    for (struct node *n = top; n; n = node_next_seen(n, top))
+        if (n->state & IS_FIELD)
+            script_tell(HOOK_custom, 3, (JSValue[]){ object_of(scripts, n), JS_NewString(scripts, "formDisabledCallback"), JS_NewBool(scripts, field_is_off(n)) });
+}
+
 void change_attribute(struct node *n, word name, const char *value, size_t length) {
     const struct attribute *a = node_attribute(n, name);
     const int is_new = a ? !value || a->length != length || memcmp(a->value, value, length) : value != NULL;
@@ -199,12 +234,17 @@ void change_attribute(struct node *n, word name, const char *value, size_t lengt
         node_set(n, name, value, length);
         style_attributes_changed(n);
         look_at_attribute(n, name, value);
-        if (is_on_page(n))
-            news |= has_rules(n) ? STYLES_TOO : LOOKS;
+        if (is_on_page(n) && has_rules(n))
+            change_rules(node_root(n));
+        news |= is_on_page(n) ? LOOKS : 0;
+        if (name == W_slot || is_slot(n))
+            slots_look_at(name == W_slot && n->parent ? n->parent : n);
     }
     if (is_custom && (a || value))
         script_tell(HOOK_custom, 5, (JSValue[]){ object_of(scripts, n), JS_NewString(scripts, "attributeChangedCallback"), JS_NewString(scripts, word_text(name)),
                                                  JS_DupValue(scripts, old), value ? new_text(scripts, value, length) : JS_NULL });
+    if (name == W_disabled && is_new && (node_is(n, W_fieldset) || n->state & IS_FIELD))
+        tell_fields(n);
     if (is_watched && (a || value))
         tell("attributes", n, JS_NewString(scripts, node_proper_name(n, name)), old, NULL, NULL);
     else

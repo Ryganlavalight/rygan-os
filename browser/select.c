@@ -29,7 +29,7 @@ static void look_in(const struct box *b, float x, float y, struct spot *best, fl
 static struct spot spot_at(const struct node *on, float x, float y) {
     struct spot best = { 0 };
     float distance = INFINITY;
-    for (; on && distance == INFINITY; on = on->parent)
+    for (; on && distance == INFINITY; on = shown_parent(on))
         if (on->box)
             look_in(on->box, x, y, &best, &distance);
     return best;

@@ -1,7 +1,6 @@
 // What scripts read and write in the fields of a page: texts, what's checked or chosen, and where the cursor is.
 #include "script.h"
 
-#define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 #define FIELD_OF(n) (void)this, (void)argc; struct node *n = node_this(ctx, argv[0]); if (!n) return JS_EXCEPTION
 
 // Scripts count letters like UTF-16 does: those outside of the first 65536 are two.

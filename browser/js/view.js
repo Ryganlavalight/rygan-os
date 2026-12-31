@@ -159,15 +159,15 @@ show(Element.prototype, {
     requestPointerLock() {},
 });
 show(Document.prototype, {
-    elementFromPoint(x, y) { return native.at(x, y); },
+    elementFromPoint(x, y) { return native.seenFrom(native.at(x, y), this); },
     elementsFromPoint(x, y) {
-        const all = native.allAt(x, y);
+        const all = seenAt(this, x, y);
         if (all.length && !all.includes(document.documentElement))  // it's behind everything, even where it paints nothing
             all.push(document.documentElement);
         return all;
     },
     caretRangeFromPoint(x, y) {
-        const range = this.createRange(), node = native.at(x, y);
+        const range = this.createRange(), node = this.elementFromPoint(x, y);
         if (node)
             range.setStart(node, 0);
         return range;
@@ -253,7 +253,7 @@ class ResizeObserverSize {}
 class ResizeObserver extends Observer {}
 const sizeIn = (node, box) => {  // [across, up]
     const place = native.place(node);
-    if (!place)
+    if (!place || native.isOnLine(node))
         return [0, 0];
     if (box === 'border-box')
         return [node.offsetWidth, node.offsetHeight].map((size, i) => Math.abs(size - place[i + 2]) < 1 ? place[i + 2] : size);
@@ -310,7 +310,7 @@ function lookAtView(observer) {
     const bounds = new DOMRectReadOnly(inside.x - left, inside.y - top, inside.width + left + right, inside.height + top + bottom);
     for (const target of targets) {
         const place = native.place(target.node), box = new DOMRectReadOnly(...place ?? []);
-        const seen = place && target.node.isConnected && (isWindow || root.contains(target.node)) ? native.visible(target.node, isWindow ? null : root, bounds.left, bounds.top, bounds.right, bounds.bottom) : undefined;
+        const seen = place && target.node.isConnected && (isWindow || root.contains(native.seenFrom(target.node, root))) ? native.visible(target.node, isWindow ? null : root, bounds.left, bounds.top, bounds.right, bounds.bottom) : undefined;
         const isIntersecting = !!seen, area = box.width * box.height, ratio = !seen ? 0 : area ? Math.min(1, seen[2] * seen[3] / area) : 1;
         const step = isIntersecting ? thresholds.filter(limit => limit <= ratio + 1e-6).length + 1 : 0;
         const passed = isIntersecting && ratio + 1e-6 < thresholds[0] ? false : isIntersecting;

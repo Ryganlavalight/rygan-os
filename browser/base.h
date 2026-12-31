@@ -80,6 +80,7 @@ static inline int is_letter(char c) { return (c | 32) >= 'a' && (c | 32) <= 'z';
 static inline int is_digit(char c) { return c >= '0' && c <= '9'; }
 static inline int is_blank(char c) { return c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == '\f'; }
 int same(const char *a, size_t length, const char *b);  // whether a is b. Capitals don't matter
+int is_listed(const char *names, const char *name);      // whether it's one of these: "a b c"
 float read_float(const char **at, const char *end);     // a number like -1.5e3
 uint32_t read_utf8(const char **at, const char *end);   // the next character
 int write_utf8(char *to, uint32_t character);           // returns how many bytes it has

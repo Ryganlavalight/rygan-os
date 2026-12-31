@@ -22,10 +22,9 @@ struct page_state {
     struct file *by_address[256];
     struct node *hovered;        // the smallest part that the mouse is on, or NULL
     struct node *focused;        // the one that gets the keys, or NULL
+    struct node *left_at;        // where someone was before that, or clicked last. Tab goes on from there
     int restyle_count;           // how many parts got new styles because of these two
     float scroll_x, scroll_y;    // how far down someone is
-    struct chunk *rules;         // the memory of all style sheets, once they're read
-    int has_more_rules;          // scripts have made style sheets that don't belong to any part of the page
     int shows_cursor;            // whether you can see it right now, because it blinks
     struct { struct node *select, *marked; float scroll; } list;  // the one that's open, see lists.c
     const char *link;            // the one that someone followed, ...
@@ -58,6 +57,7 @@ int page_is_loading(void);       // or anything else that isn't only for later
 void page_look_for_sheets(void);  // finds out which ones it needs
 struct file *page_sheet(const struct node *link);  // of a <link>, or NULL if it's for something else
 void page_restyle(void);
+struct scope *page_rules_in(struct node *top);  // all that count in the document, or in an inside on the page. The caller is one more user of them
 void page_settle(void);          // brings styles and places up to date, if news says that they aren't
 void page_rescue(void);          // cleans up after page_failed(). There's no page then
 
@@ -78,6 +78,7 @@ int page_focus(struct node *n, int is_seen);  // it gets the keys from now on. I
 int page_start_focus(void);                // some pages want a field to have it when they open
 int page_tab(int back);                    // it goes on to the next part, or back. 0 after the last one
 int page_can_focus(struct node *n);
+struct node *page_first_field(struct node *host);  // if its inside gives the keys to a field in there, that one. Or NULL
 int page_click(struct node *on, float x, float y);  // all places are in the window
 int page_press(struct node *on, float x, float y);  // for pages with scripts, where the click only comes when the button goes up again
 int page_drag(float x, float y);           // selects text in a field, after a click there

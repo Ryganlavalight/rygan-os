@@ -228,13 +228,14 @@ show(HTMLLabelElement.prototype, {
     get control() {
         const id = getAttribute(this, 'for');
         const field = id === null ? this.querySelector(labelable) : id && this.getRootNode().getElementById?.(id);
-        return field && field.matches(labelable) ? field : null;
+        return field && (field.matches(labelable) || store(field).custom?.isField) ? field : null;
     },
     get form() { return this.control?.form ?? null; },
 });
 show(HTMLLegendElement.prototype, { get form() { return this.parentElement?.localName === 'fieldset' ? this.parentElement.form : null; } });
+const labelsOf = field => Array.prototype.filter.call(native.root(field).querySelectorAll?.('label') ?? [], label => label.control === field);
 for (const kind of [HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLButtonElement, HTMLOutputElement, HTMLProgressElement, HTMLMeterElement])
-    show(kind.prototype, { get labels() { return Array.prototype.filter.call(this.getRootNode().querySelectorAll?.('label') ?? [], label => label.control === this); } });
+    show(kind.prototype, { get labels() { return labelsOf(this); } });
 
 // Whether what's in a field is allowed.
 class ValidityState {}
@@ -273,8 +274,11 @@ const outOf = (field, type, limit) => {
 const radiosOf = field => field.name ? Array.prototype.filter.call(field.getRootNode().querySelectorAll('input[type="radio" i]'), one => one.name === field.name && one.form === field.form) : [field];
 const problemOf = field => store(field).problem || (field.willValidate ? keys(problems).find(name => problems[name][0](field, field.type)) : undefined);
 for (const name in problems)
-    defineProperty(ValidityState.prototype, name, { get() { return problems[name][0](store(this).field, store(this).field.type); }, enumerable: true, configurable: true });
-show(ValidityState.prototype, { get customError() { return !!store(store(this).field).problem; }, get valid() { return !problemOf(store(this).field); } });
+    defineProperty(ValidityState.prototype, name, { get() { const { field, flags } = store(this); return flags ? !!flags[name] : problems[name][0](field, field.type); }, enumerable: true, configurable: true });
+show(ValidityState.prototype, {  // only elements that a page has made itself have flags, see shadow.js
+    get customError() { const { field, flags } = store(this); return !!(flags ? flags.customError : store(field).problem); },
+    get valid() { const { field, flags } = store(this); return flags ? !keys(flags).some(name => flags[name]) : !problemOf(field); },
+});
 share({ ValidityState });
 const validation = {
     get willValidate() { return !/^(hidden|reset|button|output|fieldset)$/.test(this.type) && !this.readOnly && !native.isOff(this) && !this.closest('datalist'); },
@@ -295,7 +299,10 @@ const validation = {
             this.focus();
         return isRight;
     },
-    setCustomValidity(message) { store(this).problem = `${message}` || undefined; },
+    setCustomValidity(message) {
+        store(this).problem = `${message}` || undefined;
+        native.setWrong(this, !!store(this).problem);
+    },
 };
 for (const kind of [HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLButtonElement, HTMLOutputElement, HTMLFieldSetElement, HTMLObjectElement])
     show(kind.prototype, validation, { get form() { return native.form(this); } });
@@ -309,6 +316,7 @@ const oneOf = (element, name, words) => {
     const value = (getAttribute(element, name) ?? '').toLowerCase();
     return words.includes(value) ? value : words[0];
 };
+const wrongIn = form => Array.prototype.filter.call(form.elements, field => !((store(field).custom?.isField ? store(field).internals : field)?.checkValidity() ?? true));
 const ways = ['get', 'post', 'dialog'], encodings = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
 show(HTMLFormElement.prototype, {
     get action() { return actionOf(this, 'action'); }, set action(value) { setAttribute(this, 'action', value); },
@@ -325,11 +333,14 @@ show(HTMLFormElement.prototype, {
     reset() {
         if (fire(this, 'reset', { bubbles: true, cancelable: true }))
             for (const field of this.elements)
-                native.reset(field);
+                if (store(field).custom)
+                    Promise.resolve().then(() => tellElement(field, 'formResetCallback'));
+                else
+                    native.reset(field);
     },
-    checkValidity() { return Array.prototype.filter.call(this.elements, field => !field.checkValidity()).length === 0; },
+    checkValidity() { return !wrongIn(this).length; },
     reportValidity() {
-        const wrong = Array.prototype.filter.call(this.elements, field => !field.checkValidity());
+        const wrong = wrongIn(this);
         wrong[0]?.focus();
         return !wrong.length;
     },
