@@ -583,7 +583,8 @@ static float width_of(const char *text) { return text_width(&letters, text, strl
 // Where the page's own bar is, or nothing if all of it fits.
 static struct area bar_of_page(void) {
     const struct dots v = view();
-    if (!page_box || page_box->reach_bottom <= v.high)
+    if (!page_box || page_box->reach_bottom <= v.high || (now.page.html && now.page.html->style && now.page.html->style->no_bar[1])
+        || (now.page.body && now.page.body->style && now.page.body->style->no_bar[1]))
         return (struct area){ 0 };
     const float high = max2(24, v.high * (float)v.high / page_box->reach_bottom);
     return (struct area){ v.wide - 7, v.y + now.scroll_y / (page_box->reach_bottom - v.high) * (v.high - high), 5, high };

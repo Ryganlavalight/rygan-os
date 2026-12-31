@@ -1970,9 +1970,13 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         return 1;
     case W_all:
         return 1;
+    case W_scrollbar_width:
+        s->no_bar[0] = s->no_bar[1] = t->at < t->end && t->at->name == W_none;
+        t->at = t->end;
+        return 1;
     // What this browser knows, but doesn't need: nothing moves in it, and it has its own pointer and bars.
     case W_user_select: case W_resize: case W_will_change: case W_touch_action: case W_font_feature_settings: case W_caret_color:
-    case W_accent_color: case W_scrollbar_width: case W_scrollbar_color: case W_scrollbar_gutter: case W_hyphens: case W_font_kerning: case W_orphans:
+    case W_accent_color: case W_scrollbar_color: case W_scrollbar_gutter: case W_hyphens: case W_font_kerning: case W_orphans:
     case W_widows: case W_break_after: case W_break_before: case W_text_rendering: case W_font_stretch: case W_vector_effect: case W_zoom:
     case W_contain: case W_column_span: case W_perspective: case W_perspective_origin: case W_font_smooth: case W_mix_blend_mode:
     case W_border_image: case W_writing_mode:
@@ -2619,6 +2623,18 @@ const struct style *style_plain(const struct style *around) {
     return share_style(&new);
 }
 
+// The older way to hide the bars that show how far something was scrolled.
+static struct style *without_bars(struct node *n, struct style *s) {
+    const int scrolls = s->overflow_x == W_auto || s->overflow_x == W_scroll || s->overflow_y == W_auto || s->overflow_y == W_scroll;
+    const struct style *bar = scrolls || n == now.page.html || n == now.page.body ? make_style(n, s, W__webkit_scrollbar) : NULL;
+    if (!bar)
+        return s;
+    struct style new = *s;
+    new.no_bar[0] |= bar->display == W_none || (bar->height.kind == FIXED && bar->height.px <= 0);
+    new.no_bar[1] |= bar->display == W_none || (bar->width.kind == FIXED && bar->width.px <= 0);
+    return share_style(&new);
+}
+
 // What the parts in this one get their styles from.
 static const struct style *inner_style(const struct node *n) {
     if (!node_is(n, W_details))
@@ -2635,7 +2651,7 @@ struct style *style_part(struct node *top, const struct style *around) {
         shadow->rules = page_rules_in(shadow);
     top->state &= ~ALL_MATTER;
     style_forget(top);
-    struct style *s = top->style = make_style(top, around, 0);
+    struct style *s = top->style = without_bars(top, make_style(top, around, 0));
     if (top->parent && top->parent->kind == DOCUMENT)
         root_font_size = s->font_size;
     page_steps(50);

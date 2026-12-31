@@ -110,6 +110,7 @@ struct style {
     word flex_direction, flex_wrap, justify_content, align_items, align_self, align_content, justify_items, justify_self, auto_flow;
     word table_layout, object_fit, appearance, break_inside, isolation, column_rule_style, content_visibility, box_orient;
     int dense, is_flex_item;
+    int no_bar[2];               // to the right, and down: the page doesn't want to show how far something was scrolled
     int was_inline;              // before it got a place of its own
     int own_look;                // the page says how a button or a field looks
     struct length width, height, min_width, min_height, max_width, max_height, basis;

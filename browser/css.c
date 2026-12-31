@@ -371,6 +371,7 @@ static word plain_element(const struct token *t) {  // W_NONE if nobody knows it
     const char *name = word_text(t->name);
     switch (t->kind == NAME ? t->name : W_NONE) {
     case W_before: case W_after: case W_marker: case W_placeholder: case W_first_letter: case W_selection: case W_first_line: case W_backdrop:
+    case W__webkit_scrollbar:
         return t->name;
     case W__webkit_input_placeholder:
         return W_placeholder;
@@ -392,7 +393,7 @@ static int can_follow(const struct selector *s, const struct token *t, const str
     if (name >= end || (name->kind != NAME && name->kind != FUNCTION) || is_listed(tree_states, word_text(name->name)))
         return 0;
     return is_element || name->name == W_before || name->name == W_after ? !s->pseudo || ((s->pseudo == W_before || s->pseudo == W_after) && name->name == W_marker)
-           : s->pseudo ? s->pseudo == W_none : s->across == PART;
+           : s->pseudo ? s->pseudo == W_none || s->pseudo == W__webkit_scrollbar : s->across == PART;
 }
 
 static int read_one(struct tokens in, struct test *test, struct selector *selector) {  // what's in :host() or ::slotted()

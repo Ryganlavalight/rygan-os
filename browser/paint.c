@@ -832,11 +832,11 @@ void paint_bars(const struct box *b) {
     const uint32_t color = 0x80808080;
     float right, down;
     scroll_room(b, &right, &down);
-    if (b->style->overflow_y != W_hidden && down > 1 && h > 20) {
+    if (b->style->overflow_y != W_hidden && !b->style->no_bar[1] && down > 1 && h > 20) {
         const float size = max2(16, h * h / (h + down)), at = b->node->scroll_y / down * (h - size - 4);
         draw_round((struct area){ look.inner.x + w - 7, look.inner.y + 2 + at, 5, size }, (float[8]){ 2, 2, 2, 2, 2, 2, 2, 2 }, &(struct paint){ .color = color, .alpha = 1 });
     }
-    if (b->style->overflow_x != W_hidden && right > 1 && w > 20) {
+    if (b->style->overflow_x != W_hidden && !b->style->no_bar[0] && right > 1 && w > 20) {
         const float size = max2(16, w * w / (w + right)), at = b->node->scroll_x / right * (w - size - 4);
         draw_round((struct area){ look.inner.x + 2 + at, look.inner.y + h - 7, size, 5 }, (float[8]){ 2, 2, 2, 2, 2, 2, 2, 2 }, &(struct paint){ .color = color, .alpha = 1 });
     }
