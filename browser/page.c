@@ -155,6 +155,18 @@ static struct file *file_for(const char *link, size_t length, int kind, int is_w
 struct file *page_file(const char *link, size_t length, int kind) { return file_for(link, length, kind, 1); }
 struct file *page_known(const char *link, size_t length, int kind) { return file_for(link, length, kind, 0); }
 
+const uint8_t *page_bytes(const char *link, size_t *size) {
+    link += strspn(link, " \t\n");
+    for (const struct made *m = made; m; m = m->next)
+        if (!strcmp(m->address, link)) {
+            *size = m->size;
+            return m->data;
+        }
+    const struct file *f = strncasecmp(link, "data:", 5) ? NULL : page_known(link, strlen(link), PICTURES);
+    *size = f ? f->size : 0;
+    return f ? f->data : NULL;
+}
+
 struct file *page_wants(float top, float bottom) {
     struct file *best = NULL;
     float shortest = INFINITY;
@@ -198,6 +210,7 @@ void page_take(struct file *file, uint8_t *data, size_t size) {
 
 static void close_page(void) {
     scripts_stop();
+    uploads_forget();
     pictures_close();
     fonts_forget();
     filters_forget();

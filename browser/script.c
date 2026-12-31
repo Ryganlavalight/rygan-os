@@ -79,7 +79,7 @@ static JSValue run_prelude(JSContext *ctx) {
 
 static void install(JSContext *ctx, const char *name, size_t length, JSValueConst object) {
     static const struct functions *const files[] = { script_functions, object_functions, live_functions, value_functions, place_functions, look_functions, window_functions,
-                                                  load_functions, event_functions, net_functions, socket_functions, slot_functions, font_functions };
+                                                  load_functions, event_functions, net_functions, socket_functions, slot_functions, font_functions, upload_functions };
     for (size_t i = 0; i < sizeof files / sizeof *files; i++)
         for (const struct functions *f = files[i]; f->for_what; f++)
             for (const char *at = f->for_what; *at; at += strcspn(at, " "), at += *at == ' ')

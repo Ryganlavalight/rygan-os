@@ -112,6 +112,7 @@ input:is([type=date i], [type=datetime-local i], [type=month i], [type=time i], 
 :is(input, textarea):disabled { cursor: default; color: #545454; background-color: rgba(239, 239, 239, 0.3); border-color: rgba(118, 118, 118, 0.3) }
 :is(button, select, option):disabled, input:is([type=button i], [type=submit i], [type=reset i]):disabled { color: rgba(16, 16, 16, 0.3);
     border-color: rgba(118, 118, 118, 0.3); background-color: rgba(239, 239, 239, 0.3) }
+input:is([type=image i], [type=file i], [type=range i], [type=checkbox i], [type=radio i]):disabled { background-color: transparent }
 ::placeholder { color: #757575 }
 progress, meter { display: inline-block; vertical-align: -0.2em; width: 10em; height: 1em; box-sizing: border-box }
 meter { width: 5em }

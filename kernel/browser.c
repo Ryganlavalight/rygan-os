@@ -12,8 +12,15 @@ enum { NOTHING, WANTED, COMING, HERE };
 static struct order {
     struct fetch fetch;
     struct wanted wanted;
+    struct program *program;
     volatile int state, stop;
 } orders[PROGRAMS][FETCHES];
+
+enum { NOBODY_ASKS, ASKING, CHOSEN, REFUSED };
+static struct {                  // the file that someone chooses for a page
+    volatile int state;
+    char name[NAME_ROOM];
+} choices[PROGRAMS];
 
 // Whether the order was in this state. If so, it's in the other one now.
 static int change(struct order *order, int from, int to) {
@@ -22,13 +29,30 @@ static int change(struct order *order, int from, int to) {
 
 static volatile uint64_t save_at;  // when it's time to save the cookies. Some pages change them all the time
 
+// Without this, a page could fill up the disk, or open the Files app again and again.
+static int may_use_file(struct program *p) {
+    const int may = p->may_use_files > 0;
+    p->may_use_files -= may;
+    return may;
+}
+
+static const char *save(struct program *p, char name[NAME_ROOM], const void *data, size_t size) {
+    return may_use_file(p) ? download_save(name, data, size) : "The page wants to save it, but nobody has clicked on anything.\n";
+}
+
 static void save_soon(void) { save_at = save_at ? save_at : ticks + 2 * TICKS_PER_SECOND; }
 
 // Gets the next thing that a browser has ordered. Returns 0 if there is none.
 static int get_next(int in_parts) {
     for (struct order *order = orders[0]; order < orders[PROGRAMS]; order++)
         if (order->state == WANTED && !order->wanted.in_parts == !in_parts && change(order, WANTED, COMING)) {
-            web_fetch(&order->fetch);
+            struct fetch *f = &order->fetch;
+            if (web_fetch(f) && *f->file) {
+                f->problem = save(order->program, f->file, f->data + f->body, f->size - f->body);
+                HOLD(f->lock);
+                memory_give_back(f->data);
+                f->data = NULL;
+            }
             if (order->wanted.is_page)
                 cookies_save();
             else
@@ -77,7 +101,29 @@ static void drop(struct order *order) {
     order->state = NOTHING;
 }
 
+// Lets someone choose a file for a page, or stops that. Returns 0 if the page can't have one.
+static int choose(struct program *p, int number, int wants) {
+    if (choices[number].state == ASKING)
+        filer_ask(-1);
+    choices[number].state = NOBODY_ASKS;
+    if (!wants || !may_use_file(p))
+        return 0;
+    for (int i = 0; i < PROGRAMS; i++)  // the Files app can only ask for one of them
+        choices[i].state = choices[i].state == ASKING ? REFUSED : choices[i].state;
+    choices[number].state = ASKING;
+    filer_ask(number);
+    desktop_files();
+    return 1;
+}
+
+void browser_gets_file(int number, const char *name) {
+    if (name)
+        memcpy(choices[number].name, name, strlen(name) + 1);
+    choices[number].state = name ? CHOSEN : REFUSED;
+}
+
 void browser_end(int number) {
+    choose(NULL, number, 0);
     for (int i = 0; i < FETCHES; i++)
         drop(&orders[number][i]);
     for (int i = 0; i < PROGRAMS; i++)
@@ -96,7 +142,7 @@ static int take(struct program *p, struct order *order, const struct wanted *fro
     w->body = w->lines = 0;
     w->size = w->is_form ? w->size : 0;
     w->in_parts |= w->is_socket;
-    w->address[ADDRESS_ROOM - 1] = w->from[ADDRESS_ROOM - 1] = w->type[sizeof w->type - 1] = w->method[sizeof w->method - 1] = 0;
+    w->address[ADDRESS_ROOM - 1] = w->from[ADDRESS_ROOM - 1] = w->type[sizeof w->type - 1] = w->method[sizeof w->method - 1] = w->file[sizeof w->file - 1] = 0;
     if (w->is_form || w->lines_size) {  // both go into one block of memory, each with a 0 at its end
         if (w->size > FORM_ROOM || w->lines_size > LINES_ROOM || (w->size && !program_owns(p, body, w->size))
             || (w->lines_size && !program_owns(p, lines, w->lines_size)))
@@ -107,7 +153,8 @@ static int take(struct program *p, struct order *order, const struct wanted *fro
         if (w->size)
             memcpy(copy, (const void *)body, w->size);
         copy[w->size] = 0;
-        memcpy(copy + w->size + 1, (const void *)lines, w->lines_size);
+        if (w->lines_size)
+            memcpy(copy + w->size + 1, (const void *)lines, w->lines_size);
         copy[w->size + 1 + w->lines_size] = 0;
         w->body = (uint64_t)copy;
         w->lines = (uint64_t)copy + w->size + 1;
@@ -119,6 +166,7 @@ static int take(struct program *p, struct order *order, const struct wanted *fro
 
 static void start(struct program *p, struct order *order, const struct wanted *from) {
     order->stop = 0;
+    order->program = p;
     int works = take(p, order, from);
     order->state = works ? WANTED : HERE;
     if (works && order->wanted.in_parts && !job_start(work_once, NULL))
@@ -130,20 +178,23 @@ static void start(struct program *p, struct order *order, const struct wanted *f
 // Tells the browser what became of an order. `to` is where it wants to have what came, or 0.
 static int tell(struct program *p, struct order *order, struct fetched *fetched, uint64_t to) {
     struct fetch *f = &order->fetch;
-    const int in_parts = f->is_open;
-    if (order->state != HERE && !in_parts)
+    const int in_parts = f->is_open, is_coming = order->state == COMING && *f->file;
+    if (order->state != HERE && !in_parts && !is_coming)
         return 0;
     HOLD(f->lock);
-    const char *problem = in_parts ? NULL : f->problem;  // what happens after the start is for give_more()
-    const size_t size = problem ? 0 : in_parts ? f->body : f->size;
+    const char *problem = in_parts || is_coming ? NULL : f->problem;  // what happens after the start is for give_more()
+    const size_t size = problem || *f->file ? 0 : in_parts ? f->body : f->size;
     if (!program_owns(p, (uint64_t)fetched, sizeof *fetched) || (to && !program_owns(p, to, size)))
         program_end(NOT_ITS_MEMORY);
     memset(fetched, 0, sizeof *fetched);
     fetched->body = problem ? 0 : f->body;
-    fetched->size = size;
+    fetched->size = *f->file ? f->size - f->body : size;
     memcpy(fetched->address, f->address, sizeof f->address);
+    memcpy(fetched->file, f->file, sizeof f->file);
     if (problem)
         memcpy(fetched->problem, problem, strlen(problem));
+    if (is_coming)
+        return IS_COMING;
     if (to) {
         if (size)
             memcpy((void *)to, f->data, size);
@@ -184,6 +235,41 @@ static uint64_t send(struct program *p, struct order *order, uint64_t from, uint
     f->out_size = size;
     f->out = copy;               // from here on, the other job takes it
     return size;
+}
+
+// Puts something that a script has made on the disk.
+static void save_made(struct program *p, struct fetched *fetched, uint64_t from, uint64_t size) {
+    char name[NAME_ROOM];
+    if (!program_owns(p, (uint64_t)fetched, sizeof *fetched) || !program_owns(p, from, size))
+        program_end(NOT_ITS_MEMORY);
+    fetched->file[sizeof fetched->file - 1] = 0;
+    download_name(name, "", "", fetched->file);
+    const char *problem = save(p, name, (const void *)from, size);
+    memset(fetched, 0, sizeof *fetched);
+    memcpy(fetched->file, name, sizeof name);
+    if (problem)
+        memcpy(fetched->problem, problem, strlen(problem));
+}
+
+// Gives the browser the file that someone has chosen. It doesn't get to know the folder.
+static uint64_t give_file(struct program *p, int number, struct fetched *fetched, uint64_t to, uint64_t room) {
+    if (!program_owns(p, (uint64_t)fetched, sizeof *fetched) || (to && !program_owns(p, to, room)))
+        program_end(NOT_ITS_MEMORY);
+    if (choices[number].state != CHOSEN)
+        return choices[number].state == ASKING ? 0 : NOTHING_CHOSEN;
+    const char *name = choices[number].name, *problem;
+    size_t size, start = strlen(name);
+    while (start && name[start - 1] != '/')
+        start--;
+    problem = file_load(name, (void *)to, to ? room : 0, &size);  // without room for it, that only finds out the size
+    memset(fetched, 0, sizeof *fetched);
+    fetched->size = size;
+    memcpy(fetched->file, name + start, strlen(name + start));
+    if (to && problem)
+        memcpy(fetched->problem, problem, strlen(problem));
+    if (to)
+        choices[number].state = NOBODY_ASKS;
+    return 1;
 }
 
 // What websites want to have remembered. `a` is where the address of the page is, and the text is at b, with room for c.
@@ -251,6 +337,13 @@ uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, 
         return give_more(p, order, b, c);
     case ASK_SEND:
         return send(p, order, b, c);
+    case ASK_SAVE:
+        save_made(p, (struct fetched *)a, b, c);
+        break;
+    case ASK_CHOOSE:
+        return choose(p, number, a != 0);
+    case ASK_CHOSEN:
+        return give_file(p, number, (struct fetched *)a, b, c);
     case ASK_COOKIES: case ASK_COOKIE: case ASK_KEPT: case ASK_KEEP:
         return remember(p, number, what, a, b, c);
     }

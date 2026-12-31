@@ -133,6 +133,11 @@ class File extends Blob {
     get lastModifiedDate() { return new Date(this.lastModified); }
     get webkitRelativePath() { return ''; }
 }
+const fileOf = (bytes, name, type) => {
+    const file = new File([], name, { type });
+    store(file).bytes = bytes;
+    return file;
+};
 class FileReader extends EventTarget {
     get readyState() { return store(this).state ?? 0; }
     get result() { return store(this).result ?? null; }
@@ -202,8 +207,11 @@ class FormData {
                 for (const option of field.options)
                     if (native.checked(option) && !native.isOff(option))
                         list.push([name, option.value]);
+            } else if (type === 'file') {
+                const files = [...filesOf(field)];
+                list.push(...(files.length ? files : [new File([], '', { type: 'application/octet-stream' })]).map(file => [name, file]));
             } else {
-                list.push([name, type === 'file' ? new File([], '', { type: 'application/octet-stream' }) : field.value]);
+                list.push([name, field.value]);
             }
         }
         fire(form, 'formdata', { bubbles: true, formData: this }, window.FormDataEvent);

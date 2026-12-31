@@ -337,6 +337,7 @@ static int use(struct node *n, float x, float y) {
     }
     if (is_link(n)) {
         now.link = node_value(n, W_href);
+        now.save_as = node_value(n, W_download);
         now.form = NULL;
         return USED | LEAVES;
     }
@@ -355,6 +356,9 @@ static int use(struct node *n, float x, float y) {
         return USED | PAINT;
     case LIST_FIELD:
         return pick(n, y);
+    case FILE_FIELD:
+        now.wants_file = n;
+        return USED;
     default:
         if (!is_reset(n) || !form_of(n))
             return field_is(n) ? USED : 0;

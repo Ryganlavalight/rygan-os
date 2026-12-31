@@ -330,6 +330,7 @@ void node_drop(struct node *top) {
 }
 
 static void free_node(struct node *n) {
+    uploads_drop(n);
     for (int i = 0; i < n->attribute_count; i++)
         if (n->attributes[i].is_own)
             heap_give_back((char *)n->attributes[i].value, n->attributes[i].length + 1);

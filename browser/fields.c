@@ -80,6 +80,10 @@ size_t option_text(const struct node *option, char *to, size_t room) {  // witho
     return length;
 }
 
+static const char no_file[] = "No file chosen";
+static const char *file_button(const struct node *n) { return node_has(n, W_multiple) ? "Choose Files" : "Choose File"; }
+static float file_button_width(const struct node *n, const struct style *s) { return text_width(s, file_button(n), strlen(file_button(n))) + 16; }
+
 static float widest_option(const struct node *n, const struct style *s, float inside, int with_titles) {  // `inside` is how much further right the ones in a group are
     float widest = 0;
     char text[1000];
@@ -150,7 +154,7 @@ struct box *field_box(struct node *n) {
         b->natural_h = number_in(n, W_size, 4) * (ceilf(s->font_size * 1.2f) + 1);
         break;
     case FILE_FIELD:
-        b->natural_w = floorf(font_advance(s->fonts->first, font_glyph(s->fonts->first, '0')) * s->font_size) * 34;
+        b->natural_w = ceilf(max2(text_width(s, "0", 1) * 34, file_button_width(n, s) + 4 + text_width(s, no_file, sizeof no_file - 1)));
         b->natural_h = line + 6;
         break;
     case DATE_FIELD: {
@@ -363,6 +367,8 @@ int field_is_empty(struct node *n) {
         field_text(n, &length);
     if (kind == CHECK_FIELD || kind == RADIO_FIELD)
         return !(n->state & CHECKED);
+    if (kind == FILE_FIELD)
+        return !upload_of(n, 0);
     return node_is(n, W_select) ? !chosen || !*option_value(chosen, text, sizeof text) : !length;
 }
 
@@ -529,13 +535,33 @@ static void paint_list(const struct box *b, struct area a) {
     }
 }
 
-static void paint_file(const struct box *b, struct area a) {
-    static const char button[] = "Choose File", none[] = "No file chosen";
+// A name that's too long loses something in the middle.
+static void fit(char *text, size_t room, const struct style *s, float wide) {
+    char *const all = strdup(text);
+    size_t start = strlen(text) / 2, end = start;
+    while (all && start && text_width(s, text, strlen(text)) > wide) {
+        const int is_left = start > strlen(all) - end;
+        do
+            is_left ? start-- : end++;
+        while (start && ((is_left ? all[start] : all[end]) & 0xc0) == 0x80);  // not in the middle of a letter
+        snprintf(text, room, "%.*s\u2026%s", (int)start, all, all + end);
+    }
+    free(all);
+}
+
+static void paint_file(const struct box *b, struct area a, int is_off) {
+    const char *button = file_button(b->node);
+    char text[300];
+    int count = 0;
+    while (upload_of(b->node, count))
+        count++;
+    snprintf(text, sizeof text, count > 1 ? "%d files" : count ? upload_of(b->node, 0)->name : no_file, count);
     const struct style *s = b->style;
-    const float wide = ceilf(text_width(s, button, sizeof button - 1)) + 16, base = a.y + b->base;
-    rounded(whole((struct area){ a.x, a.y, wide, a.high }), 2, s->dark ? 0xff6b6b6b : 0xffefefef, tones_of(s, 0).line);
-    paint_letters(s, button, sizeof button - 1, a.x + 8, base, s->color);
-    paint_letters(s, none, sizeof none - 1, a.x + wide + 4, base, s->color);
+    const float wide = file_button_width(b->node, s), base = a.y - b->border[TOP] - b->padding[TOP] + b->base;
+    rounded(whole((struct area){ a.x, a.y, wide, a.high }), 2, s->dark ? 0xff6b6b6b : 0xffefefef, tones_of(s, is_off).line);
+    paint_letters(s, button, strlen(button), a.x + 8, base, is_off ? (s->dark ? 0x4dffffff : 0x4d101010) : s->color);
+    fit(text, sizeof text, s, a.wide - wide - 4);
+    paint_letters(s, text, strlen(text), a.x + wide + 4, base, s->color);
 }
 
 void paint_field(const struct box *b, struct area a) {
@@ -553,6 +579,8 @@ void paint_field(const struct box *b, struct area a) {
     clip_back(before);
     if (kind == CHOICE_FIELD)
         paint_choice(b, a);
+    if (kind == FILE_FIELD)
+        paint_file(b, a, is_off);
     if (b->style->appearance == W_none)
         return;
     const struct tones tones = tones_of(b->style, is_off);
@@ -564,8 +592,6 @@ void paint_field(const struct box *b, struct area a) {
         paint_range(n, a, tones);
     else if (kind == BAR_FIELD)
         paint_bar(n, a, tones, b->style->dark);
-    else if (kind == FILE_FIELD)
-        paint_file(b, a);
     else if (kind == COLOR_FIELD) {
         const char *value = node_value(n, W_value);
         const uint32_t color = 0xff000000 | (value && *value == '#' ? strtoul(value + 1, NULL, 16) & 0xffffff : 0);
@@ -595,6 +621,7 @@ void choice_settle(struct node *select) {
 static void set_checked(struct node *n, int is_on) { n->state = is_on ? n->state | CHECKED : n->state & ~CHECKED; }
 
 void field_forget(struct node *n) {
+    uploads_drop(n);
     if (n->edit) {
         heap_drop(n->edit->text, n->edit->room);
         heap_drop(n->edit, sizeof *n->edit);

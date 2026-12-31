@@ -45,6 +45,7 @@ FUNCTION(follow_link_of) {
     UNUSED;
     const struct node *n = node_of(argv[0]);
     now.link = n ? node_value(n, W_href) : NULL;
+    now.save_as = n ? node_value(n, W_download) : NULL;
     now.form = NULL;
     if (now.link)
         window_leave(LEAVES);

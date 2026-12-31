@@ -206,6 +206,21 @@ int field_is_empty(struct node *n);                                          // 
 void field_reset(struct node *n);                                            // what's in it is what the page says again
 void field_write(struct node *n, const char *text, size_t length);           // a script puts this in it
 void field_forget(struct node *n);                                           // nobody has typed in it, so it's what the page says
+
+// uploads.c
+struct upload {                  // a file that someone has chosen for a field
+    const struct node *field;
+    int number;                  // no other one has it
+    char *name;
+    uint8_t *bytes;
+    size_t size, room;
+    int uses;                    // by the field and by scripts
+};
+void upload_add(struct node *field, const char *name, uint8_t *bytes, size_t size, size_t room);  // takes the bytes over, from heap_take(room)
+void uploads_drop(const struct node *field);  // it has none any more
+void uploads_forget(void);       // the page is gone
+const struct upload *upload_of(const struct node *field, int place);  // the first one is number 0. NULL after the last one
+const char *upload_type(const char *name);  // what others call this kind of file, like "text/plain", or nothing
 void field_turns(struct node *n, int before);                                 // its type has changed, and that was its kind before
 void field_joins(struct node *n);                                             // one that's on has come, so others that belong to it go off
 void field_check(struct node *n, int is_on);                                 // or chooses an option. Others that belong to it can go off then

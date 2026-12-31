@@ -5,15 +5,14 @@
 
 struct text *filer_page;
 
-enum { NOTHING, NEW_FOLDER, NEW_FILE, RENAME, COPY, CUT, PASTE, DELETE };
-static const struct {
+enum { NOTHING, NEW_FOLDER, NEW_FILE, RENAME, COPY, CUT, PASTE, DELETE, CHOOSE, CANCEL };
+static const struct button {
     const char *name;
     int what;
-} buttons[] = {
+} usual[] = {
     { "New folder", NEW_FOLDER }, { "New file", NEW_FILE }, { "Rename", RENAME }, { "Copy", COPY }, { "Cut", CUT },
-    { "Paste", PASTE }, { "Delete", DELETE },
-};
-#define BUTTONS (sizeof buttons / sizeof *buttons)
+    { "Paste", PASTE }, { "Delete", DELETE }, { 0 }
+}, for_choice[] = { { "Choose", CHOOSE }, { "Cancel", CANCEL }, { 0 } };
 
 static char folder[NAME_ROOM];       // with a / at the end, or empty for the outermost one
 static struct item items[FILES + 1];
@@ -25,7 +24,10 @@ static int asks;                     // what the question at the bottom is about
 static char typed[NAME_ROOM];        // the answer so far
 static const char *message = "";     // what went wrong
 static uint64_t seen = -1;           // which change of the files the list is from
-static int changed;
+static volatile int changed;
+static volatile int asker = -1;      // the program that waits for a file, or -1
+
+static const struct button *buttons(void) { return asker < 0 ? usual : for_choice; }
 
 static void set(char to[NAME_ROOM], const char *from) {
     memcpy(to, from, strlen(from) + 1);
@@ -78,6 +80,15 @@ static void go_up(void) {
     enter(outer);
 }
 
+// Tells the program which file someone has chosen, or NULL if it's none. Then that one comes to the front again.
+static int give(const char *name) {
+    const int program = asker;
+    asker = -1;
+    message = "";
+    browser_gets_file(program, name);
+    return FILER_PROGRAM + program;
+}
+
 static int open_chosen(void) {
     char name[NAME_ROOM];
     if (same(chosen, "..")) {
@@ -85,6 +96,8 @@ static int open_chosen(void) {
     } else if (*chosen && whole_name(name, chosen)) {
         if (ends_with(name, "/")) {
             enter(name);
+        } else if (asker >= 0) {
+            return give(name);
         } else if (ends_with(name, PROGRAM_ENDING)) {
             name[strlen(name) - strlen(PROGRAM_ENDING)] = 0;
             keyboard_type("run ");
@@ -163,15 +176,19 @@ static void paste(void) {
     read_folder();
 }
 
-static void press(int what) {
+static int press(int what) {
     *typed = 0;
     message = "";
+    if (what == CANCEL)
+        return give(NULL);
     if (what == PASTE) {
         paste();
     } else if (what == NEW_FOLDER || what == NEW_FILE) {
         asks = what;
     } else if (!*chosen || same(chosen, "..")) {
         message = "Click on a file or a folder first.\n";
+    } else if (what == CHOOSE) {
+        return open_chosen();
     } else if (what == COPY || what == CUT) {
         cut = what == CUT;
         whole_name(taken, chosen);
@@ -186,6 +203,7 @@ static void press(int what) {
                 typed[strlen(typed) - strlen(PROGRAM_ENDING)] = 0;
         }
     }
+    return FILER_STAYS;
 }
 
 int filer_click(size_t column, size_t row) {
@@ -195,9 +213,9 @@ int filer_click(size_t column, size_t row) {
     asks = NOTHING;
     message = "";
     if (row == 1)
-        for (size_t i = 0, start = 0; i < BUTTONS; start += strlen(buttons[i++].name) + 3)
-            if (column >= start && column < start + strlen(buttons[i].name) + 2)
-                press(buttons[i].what);
+        for (const struct button *b = buttons(); b->name; column -= strlen(b++->name) + 3)
+            if (column < strlen(b->name) + 2)  // left of the button, it's a huge number
+                return press(b->what);
     if (row < LIST || row >= filer_page->rows - 2)
         return FILER_STAYS;
     size_t place = first + row - LIST;
@@ -233,6 +251,10 @@ int filer_key(char key) {
         return open_chosen();
     if (key == '\b')
         go_up();
+    if (asker >= 0 && key == KEY_ESCAPE)
+        return give(NULL);
+    if (asker >= 0 && key != KEY_UP && key != KEY_DOWN)
+        return FILER_STAYS;
     if (key == KEY_DELETE)
         press(DELETE);
     if (key == KEY_COPY || key == KEY_CUT)
@@ -269,8 +291,9 @@ void filer_show(void) {
     text_clear(filer_page);
     put(put(0, 0, "Folder: ", DIM), 0, *folder ? folder : "all files", WHITE);
     filer_page->paper = DARK;
-    for (size_t i = 0, column = 0; i < BUTTONS; i++)
-        column = put(put(put(column, 1, " ", WHITE), 1, buttons[i].name, WHITE), 1, " ", WHITE) + 1;
+    size_t column = 0;
+    for (const struct button *b = buttons(); b->name; b++)
+        column = put(put(put(column, 1, " ", WHITE), 1, b->name, WHITE), 1, " ", WHITE) + 1;
     const size_t rows = filer_page->rows - LIST - 2, end = filer_page->columns;
     for (size_t row = 0; row < rows && first + row < count; row++) {
         const struct item *item = &items[first + row];
@@ -303,7 +326,22 @@ void filer_show(void) {
         put(put(put(0, last, question, WHITE), last, typed, WHITE), last, "_", WHITE);
     } else if (problem || *message) {
         put(0, last, problem ? problem : message, WHITE);
+    } else if (asker >= 0) {
+        put(0, last - 1, "The website only gets the file that you choose. Esc stops.", DIM);
+        put(0, last, !*chosen ? "Click on a file." : ends_with(chosen, "/") || same(chosen, "..") ? "Click on it again to open it."
+            : "Click on it again to choose it.", DIM);
     } else {
         put(0, last, *chosen ? "Click on it again to open it." : "Click on a file or a folder.", DIM);
     }
+}
+
+void filer_ask(int program) {
+    asks = NOTHING;
+    message = "";
+    asker = program;
+    changed = 1;
+}
+
+int filer_is_asked(void) {
+    return asker >= 0;
 }

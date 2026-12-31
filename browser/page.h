@@ -27,11 +27,13 @@ struct page_state {
     struct node *hovered;        // the smallest part that the mouse is on, or NULL
     struct node *focused;        // the one that gets the keys, or NULL
     struct node *left_at;        // where someone was before that, or clicked last. Tab goes on from there
+    struct node *wants_file;     // the field that someone should choose a file for, or NULL
     int wants_keys, had_first;   // whether a new part wants to be the first one that gets the keys, and whether there was one
     float scroll_x, scroll_y;    // how far down someone is
     int shows_cursor;            // whether you can see it right now, because it blinks
     struct { struct node *select, *marked; float scroll; } list;  // the one that's open, see lists.c
     const char *link;            // the one that someone followed, ...
+    const char *save_as;         // what it says after "download", or NULL if it leads to a page
     const struct wanted *form;   // ... or what a form sends
 };
 extern struct page_state now;    // the page that's open
@@ -59,6 +61,7 @@ struct file *page_file(const char *link, size_t length, int kind);  // one that'
 struct file *page_known(const char *link, size_t length, int kind);  // the same, but only if it doesn't have to be downloaded for that
 int fonts_arrived(const struct file *file);  // in faces.c: whether it's here or missing, someone waits for it. Returns what's not up to date now
 void page_keep(const char *address, const uint8_t *data, size_t size, int is_there);  // a file that a script has made. If it isn't there, it goes
+const uint8_t *page_bytes(const char *link, size_t *size);  // of such a file, or what's in a link like data:text/plain,Hello. NULL for all others
 struct file *page_wants(float top, float bottom);  // the next one to download, or NULL. Someone looks at this part of the page
 void page_take(struct file *file, uint8_t *data, size_t size);  // takes the data over. NULL if there's none
 int page_waits(void);            // whether style sheets are still missing
@@ -106,6 +109,7 @@ float page_bring(struct node *n);          // scrolls what's around a part until
 int is_submit(const struct node *n);       // whether it's a button that sends a form
 int is_reset(const struct node *n);        // or one that empties it
 int form_send(struct node *form, struct node *button, float x, float y);  // the button is NULL if it was the Enter key
+void form_forget(void);                    // now.form is on its way. With files in it, it can be big
 int form_enter(struct node *field);        // the same for the Enter key
 void form_reset(struct node *form);
 extern int svg_waits;         // whether one of them shows something that isn't on the page yet

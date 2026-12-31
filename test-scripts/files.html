@@ -1,0 +1,35 @@
+<!DOCTYPE html><meta charset=utf-8>
+<form id=f enctype=multipart/form-data><input type=file id=a name=a required><input type=file name="b&quot;" multiple><input name=t value="é"></form>
+<script>
+const a = document.getElementById('a'), f = document.getElementById('f'), log = (...all) => console.log(...all.map(x => typeof x === 'string' ? x : JSON.stringify(x)));
+const show = field => `"${field.value}" [${[...field.files].map(file => `${file.name} ${file.size} ${file.type}`)}]`;
+const given = (...names) => { const all = new DataTransfer(); names.forEach(name => all.items.add(new File([`in ${name}`], name, { type: 'text/plain' }))); return all.files; };
+const fields = () => [...new FormData(f)].map(([name, value]) => value instanceof File ? [name, value.name, value.size, value.type] : [name, value]);
+log(show(a), a.files === a.files, String(a.files), a.files.item(0), a.files[0] === undefined, a.validity.valueMissing);
+log(fields());
+a.files = given('one.txt', 'two.txt');
+log(show(a), a.files === a.files, a.files.item(1).name, a.validity.valueMissing);
+log(fields());
+try { a.value = 'x'; } catch (error) { log(error.name); }
+a.files = null;
+log(show(a));
+a.value = '';
+log(show(a), a.validity.valueMissing);
+a.files = given('three.txt');
+f.reset();
+log(show(a));
+a.files = given('four.txt');
+a.type = 'text';
+log(a.value, a.files);
+a.type = 'file';
+log(show(a));
+const more = new DataTransfer();
+more.items.add('words', 'text/plain');
+more.items.add(new File(['x'], 'x.png', { type: 'image/png' }));
+log(more.types, more.items.length, more.files.length, more.items[1].kind, more.items[1].getAsFile().name);
+new Response(new FormData(f)).text().then(async text => {
+    log(text.replace(/--\S+/g, 'PART'));
+    a.files = given('five.txt');
+    log(await a.files[0].text());
+});
+</script>

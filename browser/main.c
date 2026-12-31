@@ -10,7 +10,8 @@
 #define BUTTON   36          // how wide its buttons are
 #define EDGE     8           // so close to the right side of the window, you get hold of the page's bar
 #define VISITS   50          // how many pages it remembers
-#define FILES 8              // so many of the orders are for files. The others are for what scripts want, because some of that takes forever
+#define FILES    8           // so many of the orders are for the files of a page. The next ones, up to this one,
+#define REQUESTS 16          // are for what scripts want, because some of that takes forever. The last ones are for pages, like the first
 #define STEP     100         // how far the page moves with each step of the wheel
 #define ROW      40          // and with an arrow key
 #define PATIENCE (3 * TICKS_PER_SECOND)  // so long a new page waits for its style sheets
@@ -43,7 +44,9 @@ static int is_loading, goes_to = -1;  // the visit that it goes back to
 static int is_answer;        // the next page is what a website says to a form
 static int goes_back;        // so far a script wants to go back or forward, once it's done
 static float wanted_scroll = -1;  // how far down you were there
-static struct file *orders[FILES];  // what RYGAN is getting for this page. The first order is always for a page
+static struct file *orders[FILES];  // what RYGAN is getting for this page
+static int page_order;       // the order for the next page: the first one, or one of the last ones, because a file can still come in with the others
+static char is_saving[FETCHES];  // what comes with this order isn't a page, but a file for RYGAN's disk
 static int asked[FETCHES];   // the numbers of the requests that the others are for, see net.c
 static int is_leaving;       // the page's scripts get to know that it's over
 static struct fetched fetched;
@@ -64,6 +67,12 @@ static enum { NOT_DOWN, SELECTING, MOVING_BAR, IN_FIELD, IN_ADDRESS } holds;  //
 static float grabbed;        // where someone got hold of the bar, from its top
 static int is_down;          // the button, on a page with scripts
 static float wheeled;        // how far the wheel wants to go
+static char saving[200];     // which file that is, or nothing
+static uint64_t next_saving;  // when it's time to say how much of it is here
+static char note[400];       // something that someone should know. It goes with the next key or click
+static uint64_t noted_at;
+static const char *told = "";  // what's at the bottom of the window right now
+static struct node *gets_file;  // the field that someone chooses a file for
 static int is_shown;         // whether you can see this page already. Until then, the old one stays in the window
 static int is_new;           // the page isn't completely read yet
 static uint64_t stopped_at;  // when a script of this page had to be stopped, or 0
@@ -81,13 +90,23 @@ _Noreturn void page_failed(const char *why) {
 static uint64_t now_is(void) { return ask(ASK_TICKS, 0, 0, 0, 0); }
 static struct dots view(void) { return (struct dots){ 0, BAR, window.at.wide, window.at.high - BAR }; }
 
-// Orders something from the web. `from` is the page that wants it, or nothing if it was you.
-static void order(int number, const char *address, const char *from) {
+// Orders something from the web. `from` is the page that wants it, or nothing if it was you. If it goes to the disk, `save_as` is its name,
+// or nothing if the website should choose one.
+static void order(int number, const char *address, const char *from, const char *save_as) {
     static struct wanted wanted;
     snprintf(wanted.address, sizeof wanted.address, "%.*s", (int)strcspn(address, "#"), address);
     snprintf(wanted.from, sizeof wanted.from, "%s", from);
-    wanted.is_page = !number;
+    snprintf(wanted.file, sizeof wanted.file, "%s", save_as ? save_as : "");
+    wanted.is_page = number < 1 || number >= REQUESTS;
+    wanted.is_file = save_as != NULL;
     ask(ASK_FETCH, number, (uint64_t)&wanted, 0, 0);
+}
+
+static void say(const char *format, const char *a, const char *b) {
+    snprintf(note, sizeof note, format, a, b);
+    note[strcspn(note, "\n")] = 0;
+    noted_at = now_is();
+    news |= PAINT;
 }
 
 static void set_name(void) {
@@ -141,8 +160,10 @@ static void show_page(const uint8_t *data, size_t size, const char *address, con
     is_leaving = 1;
     scripts_leave();
     is_leaving = 0;
-    for (int i = 1; i < FETCHES; i++)  // nobody needs the files of the old page any more
+    for (int i = 1; i < REQUESTS; i++)  // nobody needs the files of the old page any more
         ask(ASK_FETCH, i, 0, 0, 0);
+    ask(ASK_CHOOSE, 0, 0, 0, 0);
+    gets_file = NULL;
     memset(orders, 0, sizeof orders);
     memset(asked, 0, sizeof asked);
     *link = 0;
@@ -175,7 +196,8 @@ static void show_text(const char *format, const char *a, const char *b) {
 
 // From now on, nobody types an address or waits for another page any more.
 static void stop(void) {
-    ask(ASK_FETCH, 0, 0, 0, 0);
+    ask(ASK_FETCH, page_order, 0, 0, 0);
+    is_saving[page_order] = 0;
     is_typing = is_loading = is_answer = goes_on_at = 0;
     goes_to = -1;
     news |= PAINT;
@@ -218,7 +240,7 @@ static void go(const char *address, const char *from, int to) {
     goes_to = to;
     set_part(coming);
     is_loading = 1;
-    order(0, coming, from);
+    order(page_order, coming, from, NULL);
 }
 
 // Sends what someone filled in, and shows what the website says to that.
@@ -228,7 +250,8 @@ static void send(const struct wanted *form) {
     snprintf(coming_from, sizeof coming_from, "%s", form->from);
     *part = 0;
     is_loading = is_answer = 1;
-    ask(ASK_FETCH, 0, (uint64_t)form, 0, 0);
+    ask(ASK_FETCH, page_order, (uint64_t)form, 0, 0);
+    form_forget();
 }
 
 // It's still the same page, but its address is another one now.
@@ -354,11 +377,57 @@ static void show_other_part(void) {  // or the start of the page
         page_scroll_to(0, 0);
 }
 
+static void tell_saved(const struct fetched *f) {
+    if (*f->problem)
+        say("%s isn't saved: %s", *f->file ? f->file : "The file", f->problem);
+    else if (*f->file)
+        say("Saved as %s. You find it in the Files app.", f->file, "");
+}
+
+static int free_order(void) {    // for something else than the next page, or FETCHES if there is none
+    int i = 0;
+    while (i < FETCHES && (is_saving[i] || i == page_order))
+        i = i ? i + 1 : REQUESTS;
+    return i;
+}
+
+// A link that says "download" leads to a file, whatever the website thinks.
+static void download(const char *address, const char *name) {
+    const int i = free_order();
+    if (i == FETCHES) {
+        say("RYGAN is still saving other files. Try it again once they're here.", "", "");
+        return;
+    }
+    is_saving[i] = 1;
+    order(i, address, now.address, name);
+}
+
+// Links can also lead to something that's on the page itself, or that a script has made. Returns 0 if this one doesn't.
+static int save_own(const char *link, const char *name) {
+    static struct fetched saved;
+    size_t size;
+    const uint8_t *bytes = page_bytes(link, &size);
+    if (!bytes)
+        return 0;
+    snprintf(saved.file, sizeof saved.file, "%s", name ? name : "");
+    ask(ASK_SAVE, (uint64_t)&saved, (uint64_t)bytes, size, 0);
+    tell_saved(&saved);
+    return 1;
+}
+
 static void follow(const char *to) {
     char address[ADDRESS_ROOM];
+    const char *name = now.save_as;
+    now.save_as = NULL;
+    if (save_own(to, name))
+        return;
     memcpy(address, now.base, sizeof address);
     if (!page_follow(address, to))
         return;
+    if (name && same_website(address, now.address)) {
+        download(address, name);
+        return;
+    }
     const int is_same = strchr(to, '#') && !strcmp(address, now.address);
     add_part(address, to);
     if (!is_same) {
@@ -377,7 +446,7 @@ static void follow(const char *to) {
 
 // What scripts want from the window, see script.h.
 void window_go(const char *address, int stays) {
-    if (is_leaving)
+    if (is_leaving || (address && !strncmp(address, "blob:", 5) && save_own(address, NULL)))
         return;
     if (stays && address) {      // it takes the place of this page
         visits[visit].scroll = 0;
@@ -465,11 +534,11 @@ static void drop_page_data(void) {
 }
 
 static void take_page(void) {
-    uint8_t *data = page_data = take(0);
+    uint8_t *data = page_data = take(page_order);
     arrive(fetched.address);
     if (!data || *fetched.problem) {
         *part = 0;
-        ask(ASK_FETCH, 0, 0, 0, 0);
+        ask(ASK_FETCH, page_order, 0, 0, 0);
         show_text("<title>That didn't work</title>" LOOK "<h1>That didn't work</h1><p>%s<p>%s", data ? fetched.problem : "This page is too big for the browser.",
                   scheme_of(fetched.address) == 8 && strstr(fetched.problem, "answer")
                       ? "If this website is an old one, or one at home, type http:// before its address." : "");
@@ -487,7 +556,7 @@ static void take_page(void) {
     } else if (starts(type, "image/")) {
         show_text("<title>%s</title><body style='margin:0;background:#111'><img alt=\"RYGAN can't show this kind of picture\" src=\"%s\" "
                   "style='display:block;margin:auto;max-width:100%%;color:#eee'>", fetched.address, fetched.address);
-    } else if (starts(type, "text/") || starts(type, "application/json") || starts(type, "application/xml")) {
+    } else {                     // RYGAN keeps everything else that can't be read
         show_page((const uint8_t *)"<body>", 6, fetched.address, type);
         while (scripts_go_on())
             ;
@@ -497,9 +566,6 @@ static void take_page(void) {
         node_put(pre, NULL, text);
         node_put(now.page.body, NULL, pre);
         news |= STYLES_TOO | PLACES;
-    } else {
-        show_text("<title>A file</title>" LOOK "<h1>This is a file, not a page</h1><p>To download it, type this in the terminal:<pre>get %s</pre>",
-                  fetched.address, "");
     }
     drop_page_data();
 }
@@ -539,7 +605,7 @@ static void look_after_file(int i) {
         return;
     orders[i] = f;
     f->state = ORDERED;
-    order(i, f->address, now.address);
+    order(i, f->address, now.address, NULL);
     news |= PAINT;               // the bar shows how many there are
 }
 
@@ -569,13 +635,79 @@ static void look_after_request(int i) {
 }
 
 static void look_after_all(void) {
-    for (int i = 1; i < FETCHES; i++)
+    for (int i = 1; i < REQUESTS; i++)
         (i < FILES ? look_after_file : look_after_request)(i);
 }
 
+// Files that come in for RYGAN's disk. Meanwhile, someone can go on with the page, or open another one.
+static void look_after_downloads(void) {
+    char text[sizeof saving] = "";
+    for (int i = 0; i < FETCHES; i = i ? i + 1 : REQUESTS) {
+        const uint64_t state = is_saving[i] ? ask(ASK_FETCHED, i, (uint64_t)&fetched, 0, 0) : 0;
+        if (is_saving[i] && state != 1)
+            snprintf(text, sizeof text, "\u2715 Saving %s: %.1f MB", state ? fetched.file : "a file", state ? fetched.size / 1048576.0 : 0);
+        if (state != 1)
+            continue;
+        is_saving[i] = 0;
+        ask(ASK_FETCH, i, 0, 0, 0);
+        tell_saved(&fetched);
+    }
+    if (strcmp(saving, text) && (!*saving || !*text || now_is() >= next_saving)) {
+        strcpy(saving, text);
+        next_saving = now_is() + TICKS_PER_SECOND;
+        news |= PAINT;
+    }
+}
+
+static void stop_downloads(void) {
+    for (int i = 0; i < FETCHES; i++)
+        if (is_saving[i]) {
+            is_saving[i] = 0;
+            ask(ASK_FETCH, i, 0, 0, 0);
+        }
+}
+
+// Lets someone choose a file from RYGAN's disk for a field, and puts it there.
+static void look_after_choice(void) {
+    if (now.wants_file)
+        gets_file = ask(ASK_CHOOSE, 1, 0, 0, 0) ? now.wants_file : NULL;
+    now.wants_file = NULL;
+    const uint64_t state = gets_file ? ask(ASK_CHOSEN, (uint64_t)&fetched, 0, 0, 0) : 0;
+    if (!state)
+        return;
+    struct node *field = gets_file;
+    gets_file = NULL;
+    const size_t room = fetched.size / 512 * 512 + 512;
+    uint8_t *bytes = state != NOTHING_CHOSEN && fetched.size <= FORM_ROOM && heap_has(room) ? heap_take(room) : NULL;
+    if (bytes)
+        ask(ASK_CHOSEN, (uint64_t)&fetched, (uint64_t)bytes, room, 0);
+    else if (state != NOTHING_CHOSEN)
+        say("%s is too big for the browser.", fetched.file, "");
+    if (bytes && !*fetched.problem) {
+        if (!node_has(field, W_multiple))
+            uploads_drop(field);
+        upload_add(field, fetched.file, bytes, fetched.size, room);
+    } else if (bytes) {
+        heap_give_back(bytes, room);
+        say("%s can't be read: %s", fetched.file, fetched.problem);
+        bytes = NULL;
+    }
+    scripts_hear("file", field, bytes != NULL, 0, 0);
+}
+
 static void look_after_orders(void) {
-    if (is_loading && ask(ASK_FETCHED, 0, (uint64_t)&fetched, 0, 0))
+    const uint64_t state = is_loading ? ask(ASK_FETCHED, page_order, (uint64_t)&fetched, 0, 0) : 0;
+    if (state && *fetched.file) {  // it isn't a page. So the old one stays, and the next one gets another order
+        is_saving[page_order] = 1;
+        const int next = free_order();
+        page_order = next < FETCHES ? next : page_order;
+        is_loading = is_answer = 0;
+        goes_to = -1;
+    } else if (state) {
         take_page();
+    }
+    look_after_downloads();
+    look_after_choice();
     if (goes_on_at && !is_loading && now_is() >= goes_on_at)
         go(goes_on_to, now.address, goes_on_soon ? visit : -1);
     look_after_all();
@@ -634,6 +766,21 @@ static void paint_top(void) {
     clip_back(before);
 }
 
+static struct area area_at_bottom(const char *text) {
+    return (struct area){ 0, window.at.high - 22, min2(window.at.wide * 0.7f, width_of(text) + 16), 22 };
+}
+
+static void paint_at_bottom(const char *text, float higher) {
+    struct area at = area_at_bottom(text);
+    at.y -= higher;
+    if (!*text)
+        return;
+    draw_box(at, SHADE);
+    const struct clip before = clip_to(at, NULL);
+    write(text, 8, at.y + 16, GREY);
+    clip_back(before);
+}
+
 static void paint(int only_field) {
     layer = &window;
     if (is_shown) {
@@ -647,15 +794,10 @@ static void paint(int only_field) {
         paint_open_list();
         if (bar.high)
             draw_round(bar, (float[8]){ 2, 2, 2, 2, 2, 2, 2, 2 }, &(struct paint){ .color = 0x80808080, .alpha = 1 });
-        const char *note = *link ? link : stopped_at > typed_at ? "A script here never ended, so RYGAN stopped it. F5 loads the page again." : "";
-        if (*note) {  // where a click would lead to, or what went wrong. That goes with the next key or click
-            const float wide = min2(window.at.wide * 0.7f, width_of(note) + 16), y = window.at.high - 22;
-            const struct area at = { 0, y, wide, 22 };
-            draw_box(at, SHADE);
-            const struct clip before = clip_to(at, NULL);
-            write(note, 8, y + 16, GREY);
-            clip_back(before);
-        }
+        told = *note && noted_at >= typed_at ? note : *saving ? saving
+             : stopped_at > typed_at ? "A script here never ended, so RYGAN stopped it. F5 loads the page again." : "";
+        paint_at_bottom(told, 0);
+        paint_at_bottom(link, *told ? 22 : 0);  // where a click would lead to
     }
     window.clip = window.at;
     paint_top();
@@ -823,6 +965,10 @@ static void press_button(void) {
         click_top(mouse_x);
         return;
     }
+    if (told == saving && mouse_y >= area_at_bottom(saving).y && mouse_x < area_at_bottom(saving).wide) {
+        stop_downloads();
+        return;
+    }
     is_typing = 0;
     news |= PAINT;
     select_nothing();
@@ -942,6 +1088,8 @@ static void press_window(uint32_t key) {
 
 static void use_key(uint32_t key) {
     const uint32_t kind = key & ~KEY_SHIFT;
+    if (key == (KEY_SHIFT | 's') && !is_typing && *now.address)  // Ctrl+S
+        download(now.address, "");
     if (key & KEY_SHIFT && kind > ' ')      // Ctrl and a letter that only pages have a use for
         return;
     if (kind >= KEY_ALL && kind <= KEY_UNDO)  // Ctrl+Shift+C is another key only for pages
@@ -978,7 +1126,7 @@ static void use_key(uint32_t key) {
 }
 
 static void note_use(void) {
-    if (stopped_at > typed_at)   // someone has read that by now
+    if (max2(stopped_at, noted_at) > typed_at)   // someone has read that by now
         news |= PAINT;
     typed_at = page_time;
 }

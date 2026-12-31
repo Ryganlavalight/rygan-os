@@ -8,8 +8,16 @@ static char boundary[60];        // between the parts, or nothing if it's writte
 static int encoding;             // most websites want UTF-8
 
 static void add(const char *text, size_t length) {
-    for (size_t i = 0; i < length; i++)
-        ADD(&data) = text[i];
+    if (data.count + length > data.room) {
+        const size_t room = data.count + data.count / 2 + length + 1000;
+        char *items = realloc(data.items, room);
+        if (!items)
+            page_failed("There isn't enough memory for what this page sends.");
+        data.items = items;
+        data.room = room;
+    }
+    memcpy(data.items + data.count, text, length);
+    data.count += length;
 }
 
 static void add_text(const char *text) { add(text, strlen(text)); }
@@ -44,6 +52,14 @@ static void add_value(const char *text, size_t length) {
     }
 }
 
+static void add_name(const char *name) {  // between two quotes
+    for (; *name; name++)
+        if (*name == '"' || *name == '\n' || *name == '\r')
+            add_text(*name == '"' ? "%22" : *name == '\n' ? "%0A" : "%0D");
+        else
+            add(name, 1);
+}
+
 static void choose_encoding(const struct node *form) {
     const char *at = node_value(form, word_of("accept-charset", 14));
     for (encoding = -1; at && *at && encoding < 0; at += strcspn(at, " ,\n\t"), at += strspn(at, " ,\n\t"))
@@ -53,7 +69,14 @@ static void choose_encoding(const struct node *form) {
         encoding = UTF8;
 }
 
-static void add_field(const char *name, const char *value, size_t length, int is_file) {
+static void start_part(const char *name) {
+    add_text("--");
+    add_text(boundary);
+    add_text("\r\nContent-Disposition: form-data; name=\"");
+    add_name(name);
+}
+
+static void add_field(const char *name, const char *value, size_t length) {
     if (!*boundary) {
         add_text(data.count ? "&" : "");
         add_value(name, strlen(name));
@@ -61,16 +84,26 @@ static void add_field(const char *name, const char *value, size_t length, int is
         add_value(value, length);
         return;
     }
-    add_text("--");
-    add_text(boundary);
-    add_text("\r\nContent-Disposition: form-data; name=\"");
-    for (; *name; name++)
-        if (*name == '"' || *name == '\n' || *name == '\r')
-            add_text(*name == '"' ? "%22" : *name == '\n' ? "%0A" : "%0D");
-        else
-            add(name, 1);
-    add_text(is_file ? "\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n" : "\"\r\n\r\n");
+    start_part(name);
+    add_text("\"\r\n\r\n");
     add_value(value, length);
+    add_text("\r\n");
+}
+
+static void add_file(const char *name, const struct upload *file) {  // or NULL, because a field without a file is sent, too
+    const char *file_name = file ? file->name : "", *type = upload_type(file_name);
+    if (!*boundary) {            // websites that want to have the file ask for the other way
+        add_field(name, file_name, strlen(file_name));
+        return;
+    }
+    start_part(name);
+    add_text("\"; filename=\"");
+    add_name(file_name);
+    add_text("\"\r\nContent-Type: ");
+    add_text(*type ? type : "application/octet-stream");
+    add_text("\r\n\r\n");
+    if (file)
+        add((const char *)file->bytes, file->size);
     add_text("\r\n");
 }
 
@@ -115,7 +148,7 @@ static void add_options(const struct node *select, const char *name) {
         if (!node_is(o, W_option) || !(o->state & CHECKED) || field_is_off(o))
             continue;
         const char *value = option_value(o, text, sizeof text);
-        add_field(name, value, strlen(value), 0);
+        add_field(name, value, strlen(value));
     }
 }
 
@@ -131,7 +164,7 @@ static void add_fields(const struct node *form, struct node *button, float x, fl
                 char part[300], place[20];
                 snprintf(part, sizeof part, "%s%s%c", name, *name ? "." : "", "xy"[i]);
                 snprintf(place, sizeof place, "%d", (int)max2(0, i ? y - a.y : x - a.x));
-                add_field(part, place, strlen(place), 0);
+                add_field(part, place, strlen(place));
             }
             continue;
         }
@@ -141,6 +174,10 @@ static void add_fields(const struct node *form, struct node *button, float x, fl
             add_options(n, name);
             continue;
         }
+        for (int i = 0; kind == FILE_FIELD && (!i || upload_of(n, i)); i++)
+            add_file(name, upload_of(n, i));
+        if (kind == FILE_FIELD)
+            continue;
         size_t length;
         const char *value = field_text(n, &length);
         if (kind == CHECK_FIELD || kind == RADIO_FIELD)
@@ -149,7 +186,7 @@ static void add_fields(const struct node *form, struct node *button, float x, fl
             value = field_label(n);
         else if (!strcmp(name, "_charset_"))
             value = encoding_name(encoding);
-        add_field(name, value, strlen(value), kind == FILE_FIELD);
+        add_field(name, value, strlen(value));
     }
 }
 
@@ -196,6 +233,11 @@ int form_send(struct node *form, struct node *button, float x, float y) {
     now.link = NULL;
     now.form = &w;
     return LEAVES;
+}
+
+void form_forget(void) {
+    free(data.items);
+    memset(&data, 0, sizeof data);
 }
 
 int form_enter(struct node *field) {

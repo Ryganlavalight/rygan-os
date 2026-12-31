@@ -130,6 +130,24 @@ static int find_body(struct fetch *f, size_t *more) {
     return 0;
 }
 
+static const char again[] = "";  // instead of a problem: the website gets the same question once more
+
+// What comes for a page may be something for RYGAN's disk. Returns why that doesn't work, or NULL.
+static const char *look_at_page(struct fetch *f) {
+    const struct wanted *w = f->wanted;
+    const char *header = (const char *)f->data, *status = status_of(f);
+    const int is_good = starts(status, " 2");
+    if (!w || !w->is_page || starts(status, " 3") || !(w->is_file || (is_good && download_is(header))))
+        return NULL;
+    if (is_good && line_in(header, "content-encoding:") && !f->is_plain && !w->is_form) {
+        f->is_plain = 1;
+        return again;
+    }
+    download_name(f->file, header, f->address, w->file);
+    f->most = (size_t)disk_sectors * SECTOR;
+    return is_good ? NULL : "The website doesn't have that file.\n";
+}
+
 // Reads all of an answer. Some only have a start, and nothing comes after that. If the browser wants to have it in parts, it gets each
 // one as soon as it's here, and what it sends through a socket goes out. Returns what went wrong, or NULL.
 static const char *receive(struct fetch *f, struct connection *c, struct secure *secure, int only_start) {
@@ -164,6 +182,9 @@ static const char *receive(struct fetch *f, struct connection *c, struct secure 
                 return "That isn't a website.\n";
             if (f->wanted && !f->wanted->no_cookies)
                 cookies_take((const char *)f->data, f->address, f->wanted);
+            const char *problem = look_at_page(f);
+            if (problem)
+                return problem;
             rest = rest_of(f, only_start);
             if (rest.left > f->most && !in_parts)
                 return "That's too big.\n";
@@ -182,13 +203,16 @@ static const char *receive(struct fetch *f, struct connection *c, struct secure 
         if (f->size > f->most)
             return "That's too big.\n";
         if (f->size == room - 1 && (!f->body || room < most)) {
-            uint8_t *bigger = memory_take(room * 2);
+            // shortcut: all of a file has to fit into the memory, write it to the disk in parts once someone needs bigger ones
+            const size_t left = in_parts ? 0 : rest.left < f->most - f->size ? rest.left : f->most - f->size + 1;  // as far as the website has said it
+            const size_t next = f->size + left + 1 > room * 2 ? f->size + left + 1 : room * 2;
+            uint8_t *bigger = memory_take(next);
             if (!bigger)
                 return "There isn't enough memory for that.\n";
             memcpy(bigger, f->data, f->size);
             memory_give_back(f->data);
             f->data = bigger;
-            room *= 2;
+            room = next;
         }
     }
 }
@@ -328,9 +352,9 @@ static const char *request(struct fetch *f, int sends_form) {
         return "Pages from the internet can't do anything with the computers at your home.\n";
     if (w && w->is_page)
         place_of(host, is_at_home(address) ? AT_HOME : OUTSIDE);
-    const size_t sent = sends_form ? w->size : 0;
-    f->body = f->size = 0;
-    f->data = memory_take(FIRST_ROOM + sent);  // the question is in there first, until the answer comes
+    const size_t sent = sends_form ? w->size : 0, joined = sent < FIRST_ROOM ? sent : 0;  // something big goes out on its own
+    f->body = f->size = *f->file = 0;
+    f->data = memory_take(FIRST_ROOM + joined);  // the question is in there first, until the answer comes
     if (!f->data)
         return "There isn't enough memory for that.\n";
     char number[21] = { 0 };
@@ -346,7 +370,8 @@ static const char *request(struct fetch *f, int sends_form) {
             end = add(end, w->is_page ? "\r\nAccept: text/html,application/xhtml+xml,*/*;q=0.8" : "\r\nAccept: */*");
         if (!line_in(lines, "accept-language:"))
             end = add(end, "\r\nAccept-Language: en-US,en;q=0.9");
-        if (!is_socket && !wants_news)  // those have to be read bit by bit, so they stay as they are
+        // Some have to be read bit by bit, or go to the disk. A form can't be sent twice only to find that out.
+        if (!is_socket && !wants_news && !f->is_plain && !(sends_form && w->is_page))
             end = add(end, "\r\nAccept-Encoding: gzip");
         end = is_socket ? end : add_origin(end, f, sends_form && !*lines);
         end = add(end, "\r\n");
@@ -358,8 +383,8 @@ static const char *request(struct fetch *f, int sends_form) {
         end = add(add(end, "\r\nContent-Length: "), digits(number + 20, sent, 10));
     }
     end = add(end, "\r\n\r\n");
-    memcpy(end, sent ? (const char *)w->body : "", sent);
-    end += sent;
+    memcpy(end, joined ? (const char *)w->body : "", joined);
+    end += joined;
     struct connection *c = tcp_call(address, port, f->stop);
     struct secure *secure = NULL;
     if (!c)
@@ -368,6 +393,8 @@ static const char *request(struct fetch *f, int sends_form) {
         problem = secure_start(&secure, c, host, text, end - text, f->details);
     else if (!tcp_write(c, f->data, end - text))
         problem = *f->stop ? "Stopped.\n" : "That computer doesn't answer.\n";
+    if (!problem && joined < sent && !(secure ? secure_write(secure, (const void *)w->body, sent) : tcp_write(c, (const uint8_t *)w->body, sent)))
+        problem = *f->stop ? "Stopped.\n" : "The connection broke before everything was sent.\n";
     if (w && w->in_parts)
         tcp_keep(c);
     if (!problem)
@@ -388,6 +415,11 @@ int web_fetch(struct fetch *f) {
     int sends_form = f->wanted && f->wanted->is_form;
     for (int moves = 0; moves < 20; moves++) {  // logins often go back and forth between several websites
         f->problem = request(f, sends_form);
+        if (f->problem == again) {
+            memory_give_back(f->data);
+            f->data = NULL;
+            continue;
+        }
         if (f->problem)
             return 0;
         if (f->wanted && f->wanted->one_answer)

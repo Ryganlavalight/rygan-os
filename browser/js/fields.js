@@ -87,7 +87,7 @@ show(HTMLInputElement.prototype, {
             return getAttribute(this, 'value') ?? '';
         if (type === 'checkbox' || type === 'radio')
             return getAttribute(this, 'value') ?? 'on';
-        return type === 'file' ? '' : cleanValue(this, type, native.text(this));
+        return type === 'file' ? filesOf(this).length ? `C:\\fakepath\\${filesOf(this)[0].name}` : '' : cleanValue(this, type, native.text(this));
     },
     set value(value) {
         const type = this.type, text = value === null ? '' : `${value}`;
@@ -96,14 +96,21 @@ show(HTMLInputElement.prototype, {
         else if (type !== 'file')
             native.setText(this, cleanValue(this, type, text));
         else if (text)
-            fail('InvalidStateError', 'This input element accepts a filename, which may only be programmatically set to the empty string.');
+            fail('InvalidStateError', "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.");
+        else
+            native.setUploads(this);
     },
     get checked() { return native.checked(this); },
     set checked(value) { native.checked(this, !!value); },
     get indeterminate() { return native.mixed(this); },
     set indeterminate(value) { native.mixed(this, !!value); },
-    get files() { return this.type === 'file' ? store(this).files ||= create(FileList.prototype) : null; },
-    set files(files) { if (files instanceof FileList) store(this).files = files; },
+    get files() { return this.type === 'file' ? filesOf(this) : null; },
+    set files(files) {
+        if (!(files instanceof FileList) || this.type !== 'file')
+            return;
+        native.setUploads(this, ...[...files].flatMap(file => [file.name, store(file).bytes]));
+        assign(store(this), { files, uploads: native.uploadNumber(this) });
+    },
     get valueAsNumber() {
         const { type } = this;
         return steps[type] ? numberIn(type, this.value) : NaN;
@@ -129,7 +136,7 @@ show(HTMLInputElement.prototype, {
     },
     stepUp(count = 1) { step(this, count); },
     stepDown(count = 1) { step(this, -count); },
-    showPicker() {},
+    showPicker() { if (this.type === 'file') chooseFile(this); },
     get list() {
         const id = getAttribute(this, 'list'), found = id ? native.root(this).querySelector?.(`#${escapeName(id)}`) : null;
         return found instanceof html.HTMLDataListElement ? found : null;
@@ -154,11 +161,27 @@ function step(field, count) {
         field.value = textOfNumber(type, next);
 }
 class FileList {
-    get length() { return 0; }
-    item() { return null; }
-    [Symbol.iterator]() { return [][Symbol.iterator](); }
+    get length() { return store(this).files.length; }
+    item(place) { return store(this).files[place >>> 0] ?? null; }
+    [Symbol.iterator]() { return store(this).files[Symbol.iterator](); }
 }
 share({ FileList });
+function fileList(files) {
+    const list = assign(create(FileList.prototype), files);
+    store(list).files = files;
+    return list;
+}
+let choosing;                    // the field that someone chooses a file for. It isn't always on the page, so this keeps it
+function chooseFile(field) {
+    choosing = field;
+    native.chooseFile(field);
+}
+function filesOf(field) {        // it's the same list until someone chooses other files
+    const data = store(field), uploads = native.uploadNumber(field);
+    if (!data.files || data.uploads !== uploads)
+        assign(data, { uploads, files: fileList(native.uploads(field).map(([name, type, bytes]) => fileOf(new Uint8Array(bytes), name, type))) });
+    return data.files;
+}
 
 show(HTMLTextAreaElement.prototype, {
     get type() { return 'textarea'; },

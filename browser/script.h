@@ -141,7 +141,7 @@ struct functions { const char *for_what; const JSCFunctionListEntry *items; int 
                                    sizeof (const JSCFunctionListEntry[]){ __VA_ARGS__ } / sizeof(JSCFunctionListEntry) }
 #define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 extern const struct functions script_functions[], object_functions[], live_functions[], value_functions[], place_functions[], look_functions[], window_functions[],
-                              load_functions[], event_functions[], net_functions[], socket_functions[], slot_functions[], font_functions[];  // the last one in each is empty
+                              load_functions[], event_functions[], net_functions[], socket_functions[], slot_functions[], font_functions[], upload_functions[];  // the last one in each is empty
 
 // objects.c: an object for each part of the page
 void objects_start(JSContext *ctx);

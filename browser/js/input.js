@@ -135,6 +135,16 @@ const inputs = {
         store(field).isTyped = true;
         fire(field, 'input', inputInit(inputType, data), InputEvent);
     },
+    file(field, isThere) {       // someone has chosen a file for this field, or didn't want to
+        choosing = undefined;
+        if (!isThere) {
+            fire(field, 'cancel', { bubbles: true });
+            return;
+        }
+        native.setUsed(field, true);
+        fire(field, 'input', { bubbles: true, composed: true });
+        fire(field, 'change', { bubbles: true });
+    },
     chosen(select) {             // someone has picked another option
         native.setUsed(select, true);
         fire(select, 'input', { bubbles: true, composed: true });

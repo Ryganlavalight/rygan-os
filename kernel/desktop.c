@@ -98,6 +98,7 @@ static int selecting;              // 1 while the pointer selects text in the wi
 static int has_selection;          // 1 if some of the terminal's text is selected, from one of these characters to the other
 static size_t select_from, select_to;  // They're counted from the oldest one that it remembers
 static volatile int wanted_app = -1;  // if something wants this app to come to the front
+static int filer_goes;             // the Files app is only there because the browser wants a file
 
 static uint32_t smaller(uint32_t a, uint32_t b) {
     return a < b ? a : b;
@@ -182,7 +183,7 @@ static void draw_frame(struct window *window, int front) {
         fill(window, window->width - 1, BAR, 1, window->height - BAR, paper);
         fill(window, 0, window->height - 1, window->width, 1, paper);
     }
-    write(window, MARGIN, 0, window->name, ink, paper);
+    write(window, MARGIN, 0, window == &apps[FILER] && filer_is_asked() ? "Choose a file for the browser" : window->name, ink, paper);
     if (window == &apps[EDITOR])
         write(window, MARGIN + 7 * CHAR_W, 0, editor_name(), ink, paper);
     if (window->columns)
@@ -510,6 +511,13 @@ static void select(void) {
     }
 }
 
+static int is_open(int app) {
+    int place = 0;
+    while (place < count && open[place] != app)
+        place++;
+    return place < count;
+}
+
 // Brings an app to the front, and opens it if it isn't open.
 static void raise(int app) {
     close(app);
@@ -518,11 +526,15 @@ static void raise(int app) {
 
 // The Files app may want another app to come to the front.
 static void after_filer(int wants) {
+    if (wants >= FILER_PROGRAM && filer_goes)
+        close(FILER);
     if (wants != FILER_STAYS)
-        raise(wants == FILER_EDITOR ? EDITOR : TERMINAL);
+        raise(wants >= FILER_PROGRAM ? APPS + wants - FILER_PROGRAM : wants == FILER_EDITOR ? EDITOR : TERMINAL);
 }
 
 static void close_window(int app) {
+    if (app == FILER)
+        filer_key(KEY_ESCAPE);   // whatever it asks
     close(app);
     keyboard_escape |= app == TERMINAL;  // stops what's going on in there
     if (app >= APPS)
@@ -550,21 +562,19 @@ static int open_app(int number) {
 
 // Alt and a number bring an app to the front, in the order of the menu, and after those the programs. Alt+X closes a window.
 static void press_alt(char key) {
-    int app = key - '1', is_open = 0;
+    int app = key - '1';
     if (key == 'x') {
         if (count)
             close_window(open[count - 1]);
         show_front();
         return;
     }
-    for (int i = 0; i < count; i++) {
+    for (int i = 0; i < count; i++)
         if (app == BROWSER && open[i] >= APPS && program_is_browser(open[i] - APPS))
             app = open[i];
-        is_open |= open[i] == app;
-    }
     if (app == BROWSER)
         app = open_browser();
-    if (app >= 0 && (app < APPS || is_open))
+    if (app >= 0 && (app < APPS || is_open(app)))
         raise(app);
     show_front();
 }
@@ -787,6 +797,7 @@ static void work(void) {
                 hover();
         }
         if (wanted_app >= 0) {
+            filer_goes = wanted_app == FILER && !is_open(FILER);
             raise(wanted_app);
             wanted_app = -1;
             show_front();
@@ -857,6 +868,10 @@ void desktop_edit(void) {
 
 void desktop_terminal(void) {
     wanted_app = TERMINAL;
+}
+
+void desktop_files(void) {
+    wanted_app = FILER;
 }
 
 const char *desktop_start(void) {

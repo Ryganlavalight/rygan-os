@@ -1,0 +1,28 @@
+"" [] true [object FileList] null true true
+[["a","",0,"application/octet-stream"],["b\"","",0,"application/octet-stream"],["t","é"]]
+"C:\fakepath\one.txt" [one.txt 10 text/plain,two.txt 10 text/plain] true two.txt false
+[["a","one.txt",10,"text/plain"],["a","two.txt",10,"text/plain"],["b\"","",0,"application/octet-stream"],["t","é"]]
+InvalidStateError
+"C:\fakepath\one.txt" [one.txt 10 text/plain,two.txt 10 text/plain]
+"" [] true
+"" []
+ null
+"" []
+["text/plain","Files"] 2 1 file x.png
+PART
+Content-Disposition: form-data; name="a"; filename=""
+Content-Type: application/octet-stream
+
+
+PART
+Content-Disposition: form-data; name="b%22"; filename=""
+Content-Type: application/octet-stream
+
+
+PART
+Content-Disposition: form-data; name="t"
+
+é
+PART
+
+in five.txt

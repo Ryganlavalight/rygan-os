@@ -100,16 +100,19 @@ share({ MessagePort, MessageChannel, BroadcastChannel });
 
 // What someone copies, pastes or drags.
 class DataTransfer {
-    constructor() { assign(store(this), { values: new Map(), dropEffect: 'none', effectAllowed: 'none' }); }
+    constructor() { assign(store(this), { values: new Map(), files: [], dropEffect: 'none', effectAllowed: 'none' }); }
     get dropEffect() { return store(this).dropEffect; }
     set dropEffect(value) { store(this).dropEffect = value; }
     get effectAllowed() { return store(this).effectAllowed; }
     set effectAllowed(value) { store(this).effectAllowed = value; }
-    get types() { return freeze([...store(this).values.keys()]); }
-    get files() { return create(FileList.prototype); }
+    get types() { return freeze([...store(this).values.keys(), ...(store(this).files.length ? ['Files'] : [])]); }
+    get files() { return fileList([...store(this).files]); }
     get items() {
-        return listOf(DataTransferItemList.prototype, () => this.types.map(type => assign(create(DataTransferItem.prototype), { kind: 'string', type,
-            getAsString: callback => soon(callback, this.getData(type)), getAsFile: () => null })));
+        const { values, files } = store(this), item = (kind, type, more) => assign(create(DataTransferItem.prototype), { kind, type, getAsString() {}, getAsFile: () => null, ...more });
+        const list = listOf(DataTransferItemList.prototype, () => [...keys(Object.fromEntries(values)).map(type => item('string', type, { getAsString: callback => soon(callback, this.getData(type)) })),
+            ...files.map(file => item('file', file.type, { getAsFile: () => file }))]);
+        store(list).transfer = this;
+        return list;
     }
     getData(type) { return store(this).values.get(typeOfData(type)) ?? ''; }
     setData(type, text) { store(this).values.set(typeOfData(type), `${text}`); }
@@ -123,7 +126,21 @@ class DataTransfer {
 }
 const typeOfData = type => ({ text: 'text/plain', url: 'text/uri-list' }[`${type}`.toLowerCase()] ?? `${type}`.toLowerCase());
 class DataTransferItem {}
-class DataTransferItemList {}
+class DataTransferItemList {
+    add(data, type) {
+        const { transfer } = store(this);
+        if (data instanceof File)
+            store(transfer).files.push(data);
+        else
+            transfer.setData(type, data);
+        return this[this.length - 1];
+    }
+    clear() {
+        const { values, files } = store(store(this).transfer);
+        values.clear();
+        files.length = 0;
+    }
+}
 class ClipboardItem {
     constructor(items) { store(this).items = { ...items }; }
     get types() { return freeze(keys(store(this).items)); }

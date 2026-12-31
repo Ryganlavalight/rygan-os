@@ -23,7 +23,7 @@ enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, A
        ASK_NAME, ASK_DRAW, ASK_FETCH, ASK_FETCHED, ASK_COPY,  // these five are only for RYGAN's browser
        ASK_WINDOW, ASK_WRITE,
        ASK_PASTE,                                             // and so are these
-       ASK_COOKIES, ASK_COOKIE, ASK_KEPT, ASK_KEEP, ASK_MORE, ASK_SEND };
+       ASK_COOKIES, ASK_COOKIE, ASK_KEPT, ASK_KEEP, ASK_MORE, ASK_SEND, ASK_SAVE, ASK_CHOOSE, ASK_CHOSEN };
 
 // ASK_WINDOW gives the program's window another name and another size, counted in characters. From then on, the program is an
 // app: it gets to know what the mouse does, and its window closes when it ends. ASK_WRITE writes a text at any place, with a
@@ -33,8 +33,8 @@ enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, A
 // change the size of the window at any time, and pictures with another size aren't shown. ASK_FETCH orders something from the
 // web, and ASK_FETCHED finds out whether it's there. The browser can have this many orders at a time. ASK_COPY puts text on
 // the clipboard. ASK_PASTE gets what's on there, but only once after each KEY_PASTE.
-#define FETCHES 16
-#define FORM_ROOM (1 << 20)      // how many bytes one can send
+#define FETCHES 20
+#define FORM_ROOM (32 << 20)     // how many bytes one can send
 #define LINES_ROOM 16384         // and how long the lines from a script can be
 struct wanted {                  // what ASK_FETCH orders
     char address[ADDRESS_ROOM];
@@ -50,6 +50,8 @@ struct wanted {                  // what ASK_FETCH orders
     uint64_t one_answer;         // the first answer counts, even if it only says where else to look
     uint64_t in_parts;           // it's given away while it comes in, however long that takes
     uint64_t is_socket;          // the same in both directions, until one side ends it. Websites call that a WebSocket
+    uint64_t is_file;            // whatever comes for this page goes to the disk. That's for links that say "download", and
+    char file[256];              // this is what they call it, or nothing
 };
 
 // With in_parts or is_socket, ASK_FETCHED only waits for the start of the answer. After that, ASK_MORE gets what has come since: it
@@ -68,7 +70,18 @@ struct fetched {
     uint64_t body, size;         // where the page starts in the answer, and where it ends. It may be a gzip file
     char address[ADDRESS_ROOM];  // where it really came from
     char problem[128];           // why there is no answer, or nothing
+    char file[128];              // what it's called on RYGAN's disk, if it went there
 };
+
+// What comes for a page and isn't one goes straight to RYGAN's disk, into the folder downloads. The browser only gets its name. As long
+// as some of it is missing, ASK_FETCHED returns IS_COMING, and the size is how much is there. ASK_SAVE does the same with something that
+// a script has made. The first number is where a struct fetched with a name is, which gets the answer, too. The others say where the
+// bytes are and how many. ASK_CHOOSE lets someone choose a file from the disk, or stops that if the first number is 0. ASK_CHOSEN finds
+// out which one it is: it returns 0 as long as nobody knows, and NOTHING_CHOSEN if it's none at all. The first number is where a struct
+// fetched for its name and size goes. The second one is where to put the file, or 0, and the third one how much room there is. It takes
+// whole sectors of 512 bytes. For each file that a page saves or wants to have, someone has to click or to press a key first.
+#define IS_COMING      2
+#define NOTHING_CHOSEN 2
 
 // Websites can remember things in the browser. For all of these, the first number is where the address of the page is, which has
 // ADDRESS_ROOM characters. ASK_COOKIES puts the cookies that its scripts may see at the second one, like "name=value; other=value".

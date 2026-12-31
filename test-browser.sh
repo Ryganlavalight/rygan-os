@@ -68,6 +68,12 @@ pages = {
             await fetch("/go-on");
             document.title = `Parts ${one} and ${await next()}, the socket says ${await says}, home is ${await home}`;
         });</script>""",
+    "/files": """<title>Files</title><style>form *, a { position: fixed; left: 100px; width: 300px; height: 50px }</style>
+        <form method=post enctype=multipart/form-data><input type=file name=it style="top: 100px; height: 22px">
+        <button name=go style="top: 200px">Send</button></form><a href=/file download=film.txt style="top: 300px">Get</a><script>
+        const field = document.querySelector("input");
+        field.oncancel = () => document.title = "Nothing chosen";
+        field.onchange = async () => document.title = `Chose ${field.files[0].name} with ${(await field.files[0].text()).trim()}`;</script>""",
     "/endless": "<title>Endless page</title><script>for (;;);</script>",
     "/busy": "<title>Busy page</title>" + "<div style=float:right>x" * 200000,
 }
@@ -102,7 +108,7 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif self.path == "/text":
             self.answer(200, "text/plain", b"<title>WRONG</title>")
         elif self.path == "/file":
-            self.answer(200, "application/zip", b"PK")
+            self.answer(200, "application/zip", b"from the website\n")
         elif self.path == "/parts":  # the second one only comes once the page has the first one
             self.send_response(200)
             self.send_header("Transfer-Encoding", "chunked")
@@ -142,7 +148,10 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.answer(200, "application/json", json.dumps({"word": word, "cookie": self.headers["Cookie"]}).encode())
     def do_POST(self):
         data, host = self.rfile.read(int(self.headers["Content-Length"])), "http://" + self.headers["Host"]
-        if (data, self.headers["Origin"]) == (b"user=Ada+B&password=p%2Fw&for=always&sure=on&go=", host):
+        sent = b"name=\"it\"; filename=\"hello.txt\"\r\nContent-Type: text/plain\r\n\r\nhi there\n\r\n--"
+        if self.path == "/files":
+            self.answer(200, "text/html", b"<title>Got it</title>" if sent in data and b"name=\"go\"\r\n\r\n\r\n--" in data else b"<title>WRONG</title>" + data)
+        elif (data, self.headers["Origin"]) == (b"user=Ada+B&password=p%2Fw&for=always&sure=on&go=", host):
             self.answer(303, "text/html", b"", ("Location", "home"), ("Set-Cookie", "session=7f3a; Max-Age=999; HttpOnly; SameSite=Strict"))
         else:
             self.answer(403, "text/html", b"<title>WRONG</title>" + data)
@@ -195,7 +204,7 @@ free() {
         line "$site/hostile" && saw 1 "^Hostile page$" && sleep 1 &&
         line "$site/slow" && sleep 1 && press esc && line "$site/nothing" && saw 1 "^Not here$" &&
         line "$site/again" && saw 1 "^Second try$" &&
-        line "$site/text" && saw 1 "^http://$site/text$" && line "$site/file" && saw 1 "^A file$" &&
+        line "$site/text" && saw 1 "^http://$site/text$" && line "$site/file" && sleep 1 &&
         line "$site/blue.jpg" && saw 1 "^http://$site/blue.jpg$" && dot 640 64 001 &&
         line "203.0.113.2:1" && saw 1 "^That didn't work$" &&
         line "$site/home" && saw 1 "^Who are you$" && line "$site/login" && saw 1 "^Log in$" && sleep 1 &&
@@ -206,7 +215,11 @@ free() {
         click 200 180 && saw 1 "^Clicked at true$" && press ctrl-l && line "$site/endless" && saw 1 "^Endless page$" && sleep 11 &&
         line "$site/scripts" && saw 1 "^Visit 2 is very fine with mine=1, home is safe$" && sleep 1 && press ctrl-l &&
         line "$site/open" && saw 1 "^Parts one and two, the socket says hi there, home is safe$" && press ctrl-k && saw 1 "^Quick search$" &&
-        line "$site/busy" && sleep 3 && click 1260 12 && sleep 0.5 && app 4 && saw 3 "^Browser$" && click 1260 12 && sleep 0.5 &&
+        press alt-1 && line "read downloads/file" && saw 1 "^from the website$" && line "write hello.txt hi there" && press alt-4 && sleep 0.5 &&
+        press ctrl-l && line "$site/files" && saw 1 "^Files$" && sleep 1 && click 140 167 && sleep 1 && press esc && saw 1 "^Nothing chosen$" &&
+        click 140 167 && sleep 1 && click 136 496 && click 136 496 && saw 1 "^Chose hello.txt with hi there$" &&
+        click 140 380 && sleep 1 && click 140 280 && saw 1 "^Got it$" && press alt-1 && line "read downloads/film.txt" && saw 2 "^from the website$" &&
+        press alt-4 && sleep 0.5 && press ctrl-l && line "$site/busy" && sleep 3 && click 1260 12 && sleep 0.5 && app 4 && saw 3 "^Browser$" && click 1260 12 && sleep 0.5 &&
         line "mem" && sleep 1 && line "uptime" && saw 1 "running for" && free > "$log.5"
     echo quit 2> /dev/null
 } | vm -nic user,model=e1000,net=203.0.113.0/24
@@ -216,4 +229,4 @@ if ! grep -q "running for" "$log" || grep -q "WRONG" "$log" || ! cmp "$log.4" "$
     cat "$log" "$log.2"
     exit 1
 fi
-echo "RYGAN's browser shows pages with styles, pictures and menus, runs scripts, talks to servers, logs in to a website, and nasty pages can't break it."
+echo "RYGAN's browser shows pages with styles, pictures and menus, runs scripts, talks to servers, logs in to a website, sends and saves files, and nasty pages can't break it."

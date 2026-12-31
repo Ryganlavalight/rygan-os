@@ -8,7 +8,7 @@ function activeAround(path) {    // the closest part that does something when it
             continue;
         const tag = node.localName, type = tag === 'button' || tag === 'input' ? node.type : '';
         if (((tag === 'a' || tag === 'area') && hasAttribute(node, 'href')) || tag === 'label' || (tag === 'summary' && parentOf(node) instanceof HTMLDetailsElement)
-            || type === 'checkbox' || type === 'radio' || (/^(submit|image|reset)$/.test(type) && node.form && !native.isOff(node)) || (type && (hasAttribute(node, 'popovertarget') || hasAttribute(node, 'commandfor'))))
+            || type === 'checkbox' || type === 'radio' || type === 'file' || (/^(submit|image|reset)$/.test(type) && node.form && !native.isOff(node)) || (type && (hasAttribute(node, 'popovertarget') || hasAttribute(node, 'commandfor'))))
             return node;
         if (tag === 'input' && type !== 'button')
             return null;
@@ -64,6 +64,8 @@ function activate(node, event, type, hasChanged) {
         }
     } else if (native.isOff(node)) {
         return;                  // a listener has just turned it off
+    } else if (type === 'file') {
+        chooseFile(node);
     } else if ((type === 'submit' || type === 'image') || (tag === 'button' && node.type === 'submit')) {
         submit(node.form, node, true);
     } else if ((type === 'reset' || node.type === 'reset') && node.form) {

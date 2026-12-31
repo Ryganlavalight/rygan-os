@@ -65,6 +65,7 @@ struct text *desktop_open(int number, const char *name, size_t columns, size_t r
 void desktop_size(int number, size_t columns, size_t rows);  // gives the window of the current job's program another size
 void desktop_edit(void);         // brings the editor to the front
 void desktop_terminal(void);     // or the terminal
+void desktop_files(void);        // or the Files app
 
 // disk.c
 extern uint32_t disk_sectors;    // how many there are
@@ -92,11 +93,14 @@ void editor_done(void);          // for when the terminal has done what someone 
 
 // filer.c
 extern struct text *filer_page;
-enum { FILER_STAYS, FILER_EDITOR, FILER_TERMINAL };  // which app should come to the front now
+enum { FILER_STAYS, FILER_EDITOR, FILER_TERMINAL, FILER_PROGRAM };  // which app should come to the front now. The last one, with a number
+                                 // added to it, is that program
 int filer_click(size_t column, size_t row);  // returns one of these, like the next one
 int filer_key(char key);
 void filer_scroll(int rows);
 void filer_show(void);
+void filer_ask(int program);     // lets someone choose a file for this program, or for none any more if it's -1
+int filer_is_asked(void);
 
 // files.c
 #define FILES     4096           // the most there can be
@@ -370,6 +374,8 @@ struct fetch {                   // something that RYGAN gets from the web
     size_t given;                // up to here, the browser has it already
     uint8_t *volatile out;       // what it sends through a socket. This is given back once it has arrived, and then the next part can come
     size_t out_size;
+    char file[NAME_ROOM];        // its name on the disk, if it goes there and not to the browser
+    int is_plain;                // the website mustn't compress it, because only the browser can read that
 };
 int web_fetch(struct fetch *f);  // 0 if there was a problem
 const struct fetch *web_download(const char *address);  // for commands: prints what went wrong and returns NULL then
@@ -381,6 +387,14 @@ const char *line_in(const char *header, const char *name);  // the value of this
 void web_answer(struct connection *c, const char *request, const char *status, const char *type, uint8_t *block, size_t size);
 void web_answer_text(struct connection *c, const char *request, const char *status, const char *type, const char *text);
 void web_answer_file(struct connection *c, const char *request, const char *type, const char *name);
+
+// browser.c, see also program.h
+void browser_gets_file(int program, const char *name);  // what someone has chosen for it, or NULL if it's nothing
+
+// downloads.c
+int download_is(const char *header);  // whether an answer isn't something that the browser can show
+void download_name(char name[NAME_ROOM], const char *header, const char *address, const char *wish);  // what its file will be called
+const char *download_save(char name[NAME_ROOM], const void *data, size_t size);  // never over another file, so the name may change
 
 // No other job gets a turn between these two.
 static inline uint64_t interrupts_off(void) {

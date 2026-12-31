@@ -6,6 +6,7 @@
 #define FOR_PROGRAMS   7               // the flags in the tables below for memory that a program may read and write
 #define MOST_PAGES     ((128 << 20) / PAGE)  // that a program can have
 #define KEPT_FREE      (32 << 20)      // so many bytes stay free for RYGAN itself
+#define MOST_CLICKS    10              // so many of them count for the files that the browser saves
 #define THREAD_ADDRESS 0xc0000100      // one of the processor's special registers
 #define YOUR_BROWSER   YOUR_HOME "browser"  // it's only there if you have built all of RYGAN
 
@@ -270,7 +271,7 @@ static const char *prepare(struct program **ready, const char *name, const char 
 
     struct program *p = *ready = &programs[number];
     const int is_browser = kind == THE_BROWSER;
-    *p = (struct program){ .file = file, .size = size, .is_browser = is_browser, .is_compiler = kind == THE_COMPILER,
+    *p = (struct program){ .file = file, .size = size, .is_browser = is_browser, .may_use_files = 1, .is_compiler = kind == THE_COMPILER,
                            .title = "Browser", .result = -1 };
     memcpy(p->name, name, strlen(name));
     if (!is_browser)
@@ -403,9 +404,14 @@ static void add_key(struct program *p, uint32_t key) {
         p->keys[p->added++ % PROGRAM_KEYS] = key;
 }
 
+static void allow_file(struct program *p) {
+    p->may_use_files += p->may_use_files < MOST_CLICKS;
+}
+
 void program_key(int number, char key) {
     struct program *p = &programs[number];
     if (p->is_browser && !p->ended) {
+        allow_file(p);
         p->may_paste |= (key & ~KEY_SHIFT) == KEY_PASTE;
         add_key(p, (uint8_t)key);
         return;
@@ -428,6 +434,8 @@ void program_point(int number, int key, uint32_t x, uint32_t y) {
     struct program *p = &programs[number];
     if (!p->is_browser && (!p->is_app || key == KEY_MOVE || key == KEY_LET_GO))
         return;
+    if (key == KEY_CLICK)
+        allow_file(p);
     uint64_t flags = interrupts_off();
     if ((key == KEY_MOVE || key == KEY_DRAG) && p->added != p->taken && (uint8_t)p->keys[(p->added - 1) % PROGRAM_KEYS] == key)
         p->added--;  // it's too busy to look at every place that the mouse comes by, so the last one will do
@@ -510,7 +518,7 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         text_write(p->text, (uint32_t)c, c >> 32, (const char *)a, b, (uint32_t)d, d >> 32);
         break;
     default:
-        if (p->is_browser && what <= ASK_SEND)
+        if (p->is_browser && what <= ASK_CHOSEN)
             answer = browser_asks(p, p - programs, what, a, b, c);
         else
             program_end("It asked RYGAN for something that doesn't exist.");
