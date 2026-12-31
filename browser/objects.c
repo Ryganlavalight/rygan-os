@@ -483,12 +483,25 @@ static JSValue toggle_attribute(JSContext *ctx, JSValueConst this, int argc, JSV
     return JS_NewBool(ctx, wants);
 }
 
+FUNCTION(attribute_at) {         // the name of one attribute of a part. For -1, how many it has
+    (void)this, (void)argc;
+    const struct node *n = node_of(argv[0]);
+    int64_t at, count = 0;
+    if (!n || JS_ToInt64(ctx, &at, argv[1]))
+        return JS_UNDEFINED;
+    for (int i = 0; i < n->attribute_count; i++)
+        if (!is_hidden_attribute(n->attributes[i].name) && count++ == at)
+            return JS_NewString(ctx, node_proper_name(n, n->attributes[i].name));
+    return at < 0 ? JS_NewInt64(ctx, count) : JS_UNDEFINED;
+}
+
 static JSValue attribute_names(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
     (void)argc, (void)argv;
     THIS;
     const JSValue list = JS_NewArray(ctx);
-    for (int i = 0; i < n->attribute_count; i++)
-        JS_DefinePropertyValueUint32(ctx, list, i, JS_NewString(ctx, node_proper_name(n, n->attributes[i].name)), JS_PROP_C_W_E);
+    for (int i = 0, count = 0; i < n->attribute_count; i++)
+        if (!is_hidden_attribute(n->attributes[i].name))
+            JS_DefinePropertyValueUint32(ctx, list, count++, JS_NewString(ctx, node_proper_name(n, n->attributes[i].name)), JS_PROP_C_W_E);
     return list;
 }
 
@@ -836,12 +849,34 @@ static struct node *find_part_named(struct node *top, word name, int by_id) {
 static int find_named(JSContext *ctx, JSPropertyDescriptor *to, JSValueConst object, JSAtom name) {
     struct node *n = node_of(object);
     const word w = engine_index(name) < 0 ? engine_word(ctx, name) : W_NONE;
-    if (!n || (!w && (engine_index(name) < 0 || n->kind == DOCUMENT)) || (w && engine_inherits(ctx, object, name)))
+    if (!n || (!w && (engine_index(name) < 0 || n->kind == DOCUMENT)) || (w && !node_is(n, W_form) && engine_inherits(ctx, object, name)))
         return 0;
-    if (n->kind != DOCUMENT)
+    if (n->kind != DOCUMENT)     // a field with the name "action" comes before the action of the form
         return engine_found(ctx, to, list_field(ctx, object, name));
     struct node *found = find_part_named(n, w, 0);
     return found ? engine_found(ctx, to, object_of(ctx, found)) : 0;
+}
+
+static int names_of(JSContext *ctx, JSPropertyEnum **names, uint32_t *count, JSValueConst object) {
+    const struct node *n = node_of(object);
+    return engine_numbers(ctx, names, count, n && n->kind == ELEMENT ? list_fields(ctx, object) : 0);
+}
+
+static int set_named(JSContext *ctx, JSValueConst object, JSAtom name, JSValueConst value, JSValueConst receiver, int flags) {
+    const struct node *n = node_of(object);
+    if (n && node_is(n, W_form)) {  // its fields can't be changed like this
+        const JSValue field = list_field(ctx, object, name);
+        const int is_field = !JS_IsUndefined(field);
+        JS_FreeValue(ctx, field);
+        if (is_field)
+            return 1;
+    }
+    if (engine_index(name) < 0 || !n || !node_is(n, W_select))
+        return engine_set(ctx, object, name, value, receiver, flags);
+    const JSValue options = JS_GetPropertyStr(ctx, object, "options");  // select[0] is select.options[0]
+    const int result = JS_IsException(options) ? -1 : JS_SetPropertyUint32(ctx, options, engine_index(name), JS_DupValue(ctx, value));
+    JS_FreeValue(ctx, options);
+    return result;
 }
 
 // window.menu is the part with the id "menu", if nothing else has that name.
@@ -918,7 +953,7 @@ static JSValue set_proto(JSContext *ctx, JSValueConst this, int argc, JSValueCon
 }
 
 void objects_start(JSContext *ctx) {
-    static JSClassExoticMethods by_name = { .get_own_property = find_named }, in_window = { .get_own_property = find_in_window };
+    static JSClassExoticMethods by_name = { .get_own_property = find_named, .get_own_property_names = names_of, .set_property = set_named }, in_window = { .get_own_property = find_in_window };
     static const JSClassDef nodes = { "Node", .finalizer = end_node, .gc_mark = mark_node },
                             named = { "Node", .finalizer = end_node, .gc_mark = mark_node, .exotic = &by_name },
                             window = { "WindowProperties", .exotic = &in_window };
@@ -984,7 +1019,7 @@ const struct functions object_functions[] = {
               JS_CFUNC_MAGIC_DEF("createElement", 1, create_element, 0), JS_CFUNC_MAGIC_DEF("createElementNS", 2, create_element, 1),
               JS_CFUNC_MAGIC_DEF("createTextNode", 1, create_text, TEXT), JS_CFUNC_MAGIC_DEF("createComment", 1, create_text, REMARK),
               JS_CFUNC_DEF("createDocumentFragment", 0, create_fragment)),
-    FUNCTIONS("native", JS_CFUNC_DEF("reflect", 3, reflect), JS_CFUNC_DEF("fragment", 2, make_fragment), JS_CFUNC_DEF("document", 1, create_document),
+    FUNCTIONS("native", JS_CFUNC_DEF("attributeAt", 2, attribute_at), JS_CFUNC_DEF("reflect", 3, reflect), JS_CFUNC_DEF("fragment", 2, make_fragment), JS_CFUNC_DEF("document", 1, create_document),
               JS_CFUNC_DEF("looks", 3, set_proto), JS_CFUNC_DEF("kind", 1, get_kind_of), JS_CFUNC_DEF("names", 0, make_names),
               JS_CFUNC_DEF("define", 1, define), JS_CFUNC_DEF("custom", 2, make_custom),
               JS_CFUNC_DEF("setWrong", 2, set_wrong)),

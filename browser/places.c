@@ -196,9 +196,9 @@ another:;
         if (p && n->kind == TEXT) {
             if (p->start + p->length < start || p->start > end)
                 continue;
-            const float left = start > p->start ? width_up_to(p, lines->text, start) : 0;
+            const float left = start > p->start ? floorf(width_up_to(p, lines->text, start) * 64) / 64 : 0;  // everything has its place in 64ths of a dot
             a.x += left;
-            a.wide = width_up_to(p, lines->text, end) - left;
+            a.wide = ceilf(width_up_to(p, lines->text, end) * 64) / 64 - left;
         }
         count = add_rectangle(ctx, list, count, turned_window(p ? in : b, a));
     }

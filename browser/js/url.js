@@ -251,14 +251,14 @@ class URLSearchParams {
     #list = [];
     #owner = null;               // the URL that changes with it
     constructor(init = '') {
-        if (typeof init === 'object' && init !== null && typeof init[Symbol.iterator] === 'function') {
+        if (isObject(init) && typeof init[Symbol.iterator] === 'function') {
             for (const pair of init) {
                 const both = [...pair];
                 if (both.length !== 2)
                     throw new TypeError("Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements");
                 this.#list.push([`${both[0]}`, `${both[1]}`]);
             }
-        } else if (typeof init === 'object' && init !== null) {
+        } else if (isObject(init)) {
             for (const name of Reflect.ownKeys(init))
                 if (typeof name === 'string' && Object.prototype.propertyIsEnumerable.call(init, name))
                     this.#list.push([name, `${init[name]}`]);
@@ -296,7 +296,7 @@ class URLSearchParams {
         this.#changed();
     }
     forEach(callback, self) {
-        for (const [name, value] of this.#list)
+        for (const [name, value] of this.entries())
             Reflect.apply(callback, self, [value, name, this]);
     }
     *entries() {
@@ -342,8 +342,11 @@ class URL {
         if (!this.#url)
             throw new TypeError(`Failed to construct 'URL': Invalid ${base !== undefined && !from ? 'base ' : ''}URL`);
     }
-    static canParse(address, base) { return URL.parse(address, base) !== null; }
-    static parse(address, base) {
+    static canParse(address, base = undefined) {
+        need(arguments.length, 1, 'canParse\' on \'URL');
+        return URL.parse(address, base) !== null;
+    }
+    static parse(address, base = undefined) {
         try {
             return new URL(address, base);
         } catch {

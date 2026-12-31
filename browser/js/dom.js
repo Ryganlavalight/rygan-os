@@ -113,15 +113,17 @@ class Attr extends Node {
     get nodeType() { return 2; }
     get prefix() { return this.name.includes(':') ? this.name.replace(/:.*/, '') : null; }
     get namespaceURI() { return this.name.startsWith('xlink:') ? 'http://www.w3.org/1999/xlink' : null; }
-    get ownerElement() { return store(this).owner || null; }
+    get ownerElement() {
+        const { owner, name } = store(this);
+        return owner && hasAttribute(owner, name) ? owner : null;
+    }
     get ownerDocument() { return document; }
     get specified() { return true; }
-    get value() { return store(this).owner ? getAttribute(store(this).owner, this.name) ?? '' : store(this).value; }
+    get value() { return this.ownerElement ? store(this).value = getAttribute(this.ownerElement, this.name) : store(this).value ?? ''; }
     set value(value) {
-        if (store(this).owner)
-            setAttribute(store(this).owner, this.name, value);
-        else
-            store(this).value = `${value}`;
+        store(this).value = `${value}`;
+        if (this.ownerElement)
+            setAttribute(this.ownerElement, this.name, value);
     }
     get nodeValue() { return this.value; }
     set nodeValue(value) { this.value = value; }
@@ -140,8 +142,8 @@ function attributeOf(owner, name, value) {
 }
 class NamedNodeMap {
     constructor() { illegal(); }
-    get length() { return store(this).owner.getAttributeNames().length; }
-    item(index) { return this[index] ?? null; }
+    get length() { return native.attributeAt(store(this).owner, -1); }
+    item(index) { return this[index >>> 0] ?? null; }
     getNamedItem(name) { return store(this).owner.getAttributeNode(name); }
     getNamedItemNS(space, name) { return this.getNamedItem(name); }
     setNamedItem(attribute) { return store(this).owner.setAttributeNode(attribute); }
@@ -152,29 +154,50 @@ class NamedNodeMap {
             fail('NotFoundError', `No item with name '${name}' was found.`);
         return store(this).owner.removeAttributeNode(attribute);
     }
-    *[Symbol.iterator]() {
-        for (const name of store(this).owner.getAttributeNames())
-            yield attributeOf(store(this).owner, name);
-    }
 }
+defineProperty(NamedNodeMap.prototype, Symbol.iterator, { value: Array.prototype.values, writable: true, configurable: true });
+// It always knows the attributes that are there now. An index comes first, then what every list has, then the names of attributes.
+const isPlace = key => typeof key === 'string' && /^\d+$/.test(key);
+const attributeAt = (all, key) => {
+    const { owner } = store(all), name = isPlace(key) ? native.attributeAt(owner, +key) : null;
+    return name ? attributeOf(owner, name) : typeof key === 'string' && !(key in all) ? owner.getAttributeNode(key) ?? undefined : undefined;
+};
+const attributeWays = {
+    get: (all, key) => isPlace(key) || !(key in all) ? attributeAt(all, key) : all[key],
+    has: (all, key) => key in all || !!attributeAt(all, key),
+    set: (all, key, value) => attributeAt(all, key) ? false : Reflect.set(all, key, value),
+    deleteProperty: (all, key) => attributeAt(all, key) ? false : Reflect.deleteProperty(all, key),
+    ownKeys: all => {
+        const names = store(all).owner.getAttributeNames();
+        return [...new Set([...names.map((name, i) => `${i}`), ...names.filter(name => !(name in all)), ...Reflect.ownKeys(all)])];
+    },
+    getOwnPropertyDescriptor: (all, key) => {
+        const value = attributeAt(all, key);
+        return value ? { value, enumerable: isPlace(key), configurable: true } : Reflect.getOwnPropertyDescriptor(all, key);
+    },
+};
 
 class Element extends Node {
     get prefix() { return this.namespaceURI === null && this.nodeName.includes(':') ? this.nodeName.split(':')[0] : null; }
-    get attributes() {           // shortcut: it doesn't change with the part, make it a list in live.c if a page counts on that
-        const all = create(NamedNodeMap.prototype);
-        store(all).owner = this;
-        this.getAttributeNames().forEach((name, i) => {
-            defineProperty(all, i, { value: attributeOf(this, name), enumerable: true, configurable: true });
-            if (!(name in all))
-                defineProperty(all, name, { value: all[i], configurable: true });
-        });
-        return all;
+    get attributes() {
+        const known = store(this);
+        if (!known.attributeMap) {
+            const all = create(NamedNodeMap.prototype);
+            known.attributeMap = new Proxy(all, attributeWays);
+            store(all).owner = store(known.attributeMap).owner = this;
+        }
+        return known.attributeMap;
     }
     hasAttributes() { return this.getAttributeNames().length > 0; }
-    getAttributeNode(name) { return hasAttribute(this, name) ? attributeOf(this, `${name}`.toLowerCase()) : null; }
+    getAttributeNode(name) {
+        const small = `${name}`.toLowerCase();
+        return hasAttribute(this, name) ? attributeOf(this, this.getAttributeNames().find(one => one.toLowerCase() === small)) : null;
+    }
     getAttributeNodeNS(space, name) { return this.getAttributeNode(name); }
     setAttributeNode(attribute) {
         const before = this.getAttributeNode(attribute.name), value = attribute.value;
+        if (attribute.ownerElement && attribute.ownerElement !== this)
+            fail('InUseAttributeError', 'The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.');
         store(attribute).owner = this;
         (store(this).attributes ||= create(null))[attribute.name] = attribute;
         setAttribute(this, attribute.name, value);
@@ -183,6 +206,8 @@ class Element extends Node {
     setAttributeNodeNS(attribute) { return this.setAttributeNode(attribute); }
     removeAttributeNode(attribute) {
         const value = attribute.value;
+        if (attribute.ownerElement !== this)
+            fail('NotFoundError', 'The node provided is owned by another element.');
         this.removeAttribute(attribute.name);
         assign(store(attribute), { owner: null, value });
         delete store(this).attributes[attribute.name];
@@ -458,14 +483,9 @@ share(html);
 
 // Drawings.
 class SVGElement extends Element {
-    get className() { return svgValue(this, 'class'); }
     get ownerSVGElement() { return parentOf(this)?.closest('svg') ?? null; }
     get viewportElement() { return this.ownerSVGElement; }
 }
-const svgValue = (element, name) => {   // like a.className.baseVal
-    const value = { get baseVal() { return getAttribute(element, name) ?? ''; }, set baseVal(text) { setAttribute(element, name, text); }, get animVal() { return this.baseVal; } };
-    return value;
-};
 class MathMLElement extends Element {}
 share({ SVGElement, MathMLElement });
 for (const kind of [SVGElement, MathMLElement]) {

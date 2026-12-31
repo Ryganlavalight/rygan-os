@@ -62,7 +62,7 @@ function activate(node, event, type, hasChanged) {
     } else if ((type === 'submit' || type === 'image') || (tag === 'button' && node.type === 'submit')) {
         submit(node.form, node, true);
     } else if (type === 'reset' || tag === 'button') {
-        node.form.reset();
+        HTMLFormElement.prototype.reset.call(node.form);
     }
 }
 function toldToggle(node, isOpened = hasAttribute(node, 'open')) {  // if it changes again before anyone knows, there's only one event
@@ -92,9 +92,7 @@ for (const kind of [HTMLElement, SVGElement, MathMLElement])
 // Windows inside of the page, like a question. Whatever is above the rest of the page has a state for that, so that style sheets know it.
 const isOpen = node => native.isAbove(node);
 function focusFirst(around, isDialog) {
-    const can = one => !native.isOff(one) && one.tabIndex >= 0;
-    const first = hasAttribute(around, 'autofocus') ? around : around.querySelector('[autofocus]')
-        ?? (isDialog ? Array.prototype.find.call(around.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]'), can) : null);
+    const first = !isDialog && hasAttribute(around, 'autofocus') ? around : native.firstField(around, isDialog);
     if (first || isDialog)
         native.focus(first ?? around, true) || (isDialog && native.focus(null, false));
 }
@@ -178,7 +176,7 @@ show(HTMLElement.prototype, {
         }
         store(this).before = isAuto ? native.focused() : null;
         native.isAbove(this, true);
-        focusFirst(this, false);
+        focusFirst(this, this instanceof HTMLDialogElement);
         toldToggle(this, true);
     },
     hidePopover() {
@@ -198,7 +196,7 @@ show(HTMLElement.prototype, {
         toldToggle(this, false);
     },
     togglePopover(options) {
-        const { force, source } = typeof options === 'object' && options !== null ? options : { force: options };
+        const { force, source } = isObject(options) ? options : { force: options };
         if (isOpen(this) && force !== true)
             this.hidePopover();
         else if (!isOpen(this) && force !== false)
@@ -270,9 +268,7 @@ function tellDetails(node) {
 class Animation extends EventTarget {
     constructor(effect = null) {
         super();
-        const data = assign(store(this), { effect, state: 'idle', id: '' });
-        data.finished = Promise.withResolvers();
-        data.finished.promise.catch(nothing);
+        assign(store(this), { effect, id: '', rate: 1, state: 'idle', at: null, finished: unsettled() });
     }
     get effect() { return store(this).effect; }
     set effect(effect) { store(this).effect = effect; }
@@ -281,60 +277,113 @@ class Animation extends EventTarget {
     get playState() { return store(this).state; }
     get replaceState() { return 'active'; }
     get pending() { return false; }
-    get startTime() { return 0; }
+    get startTime() { const { state, at, since, rate } = store(this); return state === 'idle' ? null : since - at / rate; }
     set startTime(time) {}
-    get currentTime() { return store(this).state === 'idle' ? null : timeOf(this); }
-    set currentTime(time) {}
-    get playbackRate() { return 1; }
-    set playbackRate(rate) {}
+    get currentTime() {
+        const { state, at, since, rate } = store(this);
+        return state === 'running' ? Math.min(Math.max(at + (native.clock() - since) * rate, 0), endOf(this)) : at;
+    }
+    set currentTime(time) {
+        store(this).at = time === null ? null : +time;
+        goOn(this, store(this).state === 'idle' ? 'paused' : store(this).state);
+    }
+    get playbackRate() { return store(this).rate; }
+    set playbackRate(rate) { this.updatePlaybackRate(rate); }
     get timeline() { return timeline; }
     get ready() { return Promise.resolve(this); }
     get finished() { return store(this).finished.promise; }
     play() {
-        const data = store(this);
-        if (data.state === 'running')
-            return;
-        data.state = 'running';
-        later(() => {
-            if (data.state === 'running')
-                this.finish();
-        });
+        const data = store(this), end = endOf(this), at = this.currentTime;
+        if (data.state === 'finished')
+            data.finished = unsettled();
+        data.at = at === null || (data.rate > 0 ? at >= end : at <= 0) ? (data.rate > 0 ? 0 : end) : at;
+        goOn(this, 'running');
+    }
+    pause() {
+        store(this).at = this.currentTime ?? 0;
+        goOn(this, 'paused');
+    }
+    reverse() {
+        this.updatePlaybackRate(-store(this).rate);
+        this.play();
+    }
+    updatePlaybackRate(rate) {
+        store(this).at = this.currentTime;
+        store(this).rate = +rate;
+        goOn(this, store(this).state);
     }
     finish() {
-        const data = store(this);
-        if (data.state === 'finished')
-            return;
-        data.state = 'finished';
+        const data = store(this), end = endOf(this);
+        if (!data.rate || (data.rate > 0 && end === Infinity))
+            fail('InvalidStateError', "Failed to execute 'finish' on 'Animation': Cannot finish Animation with an infinite target effect end.");
+        const at = data.at = data.rate > 0 ? end : 0;
+        goOn(this, 'finished');
         data.finished.resolve(this);
-        later(() => fire(this, 'finish', { currentTime: timeOf(this) }));
+        later(() => fire(this, 'finish', { currentTime: at, timelineTime: native.clock() }, window.AnimationPlaybackEvent));
     }
     cancel() {
-        const data = store(this);
-        if (data.state === 'running')
+        const data = store(this), was = data.state;
+        data.at = null;
+        goOn(this, 'idle');
+        if (was === 'idle')
+            return;
+        if (was !== 'finished')
             data.finished.reject(new DOMException('The user aborted a request.', 'AbortError'));
-        data.state = 'idle';
-        data.finished = Promise.withResolvers();
-        data.finished.promise.catch(nothing);
-        later(() => fire(this, 'cancel'));
+        data.finished = unsettled();
+        later(() => fire(this, 'cancel', { currentTime: null, timelineTime: native.clock() }, window.AnimationPlaybackEvent));
     }
-    pause() { store(this).state = 'paused'; }
-    reverse() { this.play(); }
-    updatePlaybackRate() {}
     persist() {}
-    commitStyles() {}
+    commitStyles() {
+        const { target } = store(store(this).effect ?? {});
+        for (const [name, value] of lastLook(this))
+            target.style.setProperty(name, value);
+    }
 }
-const timeOf = animation => { const { duration = 0, delay = 0 } = store(animation).effect?.getTiming() ?? {}; return (+duration || 0) + delay; };
+const unsettled = () => { const made = Promise.withResolvers(); made.promise.catch(nothing); return made; };
+const timingOf = animation => store(animation).effect?.getTiming() ?? { delay: 0, endDelay: 0, duration: 0, iterations: 1 };
+const endOf = animation => { const { delay, endDelay, duration, iterations } = timingOf(animation); return Math.max(delay + (+duration ? duration * iterations : 0) + endDelay, 0); };
+const moving = new Set();        // those that aren't over yet
+
+function goOn(animation, state) {
+    const data = store(animation), left = (data.rate > 0 ? endOf(animation) - data.at : data.at) / Math.abs(data.rate), turn = data.turn = {};
+    data.state = state;
+    data.since = native.clock();
+    moving[state === 'running' || state === 'paused' ? 'add' : 'delete'](animation);
+    if (state === 'running' && left < 1e9)
+        later(() => { if (data.turn === turn) animation.finish(); }, left);
+    const { target } = store(data.effect ?? {}), { fill, iterations } = timingOf(animation);
+    if (!target)
+        return;
+    const before = store(target).moves ?? [], others = before.filter(one => one !== animation);
+    const shows = (state === 'running' && iterations !== Infinity) || (state === 'finished' && /^(forwards|both)$/.test(fill));
+    store(target).moves = shows ? [...others, animation] : others;
+    if (shows || before.length !== others.length)
+        native.hide(target, 'MOVED', store(target).moves.map(one => lastLook(one).map(([name, value]) => `${name}: ${value}`).join(';')).join(';') || null);
+}
+
+// What it leads to: [[name, value], ...]
+function lastLook(animation) {
+    const { frames } = store(store(animation).effect), { direction, iterations } = timingOf(animation);
+    const isBack = (/reverse/.test(direction) !== (/alternate/.test(direction) && iterations % 2 === 0)) !== store(animation).rate < 0;
+    const only = value => !Array.isArray(value) ? (isBack ? undefined : value) : value[isBack ? 0 : value.length - 1];
+    const last = Array.isArray(frames) ? (isBack && frames.length < 2 ? {} : only(frames)) : Object.fromEntries(Object.entries(frames ?? {}).map(([name, value]) => [name, only(value)]));
+    return Object.entries(last ?? {}).filter(([name, value]) => value !== undefined && value !== null && !/^(offset|easing|composite|computedOffset)$/.test(name))
+        .map(([name, value]) => [name.startsWith('--') ? name : name.replace(/^css(?=[FO])/, '').replace(/^[FO]/, one => one.toLowerCase()).replace(/[A-Z]/g, one => `-${one.toLowerCase()}`), `${value}`]);
+}
 giveHandlers(Animation.prototype, ['cancel']);
 defineProperty(Animation.prototype, 'onfinish', { get() { return handlerOf(this, 'finish'); }, set(callback) { setHandler(this, 'finish', callback); }, enumerable: true, configurable: true });
 class AnimationEffect {
     getTiming() { return { ...store(this).timing }; }
-    getComputedTiming() { return { ...store(this).timing, progress: 1, currentIteration: 0 }; }
+    getComputedTiming() {
+        const { duration, iterations, delay, endDelay } = store(this).timing, activeDuration = +duration ? duration * iterations : 0;
+        return { ...store(this).timing, duration: +duration || 0, activeDuration, endTime: delay + activeDuration + endDelay, localTime: null, progress: null, currentIteration: null };
+    }
     updateTiming(timing) { assign(store(this).timing, timing); }
 }
 class KeyframeEffect extends AnimationEffect {
     constructor(target, frames, options) {
         super();
-        const timing = typeof options === 'object' && options !== null ? options : { duration: options };
+        const timing = isObject(options) ? options : { duration: options ?? 'auto' };
         assign(store(this), { target, frames, timing: { delay: 0, endDelay: 0, fill: 'auto', iterationStart: 0, iterations: 1, duration: 'auto', direction: 'normal', easing: 'linear', ...timing } });
     }
     get target() { return store(this).target; }
@@ -347,19 +396,16 @@ const timeline = create(DocumentTimeline.prototype);
 share({ Animation, AnimationEffect, KeyframeEffect, AnimationTimeline, DocumentTimeline });
 show(Element.prototype, {
     animate(frames, options) {
-        const animation = new Animation(new KeyframeEffect(this, frames, options)), { fill, id } = typeof options === 'object' && options !== null ? options : {};
-        if (id)
-            animation.id = id;
-        if ((fill === 'forwards' || fill === 'both') && frames && this.style)  // it stays like that at the end
-            for (const [name, value] of Object.entries(Array.isArray(frames) ? frames[frames.length - 1] ?? {} : frames))
-                if (!/^(offset|easing|composite)$/.test(name) && name in this.style)
-                    this.style[name] = Array.isArray(value) ? value[value.length - 1] : value;
+        const animation = new Animation(new KeyframeEffect(this, frames, options));
+        store(animation).id = `${options?.id ?? ''}`;
         animation.play();
         return animation;
     },
-    getAnimations() { return []; },
+    getAnimations(options) {
+        return [...new Set([...store(this).moves ?? [], ...moving].filter(one => { const { target } = store(one.effect ?? {}); return target === this || (options?.subtree && this.contains(target)); }))];
+    },
 });
-show(Document.prototype, { get timeline() { return timeline; } });
+show(Document.prototype, { get timeline() { return timeline; }, getAnimations() { return [...moving]; } });
 
 // Videos and sound. Pages can ask for them, but RYGAN can't play any.
 class MediaError {}

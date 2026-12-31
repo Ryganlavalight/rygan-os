@@ -316,14 +316,15 @@ const oneOf = (element, name, words) => {
     const value = (getAttribute(element, name) ?? '').toLowerCase();
     return words.includes(value) ? value : words[0];
 };
-const wrongIn = form => Array.prototype.filter.call(form.elements, field => !((store(field).custom?.isField ? store(field).internals : field)?.checkValidity() ?? true));
+const ofForm = (form, name) => Reflect.get(HTMLFormElement.prototype, name, form);  // even if one of its fields has this name
+const wrongIn = form => Array.prototype.filter.call(ofForm(form, 'elements'), field => !((store(field).custom?.isField ? store(field).internals : field)?.checkValidity() ?? true));
 const ways = ['get', 'post', 'dialog'], encodings = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
 show(HTMLFormElement.prototype, {
     get action() { return actionOf(this, 'action'); }, set action(value) { setAttribute(this, 'action', value); },
     get method() { return oneOf(this, 'method', ways); }, set method(value) { setAttribute(this, 'method', value); },
     get enctype() { return oneOf(this, 'enctype', encodings); }, set enctype(value) { setAttribute(this, 'enctype', value); },
-    get encoding() { return this.enctype; }, set encoding(value) { this.enctype = value; },
-    get length() { return this.elements.length; },
+    get encoding() { return ofForm(this, 'enctype'); }, set encoding(value) { setAttribute(this, 'enctype', value); },
+    get length() { return ofForm(this, 'elements').length; },
     submit() { native.send(this, null); },
     requestSubmit(button = null) {
         if (button && !(/^(submit|image)$/.test(button.type) && button.form === this))
@@ -332,7 +333,7 @@ show(HTMLFormElement.prototype, {
     },
     reset() {
         if (fire(this, 'reset', { bubbles: true, cancelable: true }))
-            for (const field of this.elements)
+            for (const field of ofForm(this, 'elements'))
                 if (store(field).custom)
                     Promise.resolve().then(() => tellElement(field, 'formResetCallback'));
                 else
@@ -344,22 +345,22 @@ show(HTMLFormElement.prototype, {
         wrong[0]?.focus();
         return !wrong.length;
     },
-    [Symbol.iterator]() { return this.elements[Symbol.iterator](); },
+    [Symbol.iterator]() { return ofForm(this, 'elements')[Symbol.iterator](); },
 });
 for (const kind of [HTMLInputElement, HTMLButtonElement])
     show(kind.prototype, { get formAction() { return actionOf(this, 'formaction'); }, set formAction(value) { setAttribute(this, 'formaction', value); } });
 
 // Sends a form, if nobody has anything against it.
 function submit(form, button, isTrusted) {
-    if (!form.isConnected)
+    if (!ofForm(form, 'isConnected'))
         return;
-    const isChecked = !form.noValidate && !(button && button.formNoValidate);
+    const isChecked = !ofForm(form, 'noValidate') && !(button && button.formNoValidate);
     if (isChecked && !HTMLFormElement.prototype.reportValidity.call(form))
         return;
     if (!dispatch(form, new window.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: button }), isTrusted))
         return;
-    if ((button && hasAttribute(button, 'formmethod') ? button.formMethod : form.method) === 'dialog')
-        form.closest('dialog')?.close(button ? button.value : undefined);
+    if ((button && hasAttribute(button, 'formmethod') ? button.formMethod : ofForm(form, 'method')) === 'dialog')
+        ofForm(form, 'closest').call(form, 'dialog')?.close(button ? button.value : undefined);
     else
         native.send(form, button);
 }

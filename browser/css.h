@@ -83,7 +83,8 @@ void css_match(struct tokens *tokens);                       // counts what's in
 const struct frames *css_frames(const struct node *node, word name);  // that this part can use
 const struct custom *css_custom(word name);
 const struct face *const *css_faces(const struct scope *rules, int *count);  // all fonts in there, in their order. NULL is the page
-word css_family(struct tokens name);                         // the name of a font, or 0 if it doesn't make sense
+int css_is_name(const char *text);                             // so it doesn't need quotes
+word css_family(struct tokens name, int as_written);         // the name of a font, or 0 if it doesn't make sense. In small letters if that doesn't matter
 int css_media(struct tokens query);                          // whether it's true for this screen
 int css_supports(struct tokens condition);                   // or for this browser
 struct selector **css_selectors(struct tokens tokens, int *count);  // NULL if they don't make sense
@@ -111,4 +112,5 @@ extern int css_links_stay;                // in page.c, too: 1 if they stay the 
 extern int page_age;                      // in style.c, too
 extern float root_font_size;
 int style_says(const struct style *style, struct tokens value);  // whether it has this name with this value, like --look: big
+float css_dots(struct tokens length, const struct style *style);  // in value.c: how long that is, or NOTHING if it isn't a length
 int css_can(struct tokens declaration);   // in style.c: whether the browser understands this

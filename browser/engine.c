@@ -228,6 +228,15 @@ int engine_inherits(JSContext *ctx, JSValueConst object, JSAtom name) {
     return is_there;
 }
 
+int engine_set(JSContext *ctx, JSValueConst object, JSAtom name, JSValueConst value, JSValueConst receiver, int flags) {
+    if (!engine_inherits(ctx, object, name))
+        return JS_DefinePropertyValue(ctx, receiver, name, JS_DupValue(ctx, value), JS_PROP_C_W_E);
+    const JSValue proto = JS_GetPrototype(ctx, object);
+    const int result = JS_SetPropertyInternal(ctx, proto, name, JS_DupValue(ctx, value), receiver, flags);
+    JS_FreeValue(ctx, proto);
+    return result;
+}
+
 int engine_found(JSContext *ctx, JSPropertyDescriptor *to, JSValue value) {
     if (JS_IsUndefined(value))
         return 0;

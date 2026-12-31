@@ -85,6 +85,7 @@ int page_focus(struct node *n, int is_seen);  // it gets the keys from now on. I
 int page_start_focus(void);                // some pages want a field to have it when they open
 int page_tab(int back);                    // it goes on to the next part, or back. 0 after the last one
 int page_can_focus(struct node *n);
+struct node *page_first_in(struct node *around, int is_any);  // what wants to get the keys once this opens, or the first part that can have them
 struct node *page_first_field(struct node *host);  // if its inside gives the keys to a field in there, that one. Or NULL
 int page_click(struct node *on, float x, float y);  // all places are in the window
 int page_press(struct node *on, float x, float y);  // for pages with scripts, where the click only comes when the button goes up again

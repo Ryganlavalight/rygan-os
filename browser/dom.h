@@ -50,6 +50,9 @@ struct node {
     struct chunk *looks;         // the one for hints and own_style, once a script has changed them. NULL if they're where the part is
     void *object;                // what scripts see of it, or NULL as long as none did, see objects.c
 };
+// Two attributes are only for styles, and nobody else sees them: MOVED is what a part's animations lead to, and STATES what
+// it says about itself, for :state(). The attributes of pages always have small letters.
+static inline int is_hidden_attribute(word name) { return name == W_MOVED || name == W_STATES; }
 enum { HOVERED = 1, CHECKED = 2, VISITED = 4, FOCUSED = 8,  // it gets the keys
        FOCUS_SEEN = 16,          // and has a line around it that shows that
        FOCUS_IN = 32,            // it, or something in it

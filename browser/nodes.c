@@ -259,7 +259,8 @@ static struct node *copy_one(const struct node *node) {
     if (node->text)
         node_write(copy, node->text, node->kind == DOCTYPE ? strlen(node->text) : node->length);
     for (int i = 0; i < node->attribute_count; i++)
-        node_set(copy, node->attributes[i].name, node->attributes[i].value, node->attributes[i].length);
+        if (!is_hidden_attribute(node->attributes[i].name))
+            node_set(copy, node->attributes[i].name, node->attributes[i].value, node->attributes[i].length);
     return copy;
 }
 
@@ -399,6 +400,8 @@ static void open_tag(const struct node *n, chars *to) {
     add(to, "<");
     add(to, node_proper_name(n, n->name));
     for (int i = 0; i < n->attribute_count; i++) {
+        if (is_hidden_attribute(n->attributes[i].name))
+            continue;
         add(to, " ");
         add(to, node_proper_name(n, n->attributes[i].name));
         add(to, "=\"");

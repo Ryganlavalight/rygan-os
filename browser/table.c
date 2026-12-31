@@ -217,7 +217,7 @@ static void add_to_column(struct column *c, float least, float most, float part,
 }
 
 static float width_part(const struct style *s) {  // like 0.2 for 20%
-    return s->width.kind == FIXED && s->width.part > 0 ? s->width.part : 0;
+    return s->width.kind == FIXED && s->width.part > NO_PART ? s->width.part : 0;
 }
 
 static void spread(struct column *c, int count, float target, float all);
@@ -490,6 +490,7 @@ float layout_table(struct box *b, float w, float h) {
             set_sides(c->box, w);
             const float wide = cell_width(t, c, gap_x);
             float high = natural_height(c->box, wide, w, NOTHING);
+            high = max2(high, c->box->natural.inside);  // its height is only the least that it gets
             if (c->rows == 1 && cell_align(c->box) == W_baseline) {
                 const float base = c->box->base == NOTHING ? c->box->natural.inside - c->box->border[BOTTOM] - c->box->padding[BOTTOM] : c->box->base;
                 r->base = max2(r->base, base);

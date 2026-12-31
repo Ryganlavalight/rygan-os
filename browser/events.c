@@ -35,6 +35,12 @@ FUNCTION(give_focus) {           // to a part or null, and whether there's a lin
     return JS_NewBool(ctx, now.focused == n);
 }
 
+FUNCTION(first_field_in) {       // a dialog: what wants to be the first, or whatever Tab gets to first
+    UNUSED;
+    struct node *n = node_of(argv[0]);
+    return object_of(ctx, n ? page_first_in(n, JS_ToBool(ctx, argv[1])) : NULL);
+}
+
 FUNCTION(follow_link_of) {
     UNUSED;
     const struct node *n = node_of(argv[0]);
@@ -97,7 +103,7 @@ FUNCTION(get_digest) {           // of these bytes, like "SHA-256" makes it. Not
 }
 
 const struct functions event_functions[] = {
-    FUNCTIONS("native", JS_CFUNC_DEF("focus", 2, give_focus), JS_CFUNC_DEF("follow", 1, follow_link_of), JS_CFUNC_DEF("isAbove", 1, is_above_page),
+    FUNCTIONS("native", JS_CFUNC_DEF("focus", 2, give_focus), JS_CFUNC_DEF("firstField", 2, first_field_in), JS_CFUNC_DEF("follow", 1, follow_link_of), JS_CFUNC_DEF("isAbove", 1, is_above_page),
               JS_CFUNC_DEF("measure", 2, measure_text), JS_CFUNC_DEF("random", 1, get_random), JS_CFUNC_DEF("digest", 2, get_digest)),
     { 0 }
 };

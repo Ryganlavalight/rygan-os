@@ -136,6 +136,7 @@ enum { LIST_NODES, LIST_PARTS, LIST_TAGS, LIST_CLASSES, LIST_NAMES, LIST_FIELDS,
        LIST_LINKS, LIST_FIXED, LIST_WORDS, LIST_DATA, LIST_RADIOS, LIST_KINDS };
 void lists_start(JSContext *ctx);
 JSValue list_fixed(JSContext *ctx, struct node **nodes, size_t count);  // one that never changes
+int list_fields(JSContext *ctx, JSValueConst owner);  // how many a form or a <select> has
 JSValue list_field(JSContext *ctx, JSValueConst owner, JSAtom name);  // of a form or a <select>, by its number or its name. undefined if there's none
 int has_name(const struct node *n, word name);               // or its id is that
 

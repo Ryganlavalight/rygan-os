@@ -77,7 +77,6 @@ class Document extends Node {
     queryCommandState() { return false; }
     exitFullscreen() { return Promise.reject(new TypeError('Not in fullscreen mode')); }
     exitPointerLock() {}
-    getAnimations() { return []; }
 }
 class HTMLDocument extends Document {}
 class XMLDocument extends Document {}

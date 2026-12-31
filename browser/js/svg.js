@@ -122,12 +122,12 @@ class SVGPreserveAspectRatio {
 // What stands behind an attribute: element.x is a pair of baseVal and animVal. Nothing is animated, so they're the same.
 const animated = {}, svgKinds = {}, svgClasses = {};
 for (const name of ['Length', 'LengthList', 'Number', 'NumberList', 'Integer', 'Boolean', 'Enumeration', 'Rect', 'String', 'TransformList', 'PreserveAspectRatio', 'Angle'])
-    svgClasses[`SVGAnimated${name}`] = animated[name] = { [name]: class {
+    svgClasses[`SVGAnimated${name}`] = animated[name] = { [`SVGAnimated${name}`]: class {
         constructor() { illegal(); }
         get baseVal() { return store(this).get(); }
         set baseVal(value) { store(this).set?.(value); }
         get animVal() { return store(this).get(); }
-    } }[name];
+    } }[`SVGAnimated${name}`];
 const listIn = (kind, read, write) => (element, name) => {
     const list = create(kind.prototype);
     assign(store(list), { element, name, usual: '', read, write });
@@ -225,6 +225,7 @@ for (const name of 'Blend ColorMatrix ComponentTransfer Composite ConvolveMatrix
     svgKinds[`SVGFE${name}Element`] = { [name]: class extends SVGElement {} }[name];
 const { SVGGraphicsElement, SVGGeometryElement, SVGSVGElement, SVGTextContentElement } = svgKinds;
 putAnimated(SVGGraphicsElement.prototype, 'TransformList', 'transform');
+putAnimated(SVGElement.prototype, 'String', 'className=class');
 putAnimated(svgKinds.SVGGradientElement.prototype, 'TransformList', 'gradientTransform');
 putAnimated(svgKinds.SVGPatternElement.prototype, 'TransformList', 'patternTransform');
 putAnimated(svgKinds.SVGTextPositioningElement.prototype, 'LengthList', 'x y dx dy');

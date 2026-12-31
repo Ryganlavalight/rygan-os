@@ -1109,7 +1109,10 @@ float layout_lines(struct box *b, struct flow *f, float x, float y, float w, flo
     struct lines *l = m.l;
     size_t i = 0;
     uint32_t letters = 0;
-    float indent = b->is_anonymous && b->before ? 0 : length_of(b->style->indent, w);
+    const struct box *before = b->is_anonymous ? b->before : NULL;
+    while (before && is_loose(before))
+        before = before->before;
+    float indent = before ? 0 : length_of(b->style->indent, w);
     l->count = l->piece_count = 0;
     m.first_level = levels.count, m.first_group = groups.count, m.first_later = later.count;
     ADD(&levels) = (struct level){ .box = b };

@@ -782,7 +782,8 @@ static struct around inside_of(const struct box *b) {
 }
 
 static float inset(const struct style *s, int side, float whole) {
-    return length_of(s->inset[side], whole);
+    const float length = length_of(s->inset[side], whole);
+    return length == NOTHING ? NOTHING : snap(length);
 }
 
 static float by_side(word way, float free) {  // how much of the free space comes first

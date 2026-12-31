@@ -134,7 +134,7 @@ const wantsPlace = (args, x, y) => {  // scrollTo(10, 20), or scrollTo({ left: 1
     const [first, second] = args;
     if (args.length > 1)
         return [+first, +second];
-    return typeof first === 'object' && first !== null ? [first.left === undefined ? x : +first.left, first.top === undefined ? y : +first.top] : [x, y];
+    return isObject(first) ? [first.left === undefined ? x : +first.left, first.top === undefined ? y : +first.top] : [x, y];
 };
 const scrollWays = { start: 0, center: 1, end: 2, nearest: 3 };
 show(Element.prototype, {
@@ -151,7 +151,7 @@ show(Element.prototype, {
         this.scrollTo(this.scrollLeft + x, this.scrollTop + y);
     },
     scrollIntoView(how = true) {
-        const wants = typeof how === 'object' && how !== null ? how : { block: how === false ? 'end' : 'start', inline: 'nearest' };
+        const wants = isObject(how) ? how : { block: how === false ? 'end' : 'start', inline: 'nearest' };
         native.showPart(this, scrollWays[wants.block ?? 'start'] ?? 0, scrollWays[wants.inline ?? 'nearest'] ?? 3);
     },
     scrollIntoViewIfNeeded(isCentered = true) { native.showPart(this, isCentered ? 4 : 3, isCentered ? 4 : 3); },

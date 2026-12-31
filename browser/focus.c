@@ -189,6 +189,18 @@ static int has_turn(const struct node *n) {
     return 1;
 }
 
+struct node *page_first_in(struct node *around, int is_any) {
+    struct node *first = NULL;
+    page_settle();
+    for (struct node *n = shown_next(around, around); n; n = shown_next(n, around)) {
+        const int can = can_have_keys(n) && n->box && n->box->style->visibility == W_visible;
+        if (n->kind == ELEMENT && node_has(n, W_autofocus) && (can || gives_keys_away(n)))
+            return n;
+        first = is_any && !first && can ? n : first;
+    }
+    return first;
+}
+
 int page_tab(int back) {
     const struct node *from = now.focused ? now.focused : now.left_at;
     const int turn = now.focused && turn_of(from) > 0 ? turn_of(from) : from || back ? INT_MAX : 0;

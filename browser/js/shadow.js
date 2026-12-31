@@ -73,8 +73,38 @@ show(html.HTMLSlotElement.prototype, {
 });
 
 // What an element that a page has made itself can tell the browser about itself, like what it's worth in a form.
+class CustomStateSet {           // for :state()
+    constructor() { illegal(); }
+    get size() { return store(this).all.size; }
+    has(name) { return store(this).all.has(`${name}`); }
+    add(name) {
+        store(this).all.add(`${name}`);
+        tellStates(this);
+        return this;
+    }
+    delete(name) {
+        const had = store(this).all.delete(`${name}`);
+        tellStates(this);
+        return had;
+    }
+    clear() {
+        store(this).all.clear();
+        tellStates(this);
+    }
+    forEach(callback, self) { store(this).all.forEach(name => Reflect.apply(callback, self, [name, name, this])); }
+    entries() { return store(this).all.entries(); }
+    values() { return store(this).all.values(); }
+}
+for (const name of ['keys', Symbol.iterator])
+    defineProperty(CustomStateSet.prototype, name, { value: CustomStateSet.prototype.values, writable: true, configurable: true });
+const tellStates = states => { const { all, element } = store(states); native.hide(element, 'STATES', all.size ? [...all].join(' ') : null); };
 class ElementInternals {
     constructor() { illegal(); }
+    get states() {
+        if (!store(this).states)
+            assign(store(store(this).states = create(CustomStateSet.prototype)), { all: new Set(), element: store(this).element });
+        return store(this).states;
+    }
     get shadowRoot() { return native.shadow(store(this).element); }
     get form() { return native.form(fieldOf(this)); }
     get labels() { return labelsOf(fieldOf(this)); }
@@ -111,7 +141,7 @@ const fieldOf = internals => {
     const { element } = store(internals);
     return store(element).custom?.isField ? element : fail('NotSupportedError', 'The target element is not a form-associated custom element.');
 };
-share({ ElementInternals });
+share({ ElementInternals, CustomStateSet });
 show(HTMLElement.prototype, {
     attachInternals() {
         const known = store(this), fails = why => fail('NotSupportedError', `Failed to execute 'attachInternals' on 'HTMLElement': ${why}`);

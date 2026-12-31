@@ -458,6 +458,10 @@ static int read_state(struct tokens *t, struct test *test, struct selector *sele
             test->name = W_is;
         return 1;
     }
+    case W_state:                // what a part made by the page says about itself. That's kept like the names in an attribute
+        *test = (struct test){ .kind = ATTRIBUTE, .name = W_STATES, .how = '~', .value = in.at->text, .length = in.at->length };
+        selector->weight += 1 << 10;
+        return in.at + 1 == in.end && in.at->kind == NAME;
     case W_nth_child: case W_nth_last_child: case W_nth_of_type: case W_nth_last_of_type:
         test->kind = NTH;
         selector->weight += 1 << 10;
@@ -476,10 +480,6 @@ static int read_state(struct tokens *t, struct test *test, struct selector *sele
         test->value = in.at < in.end ? in.at->text : NULL;
         test->length = in.at < in.end && (in.at->kind == NAME || in.at->kind == STRING) ? in.at->length : 0;
         return test->length > 0;
-    case W_state:                // shortcut: nothing ever has one, until ElementInternals.states can tell them
-        test->kind = NEVER;
-        selector->weight += 1 << 10;
-        return in.at < in.end && in.at->kind == NAME;
     case W_host: case W_host_context:
         test->kind = HOST;
         selector->weight += 1 << 10;
@@ -666,56 +666,20 @@ struct selector **css_selectors(struct tokens tokens, int *count) {
 static const struct room *asked;     // the part that a @container is about, or NULL for questions about the window
 static int asks_nonsense;            // for something that no part has. Then none of its rules count
 
-static float pixels(const struct token *t) {
-    if (t->kind == NUMBER)
-        return t->number;
-    if (t->kind != SIZED)
+// What someone compares a feature with, or NOTHING if that makes no sense for it.
+static float value_in(struct tokens t, word name) {
+    const struct token *v = t.at;
+    if (v >= t.end)
         return NOTHING;
-    switch (t->name) {
-    case W_em: case W_rem:
-        return t->number * (!asked ? 16 : t->name == W_em ? asked->font_size : root_font_size);
-    case W_ex: case W_ch:
-        return t->number * 8;
-    case W_cm:
-        return t->number * 96 / 2.54f;
-    case W_mm:
-        return t->number * 96 / 25.4f;
-    case W_in: case W_dppx: case W_x:
-        return t->number * (t->name == W_in ? 96 : 1);
-    case W_pt:
-        return t->number * 96 / 72;
-    case W_pc:
-        return t->number * 16;
-    case W_dpi:
-        return t->number / 96;
-    case W_dpcm:
-        return t->number * 2.54f / 96;
-    case W_vw:
-        return t->number * screen.wide / 100;
-    case W_vh:
-        return t->number * screen.high / 100;
+    switch (name) {
+    case W_width: case W_height: case W_device_width: case W_device_height: case W_inline_size: case W_block_size:
+        return css_dots(t, asked ? asked->style : NULL);
+    case W_resolution:
+        return v->kind != SIZED ? NOTHING : v->name == W_dppx || v->name == W_x ? v->number : v->name == W_dpi ? v->number / 96
+               : v->name == W_dpcm ? v->number * 2.54f / 96 : NOTHING;
     default:
-        return t->number;
+        return v->kind != NUMBER ? NOTHING : t.end - v == 3 && is_mark(v + 1, t.end, '/') && v[2].number ? v->number / v[2].number : v->number;
     }
-}
-
-static float value_in(struct tokens t) {
-    if (t.at >= t.end)
-        return NOTHING;
-    if (t.end - t.at >= 3 && is_mark(t.at + 1, t.end, '/') && t.at[2].number)
-        return t.at->number / t.at[2].number;
-    if (t.at->kind == FUNCTION && t.at->name == W_calc) {  // shortcut: only plus and minus, use style.c's calc() when a page needs more
-        float sum = 0, sign = 1;
-        struct tokens in = inside(t.at, t.end);
-        for (; in.at < in.end; in.at++) {
-            if (in.at->kind == MARK)
-                sign = in.at->name == '-' ? -1 : 1;
-            else
-                sum += sign * pixels(in.at);
-        }
-        return sum;
-    }
-    return pixels(t.at);
 }
 
 static float feature(word name) {
@@ -727,112 +691,107 @@ static float feature(word name) {
         return screen.wide;
     case W_height: case W_device_height:
         return screen.high;
-    case W_aspect_ratio:
+    case W_aspect_ratio: case W_device_aspect_ratio:
         return screen.wide / screen.high;
-    case W_resolution: case W__webkit_min_device_pixel_ratio:
+    case W_resolution: case W__webkit_device_pixel_ratio: case W__webkit_transform_3d: case W_horizontal_viewport_segments: case W_vertical_viewport_segments:
         return 1;
     case W_color:
         return 8;
-    case W_monochrome: case W_grid:
+    case W_monochrome: case W_grid: case W_color_index:
         return 0;
     default:
         return NOTHING;
     }
 }
 
-static int is_feature(word name, word value) {
-    if (asked)
-        return name == W_orientation && value == (asked->wide > asked->high ? W_landscape : W_portrait);
-    switch (name) {
-    case W_orientation:
-        return value == (screen.wide >= screen.high ? W_landscape : W_portrait);
+static word feature_word(word name) {  // 0 for what nobody knows
+    if (name == W_orientation)
+        return (asked ? asked->wide > asked->high : screen.wide >= screen.high) ? W_landscape : W_portrait;
+    switch (asked ? 0 : name) {
     case W_prefers_color_scheme:
-        return value == (screen.dark ? W_dark : W_light);
+        return screen.dark ? W_dark : W_light;
     case W_prefers_reduced_motion:  // nothing moves here, and pages that know that show everything at once
-        return value == W_reduce;
-    case W_prefers_contrast: case W_prefers_reduced_transparency: case W_prefers_reduced_data:
-        return value == W_no_preference;
+        return W_reduce;
+    case W_prefers_contrast: case W_prefers_reduced_transparency:
+        return W_no_preference;
     case W_hover: case W_any_hover:
-        return value == W_hover;
+        return W_hover;
     case W_pointer: case W_any_pointer:
-        return value == W_fine;
+        return W_fine;
     case W_scripting:
-        return value == (screen.no_scripts ? W_none : W_enabled);
-    case W_forced_colors: case W_inverted_colors:
-        return value == W_none;
+        return screen.no_scripts ? W_none : W_enabled;
+    case W_forced_colors:
+        return W_none;
     case W_update:
-        return value == W_fast;
+        return W_fast;
     case W_display_mode:
-        return value == W_browser;
+        return W_browser;
     case W_color_gamut:
-        return value == W_srgb;
+        return W_srgb;
     case W_dynamic_range:
-        return value == W_standard;
+        return W_standard;
     case W_overflow_block: case W_overflow_inline:
-        return value == W_scroll;
+        return W_scroll;
     default:
         return 0;
     }
 }
 
-static int is_true_alone(word name) {
-    const float number = feature(name);
-    return number != NOTHING ? number != 0 : asked ? name == W_orientation
-           : name == W_hover || name == W_any_hover || name == W_pointer || name == W_any_pointer || name == W_prefers_reduced_motion
-             || name == W_update || name == W_prefers_color_scheme || name == W_overflow_block || name == W_overflow_inline;
-}
-
 static int compare(float a, const struct token *mark, const struct token *end, float b, int *used) {
     const int equal = is_mark(mark + 1, end, '=');
     *used = 1 + equal;
-    if (a == NOTHING || b == NOTHING)
-        return 0;
     return mark->name == '<' ? (equal ? a <= b : a < b) : mark->name == '>' ? (equal ? a >= b : a > b) : a == b;
 }
 
+enum { UNCLEAR = 2 };            // the answer if nobody knows what a question is about. Neither it nor "not" makes that true
+
+// (width), (min-width: 400px) or (hover: none)
+static int plain_feature(struct tokens t) {
+    const char *name = word_text(t.at->name), *rest = name + (strncmp(name, "-webkit-", 8) ? 0 : 8);
+    const int least = !strncmp(rest, "min-", 4), most = !strncmp(rest, "max-", 4);
+    char plain[64];
+    snprintf(plain, sizeof plain, "%.*s%s", (int)(rest - name), name, rest + (least || most ? 4 : 0));
+    const word about = word_of(plain, strlen(plain)), here = least || most ? 0 : feature_word(about);
+    const struct tokens value = { t.at + 2, t.end };
+    if (t.at + 1 == t.end)
+        return here ? here != W_none && here != W_no_preference : least || most || feature(about) == NOTHING ? UNCLEAR : feature(about) != 0;
+    if (here)
+        return value.end - value.at == 1 && value.at->kind == NAME ? value.at->name == here : UNCLEAR;
+    const float is = feature(about), number = value_in(value, about);
+    return is == NOTHING || number == NOTHING ? UNCLEAR : least ? is >= number : most ? is <= number : is == number;
+}
+
 static int media_feature(struct tokens t) {
-    if (t.at >= t.end)
-        return 0;
-    const struct token *first = t.at;
-    if (first->kind == NAME && first + 1 == t.end)
-        return is_true_alone(first->name);
-    if (first->kind == NAME && is_mark(first + 1, t.end, ':')) {
-        const struct tokens value = { first + 2, t.end };
-        const char *name = word_text(first->name);
-        const int least = !strncmp(name, "min-", 4), most = !strncmp(name, "max-", 4);
-        if (first->name == W__webkit_min_device_pixel_ratio || first->name == W_min__moz_device_pixel_ratio)
-            return value_in(value) <= 1;
-        if (first->name == W__webkit_max_device_pixel_ratio)
-            return value_in(value) >= 1;
-        const float is = feature(least || most ? word_of(name + 4, strlen(name) - 4) : first->name), number = value_in(value);
-        asks_nonsense |= is == NOTHING && first->name != W_orientation;
-        if (is == NOTHING)
-            return value.at < value.end && value.at->kind == NAME && is_feature(first->name, value.at->name);
-        return number != NOTHING && (least ? is >= number : most ? is <= number : is == number);
-    }
+    if (t.at < t.end && t.at->kind == NAME && (t.at + 1 == t.end || is_mark(t.at + 1, t.end, ':')))
+        return plain_feature(t);
     // 400px <= width <= 700px
+    word about = 0;
+    for (const struct token *a = t.at; a < t.end && !about; a = after(a, t.end))
+        about = a->kind == NAME && feature(a->name) != NOTHING ? a->name : 0;
     int good = 1, used = 0;
     float left = NOTHING;
     struct tokens piece = t;
-    while (piece.at < t.end) {
+    while (piece.at < t.end && about) {
         const struct token *end = piece.at;
         while (end < t.end && !(end->kind == MARK && (end->name == '<' || end->name == '>' || end->name == '=')))
             end = after(end, t.end);
         const struct tokens value = { piece.at, end };
-        const float right = value.at < value.end && value.at->kind == NAME ? feature(value.at->name) : value_in(value);
+        const float right = value.at < value.end && value.at->kind == NAME ? feature(value.at->name) : value_in(value, about);
+        if (right == NOTHING)
+            return UNCLEAR;
         if (piece.at != t.at)
             good &= compare(left, piece.at - used, t.end, right, &used);
         left = right;
         if (end >= t.end)
-            break;
+            return good;
         used = 1 + is_mark(end + 1, t.end, '=');
         piece.at = end + used;
     }
-    return good;
+    return UNCLEAR;
 }
 
 typedef int question(struct tokens);
-static int condition(struct tokens t, question *ask) {  // with and, or and not
+static int condition(struct tokens t, question *ask) {  // with and, or and not. Can be UNCLEAR, too
     int result = -1, no = 0, either = 0;
     for (; t.at < t.end; t.at = after(t.at, t.end)) {
         int is;
@@ -853,20 +812,27 @@ static int condition(struct tokens t, question *ask) {  // with and, or and not
             const int nested = in.at < in.end && ((in.at->kind == OPEN_ && in.at->name == '(') || in.at->kind == FUNCTION
                                                   || (in.at->kind == NAME && in.at->name == W_not));
             is = nested && !(ask == media_feature && in.at->kind == FUNCTION) ? condition(in, ask) : ask(in);
+            asks_nonsense |= is == UNCLEAR;
         } else if (t.at->kind == FUNCTION && t.at->name == W_selector) {
             int count;
             is = css_selectors(inside(t.at, t.end), &count) != NULL;
         } else if (t.at->kind == FUNCTION && t.at->name == W_style && asked) {
             is = style_says(asked->style, inside(t.at, t.end));
         } else {
-            is = 0;
+            is = ask == media_feature ? UNCLEAR : 0;
             asks_nonsense |= t.at->kind != FUNCTION || t.at->name != W_scroll_state;
         }
-        is ^= no;
+        if (is != UNCLEAR)
+            is ^= no;
         no = 0;
-        result = result < 0 ? is : either ? result | is : result & is;
+        if (result < 0)
+            result = is;
+        else if (either)
+            result = result == 1 || is == 1 ? 1 : result | is;
+        else
+            result = result && is ? max2(result, is) : 0;
     }
-    return result != 0;
+    return result < 0 ? 1 : result;
 }
 
 int css_media(struct tokens t) {
@@ -876,7 +842,7 @@ int css_media(struct tokens t) {
         const struct tokens one = css_split(&t, ',');
         // "not" at the start stands for all that follows it
         const int no = one.end - one.at > 1 && one.at->kind == NAME && one.at->name == W_not && one.at[1].kind == NAME;
-        if (condition((struct tokens){ one.at + no, one.end }, media_feature) ^ no)
+        if (condition((struct tokens){ one.at + no, one.end }, media_feature) == !no)
             return 1;
     }
     return 0;
@@ -887,7 +853,7 @@ int css_is_true(const struct asks *a, const struct room *room) {
     asks_nonsense = 0;
     const int is = condition(a->tokens, media_feature);
     asked = NULL;
-    return is && !asks_nonsense;
+    return is == 1 && !asks_nonsense;
 }
 
 static const struct asks *read_asks(struct tokens t, const struct asks *around) {
@@ -1049,7 +1015,14 @@ static void read_property(struct tokens prelude, struct tokens t) {
     }
 }
 
-word css_family(struct tokens t) {  // names with blanks don't need quotes
+int css_is_name(const char *text) {
+    const char *at = text, *end = text + strlen(text);
+    while (at < end && in_name(*at))
+        at++;
+    return at == end && starts_name(text, end);
+}
+
+word css_family(struct tokens t, int as_written) {  // names with blanks don't need quotes
     char name[200];
     size_t length = 0;
     for (const struct token *a = t.at; a < t.end; a++) {
@@ -1061,7 +1034,8 @@ word css_family(struct tokens t) {  // names with blanks don't need quotes
         memcpy(name + length, a->text, size);
         length += size;
     }
-    return word_small(name, length);
+    const word small_one = word_small(name, length);
+    return as_written && small_one != W_serif && small_one != W_sans_serif && small_one != W_monospace ? word_of(name, length) : small_one;
 }
 
 // "U+0-7F, U+26??". Tokens can't tell what that was, so this reads the text itself.
@@ -1101,7 +1075,7 @@ static void read_face(struct tokens t) {
         const float part = v->kind == PERCENT && v->number >= 0 ? v->number / 100 : NOTHING;
         switch (d->property) {
         case W_font_family:
-            f->family = css_family(d->value);
+            f->family = css_family(d->value, 0);
             break;
         case W_src:
             f->sources = d->value;
@@ -1156,7 +1130,7 @@ static int supports(struct tokens t) {
     return css_can(t);
 }
 
-int css_supports(struct tokens t) { return condition(t, supports); }
+int css_supports(struct tokens t) { return condition(t, supports) == 1; }
 
 static void at_rule(word name, struct tokens prelude, struct tokens body, int has_body, const struct place *place, void *list) {
     struct place inner = *place;

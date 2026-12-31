@@ -96,7 +96,7 @@ static enum face_state find_font(const struct face *face, const struct wish *w, 
     const struct token *address;
     *font = NULL, *file = NULL;
     while (next_source(&rest, &name, &address)) {
-        if (name.at && (*font = own_font(css_family(name), SAME_FONTS, w)))
+        if (name.at && (*font = own_font(css_family(name, 0), SAME_FONTS, w)))
             return FACE_HERE;
         if (!address)
             continue;
@@ -176,9 +176,10 @@ static void choose(struct fonts *f) {
     const struct font *own = NULL;
     f->count = 0;
     for (const word *family = f->wish.families; *family && !own; family++) {
-        if (!is_generic(*family))
-            add_faces(f, *family);
-        own = own_font(*family, sizeof other_fonts / sizeof *other_fonts, &f->wish);
+        const word name = word_small(word_text(*family), word_length(*family));
+        if (!is_generic(name))
+            add_faces(f, name);
+        own = own_font(name, sizeof other_fonts / sizeof *other_fonts, &f->wish);
     }
     add_choice(f, (struct choice){ .font = own ? own : own_font(W_serif, 0, &f->wish), .is_known = 1 });
     settle(f);

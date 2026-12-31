@@ -141,7 +141,7 @@ const inputs = {
         const { form } = field;
         if (!form)
             return;
-        const all = Array.prototype.filter.call(form.getRootNode().querySelectorAll('button, input'), one => one.form === form), button = all.find(one => /^(submit|image)$/.test(one.type));
+        const all = Array.prototype.filter.call(field.getRootNode().querySelectorAll('button, input'), one => one.form === form), button = all.find(one => /^(submit|image)$/.test(one.type));
         if (button ? !native.isOff(button) : all.filter(one => one.localName === 'input' && !/^(checkbox|radio|button|reset|hidden|file|range|color)$/.test(one.type)).length === 1)
             if (button)
                 click(button);

@@ -65,6 +65,15 @@ static int keeps_case(word property) {  // there can be names in it that a page 
         || !strncmp(word_text(property), "counter", 7) || !strncmp(word_text(property), "list-style", 10) || !strncmp(word_text(property), "container", 9);
 }
 
+static void add_function(chars *to, word name) {  // like "translateX". Those are the only ones with a big letter
+    const char *text = word_text(name);
+    const size_t length = strlen(text);
+    add(to, text);
+    if ((!strncmp(text, "translate", 9) || !strncmp(text, "scale", 5) || !strncmp(text, "rotate", 6) || !strncmp(text, "skew", 4)) && strchr("xyz", text[length - 1]))
+        to->items[to->count - 1] -= 'a' - 'A';
+    ADD(to) = '(';
+}
+
 void write_tokens(struct tokens t, word property, chars *to) {
     const int is_size = needs_unit(property), is_own = !property;  // own: the value of a name like --color stays the way it is
     const struct token *start = t.at, *colors = NULL;
@@ -85,17 +94,16 @@ void write_tokens(struct tokens t, word property, chars *to) {
             }
         }
         switch (a->kind) {
-        case NAME: case FUNCTION:
+        case NAME:
             if (!is_own && !keeps_case(property))
                 add(to, word_text(a->name));
-            else
-                for (uint32_t i = 0; a->kind == NAME ? i < a->length : i < word_length(a->name); i++)
-                    ADD(to) = a->kind == NAME ? a->text[i] : word_text(a->name)[i];
-            if (a->kind == FUNCTION) {
-                ADD(to) = '(';
-                depth++;
-                in_move = !strncmp(word_text(a->name), "translate", 9) ? depth : in_move;
-            }
+            for (uint32_t i = 0; (is_own || keeps_case(property)) && i < a->length; i++)
+                ADD(to) = a->text[i];
+            break;
+        case FUNCTION:
+            add_function(to, a->name);
+            depth++;
+            in_move = !strncmp(word_text(a->name), "translate", 9) ? depth : in_move;
             break;
         case HASH: {
             uint32_t color;
@@ -254,7 +262,7 @@ static void write_length(struct length l, chars *to) {
     }
     if (px)
         add(to, "calc(");
-    add_number(to, part * 100, "%");
+    add_number(to, part == NO_PART ? 0 : part * 100, "%");
     if (px) {
         add(to, px < 0 ? " - " : " + ");
         add_number(to, fabsf(px), "px)");
@@ -304,7 +312,20 @@ static float moved(const struct box *b, int side) {  // top, right, bottom and l
            : side == RIGHT ? right - b->page_x - b->w - b->margin[RIGHT] : bottom - b->page_y - b->h - b->margin[BOTTOM];
 }
 
+static int is_just_dots(struct length l) { return l.kind == FIXED && !l.part; }
+
+static float own_margin(const struct box *b, const struct style *s, int side) {  // what "auto" came to
+    const struct box *a = b->parent;
+    if (is_just_dots(s->margin[side]))
+        return s->margin[side].px;
+    if (s->margin[side].kind != AUTO || is_loose(b) || b->on_line || !a || a->has_lines || a->kind != FLOW_BOX || (side != LEFT && side != RIGHT))
+        return b->margin[side];
+    return side == LEFT ? b->x - a->border[LEFT] - a->padding[LEFT] : a->w - a->border[RIGHT] - a->padding[RIGHT] - b->x - b->w;
+}
+
+
 static int write_from_box(const struct box *b, const struct style *s, word property, chars *to) {  // what's only known from its place
+    int side;
     const int has_size = b->kind != INLINE_BOX, is_whole = s->box_sizing == W_border_box;
     switch (property) {
     case W_width:
@@ -312,17 +333,22 @@ static int write_from_box(const struct box *b, const struct style *s, word prope
     case W_height:
         return has_size ? add_number(to, max2(0, b->h - (is_whole ? 0 : upright(b))), "px"), 1 : 0;
     case W_margin_top: case W_margin_right: case W_margin_bottom: case W_margin_left:
-        add_number(to, b->margin[property == W_margin_top ? TOP : property == W_margin_right ? RIGHT : property == W_margin_bottom ? BOTTOM : LEFT], "px");
+        side = property == W_margin_top ? TOP : property == W_margin_right ? RIGHT : property == W_margin_bottom ? BOTTOM : LEFT;
+        if (!has_size && s->margin[side].kind == AUTO)
+            return 0;
+        add_number(to, own_margin(b, s, side), "px");
         return 1;
     case W_padding_top: case W_padding_right: case W_padding_bottom: case W_padding_left:
-        add_number(to, b->padding[property == W_padding_top ? TOP : property == W_padding_right ? RIGHT : property == W_padding_bottom ? BOTTOM : LEFT], "px");
+        side = property == W_padding_top ? TOP : property == W_padding_right ? RIGHT : property == W_padding_bottom ? BOTTOM : LEFT;
+        add_number(to, is_just_dots(s->padding[side]) ? s->padding[side].px : b->padding[side], "px");
         return 1;
-    case W_top: case W_right: case W_bottom: case W_left: {
-        const int side = property == W_top ? TOP : property == W_right ? RIGHT : property == W_bottom ? BOTTOM : LEFT;
+    case W_top: case W_right: case W_bottom: case W_left:
+        side = property == W_top ? TOP : property == W_right ? RIGHT : property == W_bottom ? BOTTOM : LEFT;
+        if (is_just_dots(s->inset[side]))
+            return add_number(to, s->inset[side].px, "px"), 1;
         if (s->position == W_relative)
-            return add_number(to, side == TOP ? b->move_y : side == BOTTOM ? -b->move_y : side == LEFT ? b->move_x : -b->move_x, "px"), 1;
-        return is_out(b) ? add_number(to, moved(b, side), "px"), 1 : 0;
-    }
+            return add_number(to, snap(side == TOP ? b->move_y : side == BOTTOM ? -b->move_y : side == LEFT ? b->move_x : -b->move_x), "px"), 1;
+        return is_out(b) ? add_number(to, snap(moved(b, side)), "px"), 1 : 0;
     default:
         return 0;
     }
@@ -383,6 +409,8 @@ static void write_look(const struct style *s, const struct box *b, word property
             add(to, word_text(*(const word *)value));
         else if (f->kind == LENGTH_ && ((struct length *)value)->kind == AUTO && (f->can & CAN_NORMAL))
             add(to, "normal");
+        else if ((property == W_min_width || property == W_min_height) && ((struct length *)value)->kind == AUTO && !s->is_flex_item)
+            add(to, "0px");
         else if (f->kind == LENGTH_)
             write_length(*(const struct length *)value, to);
         else if (f->kind == COLOR_)
@@ -429,10 +457,10 @@ static void write_look(const struct style *s, const struct box *b, word property
         for (const word *family = s->families; family && *family; family++) {
             const char *name = word_text(*family);
             add(to, family != s->families ? ", " : "");
-            if (strchr(name, ' '))
-                add_text(to, name, strlen(name));
-            else
+            if (css_is_name(name))
                 add(to, name);
+            else
+                add_text(to, name, strlen(name));
         }
         return;
     case W_font_variant: case W_font_variant_ligatures: case W_font_variant_numeric: case W_font_variant_caps: {
@@ -698,7 +726,7 @@ static void write_look(const struct style *s, const struct box *b, word property
             add(to, "auto");
         return;
     case W_appearance:
-        add(to, s->appearance ? word_text(s->appearance) : "none");
+        add(to, word_text(s->appearance));
         return;
     case W_color_scheme:
         add(to, s->dark ? "dark" : "normal");
@@ -758,11 +786,12 @@ FUNCTION(get_look) {             // a part, "" or "::before" and the like, and a
     const char *pseudo = JS_ToCString(ctx, argv[1]), *name = JS_ToCString(ctx, argv[2]);
     chars text = { 0 };
     page_settle();
-    const struct style *s = !n || n->kind != ELEMENT || node_top(n) != now.page.root ? NULL : !*pseudo ? n->style
-                            : strstr(pseudo, "before") ? n->before_style : strstr(pseudo, "after") ? n->after_style : strstr(pseudo, "marker") ? n->marker_style : n->style;
-    const int is_nothing = n && n->style && !s && *pseudo;  // no rule is for it. It still has the colors and so on of the part
+    const struct style *own = n && n->kind == ELEMENT && node_top(n) == now.page.root ? style_hidden(n, 0) : NULL;
+    const word which = strstr(pseudo, "before") ? W_before : strstr(pseudo, "after") ? W_after : strstr(pseudo, "marker") ? W_marker : 0;
+    const struct style *s = own && which ? style_hidden(n, which) : own;
+    const int is_nothing = own && !s;  // no rule is for it. It still has the colors and so on of the part
     if (is_nothing)
-        s = style_plain(n->style);
+        s = style_plain(own);
     if (is_nothing && !strcmp(name, "content")) {
         add(&text, strstr(pseudo, "marker") ? "normal" : "none");
     } else if (s && is_custom(name)) {
@@ -1078,10 +1107,26 @@ FUNCTION(split_rules) {
     return list;
 }
 
+// native.hide(part, name, text or null): an attribute that only styles see, see dom.h
+FUNCTION(hide_attribute) {
+    (void)this, (void)argc;
+    struct node *n = node_of(argv[0]);
+    size_t length = 0;
+    const char *name = JS_ToCString(ctx, argv[1]), *text = JS_IsNull(argv[2]) ? NULL : JS_ToCStringLen(ctx, &length, argv[2]);
+    if (n && name && is_hidden_attribute(word_of(name, strlen(name)))) {
+        node_set(n, word_of(name, strlen(name)), text, length);
+        style_attributes_changed(n);
+        news |= node_top(n) == now.page.root ? LOOKS : 0;
+    }
+    JS_FreeCString(ctx, name);
+    JS_FreeCString(ctx, text);
+    return JS_UNDEFINED;
+}
+
 const struct functions look_functions[] = {
     FUNCTIONS("native", JS_CFUNC_DEF("cleanStyle", 2, clean_value), JS_CFUNC_DEF("declarations", 1, read_declarations), JS_CFUNC_DEF("look", 3, get_look),
               JS_CFUNC_DEF("styleParts", 1, get_parts), JS_CFUNC_DEF("partValue", 3, get_part_value), JS_CFUNC_DEF("fitsScreen", 1, fits_screen),
               JS_CFUNC_DEF("supports", 1, is_supported), JS_CFUNC_DEF("properties", 0, get_properties), JS_CFUNC_DEF("sheet", 1, get_sheet),
-              JS_CFUNC_DEF("sheetChanged", 1, change_sheet), JS_CFUNC_DEF("rules", 2, split_rules)),
+              JS_CFUNC_DEF("sheetChanged", 1, change_sheet), JS_CFUNC_DEF("rules", 2, split_rules), JS_CFUNC_DEF("hide", 3, hide_attribute)),
     { 0 }
 };

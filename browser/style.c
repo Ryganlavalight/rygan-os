@@ -13,7 +13,10 @@ static struct kept *all_kept[1 << 12];
 
 static void forget_kept(void) { memset(all_kept, 0, sizeof all_kept); }
 
+static struct { const struct node *node; const struct style *style; uint32_t version; word pseudo; } last_hidden;  // scripts ask for one property after the other
+
 void styles_empty(void) {
+    last_hidden.node = NULL;
     pool_empty(&style_pool);
     forget_kept();
 }
@@ -341,6 +344,15 @@ static int is_inherited(size_t offset) {
     return offset < OFFSET(own);
 }
 
+static int covers(word group, word property) {  // whether one is a part of the other, or the same
+    if (group == property)
+        return 1;
+    for (const word *part = group_of[group] ? groups[group_of[group] - 1].parts : NULL; part && *part; part++)
+        if (covers(*part, property))
+            return 1;
+    return 0;
+}
+
 // "inherit", "initial", "unset" and "revert". A group sets all of its parts.
 static void reset(struct making *m, word property, word how) {
     if (group_of[property]) {
@@ -348,25 +360,26 @@ static void reset(struct making *m, word property, word how) {
             reset(m, *part, how);
         return;
     }
-    if (how == W_revert || how == W_revert_layer) {  // back to the browser's own rules
+    struct style made;           // with the browser's own rules
+    const int is_back = how == W_revert || how == W_revert_layer;
+    if (is_back) {
+        const struct style now = *m->style;
         reset(m, property, W_unset);
         for (size_t i = 0; i < m->match_count; i++)
             for (int j = 0; j < m->matches[i].body->count && !(m->matches[i].order >> 61); j++) {
                 const struct declaration *d = &m->matches[i].body->items[j];
-                int covers = d->property == property;
-                for (const word *part = group_of[d->property] ? groups[group_of[d->property] - 1].parts : NULL; part && *part; part++)
-                    covers |= *part == property;
-                if (covers)
+                if (covers(style_name(d->property), property))
                     apply(m, d->property, d->value);
             }
-        return;
+        made = *m->style;
+        *m->style = now;
     }
     const struct field *f = field_of[property] ? &fields[field_of[property] - 1] : NULL;
     for (size_t i = 0; i < (f ? 1 : sizeof more_fields / sizeof *more_fields); i++) {
         if (!f && more_fields[i].name != property)
             continue;
         const size_t offset = f ? f->offset : more_fields[i].offset, size = f ? f->size : more_fields[i].size;
-        const struct style *from = how == W_inherit || (how == W_unset && is_inherited(offset)) ? m->parent : m->usual;
+        const struct style *from = is_back ? &made : how == W_inherit || (how == W_unset && is_inherited(offset)) ? m->parent : m->usual;
         memcpy((char *)m->style + offset, (const char *)from + offset, size);
     }
 }
@@ -510,7 +523,7 @@ static int read_families(struct tokens *t, struct making *m) {
     word names[32];
     int count = 0;
     while (t->at < t->end) {
-        const word name = css_family(css_split(t, ','));
+        const word name = css_family(css_split(t, ','), 1);
         if (!name)
             return 0;
         if (count < 31)
@@ -1362,11 +1375,11 @@ static int read_grid(struct tokens *t, struct making *m) {
 
 static int read_flex(struct tokens *t, struct making *m) {
     float grow = 1, shrink = 1, number;
-    struct length basis = { 0 };
+    struct length basis = { .part = NO_PART };
     int numbers = 0, has_basis = 0;
     if (t->at < t->end && t->at->kind == NAME && (t->at->name == W_none || t->at->name == W_auto) && t->at + 1 == t->end) {
         grow = shrink = t->at->name == W_auto;
-        basis.kind = AUTO;
+        basis = (struct length){ .kind = AUTO };
         t->at++;
     } else {
         while (t->at < t->end) {
@@ -1377,7 +1390,7 @@ static int read_flex(struct tokens *t, struct making *m) {
             } else if (!has_basis && read_length(t, &m->context, CAN_AUTO | CAN_CONTENT | NOT_NEGATIVE, &basis)) {
                 has_basis = 1;
             } else if (!has_basis && t->at->kind == NAME && t->at->name == W_content) {
-                basis.kind = MAX_CONTENT;
+                basis = (struct length){ .kind = MAX_CONTENT };
                 has_basis = 1;
                 t->at++;
             } else {
@@ -2171,6 +2184,11 @@ word style_name(word property) {
     return same_as[property] ? same_as[property] : property;
 }
 
+// Sizes in em go by the font. So these come before the others.
+static uint8_t is_early[WORD_COUNT];
+static const word early_ones[] = { W_font, W_font_size, W_font_family, W_font_weight, W_font_style, W_font_variant, W_font_variant_caps, W_font_variant_ligatures,
+    W_font_variant_numeric, W_font_variation_settings, W_font_feature_settings, W_font_kerning, W_color, W_color_scheme, 0 };
+
 // Applies one declaration. Returns 0 if the value makes no sense for it, and then nothing changes.
 static int apply(struct making *m, word property, struct tokens value) {
     property = style_name(property);
@@ -2181,10 +2199,11 @@ static int apply(struct making *m, word property, struct tokens value) {
         case W_inherit: case W_initial: case W_unset: case W_revert: case W_revert_layer:
             if (property == W_all) {
                 for (size_t i = 0; i < sizeof fields / sizeof *fields; i++)
-                    if (fields[i].name != W_direction)
+                    if (fields[i].name != W_direction && is_early[fields[i].name] == !m->late)
                         reset(m, fields[i].name, value.at->name);
                 for (size_t i = 0; i < sizeof more_fields / sizeof *more_fields; i++)
-                    reset(m, more_fields[i].name, value.at->name);
+                    if (is_early[more_fields[i].name] == !m->late)
+                        reset(m, more_fields[i].name, value.at->name);
             } else {
                 reset(m, property == W_font && m->late ? W_line_height : property, value.at->name);
             }
@@ -2247,10 +2266,6 @@ static void use(struct making *m, const struct declaration *d) {
         reset(m, d->property == W_font && m->late ? W_line_height : same_as[d->property] ? same_as[d->property] : d->property, W_unset);
 }
 
-// Sizes in em go by the font. So these come before the others.
-static int is_early(word property) {
-    return property == W_font_size || property == W_font || property == W_font_family || property == W_color_scheme || property == W_color;
-}
 static uint8_t gives_look[WORD_COUNT];  // backgrounds and borders. A button or a field that has its own is drawn like any other box
 static uint8_t takes_dots[WORD_COUNT];  // sizes that need no unit on an old page, like in "width: 100"
 
@@ -2267,7 +2282,7 @@ static void use_all(struct making *m, const struct source *sources, int count, i
                 for (int j = 0; j < b->count; j++) {
                     const word property = b->items[j].property;
                     m->context.plain_numbers = plain_numbers || (page_age == OLD && property < WORD_COUNT && takes_dots[property]);
-                    if (b->items[j].important == important && (is_early(property) == early || property == W_font))
+                    if (b->items[j].important == important && ((property < WORD_COUNT && is_early[property]) == early || property == W_font || property == W_all))
                         use(m, &b->items[j]);
                     if (sources[i].origin == FROM_PAGE && property < WORD_COUNT && gives_look[property])
                         m->style->own_look = 1;
@@ -2695,8 +2710,8 @@ static void finish(struct making *m, int is_root) {
         s->floats = W_none;
     // The boxes in a flex box or a grid stand for themselves, too. One with "contents" has no box, so what's in it counts.
     const word around = m->parent->display;
-    s->is_flex_item = around == W_flex || around == W_grid || around == W_inline_flex || around == W_inline_grid
-                      || (around == W_contents && m->parent->is_flex_item);
+    s->is_flex_item = !leaves && (around == W_flex || around == W_grid || around == W_inline_flex || around == W_inline_grid
+                                  || (around == W_contents && m->parent->is_flex_item));
     s->was_inline = !strncmp(word_text(s->display), "inline", 6);
     if (leaves || s->floats != W_none || is_root || s->is_flex_item || (!styled_pseudo && node_is(m->node, W_legend)))
         switch (s->display) {
@@ -2824,13 +2839,20 @@ static struct style *make_style(struct node *n, const struct style *around, word
     }
     for (; i < count; i++)
         sources[sources_count++] = (struct source){ matches[i].body, FROM_PAGE };
-    const char *own = pseudo ? NULL : node_value(n, W_style);
-    if (own && !n->own_style) {
+    const char *own = pseudo ? NULL : node_value(n, W_style), *moved = pseudo ? NULL : node_value(n, W_MOVED);
+    if ((own || moved) && !n->own_style) {
         struct chunk *before = read_into(looks_of(n));
+        if (own && moved) {
+            const size_t size = strlen(own) + strlen(moved) + 2;
+            char *both = pool_take(read_pool(), size);
+            snprintf(both, size, "%s;%s", own, moved);
+            moved = both;
+        }
+        own = moved ? moved : own;
         n->own_style = css_body(own, strlen(own));
         read_into(before);
     }
-    if (own)
+    if (n->own_style && !pseudo)
         sources[sources_count++] = (struct source){ n->own_style, FROM_PAGE };
     set_variables(&m, sources, sources_count);
     use_all(&m, sources, sources_count, 1);
@@ -2841,8 +2863,6 @@ static struct style *make_style(struct node *n, const struct style *around, word
     if (wants_other_fonts(s, around))
         set_font(s);
     use_all(&m, sources, sources_count, 0);
-    if (wants_other_fonts(s, around))
-        set_font(s);
     // Nothing moves here. So what an animation leads to is there right away. shortcut: only for the first one of several
     const struct frames *f = s->act.name_count && s->animation_stays ? css_frames(n, s->act.names[0]) : NULL;
     if (f && f->last)
@@ -2878,19 +2898,23 @@ static struct style *without_bars(struct node *n, struct style *s) {
 }
 
 // What the parts in this one get their styles from.
-static const struct style *inner_style(const struct node *n) {
+static const struct style *inner_style(const struct node *n, const struct style *s) {
     if (!node_is(n, W_details))
-        return n->style;
-    struct style block = *style_plain(n->style);  // there's another box around what's in it
+        return s;
+    struct style block = *style_plain(s);  // there's another box around what's in it
     block.display = W_block;
     return share_style(&block);
 }
 
-struct style *style_part(struct node *top, const struct style *around) {
-    static int FLEETING depth;
-    struct node *shadow = node_shadow(top);
+static void find_rules(const struct node *n) {  // if it has an inside
+    struct node *shadow = node_shadow(n);
     if (shadow && !shadow->rules)
         shadow->rules = page_rules_in(shadow);
+}
+
+struct style *style_part(struct node *top, const struct style *around) {
+    static int FLEETING depth;
+    find_rules(top);
     top->state &= ~ALL_MATTER;
     style_forget(top);
     struct style *s = top->style = without_bars(top, make_style(top, around, 0));
@@ -2912,9 +2936,11 @@ struct style *style_part(struct node *top, const struct style *around) {
     if (top->space == SVG && top->name == W_use)
         svg_copy(top);
     css_enter(top);
-    const struct style *inner = inner_style(top);
+    const struct style *inner = inner_style(top, s);
+    const int is_closed = node_is(top, W_details) && !node_has(top, W_open);
+    int has_title = 0;
     for (struct node *n = shown_first(top); n; n = shown_after(n))
-        if (n->kind == ELEMENT)
+        if (n->kind == ELEMENT && (!is_closed || (n->name == W_summary && !has_title++)))
             style_part(n, inner);
     css_leave(top);
     depth--;
@@ -2927,19 +2953,43 @@ void style_again(struct node *top) {
     if (!around || !around->style)
         return;
     seen.count = 0;
-    for (struct node *n = top; style_watcher && n; n = shown_next(n, top))
-        if (n->style)
+    for (struct node *n = top; n; n = shown_next(n, top)) {
+        if (n->style && style_watcher)
             ADD(&seen) = (struct looked){ n, n->style };
+        style_forget(n);
+    }
     for (const struct node *n = around; n && n->kind == ELEMENT; n = shown_parent(n))
         css_enter(n);
-    style_part(top, inner_style(around));
+    style_part(top, inner_style(around, around->style));
     for (const struct node *n = around; n && n->kind == ELEMENT; n = shown_parent(n))
         css_leave(n);
     if (style_watcher)
         style_watcher(seen.items, seen.count, has_animations);
 }
 
+const struct style *style_hidden(struct node *n, word pseudo) {
+    struct node *around = shown_parent(n);
+    if (n->style && (!pseudo || n->style->display != W_none))
+        return !pseudo ? n->style : pseudo == W_before ? n->before_style : pseudo == W_after ? n->after_style : n->marker_style;
+    if (!around || around->kind != ELEMENT)
+        return NULL;
+    if (last_hidden.node == n && last_hidden.pseudo == pseudo && last_hidden.version == page_version)
+        return last_hidden.style;
+    const struct style *outer = pseudo ? style_hidden(n, 0) : style_hidden(around, 0);
+    if (!outer)
+        return NULL;
+    find_rules(n);
+    for (const struct node *a = around; a && a->kind == ELEMENT; a = shown_parent(a))
+        css_enter(a);
+    const struct style *s = make_style(n, pseudo ? outer : inner_style(around, outer), pseudo);
+    for (const struct node *a = around; a && a->kind == ELEMENT; a = shown_parent(a))
+        css_leave(a);
+    last_hidden = (typeof(last_hidden)){ n, s, page_version, pseudo };
+    return s;
+}
+
 void style_page(struct page *page) {
+    last_hidden.node = NULL;
     seen.count = 0;
     for (struct node *n = page->root; n; n = node_next(n, NULL)) {
         if (n->style && style_watcher)
@@ -3087,6 +3137,8 @@ void style_prepare(void) {
         W_font_size, W_letter_spacing, W_word_spacing, W_text_indent, W_vertical_align, W_border_width, W_border_spacing, 0 };
     for (const word *w = sizes; *w; w++)
         takes_dots[*w] = 1;
+    for (const word *w = early_ones; *w; w++)
+        is_early[*w] = 1;
     static const word families[] = { W_serif, 0 };
     static const struct position middle = { { .part = 0.5f }, { .part = 0.5f } };
     static const struct length automatic = { .kind = AUTO }, none = { .kind = NONE };
@@ -3101,7 +3153,7 @@ void style_prepare(void) {
         .floats = W_none, .clear = W_none, .box_sizing = W_content_box, .overflow_x = W_visible, .overflow_y = W_visible, .text_overflow = W_clip,
         .unicode_bidi = W_normal, .flex_direction = W_row, .flex_wrap = W_nowrap, .justify_content = W_normal, .align_items = W_normal,
         .align_self = W_auto, .align_content = W_normal, .justify_items = W_normal, .justify_self = W_auto, .auto_flow = W_row, .table_layout = W_auto,
-        .object_fit = W_fill, .break_inside = W_auto, .isolation = W_auto, .column_rule_style = W_none, .content_visibility = W_visible,
+        .object_fit = W_fill, .break_inside = W_auto, .isolation = W_auto, .column_rule_style = W_none, .content_visibility = W_visible, .appearance = W_none,
         .container_type = W_normal, .empty_width = none, .empty_height = none, .perspective = none, .transform_style = W_flat, .backface_visibility = W_visible, .mix_blend_mode = W_normal,
         .width = automatic, .height = automatic, .min_width = automatic, .min_height = automatic, .max_width = none, .max_height = none,
         .basis = automatic, .inset = { automatic, automatic, automatic, automatic }, .scroll_padding = { automatic, automatic, automatic, automatic },

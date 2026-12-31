@@ -237,7 +237,7 @@ static const struct sum *read_item(struct tokens *t, const struct context *c) {
     if (a->kind == NUMBER)
         return new_sum((struct sum){ .kind = JUST_NUMBER, .number = a->number });
     if (a->kind == PERCENT)
-        return new_sum((struct sum){ .kind = SIZE_, .part = a->number / 100 });
+        return new_sum((struct sum){ .kind = SIZE_, .part = a->number ? a->number / 100 : NO_PART });
     if (a->kind == SIZED) {
         const float unit = unit_of(a->name, c), angle = angle_of(a->name);
         if (unit != NOTHING)
@@ -361,7 +361,7 @@ int read_length(struct tokens *t, const struct context *c, int can, struct lengt
     } else if (a->kind == PERCENT) {
         if (can & ONLY_FIXED)
             return 0;
-        l.part = a->number / 100;
+        l.part = a->number ? a->number / 100 : NO_PART;
         t->at++;
     } else if (is_math(a)) {
         const struct sum *s = read_function(t, c);
@@ -430,6 +430,16 @@ int read_length(struct tokens *t, const struct context *c, int can, struct lengt
     }
     *length = l;
     return 1;
+}
+
+// Without a style it's for a question about the window. There, even "rem" isn't what the page made of it.
+float css_dots(struct tokens t, const struct style *style) {
+    float px;
+    const float root = root_font_size;
+    root_font_size = style ? root : 16;
+    const int good = read_px(&t, &(struct context){ .style = style }, &px) && t.at == t.end;
+    root_font_size = root;
+    return good ? px : NOTHING;
 }
 
 int read_px(struct tokens *t, const struct context *c, float *px) {

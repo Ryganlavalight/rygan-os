@@ -120,6 +120,7 @@ share({ Event, CustomEvent, UIEvent, MouseEvent, PointerEvent, WheelEvent, DragE
     StorageEvent: eventKind('StorageEvent', Event, { key: null, oldValue: null, newValue: null, url: '', storageArea: null }),
     TransitionEvent: eventKind('TransitionEvent', Event, { propertyName: '', elapsedTime: 0, pseudoElement: '' }),
     AnimationEvent: eventKind('AnimationEvent', Event, { animationName: '', elapsedTime: 0, pseudoElement: '' }),
+    AnimationPlaybackEvent: eventKind('AnimationPlaybackEvent', Event, { currentTime: null, timelineTime: null }),
     ToggleEvent: eventKind('ToggleEvent', Event, { oldState: '', newState: '' }),
     CloseEvent: eventKind('CloseEvent', Event, { wasClean: false, code: 0, reason: '' }),
     MediaQueryListEvent: eventKind('MediaQueryListEvent', Event, { media: '', matches: false }) });
@@ -149,7 +150,7 @@ class EventTarget {
         need(arguments.length, 2, 'addEventListener');
         if (callback === null || callback === undefined)
             return;
-        const wants = typeof options === 'object' && options !== null ? options : { capture: options };
+        const wants = isObject(options) ? options : { capture: options };
         const isCapture = !!wants.capture, list = listenersOf(target, `${type}`), { signal } = wants;
         if (signal && signal.aborted)
             return;
@@ -163,8 +164,7 @@ class EventTarget {
             signal.addEventListener('abort', () => dropListener(target, `${type}`, callback, isCapture), { once: true });
     }
     removeEventListener(type, callback, options) {
-        dropListener(this === undefined || this === null ? window : this, `${type}`, callback,
-                     !!(typeof options === 'object' && options !== null ? options.capture : options));
+        dropListener(this === undefined || this === null ? window : this, `${type}`, callback, !!(isObject(options) ? options.capture : options));
     }
     dispatchEvent(event) {
         if (!isEvent(event))
@@ -189,7 +189,7 @@ const windowHandlerNames = ('afterprint beforeprint beforeunload hashchange lang
 const ofWindow = new Set(['blur', 'error', 'focus', 'load', 'resize', 'scroll', ...windowHandlerNames]);
 
 function setHandler(target, type, callback, isFirst) {
-    const list = listenersOf(target, type), usable = typeof callback === 'function' || (typeof callback === 'object' && callback !== null);
+    const list = listenersOf(target, type), usable = isObject(callback);
     let entry = list.find(one => one.handler);
     if (!entry && usable) {
         entry = { isCapture: false, isOnce: false, isPassive: false, isGone: false, handler: true };

@@ -33,6 +33,7 @@ int engine_index(JSAtom name);                               // -1 if it's no nu
 const char *engine_name(JSContext *ctx, JSAtom name);        // or NULL if it's a symbol. JS_FreeCString() frees it
 word engine_word(JSContext *ctx, JSAtom name);               // W_NONE if nothing on the page has this name
 int engine_inherits(JSContext *ctx, JSValueConst object, JSAtom name);  // whether all objects of this kind have it, like "length"
+int engine_set(JSContext *ctx, JSValueConst object, JSAtom name, JSValueConst value, JSValueConst receiver, int flags);  // sets it like in any other object
 int engine_found(JSContext *ctx, JSPropertyDescriptor *to, JSValue value);  // returns 0 if it's undefined
 int engine_numbers(JSContext *ctx, JSPropertyEnum **names, uint32_t *count, uint32_t wanted);  // 0, 1, 2 and so on
 

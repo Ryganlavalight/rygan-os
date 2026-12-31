@@ -117,7 +117,7 @@ struct box *field_box(struct node *n) {
         b->natural_h = length_has_part(s->height) ? usual_line : max2(line, usual_line);  // the way it is in other browsers
         break;
     case AREA_FIELD:
-        b->natural_w = letter * number_in(n, W_cols, 20) + 15;
+        b->natural_w = ceilf(letter * number_in(n, W_cols, 20) - 0.01f) + (s->overflow_y == W_hidden || s->overflow_y == W_clip || s->no_bar[1] ? 0 : 15);
         b->natural_h = line * number_in(n, W_rows, 2);
         break;
     case CHOICE_FIELD:
@@ -367,7 +367,7 @@ float list_row(const struct style *s) { return ceilf(s->font_size * 1.2f) + 1; }
 
 struct node *next_choice(const struct node *select, const struct node *before) {
     struct node *n = before ? node_next(before, select) : select->first;
-    while (n && !((node_is(n, W_option) || node_is(n, W_optgroup)) && !node_has(n, W_hidden)))
+    while (n && !((node_is(n, W_option) || node_is(n, W_optgroup)) && n->style && n->style->display != W_none))
         n = node_next(n, select);
     return n;
 }

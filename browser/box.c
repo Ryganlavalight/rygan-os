@@ -585,7 +585,7 @@ static void put(struct builder *b, struct box *box) {
     if (is_title(b, box))
         b->block->legend = box, box->parent = b->block, box->own_flow = 1;
     else if (is_loose(box) && !holds_items(b->block))
-        append(b->lines ? b->inner : b->block, box);
+        append(b->lines ? b->inner : is_out(box) && box->style->was_inline ? line_place(b) : b->block, box);  // it stays where it would be in a line
     else if (box->on_line)
         append(line_place(b), box);
     else
@@ -607,9 +607,9 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
         box = missing_picture(n);
     if (box && box->kind == REPLACED_BOX && !part && n->space == SVG)
         svg_size(n, &box->natural_w, &box->natural_h, &box->ratio);
-    const int is_made = box != NULL;
+    const int is_made = box != NULL, never_inline = !part && (node_is(n, W_button) || node_is(n, W_fieldset));  // these always stay in one piece
     if (!box)
-        box = new_box(kind_of(s), n, s);
+        box = new_box(never_inline && s->display == W_inline ? FLOW_BOX : kind_of(s), n, s);
     box->part = part;
     const int stays_whole = box->kind == INLINE_BOX && !part && must_stay_whole(n);
     box->kind = stays_whole ? FLOW_BOX : box->kind;

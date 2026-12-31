@@ -421,6 +421,12 @@ static JSValue get_named_item(JSContext *ctx, JSValueConst this, int argc, JSVal
     return JS_IsUndefined(all) ? JS_NULL : all;
 }
 
+int list_fields(JSContext *ctx, JSValueConst owner) {
+    const JSValue list = get_list(ctx, owner, node_is(node_of(owner), W_select) ? LIST_OPTIONS : LIST_FIELDS), length = get_length(ctx, list);
+    JS_FreeValue(ctx, list);
+    return JS_VALUE_GET_INT(length);
+}
+
 JSValue list_field(JSContext *ctx, JSValueConst owner, JSAtom name) {
     const JSValue list = get_list(ctx, owner, node_is(node_of(owner), W_select) ? LIST_OPTIONS : LIST_FIELDS);
     struct list *l = JS_IsException(list) ? NULL : JS_GetOpaque(list, list_class);
@@ -471,18 +477,15 @@ static JSValue set_length(JSContext *ctx, JSValueConst this, JSValueConst value)
 static int set_in_list(JSContext *ctx, JSValueConst object, JSAtom name, JSValueConst value, JSValueConst receiver, int flags) {
     struct list *l = JS_GetOpaque(object, list_class);
     const int index = engine_index(name);
-    if (index < 0) {
-        if (engine_inherits(ctx, object, name)) {  // like length
-            const JSValue proto = JS_GetPrototype(ctx, object);
-            const int result = JS_SetPropertyInternal(ctx, proto, name, JS_DupValue(ctx, value), receiver, flags);
-            JS_FreeValue(ctx, proto);
-            return result;
-        }
-        return JS_DefinePropertyValue(ctx, receiver, name, JS_DupValue(ctx, value), JS_PROP_C_W_E);
-    }
+    if (index < 0)
+        return engine_set(ctx, object, name, value, receiver, flags);
     if (l->kind != LIST_OPTIONS)
         return 1;
     fill(l);
+    if (index > l->count && node_of(value)) {
+        JS_FreeValue(ctx, set_length(ctx, object, JS_MKVAL(JS_TAG_INT, index)));
+        fill(l);
+    }
     struct node *old = index < l->count ? l->nodes[index] : NULL, *new = node_of(value);
     if (new)
         change_put(old ? old->parent : node_of(l->owner), old, new);

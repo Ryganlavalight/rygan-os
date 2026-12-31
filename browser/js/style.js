@@ -266,15 +266,16 @@ class CSSGroupingRule extends CSSRule {
     insertRule(text, index = 0) { return putRule(this, text, index); }
     deleteRule(index) { dropRule(this, index); }
 }
-class CSSConditionRule extends CSSGroupingRule { get conditionText() { return store(this).text.replace(/^@\S+\s*/, ''); } }
+const afterName = rule => store(rule).text.replace(/^@[\w-]+\s*/, '');
+class CSSConditionRule extends CSSGroupingRule { get conditionText() { return afterName(this); } }
 class CSSMediaRule extends CSSConditionRule { get media() { return mediaOf(this, () => this.conditionText); } }
 class CSSSupportsRule extends CSSConditionRule {}
 class CSSContainerRule extends CSSConditionRule {
     get containerName() { return /^(?!not\b)[^\s(]*(?=\s|$)/i.exec(this.conditionText)?.[0] ?? ''; }
     get containerQuery() { return this.conditionText.slice(this.containerName.length).trim(); }
 }
-class CSSLayerBlockRule extends CSSGroupingRule { get name() { return store(this).text.replace(/^@\S+\s*/, ''); } }
-class CSSLayerStatementRule extends CSSRule { get nameList() { return store(this).text.replace(/^@\S+\s*/, '').split(/\s*,\s*/); } }
+class CSSLayerBlockRule extends CSSGroupingRule { get name() { return afterName(this); } }
+class CSSLayerStatementRule extends CSSRule { get nameList() { return afterName(this).split(/\s*,\s*/); } }
 class CSSImportRule extends CSSRule {
     get href() { return /^@import\s+(?:url\()?\s*["']?([^"')\s]*)/i.exec(store(this).text)?.[1] ?? ''; }
     get styleSheet() { return null; }
@@ -282,13 +283,13 @@ class CSSImportRule extends CSSRule {
 class CSSFontFaceRule extends CSSRule {}
 class CSSPageRule extends CSSRule {}
 class CSSKeyframesRule extends CSSGroupingRule {
-    get name() { return store(this).text.replace(/^@\S+\s*/, ''); }
+    get name() { return afterName(this); }
     appendRule(text) { putRule(this, text, itemsOf(this).length); }
-    findRule(key) { return Array.prototype.find.call(this.cssRules, rule => rule.keyText === key) ?? null; }
+    findRule(key) { return Array.prototype.find.call(this.cssRules, rule => rule.keyText === cleanKey(`${key}`)) ?? null; }
 }
 class CSSKeyframeRule extends CSSRule { get keyText() { return store(this).text; } }
 class CSSNamespaceRule extends CSSRule {}
-class CSSPropertyRule extends CSSRule { get name() { return store(this).text.replace(/^@\S+\s*/, ''); } }
+class CSSPropertyRule extends CSSRule { get name() { return afterName(this); } }
 class CSSCounterStyleRule extends CSSRule {}
 for (const kind of [CSSStyleRule, CSSFontFaceRule, CSSPageRule, CSSKeyframeRule])
     show(kind.prototype, {
@@ -317,11 +318,16 @@ function objectOfRule(entry, around) {
     return entry.object;
 }
 const ruleData = (object, entry) => { assign(store(object), entry); store(object).entry = entry; };
+// Browsers write a question about the screen their own way: "all and (min-width:5px),(aspect-ratio:1/2" is "(min-width: 5px), (aspect-ratio: 1 / 2)".
+const cleanMedia = text => (text.trim() + ')'.repeat(Math.max(text.split('(').length - text.split(')').length, 0))).replace(/\s+/g, ' ')
+    .replace(/ ?, ?/g, ', ').replace(/ ?: ?/g, ': ').replace(/(\d) ?\/ ?(\d)/g, '$1 / $2').replace(/ ?([<>]=?|(?<![<>])=) ?/g, ' $1 ').replace(/\( /g, '(').replace(/ \)/g, ')').replace(/(^|, |^@media )all and /gi, '$1');
+const cleanKey = text => text.replace(/\bfrom\b/gi, '0%').replace(/\bto\b/gi, '100%').replace(/ ?, ?/g, ', ');
+const cleanRule = text => (/^@(media|container)\b/i.test(text) ? cleanMedia(text) : /^@layer\b/i.test(text) ? text.replace(/ ?, ?/g, ', ') : text).replace(/^(@\w+)\(/, '$1 (');
 const readRules = (text, isInFrames) => {
     const found = native.rules(text, isInFrames), list = [];
     for (let i = 0; i < found.length; i += 2)
         if (found[i][0] !== '@' || ruleKinds[atName(found[i])])
-            list.push({ text: found[i], body: found[i + 1] });
+            list.push({ text: isInFrames ? cleanKey(found[i]) : cleanRule(found[i]), body: found[i + 1] });
     return list;
 };
 const isFrames = owner => store(owner).kind?.[1] === 7;
@@ -343,7 +349,7 @@ function textOfRule(rule) {       // for scripts, so without what makes no sense
         return `${data.text} {\n${itemsOf(rule).map(entry => `  ${textOfRule(objectOfRule(entry, rule))}\n`).join('')}}`;
     if (!data.style && data.body === undefined)
         return `${data.text};`;
-    const body = data.style ? writeDeclarations(store(data.style).list) : data.kind[1] === 1 ? writeDeclarations(readDeclarations(data.body)) : data.body.trim();
+    const body = data.style ? writeDeclarations(store(data.style).list) : data.kind[1] === 1 || data.kind[1] === 8 ? writeDeclarations(readDeclarations(data.body)) : data.body.trim();
     return body ? `${data.text} { ${body} }` : `${data.text} { }`;
 }
 const sourceOf = entry => {       // for the browser
@@ -403,8 +409,8 @@ defineProperty(MediaList.prototype, Symbol.iterator, { value: listValues, writab
 const mediaOf = (object, read, write) => {
     const data = store(object);
     if (!data.media) {
-        const list = listOf(MediaList.prototype, () => read().split(/\s*,\s*/).filter(Boolean));
-        assign(store(list), { read, write });
+        const list = listOf(MediaList.prototype, () => cleanMedia(read()).split(', ').filter(Boolean));
+        assign(store(list), { read: () => cleanMedia(read()), write });
         data.media = list;
     }
     return data.media;
@@ -572,7 +578,7 @@ const queries = new Set();       // those that someone waits for
 show(window, {
     matchMedia(text) {
         const query = create(MediaQueryList.prototype);
-        store(query).media = `${text}`.trim().replace(/\s+/g, ' ');
+        store(query).media = cleanMedia(`${text}`.toLowerCase());
         store(query).before = query.matches;
         return query;
     },

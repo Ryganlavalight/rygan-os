@@ -5,10 +5,11 @@
 
 struct length {                  // like 10px, 50% or calc(100% - 10px)
     enum { FIXED, AUTO, NONE, MIN_CONTENT, MAX_CONTENT, FIT_CONTENT, STRETCH, SUM } kind;
-    float px, part;              // a fixed size, and how much of the space around it: 0.5 is half of that
+    float px, part;              // a fixed size, and how much of the space around it: 0.5 is half of that, and NO_PART is 0%
     int no_gap;                  // always 0. A gap could have anything in it, and then two that are the same look different
     const struct sum *sum;
 };
+#define NO_PART 1e-30f             // 0% isn't the same as 0: it also needs to know the whole
 float length_of(struct length length, float whole);  // NOTHING if it's not a size, or if it needs the whole and that's NOTHING
 int length_has_part(struct length length);
 
@@ -239,6 +240,7 @@ float letter_size(float size);                           // what letters with th
 float font_up(const struct font *font, float size);        // the same for a font
 float font_down(const struct font *font, float size);
 void style_again(struct node *top);                     // the same with a new state, like when the mouse is on it
+const struct style *style_hidden(struct node *node, word pseudo);  // even if it's in something hidden. Only scripts want to know that
 void style_rescue(void);                                // after a page has failed
 void styles_empty(void);
 void style_forget(struct node *node);                   // it isn't on the page any more

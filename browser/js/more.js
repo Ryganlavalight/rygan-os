@@ -255,7 +255,7 @@ class Performance extends EventTarget {
     now() { return native.clock(); }
     mark(name, options) { return noteEntry(performanceMark(name, options)); }
     measure(name, from, to) {
-        const wants = typeof from === 'object' && from !== null ? from : { start: from, end: to };
+        const wants = isObject(from) ? from : { start: from, end: to };
         const timeOf = (what, usual) => what === undefined ? usual : typeof what === 'number' ? what : pickEntries(entries, `${what}`, 'mark').pop()?.startTime
             ?? fail('SyntaxError', `Failed to execute 'measure' on 'Performance': The mark '${what}' does not exist.`);
         const end = wants.end === undefined && wants.duration !== undefined ? timeOf(wants.start, 0) + wants.duration : timeOf(wants.end, native.clock());
@@ -307,7 +307,7 @@ show(window, {
         return openedWindow();
     },
     postMessage(message, options, transfer) {
-        const wants = typeof options === 'object' && options !== null ? options : { targetOrigin: options, transfer };
+        const wants = isObject(options) ? options : { targetOrigin: options, transfer };
         const target = `${wants.targetOrigin ?? '/'}`, data = structuredClone(message, { transfer: wants.transfer ?? [] }), url = target === '*' || target === '/' ? null : readURL(target);
         if (target !== '*' && target !== '/' && !url)
             fail('SyntaxError', `Failed to execute 'postMessage' on 'Window': Invalid target origin '${target}' in a call to 'postMessage'.`);

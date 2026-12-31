@@ -14,7 +14,7 @@
     X(symbol) X(table) X(tbody) X(td) X(template) X(text) X(textarea) X(tfoot) X(th) X(thead) X(time) X(title) X(tr) X(track) \
     X(tspan) X(tt) X(u) X(ul) X(use) X(var) X(video) X(wbr) X(xmp) \
     /* attributes */ \
-    X(action) X(async) X(autofocus) X(defer) X(language) X(nomodule) X(sandbox) X(enctype) X(formaction) X(formenctype) X(formmethod) X(tabindex) X(align) X(alink) X(alt) X(background) X(bgcolor) X(border) X(cellpadding) X(cellspacing) X(charset) X(checked) \
+    X(MOVED) X(STATES) X(action) X(async) X(autofocus) X(defer) X(language) X(nomodule) X(sandbox) X(enctype) X(formaction) X(formenctype) X(formmethod) X(tabindex) X(align) X(alink) X(alt) X(background) X(bgcolor) X(border) X(cellpadding) X(cellspacing) X(charset) X(checked) \
     X(class) X(clear) X(color) X(cols) X(colspan) X(content) X(controls) X(cx) X(cy) X(d) X(data_src) X(data_srcset) \
     X(definitionurl) X(disabled) X(dx) X(dy) X(encoding) X(face) X(for) X(fx) X(fy) X(gradienttransform) X(gradientunits) \
     X(height) X(hidden) X(href) X(hspace) X(http_equiv) X(id) X(lang) X(loading) X(maxlength) X(media) X(method) X(multiple) X(name) \
@@ -113,10 +113,10 @@
     X(and) X(or) X(only) X(of) X(even) X(odd) X(screen) X(print) X(speech) X(any_hover) X(any_pointer) X(coarse) X(fine) \
     X(device_width) X(device_height) X(max_device_width) X(min_device_width) X(max_device_height) X(min_device_height) \
     X(orientation) X(landscape) X(portrait) X(prefers_color_scheme) X(prefers_contrast) X(prefers_reduced_motion) \
-    X(prefers_reduced_transparency) X(prefers_reduced_data) X(reduce) X(dark) X(light) X(no_preference) X(forced_colors) X(resolution) X(min_resolution) \
+    X(prefers_reduced_transparency) X(horizontal_viewport_segments) X(vertical_viewport_segments) X(reduce) X(dark) X(light) X(no_preference) X(forced_colors) X(resolution) X(min_resolution) \
     X(max_resolution) X(min_aspect_ratio) X(max_aspect_ratio) X(display_mode) X(browser) X(standalone) X(scripting) X(update) X(fast) \
-    X(monochrome) X(min_color) X(color_gamut) X(srgb) X(p3) X(dynamic_range) X(standard) X(inverted_colors) \
-    X(_webkit_min_device_pixel_ratio) X(_webkit_max_device_pixel_ratio) X(min__moz_device_pixel_ratio) X(selector) \
+    X(monochrome) X(min_color) X(color_gamut) X(srgb) X(p3) X(dynamic_range) X(standard) X(color_index) \
+    X(_webkit_device_pixel_ratio) X(_webkit_transform_3d) X(device_aspect_ratio) X(selector) \
     X(overflow_block) X(overflow_inline) X(accent) X(in) X(shorter) X(longer) X(increasing) X(decreasing) X(hue) X(xyz) \
     X(display_p3) X(srgb_linear) X(at) X(checkbox) X(radio) X(submit) X(reset) X(email) X(password) X(number) X(tel) \
     X(date) X(range) X(file) X(stylesheet) X(alternate) X(refresh) X(icon) X(viewport) X(description) X(text_html) X(application_xhtml_xml) \
