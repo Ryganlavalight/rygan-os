@@ -150,9 +150,9 @@ static struct builder *place_for(struct builder *b, int kind) {
     const int missing = around == TABLE_BOX || around == ROWS_BOX ? ROW_BOX : around == ROW_BOX ? CELL_BOX : TABLE_BOX;
     if (!b->between || b->between->block->kind != missing) {
         struct box *box = anonymous(missing, b->block->style, missing == ROW_BOX ? W_table_row : missing == CELL_BOX ? W_table_cell
-                                                              : b->lines ? W_inline_table : W_table);
+                                                              : b->open ? W_inline_table : W_table);
         box->own_flow = 1;
-        box->on_line = missing == TABLE_BOX && b->lines;
+        box->on_line = missing == TABLE_BOX && b->open;
         if (box->on_line)
             append(b->inner, box);
         else
@@ -211,10 +211,10 @@ static void count(const struct node *n, const struct style *s, const struct node
         any_counter(s->counter_increment[i].name, scope)->value += s->counter_increment[i].number;
         is_counted |= s->counter_increment[i].name == W_list_item;
     }
-    if (s->display == W_list_item && !is_counted && !part) {
+    if (s->display == W_list_item && !is_counted) {
         struct counter *c = any_counter(W_list_item, scope);
         c->value += c->step;
-        if (node_is(n, W_li) && node_value(n, W_value))
+        if (!part && node_is(n, W_li) && node_value(n, W_value))
             c->value = atoi(node_value(n, W_value));
     }
     for (int i = 0; i < s->set_count; i++)
@@ -228,8 +228,21 @@ static void add_letters(letters *to, const char *text, size_t length) {
 }
 
 static void add_letters_of_number(letters *to, int number, word type) {
+    static const struct { word name; const char *sign; } signs[] = { { W_disc, "\xe2\x80\xa2" }, { W_circle, "\xe2\x97\xa6" }, { W_square, "\xe2\x96\xaa" },
+                                                                    { W_disclosure_open, "\xe2\x96\xbe" }, { W_disclosure_closed, "\xe2\x96\xb8" } };
     char text[64];
     int length = 0;
+    for (size_t i = 0; i < sizeof signs / sizeof *signs; i++)
+        if (type == signs[i].name) {
+            add_letters(to, signs[i].sign, 3);
+            return;
+        }
+    if ((type == W_armenian || type == W_upper_armenian || type == W_lower_armenian) && number > 0 && number < 10000) {
+        for (int place = 3, unit = 1000; place >= 0; place--, unit /= 10)
+            if (number / unit % 10)
+                add_letters(to, text, write_utf8(text, (type == W_lower_armenian ? 0x560 : 0x530) + place * 9 + number / unit % 10));
+        return;
+    }
     if ((type == W_lower_alpha || type == W_lower_latin || type == W_upper_alpha || type == W_upper_latin || type == W_lower_greek) && number > 0) {
         const int greek = type == W_lower_greek, count = greek ? 24 : 26;
         uint32_t digits[16];
@@ -259,13 +272,13 @@ static void add_counter(letters *to, struct tokens in, int all) {
     struct tokens name = css_split(&in, ','), join = all ? css_split(&in, ',') : in, type = in;
     if (name.at >= name.end || name.at->kind != NAME)
         return;
-    const word style = type.at < type.end && type.at->kind == NAME ? type.at->name : W_decimal;
+    const word own = word_of(name.at->text, name.at->length), style = type.at < type.end && type.at->kind == NAME ? type.at->name : W_decimal;
     if (style == W_none)
         return;
     const struct counter *found[64];
     int count = 0;
     for (const struct counter *c = counters; c && count < 64; c = c->older)
-        if (c->name == name.at->name)
+        if (c->name == own)
             found[count++] = c;
     if (!count)
         add_letters_of_number(to, 0, style);
@@ -276,10 +289,12 @@ static void add_counter(letters *to, struct tokens in, int all) {
     }
 }
 
-static void add_quote(letters *to, const struct style *s, int open) {
+static void add_quote(letters *to, const struct style *s, int open, int is_shown) {
     static const char *const usual[] = { "\xe2\x80\x9c", "\xe2\x80\x9d", "\xe2\x80\x98", "\xe2\x80\x99" };
-    quote_depth -= !open && quote_depth;
-    if (s->quote_count >= 0) {
+    if (!open && !quote_depth)       // nothing is open
+        return;
+    quote_depth -= !open;
+    if (s->quote_count >= 0 && is_shown) {
         const int pairs = s->quote_count ? s->quote_count / 2 : 2, pair = quote_depth < pairs ? quote_depth : pairs - 1;
         if (s->quote_count && pairs)
             add_letters(to, s->quotes[pair * 2 + !open].text, s->quotes[pair * 2 + !open].length);
@@ -290,7 +305,7 @@ static void add_quote(letters *to, const struct style *s, int open) {
 }
 
 // Text on the page.
-static struct { const struct style *style; struct node *node; } first_letter;  // still to come
+static struct first { const struct style *style; struct node *node; } first_letter;  // still to come
 
 static struct box *text_box(const char *text, size_t length, const struct style *style, struct node *node, int part) {
     struct box *t = new_box(TEXT_BOX, node, style);
@@ -309,8 +324,28 @@ static int is_all_blank(const char *text, size_t length, const struct style *s) 
     return 1;
 }
 
-static int is_mark(char c) {
-    return c > ' ' && c < 127 && !is_letter(c) && !is_digit(c) && !strchr("$+<=>^`|~", c);
+// The kinds of marks that belong to a first letter: all in front of it, and those that don't open anything behind it.
+enum { NO_MARK, OPENS, OTHER_MARK };
+typedef struct { int len, size; uint32_t *points; void *mem; void *(*again)(void *, void *, size_t); } range;  // like CharRange in QuickJS
+void cr_init(range *r, void *mem, void *(*again)(void *, void *, size_t));
+int unicode_general_category(range *r, const char *name);
+static void *more_room(void *mem, void *old, size_t size) { return (void)mem, realloc(old, size); }
+
+static int mark_kind(uint32_t c) {
+    static const char *const kinds[] = { "Ps", "Pd", "Pe", "Pi", "Pf", "Po", "Pc" };
+    static range ranges[7];
+    if (c < 128 && (is_letter(c) || is_digit(c) || c <= ' '))
+        return NO_MARK;
+    for (int i = 0; i < 7; i++) {
+        if (!ranges[i].points) {
+            cr_init(&ranges[i], NULL, more_room);
+            unicode_general_category(&ranges[i], kinds[i]);
+        }
+        for (int k = 0; k + 1 < ranges[i].len && ranges[i].points[k] <= c; k += 2)
+            if (c < ranges[i].points[k + 1])
+                return i < 2 ? OPENS : OTHER_MARK;
+    }
+    return NO_MARK;
 }
 
 static const struct style *style_kept_blanks(const struct style *around) {
@@ -325,13 +360,17 @@ static size_t first_letter_end(const char *text, size_t length, size_t *start) {
     while (at < end && is_blank(*at))
         at++;
     *start = at - text;
-    while (at < end && (is_mark(*at) || !strncmp(at, "\xe2\x80", 2)))
-        read_utf8(&at, end);
-    if (at < end && !is_blank(*at))
-        read_utf8(&at, end);
+    for (const char *next = at; at < end; at = next) {
+        const uint32_t c = read_utf8(&next, end);
+        if (!mark_kind(c) && !(c < 128 ? is_blank(c) : c == 0xa0 || c == 0x3000 || (c >= 0x2000 && c <= 0x200a)))
+            break;
+    }
+    if (at == end)                   // nothing but marks
+        return *start;
+    read_utf8(&at, end);
     for (const char *next = at; at < end; at = next) {  // and what belongs to it
         const uint32_t c = read_utf8(&next, end);
-        if (c < 127 ? !is_mark(c) || strchr("([{-_", c) : c != 0x2019 && c != 0x201d && c != 0x203a && c != 0xbb && c != 0x2026)
+        if (!(c >= 0x300 && c < 0x370) && mark_kind(c) != OTHER_MARK)
             break;
     }
     return at - text;
@@ -362,15 +401,17 @@ static void add_text(struct builder *b, const char *text, size_t length, const s
     if (first_letter.style && !is_all_blank(text, length, style)) {  // like a big one at the start of a story
         const struct style *s = first_letter.style;
         size_t start, end = first_letter_end(text, length, &start);
-        struct box *big = new_box(s->floats != W_none ? FLOW_BOX : INLINE_BOX, first_letter.node, s);
-        big->part = 4;
-        big->on_line = 1;
-        big->own_flow = big->has_lines = big->kind == FLOW_BOX;
         first_letter.style = NULL;
-        append(place, big);
-        append(big, text_box(text + start, end - start, s, node, part));
-        text += end;
-        length -= end;
+        if (end > start) {
+            struct box *big = new_box(s->floats != W_none ? FLOW_BOX : INLINE_BOX, first_letter.node, s);
+            big->part = 4;
+            big->on_line = 1;
+            big->own_flow = big->has_lines = big->kind == FLOW_BOX;
+            append(place, big);
+            append(big, text_box(text + start, end - start, s, node, part));
+            text += end;
+            length -= end;
+        }
     }
     if (length)
         append(place, text_box(text, length, style, node, part));
@@ -398,6 +439,12 @@ static struct box *image_box(struct node *n, const struct style *s, struct file 
     return b;
 }
 
+static void add_made_text(struct builder *b, letters *text, const struct style *s, struct node *n, int part) {
+    if (text->count)
+        add_text(b, pool_copy(&layout_pool, text->items, text->count), text->count, s, n, part);
+    text->count = 0;
+}
+
 // What "content" says for ::before and ::after.
 static void add_content(struct builder *b, struct node *n, const struct style *s, int part) {
     struct tokens t = s->content;
@@ -411,30 +458,34 @@ static void add_content(struct builder *b, struct node *n, const struct style *s
             break;
         if (a->kind == STRING)
             add_letters(&text, a->text, a->length);
-        else if (a->kind == NAME && (a->name == W_open_quote || a->name == W_close_quote))
-            add_quote(&text, s, a->name == W_open_quote);
+        else if (a->kind == NAME && (a->name == W_open_quote || a->name == W_close_quote || a->name == W_no_open_quote || a->name == W_no_close_quote))
+            add_quote(&text, s, a->name == W_open_quote || a->name == W_no_open_quote, a->name == W_open_quote || a->name == W_close_quote);
         else if (a->kind == FUNCTION && (a->name == W_counter || a->name == W_counters))
             add_counter(&text, in, a->name == W_counters);
         else if (a->kind == FUNCTION && a->name == W_attr && in.at < in.end && node_value(n, in.at->name))
             add_letters(&text, node_value(n, in.at->name), strlen(node_value(n, in.at->name)));
-        else if ((a->kind == ADDRESS || a->kind == FUNCTION) && read_image(&copy, &(struct context){ s, s, 0 }, &image) && image.kind == FROM_ADDRESS)
+        else if ((a->kind == ADDRESS || a->kind == FUNCTION) && read_image(&copy, &(struct context){ s, s, 0 }, &image) && image.kind == FROM_ADDRESS) {
+            add_made_text(b, &text, s, n, part);
+            first_letter.style = NULL;
             append(line_place(b), image_box(n, style_anonymous(s, W_inline), page_file(image.address, image.length, PICTURES), part));
+        }
     }
-    if (text.count)
-        add_text(b, pool_copy(&layout_pool, text.items, text.count), text.count, s, n, part);
+    add_made_text(b, &text, s, n, part);
     free(text.items);
 }
 
 // The mark in front of an item of a list.
-static struct marker *make_marker(struct node *n, const struct style *item, const struct style *s) {
+static struct marker *make_marker(const struct style *item, const struct style *s) {
     struct marker *m = pool_take(&layout_pool, sizeof *m);
     const struct counter *c = find_counter(W_list_item);
     const word type = item->list_type;
+    struct file *picture = item->list_image.kind == FROM_ADDRESS ? page_file(item->list_image.address, item->list_image.length, PICTURES) : NULL;
     letters text = { 0 };
+    float ratio;
     m->style = s;
     m->kind = MARK_TEXT;
-    if (n->marker_style && n->marker_style->has_content) {
-        if (n->marker_style->has_content < 0)
+    if (s->has_content) {
+        if (s->has_content < 0)
             return NULL;
         for (const struct token *a = s->content.at; a < s->content.end; a += a->kind == FUNCTION ? a->length + 2 : 1) {
             if (a->kind == STRING)
@@ -442,12 +493,10 @@ static struct marker *make_marker(struct node *n, const struct style *item, cons
             else if (a->kind == FUNCTION && (a->name == W_counter || a->name == W_counters))
                 add_counter(&text, (struct tokens){ a + 1, a + 1 + a->length }, a->name == W_counters);
         }
-    } else if (item->list_image.kind == FROM_ADDRESS) {
-        float ratio;
-        m->image = page_file(item->list_image.address, item->list_image.length, PICTURES);
-        m->kind = m->image && picture_size(m->image, &m->w, &m->h, &ratio) ? MARK_IMAGE : DISC;
-        if (m->kind == MARK_IMAGE)
-            picture_fill_in(&m->w, &m->h, ratio, item->font_size, item->font_size);
+    } else if (picture && picture_size(picture, &m->w, &m->h, &ratio)) {
+        m->image = picture;
+        m->kind = MARK_IMAGE;
+        picture_fill_in(&m->w, &m->h, ratio, item->font_size, item->font_size);
         return m;
     } else if (item->list_mark) {
         add_letters(&text, item->list_mark, item->list_mark_length);
@@ -466,14 +515,13 @@ static struct marker *make_marker(struct node *n, const struct style *item, cons
     return m;
 }
 
-static void add_marker(struct builder *b, struct node *n) {
-    const struct style *item = n->style, *s = n->marker_style;
+static void add_marker(struct builder *b, struct node *n, const struct style *item, const struct style *s) {
     if (!s) {
         struct style *usual = style_anonymous(item, W_inline);
         usual->text_transform = W_none;
         s = usual;
     }
-    struct marker *m = make_marker(n, item, s);
+    struct marker *m = make_marker(item, s);
     if (!m)
         return;
     if (item->list_position == W_outside && item->display == W_list_item) {
@@ -551,7 +599,7 @@ static void add_inside(struct builder *b, struct node *n) {
         return;
     depth++;
     if (n->style && n->style->display == W_list_item)
-        add_marker(b, n);
+        add_marker(b, n, n->style, n->marker_style);
     if (n->before_style)
         add_box(b, n, n->before_style, 1);
     for (struct node *c = shown_first(n); c; c = shown_after(c))
@@ -686,6 +734,9 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
     b = place_for(b, box->kind);
     box->on_line = (is_on_line(s) || is_like_cell) && !box->stays_whole && !is_loose(box) && !holds_items(b->block);
     box->own_flow = has_own_flow(box, holds_items(b->block)) && !box->stays_whole;
+    const struct first before = first_letter;
+    if (box->kind != INLINE_BOX && (box->on_line || is_loose(box) || box->kind != FLOW_BOX))  // the first letter of what's around it isn't in there
+        first_letter.style = NULL;
     put(b, box);
     if (box->kind == INLINE_BOX) {
         struct open open = { box, b->open };
@@ -700,17 +751,23 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
         b->inner = open.box->parent;
         return;
     }
+    first_letter = is_loose(box) ? before : first_letter;
     if (is_made || (s->content_visibility == W_hidden && s->apart))
         return;
     box->centers = box->kind == FLOW_BOX && !part && node_is(n, W_button);
     struct builder in = { .block = box };
-    if (!part && n->letter_style && box->kind == FLOW_BOX)
+    if (is_loose(box))
+        first_letter.style = NULL;
+    if (!part && n->letter_style && (box->kind == FLOW_BOX || box->kind == CELL_BOX || box->kind == CAPTION_BOX))
         first_letter.style = n->letter_style, first_letter.node = n;
+    if (part && s->display == W_list_item)
+        add_marker(&in, n, s, NULL);
     if (part)
         add_content(&in, n, s, part);
     else
         add_inside(&in, n);
     finish(&in);
+    first_letter = is_loose(box) ? before : first_letter;
 }
 
 static void add_node(struct builder *b, struct node *n) {
@@ -726,6 +783,7 @@ static void add_node(struct builder *b, struct node *n) {
         struct builder *at = place_for(b, TEXT_BOX);
         struct box *end = new_box(n->name == W_br ? BREAK_BOX : CHANCE_BOX, n, n->style);
         end->on_line = 1;
+        first_letter.style = n->name == W_br ? NULL : first_letter.style;
         append(line_place(at), end);
         return;
     }

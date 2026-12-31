@@ -295,6 +295,7 @@ enum face_state face_state(const struct face *face, int is_needed);  // if it's 
 const struct face *face_make(const char *text, size_t length);  // a font that a script brings, written like @font-face. NULL if that makes no sense
 void face_use(const struct face *face, int is_used);  // whether the page has it
 int face_is_known(const struct face *face);
+void fonts_measure(const struct fonts *f);        // for a size that goes by its letters
 int fonts_need(const struct fonts *fonts, const char *text, size_t length, const struct face **needed, int most);  // the page's own fonts for that text
 void filters_forget(void);
 void fonts_forget(void);

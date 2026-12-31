@@ -299,18 +299,20 @@ void paint_mark(const struct marker *m, const struct style *s, float x, float y,
 void paint_marker(const struct box *b, struct move move) {
     const struct marker *m = b->marker;
     const struct style *s = m->style;
-    const float left = b->page_x + move.x + b->border[LEFT] + b->padding[LEFT], up = letters_up(s);
+    const float up = letters_up(s);
+    const int is_right = b->style->direction == W_rtl;
+    const float edge = b->page_x + move.x + m->side + (is_right ? b->w : 0);
     const float base = b->page_y + move.y + (b->base == NOTHING ? b->border[TOP] + b->padding[TOP] + up : b->base);
     if (m->kind == MARK_TEXT) {
-        paint_letters(s, m->text, m->length, left - text_width(s, m->text, m->length), base, real_color(s->text_fill, s));
+        paint_letters(s, m->text, m->length, edge - (is_right ? 0 : text_width(s, m->text, m->length)), base, real_color(s->text_fill, s));
     } else if (m->kind == MARK_IMAGE) {
-        const struct dots at = dots_of((struct area){ left - m->w - 7, base - m->h, m->w, m->h });
+        const struct dots at = dots_of((struct area){ edge + (is_right ? 7 : -m->w - 7), base - m->h, m->w, m->h });
         const struct paint paint = { .kind = PICTURE, .alpha = 1, .dots = picture_dots(m->image, at.wide, at.high), .wide = at.wide, .high = at.high,
                                      .from_window = { 1, 0, 0, 1, -at.x, -at.y } };
         if (paint.dots)
             draw_area(at, NULL, &paint);
     } else {
         const int part = up * 2 / 3, size = m->kind == OPENED || m->kind == CLOSED ? s->font_size * 0.66f : (part + 1) / 2;
-        paint_mark(m, s, left - part - 8 + 1, base - up + floorf(3 * (up - part) / 2), size);
+        paint_mark(m, s, edge + (is_right ? part + 8 - size : -part - 8) + 1, base - up + floorf(3 * (up - part) / 2), size);
     }
 }

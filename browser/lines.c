@@ -532,6 +532,7 @@ struct maker {
     float top;                   // of this line
     float left, right;           // how much of it is free
     float limit;                 // lines can't be longer than this, even if there's more room
+    float high;                  // this one needs at least so much room beside floats
     size_t first_level, first_group, first_later;
 };
 // Boxes in lines can have lines themselves. So these are for all lines that are being made, and everyone puts back what it took.
@@ -550,7 +551,7 @@ struct stop {                    // where a line ends
 };
 
 static void free_room(struct maker *m) {
-    const float high = max2(1, line_height_of(m->b->style));
+    const float high = max2(max2(1, line_height_of(m->b->style)), m->high);
     float left = m->x, right = m->x + m->w;
     flow_room(m->flow, m->y + m->top, high, &left, &right);
     m->left = left - m->x;
@@ -592,7 +593,7 @@ static struct stop fill(struct maker *m, size_t start, uint32_t letters, float i
                 continue;
             done = i + 1;
             set_sides(b, m->w);
-            if (!is_solid || used + loose_width(b, m->w, m->around_h) + b->margin[LEFT] + b->margin[RIGHT] <= m->right - m->left) {
+            if (!is_solid || (later.count == m->first_later && used + loose_width(b, m->w, m->around_h) + b->margin[LEFT] + b->margin[RIGHT] <= m->right - m->left)) {
                 put_float(m, b);
                 free_room(m);
             } else {
@@ -1162,6 +1163,7 @@ float layout_lines(struct box *b, struct flow *f, float x, float y, float w, flo
     free_room(&m);
     const int balanced = b->style->balances && !f->count ? balance(&m, indent, limits) : 0;
     for (int number = 0; i < l->bit_count; number++) {
+        const size_t pieces = l->piece_count, lines = l->count, sides = f->count;
         page_steps(1);
         free_room(&m);
         m.limit = number < balanced ? limits[number] : INFINITY;
@@ -1172,7 +1174,17 @@ float layout_lines(struct box *b, struct flow *f, float x, float y, float w, flo
             free_room(&m);
         }
         later.count = stop.later;
-        const float h = place_line(&m, i, letters, &stop, indent);
+        const float h = place_line(&m, i, letters, &stop, indent), left = m.left, right = m.right;
+        if (f->count && f->count == sides && h > max2(m.high, line_height_of(b->style))) {  // a high line can reach down to a float that begins there
+            m.high = h;
+            free_room(&m);
+            if (m.left > left || m.right < right) {
+                l->piece_count = pieces, l->count = lines, later.count = m.first_later;
+                number--;
+                continue;
+            }
+        }
+        m.high = 0;
         if (h)
             indent = 0;
         m.top = snap(m.top + h);

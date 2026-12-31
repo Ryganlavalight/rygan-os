@@ -1939,6 +1939,20 @@ static const char *end_of_tag(const char *at, const char *end) {  // behind its 
 
 // In XML, any part can end with "/>", what's between <![CDATA[ and ]]> has no codes, and scripts and style sheets do have some.
 // shortcut: mistakes don't stop the page, and names with a prefix don't work
+// How long the start of a name like svg:path is, if it stands for one of the languages that are known here.
+static size_t known_start(const char *text, const char *end, const char *name) {
+    size_t length = 0;
+    char search[60];
+    while (name + length < end && length < 20 && (is_letter(name[length]) || is_digit(name[length]) || name[length] == '-'))
+        length++;
+    if (name + length >= end || name[length] != ':')
+        return 0;
+    snprintf(search, sizeof search, "xmlns:%.*s=", (int)length, name);
+    const char *said = memmem(text, end - text, search, strlen(search));
+    said = said ? said + strlen(search) + 1 : end;
+    return end - said > 22 && !memcmp(said, "http://www.w3.org/", 18) ? length + 1 : 0;
+}
+
 char *html_from_xml(char *text, size_t *length) {
     static const char whole[] = " area base br col embed hr img input link meta param source track wbr ";
     const char *end = text + *length;
@@ -1965,14 +1979,16 @@ char *html_from_xml(char *text, size_t *length) {
             put_text(&out, code, replace_codes(code, strlen(code), 0));
             at += stop ? stop + 1 - at : 1;
         } else if (*at == '<' && end - at > 3 && (is_letter(at[1]) || at[1] == '/')) {
-            const char *stop = end_of_tag(at, end), *name = at + 1;
+            const char *stop = end_of_tag(at, end), *name = at + 1 + (at[1] == '/');
             size_t size = 0;
+            name += known_start(text, stop, name);
             char search[30];
             while (name + size < stop && !is_blank(name[size]) && name[size] != '/' && name[size] != '>')
                 size++;
-            snprintf(search, sizeof search, " %.*s ", (int)size, name);
+            snprintf(search, sizeof search, " %s%.*s ", at[1] == '/' ? "/" : "", (int)size, name);
             const int is_closed = stop - at > 3 && stop[-2] == '/';
-            put_text(&out, at, stop - at - (is_closed ? 2 : 0));
+            put_text(&out, at, 1 + (at[1] == '/'));
+            put_text(&out, name, stop - name - (is_closed ? 2 : 0));
             if (is_closed && !strstr(whole, search))
                 put_text(&out, "></", 3), put_text(&out, name, size);
             if (is_closed)

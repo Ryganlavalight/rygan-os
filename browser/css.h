@@ -3,10 +3,11 @@
 #include "dom.h"
 
 // A piece of a style sheet. Values stay lists of these, because some only make sense once it's known what they're for.
+#define NOT_WHOLE (~(word)0)
 struct token {
     enum { END_TOKEN, NAME, FUNCTION, AT, HASH, STRING, ADDRESS, NUMBER, PERCENT, SIZED, MARK, OPEN_, CLOSE } kind : 8;
     uint8_t space;               // there's one in front of it
-    word name;                   // in small letters. For SIZED it's the unit, and for marks and brackets the character
+    word name;                   // in small letters. For SIZED it's the unit, for marks and brackets the character, and for numbers NOT_WHOLE if they have a dot
     union {
         float number;
         uint32_t length;         // of the text. For a function or a bracket: how many tokens until it closes

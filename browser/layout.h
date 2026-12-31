@@ -41,12 +41,13 @@ struct marker {                  // in front of the items of a list
     size_t length;
     struct file *image;
     float w, h;
+    float side;                  // how far a float pushes it away
 };
 
 struct edge { float w; word style; uint32_t color; };   // a border that two cells share
 struct cell { struct box *box; int row, column, rows, columns; };
 struct table_row { struct box *box, *group; float y, h, base, down; int is_fixed; };  // base: where the letters of its cells stand
-struct column { struct box *box, *group; float x, w, least, most, part; int is_fixed, is_set; };  // part: like 0.2 for 20% of the table
+struct column { struct box *box, *group; float x, w, least, most, part, sides; int is_fixed, is_set; };  // part: like 0.2 for 20% of the table, `sides` comes on top of it
 struct table {
     struct cell *cells;
     struct table_row *rows;
@@ -200,5 +201,6 @@ float grid_width(struct box *b, int most);
 int is_safe(const struct box *around, const struct box *item, int is_down);  // it never stands over the start
 float layout_table(struct box *b, float w, float h, float least);
 float table_width(struct box *b, int most);          // 2: as wide as it can get
+float table_corner(const struct table *t, int row, int column, int is_upright);  // of its shared borders: how far they go into it
 void table_start(struct box *b);                      // which cell is where, and which borders they share
 float cut_into_columns(struct box *b, float inside, int count, float width_and_gap, float most_h);

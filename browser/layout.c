@@ -23,8 +23,12 @@ static int is_for_window(const struct node *n) {
     return n && (n == now.page.html || (n == now.page.body && now.page.html->style->overflow_x == W_visible));
 }
 
+static int is_table_part(const struct box *b) {
+    return b->kind == ROWS_BOX || b->kind == ROW_BOX || b->kind == COLUMNS_BOX || b->kind == COLUMN_BOX;
+}
+
 int cuts_off(const struct box *b, int is_down) {  // what's outside on that side
-    return ((is_down ? b->style->overflow_y : b->style->overflow_x) != W_visible || b->style->apart & APART_PAINT) && (b->part || !is_for_window(b->node));
+    return !is_table_part(b) && ((is_down ? b->style->overflow_y : b->style->overflow_x) != W_visible || b->style->apart & APART_PAINT) && (b->part || !is_for_window(b->node));
 }
 
 int scrolls(const struct box *b) { return cuts_off(b, 0); }
@@ -34,9 +38,6 @@ int is_scroller(const struct box *b) {
 }
 
 // Sizes.
-static int is_table_part(const struct box *b) {
-    return b->kind == ROWS_BOX || b->kind == ROW_BOX || b->kind == COLUMNS_BOX || b->kind == COLUMN_BOX;
-}
 
 void set_sides(struct box *b, float around) {
     const struct style *s = b->style;
@@ -407,7 +408,7 @@ static struct flow new_flow(void) {
 void flow_room(const struct flow *f, float y, float high, float *left, float *right) {
     for (size_t i = f->first; i < f->first + f->count; i++) {
         const struct floating *o = &floats.items[i];
-        if (o->top >= y + high || o->bottom <= y)
+        if (o->top >= y + high || o->bottom <= y || o->left >= o->right)
             continue;
         if (o->side == W_left)
             *left = max2(*left, o->right);
@@ -467,39 +468,42 @@ static float sum(struct strut s) {
     return s.most + s.least;
 }
 
-// Adds all margins that touch the one at the top of a block. Returns 1 if the one at its bottom touches them, too, because it's empty.
-// Without the margins, it would begin at y in the flow.
-static int margins_at_top(struct box *b, const struct flow *f, float around, float y, struct strut *s) {
+static float unknown_height(const struct box *b, float around_h);
+
+// Adds all margins that touch the one at the top of a block. Returns 1 if the one at its bottom touches them, too, because it's empty,
+// and 2 if it only has floats. Without the margins, it would begin at y in the flow.
+static int margins_at_top(struct box *b, const struct flow *f, float around, float around_h, float y, struct strut *s) {
     const struct style *style = b->style;
+    const float h = chosen_height(b, style->height, around_h), least = chosen_height(b, style->min_height, around_h);
     page_steps(1);
     set_sides(b, around);
     add_margin(s, b->margin[TOP]);
     if (b->own_flow || b->border[TOP] || b->padding[TOP] || (b->has_lines && !has_no_lines(b)))
         return 0;
-    int seen_float = 0;
+    int seen_float = 0, is_empty;
     for (struct box *c = b->has_lines ? NULL : b->first; c; c = c->next) {
         seen_float |= !is_out(c) && c->style->floats != W_none;
         if (is_out(c) || c->style->floats != W_none)
             continue;
         if ((c->style->clear != W_none && (seen_float || flow_bottom(f, c->style->clear) > y + sum(*s)))
-            || !margins_at_top(c, f, block_width(b, around, NOTHING) - across(b), y, s))
+            || !(is_empty = margins_at_top(c, f, block_width(b, around, NOTHING) - across(b), h == NOTHING ? unknown_height(b, around_h) : max2(h - upright(b), 0), y, s)))
             return 0;
+        seen_float |= is_empty == 2;
         add_margin(s, c->margin[BOTTOM]);
     }
-    const float h = chosen_height(b, style->height, NOTHING), least = chosen_height(b, style->min_height, NOTHING);
-    return !(b->border[BOTTOM] || b->padding[BOTTOM] || (h != NOTHING && h > 0) || (least != NOTHING && least > 0) || b->marker
-             || length_has_part(style->height) || style->ratio);
+    return b->border[BOTTOM] || b->padding[BOTTOM] || (h != NOTHING && h > 0) || (least != NOTHING && least > 0) || b->marker || style->ratio ? 0 : 1 + seen_float;
 }
 
 // Where it goes from left to right in the room that it has. Margins that are "auto" take what's free.
 static float block_x(const struct box *b, const struct style *around, float room) {
     const int auto_left = b->style->margin[LEFT].kind == AUTO, auto_right = b->style->margin[RIGHT].kind == AUTO;
     const float free = room - b->w - side_margins(b), left = max2(free, 0);
+    const float start = b->margin[LEFT] + (around->direction == W_rtl ? min2(free, 0) : 0);  // what's too wide sticks out on the left there
     const word way = block_way(b);
     if (auto_left)
-        return b->margin[LEFT] + (auto_right ? left / 2 : left);
+        return start + (auto_right ? left / 2 : left);
     if (auto_right)
-        return b->margin[LEFT];
+        return start;
     if (way != W_normal) {
         const word by = way == W_self_start || way == W_self_end ? b->style->direction : around->direction;
         const int turns = by == W_rtl && way != W_left && way != W_right;
@@ -507,8 +511,8 @@ static float block_x(const struct box *b, const struct style *around, float room
         return b->margin[LEFT] + (is_safe(b->parent, b, 0) ? left : free) * (turns ? 1 - part : part);
     }
     if (around->text_align == W__webkit_center)
-        return b->margin[LEFT] + left / 2;
-    return b->margin[LEFT] + (around->text_align == W__webkit_right || around->direction == W_rtl ? left : 0);
+        return start + left / 2;
+    return start + (around->text_align == W__webkit_right || around->direction == W_rtl ? left : 0);
 }
 
 static float lay_inside(struct box *b, struct flow *f, float x, float y, float h, int is_open, struct strut *under);
@@ -548,7 +552,7 @@ static void lay_block(struct box *b, struct flow *f, float x, float y, float aro
     if (shaped != NOTHING)
         natural = b->style->min_height.kind == AUTO ? max2(shaped, natural) : shaped;
     b->h = snap(h != NOTHING ? h : limited_height(b, natural, around_h));
-    b->under = is_closed || b->h > natural ? (struct strut){ 0 } : under;
+    b->under = is_closed || fabsf(b->h - natural) > 0.02f ? (struct strut){ 0 } : under;
     add_margin(&b->under, b->margin[BOTTOM]);
 }
 
@@ -559,11 +563,11 @@ static float lay_beside(struct box *b, const struct style *around, struct flow *
         flow_room(f, y, high, &left, &right);
         for (int again = 0;; again++) {
             const int is_free = left <= x && right >= x + w;
-            const float from = max2(left, x + b->margin[LEFT]), to = min2(right, x + w - b->margin[RIGHT]);
+            const float from = max2(left, x + max2(b->margin[LEFT], 0)), to = min2(right, x + w - max2(b->margin[RIGHT], 0));
             const int fits = !takes_all(b) && b->style->width.kind == AUTO && (b->kind == TABLE_BOX || !is_like_picture(b));
             const float wide = is_free ? block_width(b, w, around_h) : takes_all(b) ? limited_width(b, max2(to - from, across(b)), w)
                                : fits ? limited_width(b, fitting_width(b, to - from), w) : block_width(b, w, around_h);
-            const float next = is_free || wide <= to - from + 0.02f ? NOTHING : flow_next(f, y);
+            const float next = is_free || wide <= right - left + 0.02f ? NOTHING : flow_next(f, y);
             if (next != NOTHING) {
                 y = next;
                 break;
@@ -573,7 +577,7 @@ static float lay_beside(struct box *b, const struct style *around, struct flow *
             flow_room(f, y, max2(b->h, high), &left, &right);  // maybe there are more further down
             if ((left == old_left && right == old_right) || again > 4) {
                 b->x = is_free ? block_x(b, around, w) : block_way(b) != W_normal ? left - x + block_x(b, around, right - left)
-                       : max2(left - x, block_x(b, around, right - x));
+                       : max2(left - x, around->direction == W_rtl ? to - x - b->w : block_x(b, around, right - x));
                 if (!is_free && b->style->margin[LEFT].kind == AUTO)
                     b->x = from - x + max2(to - from - b->w, 0) / (b->style->margin[RIGHT].kind == AUTO ? 2 : 1);
                 return y;
@@ -594,7 +598,7 @@ static float lay_blocks(struct box *b, struct flow *f, float x, float y, float w
             float from = x, to = x + w;
             if (c->style->was_inline)
                 flow_room(f, y + here, 1 / 64.0f, &from, &to);
-            c->x = left + from - x;
+            c->x = left + (b->style->direction == W_rtl && c->style->was_inline ? to : from) - x;
             c->y = top + here;
             continue;
         }
@@ -605,7 +609,7 @@ static float lay_blocks(struct box *b, struct flow *f, float x, float y, float w
             continue;
         }
         struct strut all = margins;
-        const int is_empty = margins_at_top(c, f, w, y + pos, &all);
+        const int is_empty = margins_at_top(c, f, w, h, y + pos, &all);
         const float bottom = c->style->clear == W_none ? NOTHING : flow_bottom(f, c->style->clear);
         float at = is_open ? 0 : pos + sum(all);
         const int is_cleared = bottom != NOTHING && bottom - y > at;
@@ -633,7 +637,7 @@ static float lay_blocks(struct box *b, struct flow *f, float x, float y, float w
             // end long before, as long as that's not above this box.
             if (is_cleared || (bottom != NOTHING && y - top + sum(all) < bottom)) {
                 margins = (struct strut){ 0 };
-                margins_at_top(c, f, w, y + pos, &margins);
+                margins_at_top(c, f, w, h, y + pos, &margins);
                 add_margin(&margins, c->margin[BOTTOM]);
                 pos = at - sum(margins);
                 is_open = 0;
@@ -685,6 +689,11 @@ static float lay_inside(struct box *b, struct flow *f, float x, float y, float h
         const struct style *s = b->style;
         inside = line_height_of(s);
         b->base = b->border[TOP] + b->padding[TOP] + floorf((inside - letters_up(s) - letters_down(s)) / 2) + letters_up(s);
+    }
+    if (b->marker) {
+        float from = x, to = x + w;
+        flow_room(f, y - b->border[TOP] - b->padding[TOP] + (b->base == NOTHING ? 0 : b->base - letters_up(b->marker->style)), 1 / 64.0f, &from, &to);
+        b->marker->side = b->style->direction == W_rtl ? to - x - w : from - x;
     }
     if (b->style->line_clamp && b->style->display == W__webkit_box) {
         int lines = b->style->line_clamp;
@@ -931,6 +940,8 @@ static struct free free_place(const struct box *b, const struct box *parent, flo
     if (parent->kind == GRID_BOX)
         return (struct free){ start, end, align_in(parent, b, is_down) };
     const word way = is_down || b->style->was_inline ? W_normal : block_way(b);
+    if (parent->kind != FLEX_BOX && way == W_normal && !is_down && p->direction == W_rtl)
+        return (struct free){ 0, b->style->was_inline ? start : end, W_end };
     if (parent->kind != FLEX_BOX)
         return way == W_normal ? (struct free){ start, whole, W_start } : (struct free){ start, end, way };
     // In a flex box, it's where it would be as the only item.
@@ -1005,7 +1016,8 @@ static void lay_away(struct box *b, const struct box *parent, struct around a) {
         const int auto_left = s->margin[LEFT].kind == AUTO, auto_right = s->margin[RIGHT].kind == AUTO;
         b->margin[LEFT] += !auto_left ? 0 : auto_right ? max2(rest_x, 0) / 2 : rest_x;
         b->margin[RIGHT] += !auto_right ? 0 : auto_left ? rest_x - max2(rest_x, 0) / 2 : rest_x;
-        x += auto_left || auto_right ? 0 : by_side(s->justify_self, rest_x);
+        const int is_back = parent->style->direction == W_rtl && (s->justify_self == W_auto || s->justify_self == W_normal || s->justify_self == W_stretch);
+        x += auto_left || auto_right ? 0 : is_back ? rest_x : by_side(s->justify_self, rest_x);
     }
     if (top != NOTHING && bottom != NOTHING) {
         const int auto_top = s->margin[TOP].kind == AUTO, auto_bottom = s->margin[BOTTOM].kind == AUTO;
@@ -1028,7 +1040,7 @@ static void set_move(struct box *b, float w, float h) {  // position: relative
     if (s->position != W_relative)
         return;
     const float left = inset(s, LEFT, w), right = inset(s, RIGHT, w), top = inset(s, TOP, h), bottom = inset(s, BOTTOM, h);
-    b->move_x += left != NOTHING ? left : right != NOTHING ? -right : 0;
+    b->move_x += left != NOTHING && !(right != NOTHING && b->parent && b->parent->style->direction == W_rtl) ? left : right != NOTHING ? -right : 0;
     b->move_y += top != NOTHING ? top : bottom != NOTHING ? -bottom : 0;
 }
 

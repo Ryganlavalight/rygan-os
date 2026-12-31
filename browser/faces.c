@@ -320,6 +320,17 @@ int face_is_known(const struct face *face) {
     return is_known;
 }
 
+// For a size that goes by the letters of a font. It's ordered, even if nothing is written with it.
+void fonts_measure(const struct fonts *wanted) {
+    struct fonts *f = (struct fonts *)wanted;
+    for (int i = 0; i < f->count && !f->is_measured && !f->choices[i].font && !f->choices[i].file; i++)
+        if (!f->choices[i].is_known && is_for(f->choices[i].face, ' ')) {
+            look_for(&f->choices[i], f, 1);
+            i -= f->choices[i].font || f->choices[i].file;
+        }
+    f->is_measured = 1;
+}
+
 int fonts_need(const struct fonts *f, const char *text, size_t length, const struct face **needed, int most) {
     int count = 0;
     for (int i = 0; i < f->count && count < most; i++)

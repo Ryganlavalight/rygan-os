@@ -135,13 +135,18 @@ static const char *read_string(const char *at, const char *end, struct text *str
 static const char *read_address(const char *at, const char *end, struct text *address) {
     while (at < end && is_blank(*at))
         at++;
-    const char *start = at;
+    const char *start = at, *stop;
+    int is_bad = 0;
+    while (at < end && *at != ')' && !is_blank(*at)) {
+        is_bad |= *at == '"' || *at == '\'' || *at == '(' || (*at == '\\' && at + 1 < end && at[1] == '\n');
+        at += *at == '\\' && at + 1 < end ? 2 : 1;
+    }
+    for (stop = at; at < end && is_blank(*at);)
+        at++;
+    is_bad |= at < end && *at != ')';
     while (at < end && *at != ')')
         at += *at == '\\' && at + 1 < end ? 2 : 1;
-    const char *stop = at;
-    while (stop > start && is_blank(stop[-1]))
-        stop--;
-    *address = (struct text){ start, stop - start };
+    *address = is_bad ? (struct text){ 0 } : (struct text){ start, stop - start };
     return at + (at < end);
 }
 
@@ -156,6 +161,10 @@ struct tokens css_tokens(const char *at, size_t length) {
             at++;
             continue;
         }
+        if ((*at == '<' && end - at > 3 && !memcmp(at, "<!--", 4)) || (*at == '-' && end - at > 2 && !memcmp(at, "-->", 3))) {
+            at += *at == '<' ? 4 : 3;  // old pages hide their styles in a comment
+            continue;
+        }
         if (*at == '/' && at + 1 < end && at[1] == '*') {
             for (at += 2; at < end && !(*at == '*' && at + 1 < end && at[1] == '/');)
                 at++;
@@ -168,8 +177,10 @@ struct tokens css_tokens(const char *at, size_t length) {
         space = 0;
         const char c = *at, next = at + 1 < end ? at[1] : 0, after = at + 2 < end ? at[2] : 0;
         if (is_digit(c) || (c == '.' && is_digit(next)) || ((c == '+' || c == '-') && (is_digit(next) || (next == '.' && is_digit(after))))) {
+            const char *start = at;
             t->number = read_float(&at, end);
             t->kind = NUMBER;
+            t->name = memchr(start, '.', at - start) || memchr(start, 'e', at - start) || memchr(start, 'E', at - start) ? NOT_WHOLE : 0;
             if (at < end && *at == '%') {
                 t->kind = PERCENT;
                 at++;
@@ -191,8 +202,9 @@ struct tokens css_tokens(const char *at, size_t length) {
                     inside++;
                 if (t->name == W_url && inside < end && *inside != '"' && *inside != '\'') {
                     at = read_address(at, end, &text);
-                    t->kind = ADDRESS;
-                    t->text = css_address(text.at, &text.length);
+                    t->kind = text.at ? ADDRESS : MARK;
+                    t->name = text.at ? t->name : '\n';
+                    t->text = text.at ? css_address(text.at, &text.length) : NULL;
                     t->length = text.length;
                 }
             }
@@ -213,18 +225,13 @@ struct tokens css_tokens(const char *at, size_t length) {
         } else if (c == '@' && starts_name(at + 1, end)) {
             at = read_name(at + 1, end, &text);
             t->kind = AT;
+            t->text = text.at;
+            t->length = text.length;
             t->name = word_small(text.at, text.length);
         } else {
             t->kind = c == '(' || c == '[' || c == '{' ? OPEN_ : c == ')' || c == ']' || c == '}' ? CLOSE : MARK;
             t->name = (uint8_t)c;
             at++;
-            if (c == '<' && end - at >= 3 && !memcmp(at, "!--", 3)) {  // old pages hide their styles in a comment
-                at += 3;
-                list.count--;
-            } else if (c == '-' && end - at >= 2 && at[0] == '-' && at[1] == '>') {
-                at += 2;
-                list.count--;
-            }
         }
     }
     struct token *copy = pool_take(read_pool(), (list.count + 1) * sizeof *copy);
@@ -554,14 +561,14 @@ static int read_compound(struct tokens *t, struct compound *c, struct selector *
             selector->weight += 1 << 20;
             t->at++;
         } else if (is_mark(at, t->end, '.')) {
-            good = at + 1 < t->end && at[1].kind == NAME;
+            good = at + 1 < t->end && at[1].kind == NAME && !at[1].space;
             test.kind = CLASS;
             test.name = good ? word_of(at[1].text, at[1].length) : 0;
             selector->weight += 1 << 10;
             t->at += 2;
         } else if (is_mark(at, t->end, ':')) {
             t->at++;
-            good = read_state(t, &test, selector, how);
+            good = t->at < t->end && !t->at->space && read_state(t, &test, selector, how);
         } else if (at->kind == OPEN_ && at->name == '[') {
             good = read_attribute(at, t->end, &test);
             selector->weight += 1 << 10;
@@ -1208,6 +1215,18 @@ static void at_rule(word name, struct tokens prelude, struct tokens body, int ha
     }
 }
 
+// Cuts off the next rule: `in` is what's in its brackets. Inside of others and after an @, a ; ends it, too.
+static int next_rule(struct tokens *t, int can_end, struct tokens *prelude, struct tokens *in) {
+    const struct token *start = t->at, *at = start;
+    while (at < t->end && !(at->kind == OPEN_ && at->name == '{') && !((can_end || start->kind == AT) && is_mark(at, t->end, ';')))
+        at = after(at, t->end);
+    const int has_body = at < t->end && at->kind == OPEN_;
+    *prelude = (struct tokens){ start, at };
+    *in = has_body ? inside(at, t->end) : (struct tokens){ at, at };
+    t->at = at < t->end ? after(at, t->end) : t->end;
+    return has_body;
+}
+
 // Inside of a rule, `body` takes the declarations. They can be between other rules there.
 static void read_rules(struct tokens t, const struct place *place, void *list) {
     declarations *body = list;
@@ -1216,23 +1235,19 @@ static void read_rules(struct tokens t, const struct place *place, void *list) {
         return;
     depth++;
     while (t.at < t.end) {
-        const struct token *start = t.at, *at = start;
-        if (is_mark(start, t.end, ';') || start->kind == CLOSE) {
+        const struct token *start = t.at;
+        if (body && (is_mark(start, t.end, ';') || start->kind == CLOSE)) {  // anywhere else, they spoil the next rule
             t.at++;
             continue;
         }
-        // Up to the { of a rule, or to the ; after a declaration.
-        while (at < t.end && !(at->kind == OPEN_ && at->name == '{') && !is_mark(at, t.end, ';'))
-            at = after(at, t.end);
-        const int has_body = at < t.end && at->kind == OPEN_;
-        const struct tokens prelude = { start, at }, in = has_body ? inside(at, t.end) : (struct tokens){ at, at };
-        t.at = at < t.end ? after(at, t.end) : t.end;
+        struct tokens prelude, in;
+        const int has_body = next_rule(&t, body != NULL, &prelude, &in);
         if (start->kind == AT) {
             add_declarations(body, place);
-            at_rule(start->name, (struct tokens){ start + 1, at }, in, has_body, place, list);
+            at_rule(start->name, (struct tokens){ start + 1, prelude.end }, in, has_body, place, list);
             continue;
         }
-        const int custom = start->kind == NAME && is_mark(start + 1, at, ':') && start->length > 2 && start->text[0] == '-' && start->text[1] == '-';
+        const int custom = start->kind == NAME && is_mark(start + 1, prelude.end, ':') && start->length > 2 && start->text[0] == '-' && start->text[1] == '-';
         if (!has_body || custom) {
             if (custom && has_body) {  // --name: { ... } is a value, too
                 t.at = start;
@@ -1260,22 +1275,31 @@ static void read_rules(struct tokens t, const struct place *place, void *list) {
     depth--;
 }
 
-// They can only be at the start. Most style sheets don't have any.
+static int is_rule(word name) {  // that a browser knows
+    static const char *const names[] = { "media", "supports", "container", "layer", "keyframes", "-webkit-keyframes", "property", "font-face", "page", "counter-style",
+                                         "scope", "starting-style", "font-feature-values", "font-palette-values", "position-try", "view-transition", "namespace" };
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++)
+        if (!strcmp(names[i], word_text(name)))
+            return 1;
+    return 0;
+}
+
+// They can only be at the start, where nothing else is that counts. Most style sheets don't have any.
 size_t css_look_for_imports(const char *text, size_t length) {
     size_t before = 0;
     css_imports.count = 0;
     if (!memmem(text, length, "@import", 7))
         return 0;
-    struct tokens t = css_tokens(text, length);
-    while (t.at < t.end && t.at->kind == AT) {
-        const word name = t.at->name;
-        struct tokens one = css_split(&t, ';');
+    struct tokens t = css_tokens(text, length), one, in;
+    while (t.at < t.end) {
+        const word name = t.at->kind == AT ? t.at->name : 0;
+        const int has_body = next_rule(&t, 0, &one, &in);
+        int count;
         if (name == W_import && !before && one.at->text > text && one.at->text < text + length)
             before = one.at->text - text - 1;
-        one.at++;
         if (name == W_import)
-            read_import(one);
-        else if (name != W_layer && name != word_of("charset", 7))
+            read_import((struct tokens){ one.at + 1, one.end });
+        else if (has_body ? name ? is_rule(name) : css_selectors(one, &count) != NULL : name == word_of("namespace", 9))
             break;
     }
     return before;
@@ -1603,6 +1627,7 @@ static int is_only(const struct node *n, word name) {
 static int has_language(const struct node *n, const struct test *t) {
     for (; n; n = n->parent) {
         const char *value = n->kind == ELEMENT ? node_value(n, W_lang) : NULL;
+        value = value || n->kind != ELEMENT ? value : node_value(n, word_of("xml:lang", 8));
         const struct test range = { .how = '|', .any_case = 1, .value = t->value, .length = t->length };
         if (value)
             return has_text(value, strlen(value), &range);

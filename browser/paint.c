@@ -602,11 +602,16 @@ static void paint_edges(const struct box *b) {
             const float x = left + (column < t->column_count ? t->columns[column].x : column ? t->columns[column - 1].x + t->columns[column - 1].w : 0);
             const struct edge *up = row < t->row_count ? &t->beside[row * (t->column_count + 1) + column] : NULL;
             const struct edge *across = column < t->column_count ? &t->above[row * t->column_count + column] : NULL;
-            if (up && up->w > 0)
-                paint_edge((struct area){ x - up->w / 2, y, up->w, t->rows[row].h }, LEFT, shared_style(up->style), up->color);
-            if (across && across->w > 0)  // it goes on below the one beside it, so that there's no hole in the corner
-                paint_edge((struct area){ x - across->w / 2, y - across->w / 2, t->columns[column].w + across->w, across->w },
+            if (up && up->w > 0) {
+                const float more = table_corner(t, row, column, 1);
+                paint_edge((struct area){ x - up->w / 2, y - more, up->w, t->rows[row].h + more + table_corner(t, row + 1, column, 1) },
+                           LEFT, shared_style(up->style), up->color);
+            }
+            if (across && across->w > 0) {
+                const float more = table_corner(t, row, column, 0);
+                paint_edge((struct area){ x - more, y - across->w / 2, t->columns[column].w + more + table_corner(t, row, column + 1, 0), across->w },
                            TOP, shared_style(across->style), across->color);
+            }
         }
     }
 }
@@ -812,7 +817,7 @@ static void paint_part(const struct box *b, struct box *c, int phase) {
     if (phase == BLOCKS)
         paint_back(c);
     paint_inside(c, phase);
-    if (phase == LINES && !finding && outline_width_of(c->style)) {
+    if (phase == LINES && !finding && outline_width_of(c->style) && c->kind != COLUMN_BOX && c->kind != COLUMNS_BOX) {
         const struct look look = look_at(c, moved);
         paint_outline(&look);
     }

@@ -733,7 +733,8 @@ static int read_font(struct tokens *t, struct making *m) {
             s->small_caps = W_small_caps;
     // the families decide how big "medium" is, but they come last
     struct tokens families = *t;
-    while (families.at < families.end && !(families.at->kind == STRING || (families.at->kind == NAME && families.at > t->at)))
+    while (families.at < families.end && !(families.at->kind == STRING || (families.at->kind == NAME && families.at > t->at
+                                                                             && !(families.at[-1].kind == MARK && families.at[-1].name == '/'))))
         families.at++;
     struct tokens probe = families;
     if (!read_families(&probe, m) || !read_font_size(t, m) || (read_mark(t, '/') && !read_line_height(t, m)) || t->at != families.at) {
@@ -1448,8 +1449,17 @@ static int read_flex(struct tokens *t, struct making *m) {
     return 1;
 }
 
+static int read_whole(struct tokens *t, const struct context *c, float *number) {
+    if (t->at < t->end && t->at->kind == NUMBER && t->at->name == NOT_WHOLE)
+        return 0;
+    if (!read_number(t, c, number))
+        return 0;
+    *number = min2(max2(floorf(*number + 0.5f), -2147483520.0f), 2147483520.0f);  // so that it still fits in an int
+    return 1;
+}
+
 static int read_counts(struct tokens *t, struct making *m, int usual, const struct counts **result, int *result_count) {
-    struct counts counts[16];
+    struct counts counts[64];
     int count = 0;
     if (t->at < t->end && t->at->kind == NAME && t->at->name == W_none) {
         t->at++;
@@ -1457,10 +1467,11 @@ static int read_counts(struct tokens *t, struct making *m, int usual, const stru
         return 1;
     }
     while (t->at < t->end && t->at->kind == NAME) {
-        const word name = t->at++->name;
+        const word name = word_of(t->at->text, t->at->length);
         float number = usual;
-        read_number(t, &m->context, &number);
-        if (count < 16)
+        t->at++;
+        read_whole(t, &m->context, &number);
+        if (count < 64)
             counts[count++] = (struct counts){ name, number };
     }
     *result = style_keep(counts, count * sizeof *counts);
@@ -1867,12 +1878,6 @@ static int read_dashes(struct tokens *t, struct making *m) {
     m->style->dashes = style_keep(dashes, count * sizeof *dashes);
     m->style->dash_count = count;
     return count > 0;
-}
-
-static int read_whole(struct tokens *t, const struct context *c, float *number) {
-    if (t->at < t->end && t->at->kind == NUMBER && t->at->number != floorf(t->at->number))
-        return 0;
-    return read_number(t, c, number);
 }
 
 static int read_property(struct making *m, word property, struct tokens *t) {

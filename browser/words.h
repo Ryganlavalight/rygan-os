@@ -155,4 +155,5 @@
     X(fefuncr) X(fegaussianblur) X(feimage) X(femerge) X(femergenode) X(femorphology) X(feoffset) X(fetile) X(feturbulence) X(filterunits) X(primitiveunits) \
     X(in2) X(result) X(stddeviation) X(mode) X(operator) X(k1) X(k2) X(k3) X(k4) X(radius) X(tablevalues) X(slope) X(intercept) X(amplitude) X(exponent) \
     X(basefrequency) X(numoctaves) X(seed) X(xchannelselector) X(ychannelselector) X(color_interpolation_filters) X(flood_color) X(flood_opacity) \
-    X(values) X(marker_start) X(marker_mid) X(marker_end) X(markerwidth) X(markerheight) X(markerunits) X(refx) X(refy) X(orient)
+    X(values) X(marker_start) X(marker_mid) X(marker_end) X(markerwidth) X(markerheight) X(markerunits) X(refx) X(refy) X(orient) \
+    X(upper_armenian) X(lower_armenian) X(no_open_quote) X(no_close_quote)

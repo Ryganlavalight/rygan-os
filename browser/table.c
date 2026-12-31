@@ -227,6 +227,21 @@ static void add_to_column(struct column *c, float least, float most, float part,
     c->most = max2(c->most, c->least);
 }
 
+// How strong an edge is where some meet: the widest one goes on through the corner.
+static int is_stronger(const struct edge *a, const struct edge *b) {
+    return a && (!b || a->w > b->w || (a->w == b->w && strength(a->style) >= strength(b->style)));
+}
+
+// Where the edges at the start of a row and a column meet: how far an edge goes into that corner, or how far it stays away from it.
+float table_corner(const struct table *t, int row, int column, int is_upright) {
+    const int columns = t->column_count;
+    const struct edge *up = row ? &t->beside[(row - 1) * (columns + 1) + column] : NULL, *down = row < t->row_count ? &t->beside[row * (columns + 1) + column] : NULL;
+    const struct edge *left = column ? &t->above[row * columns + column - 1] : NULL, *right = column < columns ? &t->above[row * columns + column] : NULL;
+    const struct edge *high = is_stronger(up, down) ? up : down, *flat = is_stronger(left, right) ? left : right, *other = is_upright ? flat : high;
+    const int wins = is_upright ? !is_stronger(flat, high) : is_stronger(flat, high);
+    return other ? (wins ? 0.5f : -0.5f) * other->w : 0;
+}
+
 static float width_part(const struct style *s) {  // like 0.2 for 20%
     return s->width.kind == FIXED && s->width.part > NO_PART ? s->width.part : 0;
 }
@@ -286,6 +301,9 @@ static void measure_columns(struct box *b) {
         for (int k = 0; k < 2; k++) {
             const struct box *from = k ? c->group : c->box;
             const float w = from ? length_of(from->style->width, NOTHING) : NOTHING, part = from ? width_part(from->style) : 0;
+            const float low = from ? length_of(from->style->min_width, NOTHING) : NOTHING;
+            if (low != NOTHING && low > 0)
+                add_to_column(c, low, low, 0, 0);
             if (w != NOTHING && !c->is_fixed && from->style->width.kind != AUTO)
                 add_to_column(c, is_fixed ? w : 0, w, 0, 1);
             else if (part && !c->is_fixed)
@@ -316,6 +334,7 @@ static void measure_columns(struct box *b) {
                 least = most = chosen == NOTHING ? 0 : chosen;
                 if (chosen == NOTHING && !part)
                     continue;
+                column->sides = part && s->box_sizing == W_content_box ? across(c) : 0;
             } else {
                 const float limit = chosen_width(c, s->max_width, NOTHING), low = chosen_width(c, s->min_width, NOTHING);
                 least = max2(inside_width(c, 0), low == NOTHING ? 0 : low);
@@ -419,7 +438,7 @@ static void spread_fixed(struct table *t, float target) {
     int open = 0;
     for (int i = 0; i < t->column_count; i++) {
         struct column *c = &t->columns[i];
-        c->w = c->part ? c->part * target : c->is_fixed ? c->most : 0;
+        c->w = c->part ? c->part * target + c->sides : c->is_fixed ? c->most : 0;
         used += c->w;
         parts += c->part;
         open += !c->part && !c->is_fixed;
