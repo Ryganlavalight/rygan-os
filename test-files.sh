@@ -26,7 +26,7 @@ filer() {
         enter r e n a m e spc o l d spc o l d slash i n && saw 1 "^A folder can't go into itself" &&
         enter f o l d e r spc w e b && saw 1 "^There already is" &&
         enter f o l d e r spc o l d slash t w o slash x && saw 1 "^One of these folders is a file" &&
-        enter c l e a r && press w r i t e spc p a s t e d spc && sleep 2 && drag 68 80 100 80 && press ctrl-c ctrl-v ret &&
+        enter c l e a r && press w r i t e spc p a s t e d spc && sleep 2 && drag 132 80 164 80 && press ctrl-c ctrl-v ret &&
         saw 1 "^Saved in pasted" && enter r e a d spc p a s t e d && saw 1 "^write$" &&
         app 2 && filer 1 3 && filer 1 3 && filer 1 3 && filer 55 1 && filer 1 19 && sleep 1 &&
         app 1 && enter r e b o o t && saw 2 "^Type help" && sleep 1 &&

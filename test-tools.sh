@@ -102,6 +102,11 @@ app() {
     click 60 788 && click 60 $((642 + 24 * $1))
 }
 
+# Double-clicks on this icon of the desktop. 1 to 5 are the apps, and the programs come after them.
+icon() {
+    click 48 $((84 * $1 - 54)) && click 48 $((84 * $1 - 54))
+}
+
 # Types these letters.
 letters() {
     echo "$1" | sed 's/./&\n/g' | while IFS= read -r key; do

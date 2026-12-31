@@ -321,6 +321,10 @@ int file_exists(const char *name) {
     return files && *name && !is_folder(name) && find(name);
 }
 
+int files_are_busy(void) {
+    return lock;
+}
+
 const char *files_problem(void) {
     return files ? NULL : why_not;
 }

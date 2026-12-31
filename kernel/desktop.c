@@ -13,6 +13,9 @@
 #define WHEEL  3              // how many rows a step of the mouse wheel is
 #define SOON   20             // a new window opens after this many ticks, if nothing is in it until then
 #define CLOSE  (4 * CHAR_W)   // this much of a window's bar, at its right end, closes it. As much before that changes its size
+#define ICON   96             // how wide an icon on the wallpaper is with the space around it. This is room for names of 12
+#define ICON_HIGH 84          // letters in a line, and there are two lines
+#define DOT    3              // an icon is a picture of 16 x 16 dots, and each one takes this many pixels
 
 static const char pointer[18][13] = {
     "X           ",
@@ -62,8 +65,29 @@ static volatile struct {
 
 static struct window wallpaper, taskbar, menu;
 static int menu_open, chosen;      // chosen is the line in the menu that the pointer is on, or -1
-static struct item listed[FILES];  // the programs in the menu. They come first, and the apps are below them, so that those
-static int listed_count;           // always stay in the same places
+static struct item listed[FILES];  // the programs on the disk
+static int listed_count, in_menu;  // in_menu of them come first in the menu, so that the apps below stay in the same places
+static int marked = -1;            // the icon that someone clicked on, or -1
+
+// The icons of the apps, next to each other. Those of programs show the first letter of their name.
+static const char icons[16][APPS * 17] = {
+    "                |                |                |                |                ",
+    " XXXXXXXXXXXXXX |                |  XXXXXXXX      |     XXXXXX     |            XX  ",
+    " X            X |  XXXXX         |  X      XX     |   XX  XX  XX   |            XX  ",
+    " XXXXXXXXXXXXXX |  X    X        |  X      X X    |  X   X  X   X  |            XX  ",
+    " X            X |  X     XXXXXX  |  X      XXXX   |  X  X    X  X  |        XX  XX  ",
+    " X XX         X |  X          X  |  X         X   | XXXXXXXXXXXXXX |        XX  XX  ",
+    " X  XX        X |  XXXXXXXXXXXX  |  X XXXXXXX X   | X   X    X   X |        XX  XX  ",
+    " X   XX       X |  X          X  |  X         X   | X   X    X   X |    XX  XX  XX  ",
+    " X  XX        X |  X          X  |  X XXXXXXX X   | X   X    X   X |    XX  XX  XX  ",
+    " X XX   XXXX  X |  X          X  |  X         X   | X   X    X   X | XX XX  XX  XX  ",
+    " X            X |  X          X  |  X XXXXX   X   | XXXXXXXXXXXXXX | XX XX  XX  XX  ",
+    " X            X |  X          X  |  X         X   |  X  X    X  X  | XX XX  XX  XX  ",
+    " X            X |  XXXXXXXXXXXX  |  X         X   |  X   X  X   X  | XX XX  XX  XX  ",
+    " XXXXXXXXXXXXXX |                |  XXXXXXXXXXX   |   XX  XX  XX   | XXXXXXXXXXXXXX ",
+    "                |                |                |     XXXXXX     |                ",
+    "                |                |                |                |                ",
+};
 
 static uint32_t *picture;          // what belongs on the screen
 static uint32_t width, height;
@@ -198,8 +222,8 @@ static void draw_taskbar(void) {
 
 static void draw_menu(void) {
     fill(&menu, 0, 0, menu.width, menu.height, GREY);
-    for (int line = 0; line < listed_count + APPS; line++) {
-        const int app = line - listed_count;
+    for (int line = 0; line < in_menu + APPS; line++) {
+        const int app = line - in_menu;
         const uint32_t top = 1 + line * BAR, ink = line == chosen ? BLACK : GREY, paper = line == chosen ? GREY : BLACK;
         const char *name = app < 0 ? listed[line].name : apps[app].name;
         fill(&menu, 1, top, menu.width - 2, BAR, paper);
@@ -210,25 +234,105 @@ static void draw_menu(void) {
         if (app >= 0)
             write(&menu, TAB, top, key, line == chosen ? DARK : DIM, paper);
     }
-    if (listed_count)
-        fill(&menu, 1, 1 + listed_count * BAR, menu.width - 2, 1, DARK);
+    if (in_menu)
+        fill(&menu, 1, 1 + in_menu * BAR, menu.width - 2, 1, DARK);
     fill(&menu, menu.width - 1, 0, 1, menu.height, GREY);  // once more, because of long names
 }
 
-// Finds out which programs are on the disk.
-// shortcut: the menu only has as many as fit on the screen, give it a second column once someone has more
-static void open_menu(void) {
-    const int count = folder_list("", listed), most = (taskbar.y - 2) / BAR - APPS;
+// A panel of dots, 64 of them next to each other. Those that make up the name are lit.
+static uint32_t dot(uint32_t x, uint32_t y) {
+    uint32_t size = width / 64, column = x / size - 10, row = y / size - (height / size - 14) / 2;
+    if (x % size < 2 || y % size < 2)
+        return BLACK;
+    // A letter is 8 dots wide, and every ninth column stays dark.
+    return column < 45 && row < 16 && font[(uint8_t)"RYGAN"[column / 9]][row] & (0x80 >> column % 9) ? GREEN : PANEL;
+}
+
+static int icon_rows(void) {
+    return (taskbar.y - MARGIN) / ICON_HIGH;
+}
+
+// First come the apps, and then the programs.
+// shortcut: only as many as fit on the screen, about 100. Give them pages once someone has more
+static int icon_count(void) {
+    const int most = icon_rows() * (width / ICON);
+    return APPS + listed_count < most ? APPS + listed_count : most;
+}
+
+// Draws an icon on the wallpaper, or takes it away if there is no such icon anymore.
+static void draw_icon(int number) {
+    const int letters = ICON / CHAR_W;
+    const uint32_t left = number / icon_rows() * ICON, top = MARGIN + number % icon_rows() * ICON_HIGH;
+    for (uint32_t y = top; number >= 0 && y < top + ICON_HIGH; y++)
+        for (uint32_t x = left; x < left + ICON; x++)
+            wallpaper.picture[y * width + x] = dot(x, y);
+    if (number < 0 || number >= icon_count())
+        return;
+
+    char name[NAME_ROOM];  // as the font has it
+    int length = 0;
+    for (const char *at = number < APPS ? apps[number].name : listed[number - APPS].name; *at; length++)
+        at += font_char(at, NAME_ROOM, &name[length]);
+    if (*name >= 'a' && *name <= 'z')  // it looks better with a capital
+        *name += 'A' - 'a';
+
+    uint32_t *at = wallpaper.picture + top * width + left;
+    for (uint32_t y = 0; y <= 16 * DOT; y++)
+        for (uint32_t x = 0; x <= 16 * DOT; x++) {
+            const uint32_t row = y / DOT, column = x / DOT, color = number == marked ? DARK : PANEL;
+            const int is_dot = x % DOT && y % DOT, is_lit = is_dot && (number < APPS ? icons[row][number * 17 + column] == 'X'
+                : column - 4 < CHAR_W && font[(uint8_t)*name][row] & (0x80 >> (column - 4)));
+            at[y * width + (ICON - 16 * DOT) / 2 + x] = is_lit ? LIT : is_dot ? color : BLACK;
+        }
+
+    // A name that's too long for one line goes on in the second one, with its next word if there is a space.
+    for (int line = 0, start = 0; line < 2 && start < length; line++) {
+        int end = start + letters < length ? start + letters : length;
+        while (end < length && end > start && name[end] != ' ')
+            end--;
+        if (end == start)
+            end += letters;
+        for (int i = start; i < end; i++)
+            draw_char(at + (16 * DOT + 3 + line * CHAR_H) * width + (ICON - (end - start) * CHAR_W) / 2 + (i - start) * CHAR_W,
+                      width, 1, name[i], number == marked ? BLACK : GREY, number == marked ? GREY : BLACK);
+        start = end + (end < length && name[end] == ' ');
+    }
+}
+
+// Keeps the icons and the menu's list up to date with the programs on the disk. If someone else works with the files, that has
+// to wait, because the pointer would stop until they're done.
+static void find_programs(void) {
+    static uint64_t seen = -1, sum;
+    if (files_problem() || seen == file_changes || menu_open || files_are_busy())
+        return;
+    seen = file_changes;
+    const int before = icon_count(), count = folder_list("", listed);
+    uint64_t new = 0;  // a number that's different for other names, because most changes aren't about programs
     listed_count = 0;
-    for (int i = 0; i < count && listed_count < most; i++) {
+    for (int i = 0; i < count; i++) {
         struct item *program = &listed[listed_count];
         *program = listed[i];
         if (!ends_with(program->name, PROGRAM_ENDING))
             continue;
         program->name[strlen(program->name) - strlen(PROGRAM_ENDING)] = 0;
+        for (size_t at = 0; at <= strlen(program->name); at++)
+            new = (new ^ (uint8_t)program->name[at]) * 0x100000001b3 + 1;
         listed_count++;
     }
-    menu.height = (listed_count + APPS) * BAR + 2;
+    if (new == sum)
+        return;
+    sum = new;
+    marked = -1;
+    for (int i = 0; i < before || i < icon_count(); i++)
+        draw_icon(i);
+    show(&wallpaper);  // it's as big as the screen, so this is everything
+}
+
+// shortcut: the menu only has as many programs as fit on the screen, give it a second column once someone has more
+static void open_menu(void) {
+    const int most = (taskbar.y - 2) / BAR - APPS;
+    in_menu = listed_count < most ? listed_count : most;
+    menu.height = (in_menu + APPS) * BAR + 2;
     menu.y = taskbar.y - menu.height;
     menu_open = 1;
 }
@@ -434,9 +538,11 @@ static int open_browser(void) {
     return TERMINAL;
 }
 
-// The same for a program from the menu.
-static int open_program(const char *name) {
-    if (program_run(name, "") > 0)
+// The same for any app, or from APPS on, for a program from the disk.
+static int open_app(int number) {
+    if (number < APPS)
+        return number == BROWSER ? open_browser() : number;
+    if (program_run(listed[number - APPS].name, "") > 0)
         return -1;
     print("> ");
     return TERMINAL;
@@ -526,6 +632,17 @@ static int under_pointer(void) {
     return i;
 }
 
+// Someone pressed the button on the wallpaper. The first click on an icon marks it, and the second one opens it. Returns
+// which app should come to the front now, or -1.
+static int press_icon(void) {
+    const int before = marked, row = (int)(pointer_y - MARGIN) / ICON_HIGH;  // outside of the rows, there are no icons
+    const int icon = pointer_y >= MARGIN && row < icon_rows() ? (int)(pointer_x / ICON) * icon_rows() + row : -1;
+    marked = icon == before || icon >= icon_count() ? -1 : icon;
+    draw_icon(before);
+    draw_icon(marked);
+    return icon >= 0 && icon == before ? open_app(icon) : -1;
+}
+
 // The pointer moved without the button. The program whose window it's in gets to know that, and also when it leaves again.
 static void hover(void) {
     static int before = -1;
@@ -545,19 +662,16 @@ static void press(void) {
     if (menu_open) {
         menu_open = 0;
         if (chosen >= 0)
-            app = chosen < listed_count ? open_program(listed[chosen].name) : chosen - listed_count;
-        if (app == BROWSER)
-            app = open_browser();
+            app = open_app(chosen < in_menu ? APPS + chosen : chosen - in_menu);
     } else if (is_over(&taskbar)) {
         if (pointer_x < TAB)
             open_menu();
         else
             app = app_at(pointer_x / TAB);
+    } else if (under_pointer() < 0) {
+        app = press_icon();
     } else {
-        int i = under_pointer();
-        if (i < 0)
-            return;
-        app = open[i];
+        app = open[under_pointer()];
         struct window *window = &apps[app];
         grab_x = pointer_x - window->x;
         grab_y = pointer_y - window->y;
@@ -673,6 +787,7 @@ static void work(void) {
         }
         editor_show();
         filer_show();
+        find_programs();
         look_after_programs();
         if (ticks >= next_second) {
             next_second = ticks - ticks % TICKS_PER_SECOND + TICKS_PER_SECOND;
@@ -694,15 +809,6 @@ static void work(void) {
                 show(&apps[open[i]]);
             }
     }
-}
-
-// A panel of dots, 64 of them next to each other. Those that make up the name are lit.
-static uint32_t dot(uint32_t x, uint32_t y) {
-    uint32_t size = width / 64, column = x / size - 10, row = y / size - (height / size - 14) / 2;
-    if (x % size < 2 || y % size < 2)
-        return BLACK;
-    // A letter is 8 dots wide, and every ninth column stays dark.
-    return column < 45 && row < 16 && font[(uint8_t)"RYGAN"[column / 9]][row] & (0x80 >> column % 9) ? GREEN : PANEL;
 }
 
 struct text *desktop_open(int number, const char *name, size_t columns, size_t rows, int fills) {
@@ -759,7 +865,7 @@ const char *desktop_start(void) {
         set_up(window);  // once more when there is memory for its picture
         if (window->width > width || window->height > taskbar.y)
             return "This screen is too small for the desktop.\n";
-        window->x = within(app == TERMINAL ? 40 : app == FILER ? 120 : width - window->width - (app == EDITOR ? MARGIN : 40),
+        window->x = within(app == TERMINAL ? ICON + MARGIN : app == FILER ? 120 : width - window->width - (app == EDITOR ? MARGIN : 40),
                            width - window->width);
         window->y = within(app == MONITOR || app == FILER ? taskbar.y - window->height - 40 : 40, taskbar.y - window->height);
     }
@@ -794,6 +900,8 @@ const char *desktop_start(void) {
     for (uint32_t y = 0; y < height; y++)
         for (uint32_t x = 0; x < width; x++)
             wallpaper.picture[y * width + x] = dot(x, y);
+    for (int app = 0; app < APPS; app++)
+        draw_icon(app);
 
     pointer_x = width / 2;
     pointer_y = height / 2;

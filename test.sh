@@ -9,17 +9,17 @@ picture() {
 # The VM has 512 MB. The first mem has a typo in the middle, and the second one comes from the up arrow. The two files
 # on the empty disk are the programs, and one that's removed doesn't come back. Later, there is also one with what was typed.
 # QEMU takes a moment to type, so there is a sleep before the click that goes from the editor back to the terminal. Without
-# anyone at the keyboard, the snake runs into the wall after 5 seconds. At the end, the terminal's window is dragged away and
-# back, and then closed.
+# anyone at the keyboard, the snake runs into the wall after 5 seconds. Its icon takes the place of the one that's removed. At
+# the end, the terminal's window is dragged away and back, and then closed.
 {
     saw 1 "^Memory: 5[01][0-9] MB, [45][0-9][0-9] MB free. Self-test passed.$" && saw 1 "^Disk: 8 MB, 2 files.$" &&
-        saw 1 "^Type help" && sleep 1 && picture 1 && app 1 && picture 2 &&
+        saw 1 "^Type help" && sleep 1 && picture 1 && click 48 30 && picture 0 && click 48 30 && picture 2 &&
         enter h e l p spc a l l && saw 1 "^shutdown  turns the VM off$" &&
         enter m x m left backspace e && saw 2 "MB free" &&
         enter up && saw 3 "MB free" &&
         enter spc shift-w h a t && saw 1 "doesn't know \"What\"" &&
         enter u p t i m e && saw 1 "running for 0:0[0-9]:0*[1-9]" &&
-        enter r u n spc o o p s && saw 1 "^oops crashed. It used memory" && press esc && sleep 0.5 &&
+        icon 6 && saw 1 "^oops crashed. It used memory" && press esc && sleep 0.5 &&
         enter r e m o v e spc o o p s && saw 1 "^Removed.$" &&
         app 5 && app 1 && enter b u s y && saw 1 "^Working" && picture 3 && sleep 1 && picture 4 && saw 1 "^Done" &&
         enter w r i t e spc l i s t spc m i l k && saw 1 "^Saved in list.$" &&
@@ -29,9 +29,9 @@ picture() {
         enter r e a d spc l i s t && saw 1 "^milk$" && saw 1 "^eggs$" &&
         enter r e a d spc n o t e s && saw 1 "^jam$" && saw 1 "^uptime$" &&
         enter d e l e t e spc l i s t && saw 1 "^Deleted.$" &&
-        enter r u n spc s n a k e && saw 1 "^Game over" && press esc && sleep 1 &&
+        icon 6 && saw 1 "^Game over" && press esc && sleep 1 &&
         picture 5 && drag 300 50 500 250 && picture 6 && drag 500 250 300 50 && picture 7 &&
-        click 680 50 && picture 8 && app 1 &&
+        click 744 50 && picture 8 && app 1 &&
         enter h e l p && enter h e l p && enter m e m && sleep 0.5 && picture a && press pgup && picture b && press pgdn &&
         picture c && mouse 300 200 false && wheel up 4 && picture d && press x backspace && picture e &&
         enter h e l p spc a l l && for i in $(seq 11); do enter up; done && saw 13 "^crash     " && sleep 0.5 && press $(yes pgup | head -n 30) && sleep 2 && picture f &&
@@ -54,11 +54,16 @@ same() {
     cmp -s -n $((776 * 1280 * 3)) "$log.$1" "$log.$2"
 }
 
-# 1 is the desktop that we know. If you change that on purpose, put its new number here. In 1 and 8 there is no window. 3 and
-# 4 show the system monitor while a command kept the processor busy. The window is at one place in 5 and 7, and at another
+# Whether a picture has this number.
+known() {
+    [ "$(head -c $((776 * 1280 * 3)) "$log.$1" | cksum)" = "$2 2979840" ]
+}
+
+# 1 is the desktop that we know, and 8 is the same without the icon of the program that was removed. If you change them on
+# purpose, put their new numbers here. In 0, one click has marked an icon, and a second one opened the terminal in 2. 3 and 4
+# show the system monitor while a command kept the processor busy. The window is at one place in 5 and 7, and at another
 # one in 6.
-if [ "$(head -c $((776 * 1280 * 3)) "$log.1" | cksum)" != "1430380586 2979840" ] ||
-    ! same 1 8 || same 1 2 || same 3 4 || same 5 6 || ! same 5 7; then
+if ! known 1 3772584391 || ! known 8 765336805 || same 0 1 || same 0 2 || same 1 2 || same 3 4 || same 5 6 || ! same 5 7; then
     echo "FAILED. The desktop doesn't look right."
     exit 1
 fi

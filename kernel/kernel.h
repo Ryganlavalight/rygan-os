@@ -126,6 +126,7 @@ const char *file_load(const char *name, void *to, size_t room, size_t *size);  /
 const char *file_start(const void *data, size_t size);  // from now on, this is the RYGAN that starts. The one from the last CD
                                  // is number 2 in the menu
 extern volatile uint64_t file_changes;  // how many there have been
+int files_are_busy(void);        // whether you'd have to wait for them right now
 uint64_t files_size(uint64_t *count);  // how many bytes all the files have together
 char small(char c);              // if it's a capital, this is the small letter
 int begins(const char *text, const char *start);  // whether it does. Capitals don't matter
