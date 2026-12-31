@@ -503,26 +503,21 @@ static void take_page(void) {
     drop_page_data();
 }
 
-// Pictures and tables never run, and a website can say that about anything that isn't meant to be a script. Otherwise, a page
-// could run what someone else has put there.
-static int can_run(const char *header) {
-    const char *type = header_line(header, "content-type:");
-    return starts(header_line(header, "x-content-type-options:"), "nosniff") ? script_can_have(type)
-           : !starts(type, "image/") && !starts(type, "audio/") && !starts(type, "video/") && !starts(type, "text/csv");
-}
-
 static void take_file(int order) {
     struct file *f = orders[order];
     uint8_t *data = take(order);
     orders[order] = NULL;
     const char *type = data ? header_line((char *)data, "content-type:") : "";
     // Some websites send a page that says "not found" instead of a style sheet.
-    if (!data || *fetched.problem || status_of((char *)data) != 200 || (f->kind == STYLES && starts(type, "text/html"))
-        || (f->kind == SCRIPTS && !can_run((char *)data))) {
+    if (!data || *fetched.problem || status_of((char *)data) != 200 || (f->kind == STYLES && starts(type, "text/html"))) {
         free(data);
         data = NULL;
         ask(ASK_FETCH, order, 0, 0, 0);
     } else {
+        if (f->kind == SCRIPTS) {
+            f->type = pool_copy(&page_pool, type, strcspn(type, " \t;\r\n"));
+            f->is_strict = starts(header_line((char *)data, "x-content-type-options:"), "nosniff");
+        }
         fetched.size -= fetched.body;
         memmove(data, data + fetched.body, fetched.size + 1);
     }

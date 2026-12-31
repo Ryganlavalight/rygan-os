@@ -93,8 +93,23 @@ int engine_connect(JSContext *ctx, JSModuleDef *m) {
     return 1;
 }
 
+static int is_evaluating;
+
 JSValue engine_run(JSContext *ctx, JSModuleDef *m) {
-    return JS_EvalFunction(ctx, JS_NewModuleValue(ctx, m));
+    is_evaluating++;
+    const JSValue result = JS_EvalFunction(ctx, JS_NewModuleValue(ctx, m));
+    is_evaluating--;
+    return result;
+}
+
+int engine_promise(JSContext *ctx, JSValueConst promise) {
+    struct list_head *at;
+    list_for_each(at, &ctx->loaded_modules) {
+        const JSModuleDef *m = list_entry(at, JSModuleDef, link);
+        if (JS_IsObject(m->promise) && JS_VALUE_GET_PTR(m->promise) == JS_VALUE_GET_PTR(promise))
+            return OF_MODULE;
+    }
+    return is_evaluating && !ctx->rt->current_stack_frame ? OF_ENGINE : NO_MODULE;  // all others come from functions that are running
 }
 
 void engine_set_kind(JSContext *ctx, JSModuleDef *m, JSValueConst attributes) {
@@ -134,7 +149,9 @@ static int can_import(JSContext *ctx, JSJobEntry *job) {
 static void import(JSContext *ctx, JSJobEntry *job) {
     const int state = can_import(ctx, job);
     if (state > 0) {
+        is_evaluating++;
         run_job(job);
+        is_evaluating--;
     } else if (!state) {
         list_del(&job->link);
         list_add_tail(&job->link, &waiting);

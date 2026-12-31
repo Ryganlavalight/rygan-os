@@ -11,6 +11,9 @@ JSModuleDef *engine_module(JSContext *ctx, const char *text, size_t length, cons
 JSModuleDef *engine_need(JSModuleDef *module, int i);        // the modules that one needs, one after the other, and then NULL
 int engine_connect(JSContext *ctx, JSModuleDef *module);     // with those that it needs. 0 if one of them isn't here
 JSValue engine_run(JSContext *ctx, JSModuleDef *module);     // returns a promise
+// What a promise that failed has to do with modules. OF_MODULE: the one from engine_run(). OF_ENGINE: another one that QuickJS makes only for itself.
+enum { NO_MODULE, OF_MODULE, OF_ENGINE };
+int engine_promise(JSContext *ctx, JSValueConst promise);
 void engine_set_kind(JSContext *ctx, JSModuleDef *module, JSValueConst attributes);  // like { type: "json" }
 
 // Runs what's waiting in the queue: what comes after an await, for example. Returns 0 if there was nothing. An import() waits until

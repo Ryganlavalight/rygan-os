@@ -8,6 +8,7 @@ struct module {
     JSModuleDef *read;           // once it's here
     JSValue error, attributes;
     int is_broken, is_connected;
+    int is_lost;                 // it's broken because a file is missing
     uint32_t seen;               // by the last walk through all that belong together. They can need each other in circles
     struct module **needs;
     int need_count, need_room;
@@ -75,31 +76,47 @@ void module_needs(const char *address, JSValueConst attributes) {
     add_need(reading, m);
 }
 
-static void look_at_file(struct module *m) {
-    if (m->read || m->is_broken || !m->file)
-        return;
-    if (m->file->state == MISSING) {
-        JS_ThrowTypeError(scripts, "Failed to fetch dynamically imported module: %s", m->address);
-        m->error = JS_GetException(scripts);
-        m->is_broken = 1;
-    }
-    if (m->file->state != HERE)
-        return;
-    chars text = { 0 };
+enum { CODE, DATA, RULES, UNKNOWN };
+
+static int kind_of(const struct module *m) {  // what the page expects: { type: "json" } or { type: "css" }, or a script
     const JSValue type = JS_IsObject(m->attributes) ? JS_GetPropertyStr(scripts, m->attributes, "type") : JS_UNDEFINED;
     const char *name = JS_IsString(type) ? JS_ToCString(scripts, type) : NULL;
-    for (const char *c = "export default "; name && !strcmp(name, "json") && *c; c++)
-        ADD(&text) = *c;
+    const int kind = !name ? CODE : !strcmp(name, "json") ? DATA : !strcmp(name, "css") ? RULES : UNKNOWN;
     JS_FreeCString(scripts, name);
     JS_FreeValue(scripts, type);
-    if (!text.count) {
+    return kind;
+}
+
+static int is_right(const char *type, int kind) {  // whether that's what its website calls it
+    const size_t length = strlen(type);
+    return kind == CODE ? length && is_javascript(type) : kind == RULES ? !strcasecmp(type, "text/css")
+           : kind == DATA && length > 5 && (!strcasecmp(type + length - 5, "/json") || !strcasecmp(type + length - 5, "+json"));
+}
+
+static void look_at_file(struct module *m) {
+    if (m->read || m->is_broken || !m->file || (m->file->state != HERE && m->file->state != MISSING))
+        return;
+    const int kind = kind_of(m);
+    if (m->file->state == MISSING || (m->file->type && !is_right(m->file->type, kind))) {
+        m->is_broken = m->is_lost = 1;
+        return;
+    }
+    if (kind == CODE) {
         read_module(m, (const char *)m->file->data, m->file->size);
         return;
     }
-    for (size_t i = 0; i <= m->file->size; i++)
-        ADD(&text) = i < m->file->size ? m->file->data[i] : 0;
-    read_module(m, text.items, text.count - 1);
-    free(text.items);
+    // Others become a small script with what's in the file.
+    const JSValue value = JS_NewStringLen(scripts, (const char *)m->file->data, m->file->size), quoted = JS_JSONStringify(scripts, value, JS_UNDEFINED, JS_UNDEFINED);
+    const char *start = kind == RULES ? "const sheet = new CSSStyleSheet(); export default sheet; sheet.replaceSync(" : "export default JSON.parse(";
+    size_t length;
+    const char *inside = JS_ToCStringLen(scripts, &length, quoted);
+    char *text = heap_take(length += strlen(start) + 3);
+    sprintf(text, "%s%s);", start, inside);
+    read_module(m, text, length - 1);
+    heap_give_back(text, length);
+    JS_FreeCString(scripts, inside);
+    JS_FreeValue(scripts, quoted);
+    JS_FreeValue(scripts, value);
 }
 
 static int look_through(struct module *m, int connects) {  // the state of this one with all that it needs
@@ -117,6 +134,7 @@ static int look_through(struct module *m, int connects) {  // the state of this 
         state = one < state ? one : state;
         if (one < 0 && !m->is_broken) {
             m->is_broken = 1;
+            m->is_lost = m->needs[i]->is_lost;
             m->error = JS_DupValue(scripts, m->needs[i]->error);
         }
     }
@@ -138,13 +156,17 @@ int module_state(struct module *m) {
     return look_through(m, 1);
 }
 
+int module_is_lost(const struct module *m) { return m->is_lost; }
+
 void module_run(struct module *m) {
+    if (m->is_lost)
+        return;
     if (m->is_broken || !m->read) {
         JS_Throw(scripts, JS_DupValue(scripts, m->error));
         script_failed();
         return;
     }
-    const JSValue result = engine_run(scripts, m->read);  // a promise. If nobody looks at it, script.c does
+    const JSValue result = engine_run(scripts, m->read);  // a promise. If it fails, script.c hears of that
     if (JS_IsException(result))
         script_failed();
     JS_FreeValue(scripts, result);
@@ -171,7 +193,9 @@ int module_import(JSContext *ctx, const char *from, const char *name, JSValueCon
     if (!m->read && JS_IsUndefined(m->attributes))
         m->attributes = JS_DupValue(ctx, attributes);
     const int state = module_state(m);
-    if (state < 0)
+    if (state < 0 && m->is_lost)
+        JS_ThrowTypeError(ctx, "Failed to fetch dynamically imported module: %s", m->address);
+    else if (state < 0)
         JS_Throw(ctx, JS_DupValue(ctx, m->error));
     return state;
 }

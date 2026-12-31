@@ -50,7 +50,8 @@ static int is_too_long(JSRuntime *rt, void *unused) {
 static void note_lost(JSContext *ctx, JSValueConst promise, JSValueConst reason, JS_BOOL is_handled, void *unused) {
     (void)unused;
     if (!is_handled) {
-        ADD(&lost) = (struct lost){ JS_DupValue(ctx, promise), JS_DupValue(ctx, reason) };
+        if (engine_promise(ctx, promise) != OF_ENGINE)
+            ADD(&lost) = (struct lost){ JS_DupValue(ctx, promise), JS_DupValue(ctx, reason) };
         return;
     }
     for (size_t i = 0; i < lost.count; i++)
@@ -167,7 +168,7 @@ static void work(void) {
         while (lost.count) {
             const JSValue promise = lost.items[lost.count - 1].promise, reason = lost.items[lost.count - 1].reason;
             lost.count--;
-            script_tell(HOOK_error, 3, (JSValue[]){ JS_NewString(scripts, "unhandledrejection"), reason, promise });
+            script_tell(HOOK_error, 3, (JSValue[]){ JS_NewString(scripts, engine_promise(scripts, promise) == OF_MODULE ? "error" : "unhandledrejection"), reason, promise });
         }
     } while (!is_off && engine_work(scripts));
     slots_rest();
@@ -242,6 +243,14 @@ static void fire(struct node *node, const char *type) {
     script_hook(HOOK_fire, 2, (JSValue[]){ object_of(scripts, node), JS_NewString(scripts, type) });
 }
 
+// Pictures and tables never run, and a website can say that about anything that isn't meant to be a script. Otherwise, a page
+// could run what someone else has put there.
+static int can_run(const struct file *f) {
+    const char *type = f->type ? f->type : "";
+    return f->state == HERE && (f->is_strict ? *type && is_javascript(type) : strncasecmp(type, "image/", 6) && strncasecmp(type, "audio/", 6)
+                                                                              && strncasecmp(type, "video/", 6) && strcasecmp(type, "text/csv"));
+}
+
 // Runs a script that has everything it needs.
 static void run_text(const struct run *r, const char *text, size_t length, const char *address) {
     struct node *before = running;
@@ -268,7 +277,7 @@ static void run(struct run r) {
         if (!is_off)
             module_run(r.module);
         end_script();
-    } else if (r.file && r.file->state == HERE) {
+    } else if (r.file && can_run(r.file)) {
         size_t length;                       // it can be written with other characters than UTF-8
         struct chunk *chunk = chunk_new(r.file->size), *before = read_into(chunk);
         const char *text = html_clean(r.file->data, r.file->size, &length);
@@ -283,15 +292,16 @@ static void run(struct run r) {
         heap_give_back(text, length + 1);
         return;
     }
-    if (r.file)
-        fire(r.node, r.file->state == HERE && !(r.module && module_state(r.module) < 0) ? "load" : "error");
+    const int is_lost = r.module ? module_is_lost(r.module) : !can_run(r.file);
+    if (r.file || is_lost)
+        fire(r.node, is_lost ? "error" : "load");
 }
 
 static int is_here(const struct run *r) {
     return r->module ? module_state(r->module) != 0 : !r->file || r->file->state == HERE || r->file->state == MISSING;
 }
 
-static int is_javascript(const char *type) {  // the names that others gave it, too
+int is_javascript(const char *type) {
     static const char *const names[] = { "text/javascript", "application/javascript", "application/ecmascript", "application/x-ecmascript",
         "application/x-javascript", "text/ecmascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2", "text/javascript1.3",
         "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript", "text/x-ecmascript", "text/x-javascript" };
@@ -367,12 +377,6 @@ static int run_loose(void) {     // returns whether there was one
         return 1;
     }
     return 0;
-}
-
-int script_can_have(const char *type) {
-    char name[40];
-    snprintf(name, sizeof name, "%.*s", (int)strcspn(type, " \t;\r\n"), type);
-    return is_javascript(name) || !strcasecmp(name, "application/json") || !strcasecmp(name, "text/json");  // modules can be JSON
 }
 
 void scripts_leave(void) {

@@ -21,7 +21,7 @@ void script_found(struct node *script, int by_page);  // it's on the page now, s
 struct node *script_now(void);   // the one that's running, or NULL
 void scripts_rest(void);         // nothing runs now, so what nobody needs any more can go
 void script_write(const char *text, size_t length);  // document.write()
-int script_can_have(const char *type);  // whether a file of this type can be a script, like "text/javascript; charset=utf-8"
+int is_javascript(const char *type);  // the names that others gave it, too, and an empty one
 void scripts_leave(void);        // another page comes now, so this one's scripts can still save something
 
 // Functions in js/end.js that the browser calls.
@@ -72,6 +72,7 @@ struct module;
 struct module *module_of(const char *address);  // the one that's there. It gets loaded
 struct module *module_inline(const char *text, size_t length);
 int module_state(struct module *m);  // 1 if it's here with all that it needs, 0 if not yet, or -1 if something is missing or broken
+int module_is_lost(const struct module *m);  // whether a file is missing
 void module_run(struct module *m);
 void modules_stop(void);
 

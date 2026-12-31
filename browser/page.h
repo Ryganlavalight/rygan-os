@@ -13,6 +13,8 @@ struct file {
     struct picture *picture;     // picture.c
     float y;                     // where on the page the picture is, or 0 if nobody knows
     int can_wait;                // it's only needed when someone gets near
+    const char *type;            // of a script: what its website calls it, like "text/javascript", or NULL if nobody knows
+    int is_strict;               // and the website says that it's never anything else
 };
 struct page_state {
     struct page page;

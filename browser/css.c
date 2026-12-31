@@ -106,7 +106,11 @@ static const char *read_string(const char *at, const char *end, struct text *str
             at++;
         }
     *string = (struct text){ start, at - start };
-    const char *after = at + (at < end && *at == quote);
+    if (at < end && *at == '\n') {
+        *string = (struct text){ 0 };
+        return at;
+    }
+    const char *after = at + (at < end);
     if (escapes) {
         char *copy = pool_take(read_pool(), (at - start) * 3 + 8);
         size_t length = 0;
@@ -189,7 +193,8 @@ struct tokens css_tokens(const char *at, size_t length) {
             }
         } else if (c == '"' || c == '\'') {
             at = read_string(at, end, &text);
-            t->kind = STRING;
+            t->kind = text.at ? STRING : MARK;
+            t->name = text.at ? 0 : '\n';
             if (list.count > 1 && t[-1].kind == FUNCTION && t[-1].name == W_url)
                 text.at = css_address(text.at, &text.length);
             t->text = text.at;
@@ -914,6 +919,8 @@ static struct declaration *read_declaration(struct tokens t) {
     d->value = (struct tokens){ name + 2, t.end };
     for (const struct token *a = d->value.at; a < d->value.end; a++) {
         d->has_var |= a->kind == FUNCTION && a->name == W_var;
+        if (is_mark(a, t.end, '\n'))  // a text that doesn't end
+            return NULL;
         if (is_mark(a, t.end, '!') && a + 2 == t.end && a[1].kind == NAME && same(a[1].text, a[1].length, "important")) {
             d->important = 1;
             d->value.end = a;
