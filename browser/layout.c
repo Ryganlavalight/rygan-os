@@ -754,7 +754,8 @@ static void center_inside(struct box *b) {
     const float free = b->h - b->known.inside;
     const word way = b->centers ? W_space_around : b->kind == FLOW_BOX && !b->is_anonymous ? b->style->align_content : W_normal;
     const int stays_in = b->style->safe & SAFE_CONTENT << 1 || way == W_space_around || way == W_space_evenly;
-    push_down(b, by_side(way, stays_in ? max2(free, 0) : free) - b->down);
+    if (!b->legend)              // with a title, `down` is where the border begins
+        push_down(b, by_side(way, stays_in ? max2(free, 0) : free) - b->down);
 }
 
 static int is_known(struct box *b, float w, float h, int h_counts, float around_w, float around_h) {
