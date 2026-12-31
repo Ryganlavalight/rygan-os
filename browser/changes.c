@@ -135,6 +135,7 @@ static void enter(struct node *top) {
         look_at(n);
         if (n->kind == ELEMENT && n->name == W_script)
             ADD(&new_scripts) = n;
+        now.wants_keys |= n->kind == ELEMENT && !now.had_first && node_has(n, W_autofocus);
         if ((svg_waits && n->space == SVG && n->id) || (field_is(n) && states_of(checks) & ~ITSELF))
             news |= LOOKS;
         if (node_is(n, W_input) && n->state & CHECKED)

@@ -659,8 +659,13 @@ static void paint(int only_field) {
 
 // Gives everything on the page its place, and shows it.
 static void find_places(void) {
-    const int is_first = !is_shown, gets_keys = is_first && page_start_focus();
+    const int is_first = !is_shown;
+    int gets_keys = is_first && page_start_focus(0);
     page_settle();
+    if (now.wants_keys && page_start_focus(1)) {
+        gets_keys = 1;
+        page_settle();
+    }
     if (now.list.select && !now.list.select->box)  // the page doesn't show it any more
         now.list.select = NULL;
     is_shown = 1;

@@ -47,12 +47,13 @@ pages = {
         <option>Today<option value=always>All days</select><p><label><input type=checkbox name=sure>Sure</label><p><button name=go>Go</button></form>""",
     "/again": "<title>Second try</title>",
     "/scripts": """<title>Scripts</title><style>button, input { position: fixed; left: 100px; top: 100px; width: 200px; height: 50px }
-        input { top: 200px }</style><button>Click</button><input><script>
+        input { top: 200px }</style><button>Click</button><script>
         document.querySelector("button").onclick = event => document.title = `Clicked at ${event.offsetX > 0}`;
-        document.querySelector("input").oninput = event => document.title = `Typed ${event.target.value}`;
+        document.body.oninput = event => document.title = `Typed ${event.target.value}`;
         document.cookie = "mine=1";
         fetch("/ask", { method: "PUT", headers: { "X-Word": "very" }, body: "fine" }).then(answer => answer.json()).then(all => {
             localStorage.visits = Number(localStorage.visits || 0) + 1;
+            document.body.insertAdjacentHTML("beforeend", "<input autofocus>");
             document.title = `Visit ${localStorage.visits} is ${all.word} with ${all.cookie}`;
         });</script>""",
     "/endless": "<title>Endless page</title><script>for (;;);</script>",
@@ -165,9 +166,9 @@ free() {
         letters "Ada X" && press backspace && letters "B" && press tab && letters "p/w" && press tab a tab spc ret && saw 1 "^Hello Ada$" &&
         click 1260 12 && sleep 0.5 && line "browse $site/home" && saw 2 "^Hello Ada$" && click 1260 12 && sleep 0.5 &&
         line "delete settings/cookies" && line "browse $site/home" && saw 2 "^Who are you$" &&
-        line "$site/scripts" && saw 1 "^Visit 1 is very fine with mine=1$" && click 200 180 && saw 1 "^Clicked at true$" &&
-        click 200 280 && letters "hi" && saw 1 "^Typed hi$" && press ctrl-l && line "$site/endless" && saw 1 "^Endless page$" && sleep 11 &&
-        line "$site/scripts" && saw 1 "^Visit 2 is very fine with mine=1$" &&
+        line "$site/scripts" && saw 1 "^Visit 1 is very fine with mine=1$" && sleep 1 && letters "hi" && saw 1 "^Typed hi$" &&
+        click 200 180 && saw 1 "^Clicked at true$" && press ctrl-l && line "$site/endless" && saw 1 "^Endless page$" && sleep 11 &&
+        line "$site/scripts" && saw 1 "^Visit 2 is very fine with mine=1$" && sleep 1 && press ctrl-l &&
         line "$site/busy" && sleep 3 && click 1260 12 && sleep 0.5 && app 4 && saw 3 "^Browser$" && click 1260 12 && sleep 0.5 &&
         line "mem" && sleep 1 && line "uptime" && saw 1 "running for" && free > "$log.5"
     echo quit 2> /dev/null

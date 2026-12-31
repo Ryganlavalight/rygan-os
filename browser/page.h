@@ -27,6 +27,7 @@ struct page_state {
     struct node *hovered;        // the smallest part that the mouse is on, or NULL
     struct node *focused;        // the one that gets the keys, or NULL
     struct node *left_at;        // where someone was before that, or clicked last. Tab goes on from there
+    int wants_keys, had_first;   // whether a new part wants to be the first one that gets the keys, and whether there was one
     float scroll_x, scroll_y;    // how far down someone is
     int shows_cursor;            // whether you can see it right now, because it blinks
     struct { struct node *select, *marked; float scroll; } list;  // the one that's open, see lists.c
@@ -85,7 +86,7 @@ enum {
 };
 int page_hover(struct node *on);           // the mouse is on this part now
 int page_focus(struct node *n, int is_seen);  // it gets the keys from now on. If it's seen, there's a line around it. NULL is fine, too
-int page_start_focus(void);                // some pages want a field to have it when they open
+int page_start_focus(int is_placed);       // some pages want a field to have it when they open, or when it comes later
 int page_tab(int back);                    // it goes on to the next part, or back. 0 after the last one
 int page_can_focus(struct node *n);
 struct node *page_first_in(struct node *around, int is_any);  // what wants to get the keys once this opens, or the first part that can have them

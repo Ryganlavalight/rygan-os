@@ -137,10 +137,14 @@ int page_focus(struct node *n, int is_seen) {
     return result;
 }
 
-int page_start_focus(void) {
-    for (struct node *n = now.page.root; n; n = shown_next(n, NULL))
-        if (n->kind == ELEMENT && node_has(n, W_autofocus) && can_have_keys(n))
+int page_start_focus(int is_placed) {
+    now.wants_keys = 0;
+    now.had_first |= now.focused != NULL;
+    for (struct node *n = now.page.root; n && !now.had_first; n = shown_next(n, NULL))
+        if (n->kind == ELEMENT && node_has(n, W_autofocus) && can_have_keys(n) && (n->box || !is_placed)) {
+            now.had_first = 1;
             return page_focus(n, 1);
+        }
     return 0;
 }
 
