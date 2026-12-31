@@ -462,7 +462,7 @@ static int save(void) {
                 fail("This file can't be written, the disk may be full: ", name);
         }
     if (same && changed + same > 1)
-        printf("%d files are new or different, and %d are the same as before.\n", changed, same);
+        printf("New or different files: %d of %d\n", changed, changed + same);
     return changed;
 }
 

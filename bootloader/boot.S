@@ -12,7 +12,7 @@ next:
     jmp 1f
     .balign 8
     .long file_rygan - 0x7c00  // RYGAN starts so many bytes behind the start of this file. When it builds itself, it puts the
-                               // new one there (kernel/compiler.c)
+                               // new one there (compiler/build.c)
 1:  mov %di, chosen        // for main.c
     mov $0, %ax
     mov %ax, %es
