@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 2.11, on its way to 3.0, which builds itself. It starts from its own disk with its own bootloader, and shows its desktop. It builds its own kernel, so you can [change RYGAN on RYGAN](#change-rygan-on-rygan). It's on the network: it has a web browser of its own that shows websites the way they're meant to look, runs their JavaScript and logs in to them, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, shows your programs and below them the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
+**Where we are:** RYGAN 2.12, on its way to 3.0, which makes its own CD. It starts from its own disk with its own bootloader, and shows its desktop. It builds all of itself, so you can [change RYGAN on RYGAN](#change-rygan-on-rygan). It's on the network: it has a web browser of its own that shows websites the way they're meant to look, runs their JavaScript and logs in to them, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, shows your programs and below them the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -136,7 +136,7 @@ RYGAN can turn C code into programs. C is the language that RYGAN itself is writ
 - A program can use the standard C library, except for folders, threads and starting other programs. It only gets at the files that you name behind it when you run it, like all programs.
 - `run hello.c` in the terminal does the same as F5. `run hello` starts the program again as it was the last time.
 - F5 only takes the file that's in the editor. If your code is in several files, name them all in the terminal, like `compile game.c map.c`. The program is named after the first one, so `run game` starts it.
-- The compiler is Tiny C, a program by others, and `compiler/licenses.txt` says by whom. On RYGAN, it's in the folder of the version that runs, like `rygan/2.11/compiler`.
+- The compiler is Tiny C, a program by others, and `compiler/licenses.txt` says by whom. On RYGAN, it's in the folder of the version that runs, like `rygan/2.12/compiler`.
 
 ## Make an app
 
@@ -163,25 +163,33 @@ int main(void) {
 - `window` takes a name, and how many characters fit next to each other and below each other.
 - `button` takes its place, its size, its text, a key and a color. A click on it is the same as pressing that key. The place at the top left is `0, 0`.
 - After a click anywhere else, `wait_key()` returns `KEY_CLICK`, and `mouse_column` and `mouse_row` say where it was. While someone drags the mouse, it returns `KEY_DRAG`.
-- The file `rygan.h` has the rest. On RYGAN, it's in the compiler's folder, like `rygan/2.11/compiler/include/rygan.h`. If you use other `#include` lines, that one has to be the last.
+- The file `rygan.h` has the rest. On RYGAN, it's in the compiler's folder, like `rygan/2.12/compiler/include/rygan.h`. If you use other `#include` lines, that one has to be the last.
 - [A calculator](compiler/calculator.c) is a bigger example. `programs/` has the games from the store. They work without the C library, so they are much smaller.
 - To take an app out of the menu, delete its program in the Files app.
 
 ## Change RYGAN on RYGAN
 
-The kernel is the part of RYGAN that runs everything else: the desktop, the files, the network and your programs. Its code is on the CD, too, and RYGAN compiles it by itself.
+The CD has the code of all of RYGAN, too, and RYGAN can build itself from that.
 
-1. Type `build` in the terminal. The first time, that copies the code to the folder `code/2.11`. It's your own copy, so you can change everything in there. The editor opens with one of the files, `kernel/main.c`.
+1. Type `build` in the terminal. The first time, that copies our own code to the folder `code/2.12`. It's your copy, so you can change everything in there. The editor opens with one of the files, `kernel/main.c`.
 2. Line 6 has the words that RYGAN greets you with. Change what's between the quotes.
 3. Press **F5** in the editor, or click on **Build (F5)** at the bottom right. If something is wrong with the code, the editor goes to that line and says what it is.
 4. Type `reboot` in the terminal. RYGAN starts again, and greets you with your words at the top of the terminal.
 
-- From then on, your own RYGAN is number 1 in the menu at the start, and the one from the CD is number 2. If yours doesn't work, start the VM again and press **2** in its console within 3 seconds. Correct the code there, and type `build` again.
+From then on, your own RYGAN is number 1 in the menu at the start, and the one from the CD is number 2. If yours doesn't work, start the VM again and press **2** in its console within 3 seconds. Correct the code there, and type `build` again.
+
+- `build` only makes a new kernel. That's the part of RYGAN that runs everything else: the desktop, the files, the network and your programs. All other parts stay as they are.
+- `build all` makes everything new: the C library, the compiler, the encryption, the kernel, the bootloader and the browser. F5 does that, too, if the file in the editor belongs to one of the other parts, like `browser/start.html`, the browser's start page.
+- Restart after `build all` and type it again. Then the RYGAN that RYGAN has built builds itself, and it says whether the result is exactly the same.
+- The browser that RYGAN builds needs two to three times as long for the scripts of websites, because RYGAN's compiler is quick, but doesn't look for the quickest way to do something. It also doesn't offer scripts the new date functions with the name Temporal. Websites bring their own if those are missing.
+- `build undo` goes back to the RYGAN from the CD for good, and deletes the one that you built. Your code stays.
 - To get a file back as it was, delete yours and type `build`. That copies it again.
-- All files in `code/2.11/kernel` that end with `.c` become a part of RYGAN, also those that you add.
+- All files in `kernel` and `browser` that end with `.c` become a part of RYGAN, also those that you add.
+- What others wrote is in one file, `rygan/2.12/libraries.tar`: the C library, most of the compiler, the encryption, and what runs scripts and reads pictures and fonts. RYGAN builds that, too, but you can't change it there.
 - Your own RYGAN can do everything, so a mistake in `files.c` or `disk.c` could damage what's on the disk. Get the files that you need [onto your PC](#send-code-and-files-from-your-pc) before you change those two.
 - When a newer version comes from a CD, it becomes number 1, and the one that was running becomes number 2. The new one has its own code, in its own folder. So if you want your changes in there, too, make them again.
-- `build` only makes a new kernel. The bootloader, the browser, the compiler and the encryption stay as they came from the CD.
+
+On the PC, `make` uses the same code, but another compiler, `gcc`. RYGAN's own one is [Tiny C](https://bellard.org/tcc/), with a few changes in `compiler/tcc.patch`, and `compiler/build.c` tells it what to do. So everything that belongs to RYGAN has to work with both.
 
 ## Browse the web
 
@@ -218,6 +226,6 @@ The encryption is the one part of the kernel that isn't ours: it's [BearSSL](htt
 
 RYGAN has its own bootloader, in `bootloader/`. When the VM starts, its BIOS only loads the first 512 bytes from the disk. They show which versions of RYGAN are there, and load the one that you pick, together with the rest of the bootloader. If nobody presses a key for 3 seconds, that's the newest one. The rest of the bootloader asks the BIOS how much memory there is, switches on the graphics and takes the processor from its 16-bit mode up to 32-bit and then 64-bit mode. In the end, it puts RYGAN in its place in the memory and starts it. The CD has 512 bytes of its own at its start, and otherwise the same bootloader.
 
-RYGAN itself is a folder with the file `start` (the bootloader, two programs and the kernel), the browser, the compiler and the kernel's code. When there's another CD in the drive than the last time, RYGAN copies that folder from the CD to its disk. The first 512 bytes of the disk only change after everything else is in its place. So if the power goes off in the middle of that, the version before still starts, and RYGAN tries again. `build` works the same way: it makes a copy of the file `start` with your kernel in it, in a folder like `rygan/2.11 (yours)`.
+RYGAN itself is a folder with the file `start` (the bootloader, two programs and the kernel), the browser, the compiler and all of the code. When there's another CD in the drive than the last time, RYGAN copies that folder from the CD to its disk. The first 512 bytes of the disk only change after everything else is in its place. So if the power goes off in the middle of that, the version before still starts, and RYGAN tries again. `build` works the same way: what it makes goes into a folder like `rygan/2.12 (yours)`, and `start` comes last.
 
 This needs a classic BIOS, like the one that Proxmox gives its VMs unless you pick UEFI.

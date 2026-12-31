@@ -2,12 +2,12 @@
 # Lets RYGAN move from its CD to a new disk, and starts it from there without the CD. Then that version gets an older number, so
 # RYGAN has to get the one from the CD, keep the older one, and start the one that's picked.
 . ./test-tools.sh
-truncate -s 64M "$log.disk"
+truncate -s 128M "$log.disk"
 
 {
     bios "Hello from the first 512 bytes.* 511 MB of memory.*press a key" && saw 1 "^RYGAN .* is on the disk now" &&
         saw 1 "^Type help" && sleep 1 && app 1 && echo "eject -f ide1-cd0" && line "reboot" && bios "1  RYGAN .*3  A CD" &&
-        saw 1 "^Disk: 64 MB, [23][0-9]* files.$" && saw 2 "^Type help" && sleep 1 && app 1 &&
+        saw 1 "^Disk: 128 MB, [34][0-9]* files.$" && saw 2 "^Type help" && sleep 1 && app 1 &&
         line "delete rygan" && saw 1 "^That's a part of RYGAN" && line "write rygan/x y" && saw 2 "^That's a part of RYGAN" &&
         line "write hello.c int main(void) { return 0; }" && line "compile hello.c" && saw 1 "^Compiled" &&
         letters "edit rygan/" && press tab && line "compiler/include/rygan.h" && sleep 1 && press x && sleep 2 &&

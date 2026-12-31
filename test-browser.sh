@@ -122,17 +122,20 @@ trap 'kill $server; rm -f "$log" "$log".*' EXIT
 while [ ! -s "$log.1" ]; do sleep 0.1; done
 site="203.0.113.2:$(cat "$log.1")"  # as if it was on the internet, so that this computer's own address stands for one at home
 
-# Whether the dot at this place on the screen has about this color: 1 or 0 for red, green and blue.
+# Whether the dot at this place on the screen has about this color: 1 or 0 for red, green and blue. A slow browser gets time.
 dot() {
-    sleep 0.5 && echo "screendump $log.3" && sleep 0.5
-    python3 -c '
+    for try in 1 2 3 4 5 6 7 8; do
+        sleep 0.5 && echo "screendump $log.3" && sleep 0.5
+        found=$(python3 -c '
 import sys
-name, x, y, color = sys.argv[1:]
+name, x, y = sys.argv[1:]
 data = open(name, "rb").read()[-1280 * 800 * 3:]
 at = (int(y) * 1280 + int(x)) * 3
-found = "".join(str(value // 128) for value in data[at:at + 3])
-if found != color:
-    sys.exit(f"FAILED: the dot at {x} {y} is {found}, not {color}")' "$log.3" "$@"
+print("".join(str(value // 128) for value in data[at:at + 3]))' "$log.3" "$1" "$2")
+        [ "$found" = "$3" ] && return
+    done
+    echo "FAILED: the dot at $1 $2 is $found, not $3" >&2
+    return 1
 }
 
 # How much memory is free, the last time that someone typed mem.

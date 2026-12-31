@@ -11,9 +11,12 @@
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "2.11"
-#ifndef BASE
-#define BASE VERSION             // the version from a CD that this one is made from. When RYGAN builds one, it says which
+#define VERSION "2.12"
+#ifdef BASE                      // the version from a CD that this one is made from. When RYGAN builds one, it says which
+#define IS_YOURS 1
+#else
+#define IS_YOURS 0
+#define BASE VERSION
 #endif
 
 struct text;                     // see screen.c below
@@ -44,13 +47,14 @@ uint64_t clock_of(int year, int month, int day);  // the same for the start of a
 void clock_setting(char text[CLOCK_SETTING]);  // the time zone, the way that the C library of standard programs wants it
 
 // compiler.c
-#define COMPILER HOME "compiler/"  // the folder with the compiler and all that it needs
 void compiler_run(const char *files);  // turns C code into a program
 void compiler_try(const char *file, const char *typed);  // and starts it, too. If there's a mistake, the editor shows it
 void compiler_says(char c);      // for everything that the compiler prints
+int compiler_may_write(const char *name);  // whether it may put this file into the folder with your own RYGAN
 #define CODES "code/"            // the folder with your own copy of RYGAN's code. Each version has a folder in there, too
 #define CODE CODES BASE "/"
-void compiler_build(void);       // turns that into a RYGAN, which starts from then on. The first time, it makes the copy
+void compiler_build(const char *what);  // turns that into a RYGAN, which starts from then on. "all" makes everything new, and
+                                 // otherwise it's only the kernel. "undo" goes back to the RYGAN from the CD
 
 // desktop.c
 const char *desktop_start(void); // from now on print() writes in a window. Returns why there is no desktop, or NULL
@@ -101,6 +105,8 @@ void filer_show(void);
 #define OWN       "rygan/"       // the folder with RYGAN itself. Only an update or compiler_build() changes something in there
 #define NOT_YOURS "That's a part of RYGAN itself, so it has to stay as it is.\n"
 #define HOME      OWN BASE "/"   // each version has a folder of its own, with what starts it, its browser, compiler and code
+#define YOURS     " (yours)"     // comes after the name of a version if it's one that you have built
+#define YOUR_HOME OWN BASE YOURS "/"  // the folder of that one. What isn't in there comes from HOME
 struct item {                    // in a folder
     char name[NAME_ROOM];        // with a / at the end if it's a folder itself
     uint64_t size;
@@ -123,8 +129,9 @@ const char *folder_from_cd(const char *folder);  // makes it the same as on RYGA
 const char *file_of_rygan(const char *name, uint8_t **to, size_t *size);  // from the disk, or from the CD if it isn't there. It
                                  // goes straight into a block of memory
 const char *file_load(const char *name, void *to, size_t room, size_t *size);  // a file that isn't there counts as empty
-const char *file_start(const void *data, size_t size);  // from now on, this is the RYGAN that starts. The one from the last CD
-                                 // is number 2 in the menu
+const char *file_build(const char *name, const char *data, size_t size);  // saves a part of the RYGAN that you build. The last
+                                 // one is the file that starts it. From then on, the one from the CD is number 2 in the menu
+const char *file_unbuild(void);  // deletes all of that again
 extern volatile uint64_t file_changes;  // how many there have been
 uint64_t files_size(uint64_t *count);  // how many bytes all the files have together
 char small(char c);              // if it's a capital, this is the small letter

@@ -1,27 +1,25 @@
-# The browser's fonts, as they are in their files, how things look when a page doesn't say anything about it, and the start page.
-# The first fonts have letters as wide as those of Arial, Times and Courier. The last one has thousands of symbols.
-.macro font name, file
-    .global font_\name, font_\name\()_end
-    .balign 4
-font_\name:
-    .incbin "\file"
-font_\name\()_end:
-.endm
+// The browser's fonts, as they are in their files, how things look when a page doesn't say anything about it, and the start
+// page. The first fonts have letters as wide as those of Arial, Times and Courier. The last one has thousands of symbols.
+#define FONT(name, file) \
+    .global font_##name, font_##name##_end; \
+    .balign 4; \
+    font_##name: .incbin file; \
+    font_##name##_end:
 
 .section .rodata
-font sans, "LiberationSans-Regular.ttf"
-font sans_bold, "LiberationSans-Bold.ttf"
-font sans_italic, "LiberationSans-Italic.ttf"
-font sans_bold_italic, "LiberationSans-BoldItalic.ttf"
-font serif, "LiberationSerif-Regular.ttf"
-font serif_bold, "LiberationSerif-Bold.ttf"
-font serif_italic, "LiberationSerif-Italic.ttf"
-font serif_bold_italic, "LiberationSerif-BoldItalic.ttf"
-font mono, "LiberationMono-Regular.ttf"
-font mono_bold, "LiberationMono-Bold.ttf"
-font mono_italic, "LiberationMono-Italic.ttf"
-font mono_bold_italic, "LiberationMono-BoldItalic.ttf"
-font symbols_file, "DejaVuSans.ttf"
+FONT(sans, "LiberationSans-Regular.ttf")
+FONT(sans_bold, "LiberationSans-Bold.ttf")
+FONT(sans_italic, "LiberationSans-Italic.ttf")
+FONT(sans_bold_italic, "LiberationSans-BoldItalic.ttf")
+FONT(serif, "LiberationSerif-Regular.ttf")
+FONT(serif_bold, "LiberationSerif-Bold.ttf")
+FONT(serif_italic, "LiberationSerif-Italic.ttf")
+FONT(serif_bold_italic, "LiberationSerif-BoldItalic.ttf")
+FONT(mono, "LiberationMono-Regular.ttf")
+FONT(mono_bold, "LiberationMono-Bold.ttf")
+FONT(mono_italic, "LiberationMono-Italic.ttf")
+FONT(mono_bold_italic, "LiberationMono-BoldItalic.ttf")
+FONT(symbols_file, "DejaVuSans.ttf")
 
 .global browser_css, browser_css_end
 browser_css:

@@ -108,7 +108,9 @@ JSContext *scripts_start(void) {
     JSContext *ctx = scripts = runtime ? JS_NewContext(runtime) : NULL;
     if (!ctx)
         page_failed("There isn't enough memory for this page's scripts.");
+#ifdef __SIZEOF_INT128__  // RYGAN's own compiler has no numbers with 128 bits. Websites bring their own Temporal then
     JS_AddIntrinsicTemporal(ctx);
+#endif
     JS_AddIntrinsicIntl(ctx);
     JS_SetMaxStackSize(runtime, STACK);
     JS_SetInterruptHandler(runtime, is_too_long, NULL);

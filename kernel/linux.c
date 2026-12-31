@@ -220,7 +220,7 @@ static int64_t open(struct program *p, uint64_t from, int how) {
     if (is_noise)
         how = 0;
     int exists = is_noise || file_exists(name), will_write = how & 3;
-    if (!is_noise && !may_use(p, name) && !(p->is_compiler && !will_write))
+    if (!is_noise && !may_use(p, name) && !(p->is_compiler && (!will_write || compiler_may_write(name))))
         return exists ? EACCES : ENOENT;
     if (!exists && !(how & CREATE))
         return ENOENT;
@@ -247,8 +247,9 @@ static int64_t open(struct program *p, uint64_t from, int how) {
         memory_give_back(data);
         return EIO;
     }
+    // The builder writes each file in one go. If you stop it before that, the old file stays, and not an empty one.
     *file = (struct open_file){ .data = data, .size = size, .room = room, .may_write = will_write, .appends = how & APPEND,
-                                .changed = !exists || how & EMPTY };
+                                .changed = (!exists || how & EMPTY) && !compiler_may_write(name) };
     memcpy(file->name, name, sizeof name);
     return file - p->files + FIRST_FILE;
 }
@@ -281,7 +282,8 @@ static int64_t look_at_open(struct program *p, uint64_t number, uint64_t to) {
 }
 
 static int64_t close(struct open_file *file) {
-    const char *problem = file->changed ? file_save(file->name, (const char *)file->data, file->size) : NULL;
+    const char *(*save)(const char *, const char *, size_t) = starts(file->name, OWN) ? file_build : file_save;
+    const char *problem = file->changed ? save(file->name, (const char *)file->data, file->size) : NULL;
     memory_give_back(file->data);
     *file->name = 0;
     return problem ? EIO : 0;

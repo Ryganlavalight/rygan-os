@@ -48,6 +48,11 @@ TCC_COMMIT := ec246b34fea6d0ff5851f954194a9cfa392067ce
 TCC_SHA256 := 2ec0af349db3f884080e94e2a9819946ae5016bc423766a7d943394658a3af61
 TCC        := build/tinycc.tar.gz
 
+# The C library of most programs. It comes ready-made with Ubuntu's musl-tools, and this is its code, for when RYGAN builds all
+# of itself.
+MUSL_SHA256 := 7a35eae33d5372a7c0da1188de798726f68825513b7ae3ebe97aaaa52114f039
+MUSL        := build/musl-1.2.4.tar.gz
+
 # The kernel has no C library (so the compiler mustn't replace loops with calls to one)
 # and no floating point, and lives in the top 2 GiB.
 CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fcf-protection=none \
@@ -201,19 +206,18 @@ $(TCC):
 	echo "$(TCC_SHA256)  $@" | sha256sum -c -
 
 # The compiler with all that it needs, as it will be on RYGAN's disk: Tiny C, its own library, musl and what programs can ask
-# RYGAN for. {B} stands for the folder with all of that, which RYGAN tells it. Without that, it's the folder compiler, so Tiny C
-# runs in build/ to build its own library. The patch makes it name the line where something is missing, and not the next one
-# that has code in it.
+# RYGAN for. If nobody tells Tiny C where that is, it takes the folder compiler, so it runs in build/ to build its own library.
+# The patch makes it name the line where something is missing, and not the next one that has code in it. It also lets Tiny C
+# build the bootloader. compiler/build.c makes Tiny C one program with what builds all of RYGAN.
 # For RYGAN's own kernel, there's also the encryption.
 PROGRAM_HEADERS := $(addprefix programs/,rygan.h ask.h calls.h colors.h)
-build/compiler/tcc: Makefile $(TCC) compiler/start.c compiler/tcc.patch $(PROGRAM_HEADERS) build/bearssl/bearssl.a
+build/compiler/tcc: Makefile $(TCC) $(wildcard compiler/*) $(PROGRAM_HEADERS) build/bearssl/bearssl.a
 	rm -rf build/tcc build/compiler
 	mkdir -p build/tcc build/compiler/lib
 	tar -xzf $(TCC) --strip-components=1 -C build/tcc
 	patch -d build/tcc -p1 < compiler/tcc.patch
-	cd build/tcc && ./configure --cc=musl-gcc --extra-cflags=-O2 --extra-ldflags="-static -no-pie -s" --config-musl --enable-static \
-		--tccdir=compiler --sysincludepaths={B}/include --libpaths={B}/lib --crtprefix={B}/lib --elfinterp=none
-	$(MAKE) -C build/tcc tcc
+	cd build/tcc && gcc -DC2STR -o c2str conftest.c && ./c2str include/tccdefs.h tccdefs_.h
+	musl-gcc -O2 -static -no-pie -s -isystem build/tcc -Icompiler -o build/tcc/tcc compiler/build.c
 	cp -r /usr/include/x86_64-linux-musl build/compiler/include
 	cp build/tcc/include/*.h $(PROGRAM_HEADERS) build/bearssl/inc/*.h build/compiler/include/
 	strip --strip-debug -o build/compiler/lib/bearssl.a build/bearssl/bearssl.a
@@ -233,17 +237,28 @@ build/bootloader/disk/start: Makefile $(wildcard bootloader/*) kernel/limine.h b
 	strip -o build/bootloader/rygan build/rygan
 	for place in cd disk; do \
 	    gcc $(CFLAGS) $(LDFLAGS) '-DPROGRAMS(X)=$(patsubst build/programs/%,X(%),$(PROGRAMS))' -T bootloader/boot.ld \
-	        -o build/bootloader/$$place/start bootloader/$$place.S bootloader/boot.S bootloader/main.c || exit; done
+	        -Wa,-Ibuild/programs -Wa,-Ibuild/bootloader -o build/bootloader/$$place/start \
+	        bootloader/$$place.S bootloader/boot.S bootloader/main.c || exit; done
 	truncate -s 1440K build/bootloader/cd/start
 
-# A folder with all of this version, which RYGAN copies to its disk: how it starts, the browser, the compiler and the kernel's
-# code. The CD has it as a disk in RYGAN's own format.
-build/files.img: files.py build/bootloader/disk/start build/compiler/tcc build/browser/cd/browser
+$(MUSL):
+	mkdir -p build
+	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/universe/m/musl/musl_1.2.4.orig.tar.gz
+	echo "$(MUSL_SHA256)  $@" | sha256sum -c -
+
+build/libraries/libraries.tar: libraries.py $(MUSL) build/compiler/tcc build/browser/cd/browser
+	mkdir -p build/libraries
+	python3 libraries.py $(MUSL) $@
+
+# A folder with all of this version, which RYGAN copies to its disk: how it starts, the browser, the compiler, its own code and
+# the code that others wrote. The CD has it as a disk in RYGAN's own format.
+build/files.img: files.py build/bootloader/disk/start build/compiler/tcc build/browser/cd/browser build/libraries/libraries.tar
 	rm -rf build/headers
 	mkdir build/headers
-	cp $(addprefix programs/,address.h calls.h colors.h) build/headers/
+	cp $(PROGRAM_HEADERS) programs/address.h $(patsubst build/%,%.c,$(PROGRAMS)) build/headers/
 	python3 files.py $@ rygan/$(VERSION)/compiler=build/compiler rygan/$(VERSION)=build/browser/cd \
-		rygan/$(VERSION)=build/bootloader/disk rygan/$(VERSION)/code/kernel=kernel rygan/$(VERSION)/code/programs=build/headers
+		rygan/$(VERSION)=build/bootloader/disk rygan/$(VERSION)=build/libraries rygan/$(VERSION)/code/programs=build/headers \
+		$(foreach part,kernel bootloader browser compiler,rygan/$(VERSION)/code/$(part)=$(part))
 
 # The website for the store: all programs, and a list with what the first line of each one says about it.
 store: $(addprefix build/programs/,$(STORE))
@@ -261,7 +276,7 @@ rygan.iso: build/files.img
 	xorriso -as mkisofs -r -J -b start build/bootloader/cd -o $@
 
 disk.img:
-	truncate -s 64M $@
+	truncate -s 256M $@
 
 run: rygan.iso disk.img
 	qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot d -drive file=disk.img,format=raw \

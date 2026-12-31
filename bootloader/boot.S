@@ -2,15 +2,15 @@
 // it, together with RYGAN and its programs. Those 512 bytes may be from another version, so nothing in here uses them.
 #define WIDTH  1280    // the screen, in dots
 #define HEIGHT 800
-#define TABLES 0x1000  // six page tables go here, below the stack
-#define STACK  0x7c00  // that grows down from here
+#define TABLES 0x1000  // six page tables go here
+#define STACK  0x1000  // from here down, for main.c. In a page with code in it, a PC without help for VMs would take seconds
 
-    .section .next, "ax"
+    .section .start, "ax"
     .code16
     .globl next
 next:
     jmp 1f
-    .balign 4
+    .balign 8
     .long file_rygan - 0x7c00  // RYGAN starts so many bytes behind the start of this file. When it builds itself, it puts the
                                // new one there (kernel/compiler.c)
 1:  mov %di, chosen        // for main.c
@@ -18,7 +18,8 @@ next:
     mov %ax, %es
     mov $loaded, %si
     call print
-    mov $sectors, %eax
+    mov $_end - 0x7e00 + 511, %eax
+    shr $9, %eax           // so many sectors
     mov chosen, %di
     test %di, %di
     jz 1f
@@ -75,7 +76,8 @@ picture:
     int $0x10
     cmp $0x004f, %ax
     jne no_picture
-    lfs modes + 14, %si
+    mov modes + 14, %si
+    movw modes + 16, %fs
 1:  mov %fs:(%si), %cx
     add $2, %si
     cmp $0xffff, %cx       // the end of the list
@@ -102,7 +104,9 @@ picture:
     mov %cr0, %eax
     or $1, %al
     mov %eax, %cr0
-    ljmp $16, $climb
+    .byte 0x66, 0xea       // jump to climb in segment 16
+    .long climb
+    .word 16
     .code32
 climb:
     mov $8, %ax
@@ -143,7 +147,9 @@ climb:
     mov %cr0, %eax
     or $0x80010000, %eax               // paging, and pages that say so can't be changed
     mov %eax, %cr0
-    ljmp $24, $1f
+    .byte 0xea                         // jump to the next 1 in segment 24
+    .long 1f
+    .word 24
     .code64
 1:  call main64
 

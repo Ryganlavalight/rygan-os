@@ -203,7 +203,7 @@ static int is_rygan(void) {
     const char *at = name + sizeof CODES - 1;
     while (is_digit(*at) || *at == '.')
         at++;
-    return begins(name, CODES) && (begins(at, "/kernel/") || begins(at, "/programs/"));
+    return begins(name, CODES) && *at == '/' && at > name + sizeof CODES - 1;
 }
 
 // The button at the bottom right, or an empty text if there is none.
@@ -221,7 +221,7 @@ static void run(void) {
         set_note(0, "");
         compiles = 1;
         keyboard_type((char[]){ KEY_ESCAPE, 0 });  // whatever is in the line there
-        keyboard_type(is_rygan() ? "build" : "run ");
+        keyboard_type(!is_rygan() ? "run " : begins(name, CODE "kernel/") ? "build" : "build all");
         keyboard_type(is_rygan() ? "" : name);
         keyboard_type("\n");
     }
