@@ -67,7 +67,7 @@ const char *uptime(char text[32]) {
     return digits(start, left, 10);
 }
 
-_Noreturn static void crash(int trap, uint64_t error, struct frame *frame) {
+__attribute__((used)) _Noreturn static void crash(int trap, uint64_t error, struct frame *frame) {
     static const char *const reasons[32] = {
         [0] = "It divided by zero.",
         [6] = "It noticed a bug in itself, or ran an instruction that doesn't exist.",
@@ -75,12 +75,11 @@ _Noreturn static void crash(int trap, uint64_t error, struct frame *frame) {
         [13] = "It broke one of the processor's protection rules.",
         [14] = NOT_ITS_MEMORY,
     };
-    extern uint8_t stack_guard[];  // linker.ld
     const char *reason = reasons[trap] ? reasons[trap] : "It hit a trap we didn't expect.";
     int by_program = frame->segment & 3;
     uint64_t memory;
     asm volatile("mov %%cr2, %0" : "=r"(memory));
-    if (trap == 14 && memory - (by_program ? program_stack_bottom() - PAGE : (uint64_t)stack_guard) < PAGE)
+    if (trap == 14 && memory - (by_program ? program_stack_bottom() - PAGE : (uint64_t)stack) < PAGE)
         reason = "It ran out of stack space.";
     if (by_program)
         program_end(reason);
@@ -111,18 +110,32 @@ _Noreturn static void crash(int trap, uint64_t error, struct frame *frame) {
         asm volatile("hlt");
 }
 
-// The processor's own traps. Those in the second list come with an error code.
+// The processor's own traps. Those in the second list come with an error code. They all lead to crash(), which never returns.
 #define TRAPS(X)            X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(16) X(18) X(19)
 #define TRAPS_WITH_ERROR(X) X(8) X(10) X(11) X(12) X(13) X(14) X(17)
 
-#define DEFINE(n) \
-    __attribute__((interrupt)) static void trap_##n(struct frame *frame) { crash(n, 0, frame); }
-#define DEFINE_WITH_ERROR(n) \
-    __attribute__((interrupt)) static void trap_##n(struct frame *frame, uint64_t error) { crash(n, error, frame); }
+#define DEFINE(n) void trap_##n(void); asm("trap_" #n ":\n push $0\n push $" #n "\n jmp trap");
+#define DEFINE_WITH_ERROR(n) void trap_##n(void); asm("trap_" #n ":\n push $" #n "\n jmp trap");
 TRAPS(DEFINE)
 TRAPS_WITH_ERROR(DEFINE_WITH_ERROR)
+asm("trap:\n"
+    "pop %rdi\n pop %rsi\n mov %rsp, %rdx\n"
+    "cld\n"
+    "call crash");
 
-__attribute__((interrupt)) static void timer(struct frame *frame) {
+// Starts a function for an interrupt. Whatever that interrupts needs its registers again, so they wait on the stack.
+#define HANDLE(name) \
+    void name(void); \
+    asm(#name ":\n" \
+        "push %rax\n push %rcx\n push %rdx\n push %rsi\n push %rdi\n push %r8\n push %r9\n push %r10\n push %r11\n" \
+        "lea 72(%rsp), %rdi\n" \
+        "cld\n" \
+        "call do_" #name "\n" \
+        "pop %r11\n pop %r10\n pop %r9\n pop %r8\n pop %rdi\n pop %rsi\n pop %rdx\n pop %rcx\n pop %rax\n" \
+        "iretq"); \
+    __attribute__((used)) static void do_##name(struct frame *frame)
+
+HANDLE(timer) {
     ticks++;
     secure_noise();
     outb(PIC1, PIC_DONE);  // first, because the interrupted job may have to wait for its next turn
@@ -131,7 +144,7 @@ __attribute__((interrupt)) static void timer(struct frame *frame) {
         program_end(NULL);
 }
 
-__attribute__((interrupt)) static void keyboard(struct frame *frame) {
+HANDLE(keyboard) {
     (void)frame;
     keyboard_interrupt();
     secure_noise();
@@ -139,7 +152,7 @@ __attribute__((interrupt)) static void keyboard(struct frame *frame) {
 }
 
 // A controller can signal an interrupt and then find it gone. There is nothing to do then.
-__attribute__((interrupt)) static void ignore(struct frame *frame) {
+HANDLE(ignore) {
     (void)frame;
 }
 
@@ -175,8 +188,8 @@ asm("ask:\n"
 // Standard programs ask with the instruction "syscall" instead. That leaves everything as it is, except for rcx and r11, and
 // interrupts are off until we are on the right stack. From there on, it looks like an interrupt.
 void linux_entry(void);
-asm(".lcomm program_stack, 8\n"
-    "linux_entry:\n"
+__attribute__((used)) static uint64_t program_stack;
+asm("linux_entry:\n"
     "mov %rsp, program_stack(%rip)\n"
     "mov task+4(%rip), %rsp\n"
     "push $0x33\n push program_stack(%rip)\n push %r11\n push $0x2b\n push %rcx\n"
@@ -212,7 +225,7 @@ static void segments_start(void) {
                  "push %1\n"  // changing the code segment takes a jump, here to the next line
                  "lea 1f(%%rip), %%rax\n"
                  "push %%rax\n"
-                 "lretq\n"
+                 ".byte 0x48, 0xcb\n"  // lretq, which RYGAN's own compiler doesn't know
                  "1: mov %2, %%ds\n"
                  "mov %2, %%es\n"
                  "mov %2, %%ss\n"

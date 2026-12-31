@@ -22,6 +22,36 @@ saw() {
     return 1
 }
 
+# Waits until this is on the BIOS's text screen. There, a byte with the color, 7, is behind every character.
+bios() {
+    for i in $(seq 150); do
+        echo "pmemsave 0xb8000 4000 \\\"$log.bios\\\"" && sleep 0.2
+        tr -d '\007' < "$log.bios" | grep -q "$1" && return
+    done
+    echo "FAILED: the BIOS's screen doesn't have \"$1\"" >&2
+    return 1
+}
+
+failed() {
+    echo "FAILED. $1 The log:"
+    cat "$log"
+    exit 1
+}
+
+# Turns the version on the disk into an older one from another CD: it gets zeros in its number.
+make_old() {
+    new=$(sed -n 's/^#define VERSION "\(.*\)"$/\1/p' kernel/kernel.h)
+    old=$(echo "$new" | tr 0-9 0)
+    python3 -c '
+import sys
+data, (new, old) = open(sys.argv[1], "rb").read(), (text.encode() for text in sys.argv[2:])
+data = data[:336] + data[336:384].replace(new, old) + data[384:504] + bytes(4) + data[508:]
+for text in b"rygan/", b"RYGAN ", b"code/":
+    data = data.replace(text + new, text + old)
+open(sys.argv[1], "wb").write(data)' "$log.disk" "$new" "$old"
+    : > "$log"
+}
+
 # Presses these keys.
 press() {
     for key in "$@"; do

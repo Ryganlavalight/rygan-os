@@ -420,7 +420,7 @@ static void keys(void) {
           "Alt+X               closes the window\n"
           "\nIn the editor:\n"
           "Ctrl+X, Ctrl+Z      cuts what you selected, and takes the last change back\n"
-          "F5                  compiles and runs C code, or shows where a mistake is\n"
+          "F5                  runs C code or builds RYGAN, or shows where a mistake is\n"
           "\nIn the browser:\n"
           "Ctrl+L              lets you type a new address\n"
           "Backspace, F5       goes back to the last page, and loads this one again\n"
@@ -476,6 +476,7 @@ static const struct command {
     { "keys", "", "", keys, "shows all key shortcuts" },
     { "help", "man", "c", help, "explains the commands, like: help copy, or all: help all" },
     { .name = "RYGAN" },
+    { "build", "make", "", compiler_build, "builds RYGAN itself from its code, which you can change" },
     { "about", "uname neofetch", "", about, "shows RYGAN's version and what it runs on" },
     { "mem", "free", "", mem, "shows how much memory there is and how much is free" },
     { "disk", "df", "", disk, "shows how big the disk is and how much is free" },

@@ -127,7 +127,7 @@ void memory_give_back(void *block) {
     size_t offset = (uint8_t *)block - memory_window, page = offset / PAGE;
     uint64_t flags = interrupts_off();
     if (offset % PAGE || page >= page_count || pages[page] < TAKEN || (page && pages[page - 1] == TAKEN))
-        __builtin_trap();  // nobody took this block, so the kernel has a bug: show the crash screen
+        asm volatile("ud2");  // nobody took this block, so the kernel has a bug: show the crash screen
     if (page < first_free)
         first_free = page;
     int last;
@@ -139,17 +139,27 @@ void memory_give_back(void *block) {
     interrupts_restore(flags);
 }
 
+#define ADDRESS_BITS 0xffffffffff000  // the part of an entry in a page table that says where something is
+
+void memory_hide(void *page) {
+    uint64_t top, *entry = &top;
+    asm volatile("mov %%cr3, %0" : "=r"(top));
+    for (int shift = 39; shift >= 12; shift -= 9)
+        entry = (uint64_t *)(memory_window + (*entry & ADDRESS_BITS)) + ((uint64_t)page >> shift & 511);
+    *entry = 0;
+    asm volatile("invlpg (%0)" : : "r"(page) : "memory");
+}
+
 // Makes a device's memory visible. The bootloader has shown us the first 4 GB and all of the VM's memory, and this adds the
 // pages that are missing.
 void *memory_device(uint64_t place, size_t bytes) {
     enum { PRESENT = 1, WRITE = 2, DIRECT = 0x18, LARGE = 0x80 };  // DIRECT means that nothing may be kept in the cache
-    const uint64_t address_bits = 0xffffffffff000;
     uint64_t top;
     asm volatile("mov %%cr3, %0" : "=r"(top));
     for (uint64_t at = place; at < place + bytes; at += PAGE) {
         uint64_t address = (uint64_t)memory_window + at, *entry = &top;
         for (int shift = 39; shift >= 12; shift -= 9) {
-            uint64_t *table = (uint64_t *)(memory_window + (*entry & address_bits));
+            uint64_t *table = (uint64_t *)(memory_window + (*entry & ADDRESS_BITS));
             entry = table + (address >> shift & 511);
             if (*entry & PRESENT && (*entry & LARGE || shift == 12))
                 break;  // it's there already

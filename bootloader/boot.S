@@ -9,13 +9,21 @@
     .code16
     .globl next
 next:
-    mov %di, chosen        // for main.c
+    jmp 1f
+    .balign 4
+    .long file_rygan - 0x7c00  // RYGAN starts so many bytes behind the start of this file. When it builds itself, it puts the
+                               // new one there (kernel/compiler.c)
+1:  mov %di, chosen        // for main.c
     mov $0, %ax
     mov %ax, %es
     mov $loaded, %si
     call print
     mov $sectors, %eax
-    shr %eax
+    mov chosen, %di
+    test %di, %di
+    jz 1f
+    mov 4(%di), %eax       // a RYGAN that has built itself has another size, and disk.S knows it
+1:  shr %eax
     call print_number
 
     // The BIOS has a list of all the memory. Each call gets one piece of it: where it starts, its size and what it's for.

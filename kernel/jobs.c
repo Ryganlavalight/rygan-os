@@ -58,13 +58,17 @@ void job_sleep(uint64_t count) {
 }
 
 char *job_hold(char *lock) {
-    while (__atomic_test_and_set(lock, __ATOMIC_ACQUIRE))
+    for (;;) {
+        char held = 1;
+        asm volatile("xchg %0, %1" : "+q"(held), "+m"(*lock) : : "memory");  // no interrupt can come in between
+        if (!held)
+            return lock;
         job_sleep(1);
-    return lock;
+    }
 }
 
 void job_let_go(char **lock) {
-    __atomic_clear(*lock, __ATOMIC_RELEASE);
+    asm volatile("movb $0, %0" : "=m"(**lock) : : "memory");
 }
 
 // shortcut: only the first job has a guard page below its stack, give them all one when RYGAN sets up all of its page tables itself

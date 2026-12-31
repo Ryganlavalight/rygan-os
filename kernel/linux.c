@@ -184,8 +184,10 @@ static int copy_name(struct program *p, char to[NAME_ROOM], uint64_t from) {
         if (!program_owns(p, from + i, 1))
             return 0;
         to[i] = ((const char *)from)[i];
-        if (!to[i])
+        if (!to[i]) {
+            shorten(to);
             return 1;
+        }
     }
     return 0;
 }

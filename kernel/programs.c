@@ -115,13 +115,13 @@ static void give_back(uint64_t tables, int level) {
 }
 
 void program_pause(struct program *p) {
-    asm volatile("fxsave64 %0" : "=m"(p->numbers));
+    asm volatile("fxsaveq (%0)" : : "r"(p->numbers) : "memory");
     p->kernel_stack = interrupts_swap_stack(0);
     use_tables(0);
 }
 
 void program_go_on(struct program *p) {
-    asm volatile("fxrstor64 %0" : : "m"(p->numbers));
+    asm volatile("fxrstorq (%0)" : : "r"(p->numbers) : "memory");
     interrupts_swap_stack(p->kernel_stack);
     set_register(THREAD_ADDRESS, p->thread);
     use_tables(p->tables);
