@@ -1,5 +1,6 @@
 # The browser's fonts, as they are in their files, how things look when a page doesn't say anything about it, and the start page.
-# The first fonts have letters as wide as those of Arial, Times and Courier. The last one has thousands of symbols.
+# The first fonts have letters as wide as those of Arial, Times and Courier. The last ones have thousands of symbols, and
+# emojis in color.
 .macro font name, file
     .global font_\name, font_\name\()_end
     .balign 4
@@ -22,6 +23,7 @@ font mono_bold, "LiberationMono-Bold.ttf"
 font mono_italic, "LiberationMono-Italic.ttf"
 font mono_bold_italic, "LiberationMono-BoldItalic.ttf"
 font symbols_file, "DejaVuSans.ttf"
+font emojis_file, "twemoji.woff2"
 
 .global browser_css, browser_css_end
 browser_css:

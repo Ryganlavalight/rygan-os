@@ -20,7 +20,11 @@ static int is_blank_letter(uint32_t c) {
 
 static int is_invisible(uint32_t c) {
     return c < 32 || c == 0xad || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2064) || c == 0xfeff
-           || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0x7f && c < 0xa0);
+           || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0x7f && c < 0xa0) || (c >= 0xe0000 && c <= 0xe0fff);
+}
+
+static int is_in(uint32_t c, const char *list) {
+    return c < 127 && c && strchr(list, (int)c);
 }
 
 // A letter as a big or a small one. That can be more than one, like "SS" for the German sharp s. Returns how many. QuickJS knows them all.
@@ -39,13 +43,42 @@ struct letter letter_of(const struct style *s, uint32_t c) {
         size *= 0.7f;
     }
     size = letter_size(size);
+    if (c > 0xa0 && is_invisible(c))
+        return (struct letter){ s->fonts->first, -1, size, 0, 0 };
     const struct sign *sign = font_sign(s->fonts, c);
-    return (struct letter){ sign->font, sign->glyph, size, sign->advance * floorf(size * 64) / 64 };
+    return (struct letter){ sign->font, sign->glyph, size, sign->advance * floorf(size * 64) / 64, sign->shift * size };
+}
+
+// Some characters are only an emoji if the one behind them says so. A digit needs two of those, and is a key then.
+static uint32_t look_ahead(uint32_t c, const char *at, const char *end) {
+    const int is_key = c < 0x80;
+    if (at == end || (uint8_t)*at < 0xe2 || (is_key && !is_in(c, "#*0123456789")))
+        return 0;
+    uint32_t next = read_utf8(&at, end);
+    if (is_key && next == 0xfe0f && at < end)
+        next = read_utf8(&at, end);
+    return next == 0x20e3 || (!is_key && is_added(next) && next != 0xfe0e) ? AS_EMOJI : next == 0xfe0e ? AS_TEXT : 0;
 }
 
 static struct letter read_letter(const struct style *s, const char **at, const char *end, uint32_t *character) {
     *character = read_utf8(at, end);
-    return letter_of(s, s->text_transform == W_uppercase ? letter_upper(*character) : *character);  // for fields
+    const uint32_t as = look_ahead(*character, *at, end);
+    return letter_of(s, as | (s->text_transform == W_uppercase ? letter_upper(*character) : *character));  // for fields
+}
+
+static int join_emoji(const struct letters *l, struct letter *first, int *glyphs, int most) {
+    const char *at = l->at;
+    int count = 1, joined = 0;
+    while (most && count < MOST_JOINED && at < l->end && (glyphs[count] = font_glyph(first->font, read_utf8(&at, l->end))))
+        count++;
+    if (count > 1 && (joined = font_join(first->font, glyphs, count, 0)))
+        first->glyph = glyphs[0];
+    at = l->at;
+    for (int i = 0; i < joined; i++)
+        read_utf8(&at, l->end);
+    while (at < l->end && read_utf8(&at, l->end) == 0xfe0f)
+        joined++;
+    return joined;
 }
 
 // Some letters become one glyph together, like "fi", or like the name of an icon. Returns how many more of them are in it.
@@ -54,6 +87,8 @@ static int join(const struct letters *l, struct letter *first) {
     const char *at = l->at;
     int glyphs[MOST_JOINED], count = 0;
     glyphs[count++] = first->glyph;
+    if (first->font->emoji_sign)
+        return join_emoji(l, first, glyphs, most);
     while (count < most && at < l->end) {
         uint32_t character;
         const struct letter next = read_letter(l->style, &at, l->end, &character);
@@ -73,19 +108,21 @@ int next_letter(struct letters *l) {
     if (l->at >= l->end)
         return 0;
     const struct style *s = l->style;
-    struct letter now = read_letter(s, &l->at, l->end, &l->character);
     if (l->joined) {
+        l->character = read_utf8(&l->at, l->end);
         l->joined--;
         l->x += l->wide;
+        l->wide = l->now.font->emoji_sign ? 0 : l->wide;  // nothing can come between the parts of an emoji
         l->now.glyph = -1;
         return 1;
     }
+    struct letter now = read_letter(s, &l->at, l->end, &l->character);
     const float extra = s->letter_spacing + (l->character == ' ' || l->character == 0xa0 ? s->word_spacing + l->stretch : 0);
     l->joined = join(l, &now);
     l->x += l->wide;
     if (l->now.font == now.font && l->now.size == now.size && !s->fonts->no_kerning)
         l->x += font_kern(now.font, l->glyph, now.glyph) * now.size;
-    l->wide = (now.advance + extra) / (l->joined + 1);
+    l->wide = (now.advance + extra) / (now.font->emoji_sign ? 1 : l->joined + 1);
     l->now = now;
     l->glyph = now.glyph;
     return 1;
@@ -99,14 +136,25 @@ float text_width(const struct style *s, const char *text, size_t length) {
 }
 
 // Where a line can end inside a word. This is what other browsers do, measured letter by letter.
-static int is_wide(uint32_t c) {  // Chinese, Japanese, Korean and emojis
+static const struct { uint32_t from, to; } wide_signs[] = {  // most emojis
+    { 0x231a, 0x231b }, { 0x23f0, 0x23f3 }, { 0x2600, 0x2603 }, { 0x2614, 0x2615 }, { 0x2618, 0x2618 },
+    { 0x261a, 0x261f }, { 0x2639, 0x263b }, { 0x2668, 0x2668 }, { 0x267f, 0x267f }, { 0x26bd, 0x26c8 },
+    { 0x26cd, 0x26cd }, { 0x26cf, 0x26d1 }, { 0x26d3, 0x26d4 }, { 0x26d8, 0x26d9 }, { 0x26dc, 0x26dc },
+    { 0x26df, 0x26e1 }, { 0x26ea, 0x26ea }, { 0x26f1, 0x26f5 }, { 0x26f7, 0x26fa }, { 0x26fd, 0x2704 },
+    { 0x2708, 0x270d }, { 0x2764, 0x2764 }, { 0x1f000, 0x1f0ff }, { 0x1f1ae, 0x1f39b }, { 0x1f39e, 0x1f3b4 },
+    { 0x1f3b7, 0x1f3bb }, { 0x1f3bd, 0x1f49f }, { 0x1f4a1, 0x1f4a1 }, { 0x1f4a3, 0x1f4a3 }, { 0x1f4a5, 0x1f4ae },
+    { 0x1f4b0, 0x1f4b0 }, { 0x1f4b3, 0x1f4ff }, { 0x1f507, 0x1f516 }, { 0x1f525, 0x1f531 }, { 0x1f54a, 0x1f5d3 },
+    { 0x1f5dc, 0x1f5f3 }, { 0x1f5fa, 0x1f64f }, { 0x1f680, 0x1f6ff }, { 0x1f774, 0x1f776 }, { 0x1f77b, 0x1f77f },
+    { 0x1f7d5, 0x1f7ff }, { 0x1f90c, 0x1f9ff }, { 0x1fa58, 0x1faff },
+};
+
+static int is_wide(uint32_t c) {  // Chinese, Japanese and Korean, too
+    for (size_t i = 0; c >= 0x231a && i < sizeof wide_signs / sizeof *wide_signs && c >= wide_signs[i].from; i++)
+        if (c <= wide_signs[i].to)
+            return 1;
     return (c >= 0x2e80 && c <= 0x9fff && !(c >= 0x3000 && c <= 0x3002) && !(c >= 0x3008 && c <= 0x3011)) || (c >= 0xac00 && c <= 0xd7af)
            || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff10 && c <= 0xff5a && !(c >= 0xff1a && c <= 0xff20) && c != 0xff3b && c != 0xff3d)
-           || (c >= 0xff66 && c <= 0xff9f) || (c >= 0x1f000 && c <= 0x1faff) || (c >= 0x20000 && c <= 0x3ffff);
-}
-
-static int is_in(uint32_t c, const char *list) {
-    return c < 127 && c && strchr(list, (int)c);
+           || (c >= 0xff66 && c <= 0xff9f) || (c >= 0x20000 && c <= 0x3ffff);
 }
 
 static int is_closing(uint32_t c) {
@@ -125,6 +173,8 @@ static int is_word_letter(uint32_t c) {
 }
 
 static int breaks_between(uint32_t a, uint32_t b, uint32_t before_a) {
+    if (is_added(b) || a == 0x200d)
+        return 0;
     if (a < 127 && b < 127) {
         if (a == '-')
             return !is_in(b, "!$),./:;?]}") && (!(b >= '0' && b <= '9') || is_word_letter(before_a));
@@ -151,6 +201,8 @@ static int cuts_words(const struct style *s) {
 }
 
 static int can_tear(const struct style *s, uint32_t a, uint32_t b) {
+    if (is_added(b) || a == 0x200d)
+        return 0;
     return s->line_break == W_anywhere || (!is_closing(b) && !is_opening(a) && !is_in(a, "\"'") && !is_in(b, "\"'-") && a != 0xa0 && b != 0xa0);
 }
 
@@ -161,6 +213,7 @@ struct collector {
     int starts_word;             // for "text-transform: capitalize"
     uint32_t last, before_last;  // letters
     int may_break;               // between the last letter and the next one, even if that one is in a part without line breaks
+    int flag_letters;            // how many are right before. Two of them make up a flag
     const struct style *tears;   // of the last text, if its words can be cut everywhere
     size_t solid;                // the number of the last bit that isn't the side of a box, plus 1
 };
@@ -235,7 +288,8 @@ static void collect_text(struct collector *c, struct box *t) {
             c->last = ' ';
             continue;
         }
-        if (is_invisible(letter)) {
+        const int is_part = is_added(letter) && c->last > ' ' && c->last != 0xfffc && font_glyph(font_emojis(), c->last);  // of an emoji
+        if (is_invisible(letter) && !is_part) {
             if (letter > 0xa0 && (!c->solid || c->l->bits[c->solid - 1].kind != WORD)) {  // even a line with nothing else has its height
                 c->solid = word = add_bit(c, WORD, t) + 1;
                 c->after_blank = 0;
@@ -251,8 +305,9 @@ static void collect_text(struct collector *c, struct box *t) {
         const int gets_big = s->text_transform == W_uppercase || (s->text_transform == W_capitalize && c->starts_word);
         const int count = gets_big || s->text_transform == W_lowercase ? lre_case_conv(letters, letter, gets_big ? TO_BIG : TO_SMALL) : 1;
         letter = letters[0];
+        c->flag_letters = letter - 0x1f1e6 < 26 ? c->flag_letters + 1 : 0;
         c->starts_word = !is_word_letter(letter) && letter != '\'' && letter != 0x2019;
-        if ((wraps || c->may_break) && c->solid && !is_blank_letter(c->last)
+        if ((wraps || c->may_break) && c->solid && !is_blank_letter(c->last) && (!c->flag_letters || c->flag_letters % 2)
             && (c->l->bits[c->solid - 1].kind == WHOLE || (c->last && (breaks_between(c->last, letter, c->before_last)
                                                                        || (!word && c->tears && can_tear(c->tears, c->last, letter)))))) {
             c->l->bits[c->solid - 1].can_end = 1;

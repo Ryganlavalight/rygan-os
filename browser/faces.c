@@ -2,6 +2,8 @@
 // until then the next font of the list stands in. Most of them are only for some letters, so each letter goes through that list.
 #include "page.h"
 #include "font.h"
+#include <cutils.h>
+#include <libunicode.h>
 
 // Fonts that this browser has under another name, or has one that's as wide.
 static const struct { const char *name; word same; } other_fonts[] = {
@@ -239,11 +241,38 @@ const struct fonts *fonts_of(const struct wish *wish) {
     return f;
 }
 
-const struct sign *font_sign(const struct fonts *wanted, uint32_t letter) {
+// Whether a character is an emoji by itself. Others only are if there's a sign behind them, like some hearts. QuickJS has the list.
+static int is_emoji(uint32_t letter) {
+    static CharRange list;       // where they begin and end, by turns
+    if (!list.len) {
+        cr_init(&list, NULL, NULL);
+        unicode_prop(&list, "Emoji_Presentation");
+    }
+    int low = 0, high = list.len;
+    while (low < high) {
+        const int middle = (low + high) / 2;
+        *(letter < list.points[middle] ? &high : &low) = letter < list.points[middle] ? middle : middle + 1;
+    }
+    return low % 2;
+}
+
+static int take_emoji(struct sign *sign, uint32_t letter) {
+    const int glyph = font_glyph(font_emojis(), letter);
+    if (glyph)
+        *sign = (struct sign){ sign->letter, font_emojis(), glyph, 136 / 109.0f, 9 / 109.0f };
+    return glyph;
+}
+
+const struct sign *font_sign(const struct fonts *wanted, uint32_t wish) {
     struct fonts *f = (struct fonts *)wanted;
-    struct sign *known = &f->signs[letter % (sizeof f->signs / sizeof *f->signs)], sign = { letter, f->first, 0, 0 };
-    if (known->letter == letter && known->font)
+    struct sign *known = &f->signs[wish % (sizeof f->signs / sizeof *f->signs)], sign = { .letter = wish, .font = f->first };
+    if (known->letter == wish && known->font)
         return known;
+    const uint32_t letter = wish & ~(AS_EMOJI | AS_TEXT);
+    if ((wish & AS_EMOJI || (letter == wish && letter > 0x2300 && is_emoji(letter))) && take_emoji(&sign, letter)) {
+        *known = sign;
+        return known;
+    }
     const int is_private = letter >= 0xe000 && letter <= 0xf8ff;  // every font has something else there, mostly icons
     int is_hidden = 0;
     for (int i = 0; i < f->count && !sign.glyph; i++) {
@@ -258,9 +287,17 @@ const struct sign *font_sign(const struct fonts *wanted, uint32_t letter) {
     }
     if (!sign.glyph && letter > 126 && !is_private && (sign.glyph = font_glyph(font_symbols(), letter)))
         sign.font = font_symbols();
+    if (!sign.glyph && letter > 0x2300 && !is_private && take_emoji(&sign, letter)) {
+        *known = sign;
+        return known;
+    }
     if (sign.glyph && f->wish.feature_count)
         sign.glyph = font_swap(sign.font, sign.glyph, f->wish.features, f->wish.feature_count);
     sign.advance = font_advance(sign.font, sign.glyph);
+    if (!sign.glyph && letter - 0xff01 < 94 && (sign.glyph = font_glyph(sign.font, letter - 0xfee0))) {  // a letter as wide as Chinese ones
+        sign.shift = (1 - font_advance(sign.font, sign.glyph)) / 2;
+        sign.advance = 1;
+    }
     if (is_hidden || (!sign.glyph && is_private))  // empty room looks better than a box for "missing"
         sign.glyph = font_glyph(sign.font, ' ');
     *known = sign;

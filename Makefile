@@ -42,6 +42,9 @@ LIBERATION        := build/fonts-liberation-2.1.5.deb
 DEJAVU_SHA256     := 40049660c194f3b8a2541fc7369efebb10e9f94bdac836a2f38fafedd10fa73a
 DEJAVU            := build/fonts-dejavu-2.37.deb
 FONTS             := build/fonts/usr/share/fonts/truetype
+# And for the emojis: Twemoji, which Twitter gave to everyone.
+EMOJIS_SHA256     := 10cb935907d7dc3d46e254d6ff54b3e042652eb08f6973c81cd2c4225e6ebac5
+EMOJIS            := build/twemoji-colr-font-15.0.3.tgz
 
 # The compiler that runs on RYGAN is Tiny C, which Fabrice Bellard began. This is the newest version from December 2026.
 TCC_COMMIT := ec246b34fea6d0ff5851f954194a9cfa392067ce
@@ -175,6 +178,11 @@ $(DEJAVU):
 	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-dejavu/fonts-dejavu-core_2.37-8_all.deb
 	echo "$(DEJAVU_SHA256)  $@" | sha256sum -c -
 
+$(EMOJIS):
+	mkdir -p build
+	curl -fL -o $@ https://registry.npmjs.org/twemoji-colr-font/-/$(notdir $@)
+	echo "$(EMOJIS_SHA256)  $@" | sha256sum -c -
+
 # What runs the scripts of web pages: QuickJS, with what the browser needs from inside of it.
 build/engine/engine.a: Makefile $(QUICKJS) browser/engine.c browser/engine.h
 	rm -rf build/engine
@@ -185,14 +193,16 @@ build/engine/engine.a: Makefile $(QUICKJS) browser/engine.c browser/engine.h
 	ar rcs $@ build/engine/objects/*.o
 
 # The browser is a standard program, too: RYGAN keeps it away from everything else, as nobody knows what's in a web page.
-build/browser/cd/browser: Makefile $(wildcard browser/* browser/js/*) $(wildcard programs/*.h) $(STB) build/webp/webp.a build/brotli/brotli.a build/engine/engine.a build/bearssl/bearssl.a $(LIBERATION) $(DEJAVU)
+build/browser/cd/browser: Makefile $(wildcard browser/* browser/js/*) $(wildcard programs/*.h) $(STB) build/webp/webp.a build/brotli/brotli.a build/engine/engine.a build/bearssl/bearssl.a $(LIBERATION) $(DEJAVU) $(EMOJIS)
 	rm -rf build/browser build/fonts
 	mkdir -p build/browser/cd build/browser/objects
 	dpkg-deb -x $(LIBERATION) build/fonts
 	dpkg-deb -x $(DEJAVU) build/fonts
+	mkdir -p build/fonts/twemoji
+	tar -xzf $(EMOJIS) --strip-components=1 -C build/fonts/twemoji
 	cd build/browser/objects && printf '%s\n' $(addprefix ../../../,$(filter-out browser/engine.c,$(wildcard browser/*.c)) browser/files.S) | xargs -P 4 -n 1 \
 		musl-gcc -O2 -Wall -Wextra -isystem ../.. -isystem ../../webp/src -isystem ../../brotli/c/include -isystem ../../engine -isystem ../../bearssl/inc -Wa,-I../../../browser \
-		-Wa,-I../../../$(FONTS)/liberation -Wa,-I../../../$(FONTS)/dejavu -c
+		-Wa,-I../../../$(FONTS)/liberation -Wa,-I../../../$(FONTS)/dejavu -Wa,-I../../../build/fonts/twemoji -c
 	musl-gcc -static -no-pie -s -o $@ build/browser/objects/*.o build/webp/webp.a build/brotli/brotli.a build/engine/engine.a build/bearssl/bearssl.a -lm
 
 $(TCC):
@@ -255,7 +265,7 @@ store: $(addprefix build/programs/,$(STORE))
 
 rygan.iso: build/files.img
 	cp build/bearssl/LICENSE.txt build/bootloader/cd/bearssl-license.txt
-	cat browser/licenses.txt build/engine/LICENSE build/webp/COPYING build/brotli/LICENSE build/fonts/usr/share/doc/*/copyright > build/bootloader/cd/browser-licenses.txt
+	cat browser/licenses.txt build/engine/LICENSE build/webp/COPYING build/brotli/LICENSE build/fonts/twemoji/LICENSE build/fonts/usr/share/doc/*/copyright > build/bootloader/cd/browser-licenses.txt
 	cat compiler/licenses.txt build/tcc/COPYING > build/bootloader/cd/compiler-licenses.txt
 	cp build/files.img build/bootloader/cd/files.img
 	xorriso -as mkisofs -r -J -b start build/bootloader/cd -o $@

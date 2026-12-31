@@ -84,6 +84,7 @@ int is_listed(const char *names, const char *name);      // whether it's one of 
 float read_float(const char **at, const char *end);     // a number like -1.5e3
 uint32_t read_utf8(const char **at, const char *end);   // the next character
 int write_utf8(char *to, uint32_t character);           // returns how many bytes it has
+int is_added(uint32_t character);                       // it only changes the one before, like the skin tone of an emoji
 
 static inline float min2(float a, float b) { return a < b ? a : b; }
 static inline float max2(float a, float b) { return a > b ? a : b; }

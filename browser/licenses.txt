@@ -31,8 +31,10 @@ QuickJS by Fabrice Bellard and Charlie Gordon runs the scripts of web pages, htt
 dates and numbers comes from the CLDR of the Unicode Consortium, https://cldr.unicode.org, and when the clocks change from the time zone
 database, https://www.iana.org/time-zones, which belongs to everyone. Google's libwebp reads pictures, and its Brotli unpacks the fonts
 of web pages. BearSSL by Thomas Pornin encrypts what scripts want to have encrypted, https://bearssl.org, and its license is in the file
-bearssl-license.txt. The letters are from the fonts Liberation and DejaVu. What follows are the licenses of the CLDR, QuickJS, libwebp,
-Brotli, Liberation and DejaVu.
+bearssl-license.txt. The letters are from the fonts Liberation and DejaVu. The emojis are Twemoji, https://github.com/jdecked/twemoji,
+Copyright 2020 Twitter, Inc and other contributors, with the license CC-BY 4.0, https://creativecommons.org/licenses/by/4.0/. They come as
+a font, https://github.com/mrdrogdrog/twemoji-color-font. What follows are the licenses of the CLDR, QuickJS, libwebp, Brotli, that font,
+Liberation and DejaVu.
 
 UNICODE LICENSE V3
 

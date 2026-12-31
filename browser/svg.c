@@ -575,8 +575,20 @@ static void draw_text(const struct node *n, struct matrix m, struct sight in) {
             }
             struct shape shape = { .detail = scale_of(m) };
             struct letters l = { .at = w.text.items + r->start, .end = w.text.items + r->start + r->length, .style = r->node->style };
-            while (next_letter(&l))
-                font_outline(l.now.font, l.now.glyph, l.now.size, r->x + left + l.x + more * count++, r->y + down, 0, &shape);
+            while (next_letter(&l)) {
+                const float x = r->x + left + l.x + more * count++ + l.now.shift, y = r->y + down;
+                uint32_t part, color;
+                const int parts = l.now.glyph < 0 ? 0 : font_layers(l.now.font, l.now.glyph, &part);
+                if (!parts)
+                    font_outline(l.now.font, l.now.glyph, l.now.size, x, y, 0, &shape);
+                for (int i = 0; i < parts; i++) {  // an emoji has its own colors
+                    struct shape one = { .detail = shape.detail };
+                    font_outline(l.now.font, font_layer(l.now.font, part + i, &color), l.now.size, x, y, 0, &one);
+                    const struct paint paint = plain(color);
+                    draw_shape(&one, m, NOT_ZERO, &paint);
+                    shape_free(&one);
+                }
+            }
             draw_outline(r->node, &shape, m, in);
             shape_free(&shape);
         }

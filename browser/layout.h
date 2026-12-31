@@ -180,7 +180,7 @@ float layout_lines(struct box *b, struct flow *f, float x, float y, float w, flo
 void measure_lines(struct box *b);                    // least and most
 int has_no_lines(struct box *b);                      // there's nothing in it that would make a line
 void lines_forget(void);
-struct letter { const struct font *font; int glyph; float size, advance; };
+struct letter { const struct font *font; int glyph; float size, advance, shift; };  // it's drawn that much further to the right
 struct letter letter_of(const struct style *s, uint32_t character);
 struct letters {                                      // for going through a text
     const char *at, *end;

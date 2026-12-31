@@ -6,7 +6,7 @@
 uint32_t FLEETING paint_text_as;
 
 static void draw_letter(const struct style *s, const struct letter *l, float x, float base, uint32_t color) {
-    draw_glyph(l->font, l->glyph, l->size, x, base, s->italic && !l->font->italic, color);
+    draw_glyph(l->font, l->glyph, l->size, x + l->shift, base, s->italic && !l->font->italic, color, paint_text_as != 0);
 }
 
 float paint_letters(const struct style *s, const char *text, size_t length, float x, float base, uint32_t color) {
@@ -87,7 +87,7 @@ static int find_gaps(const struct box *b, const struct piece *p, float x, float 
         if (l.character == ' ' || (l.character >= 'A' && l.character <= 'Z' && l.character != 'Q' && l.character != 'J'))
             continue;
         shape_clear(&shape);
-        font_outline(l.now.font, l.now.glyph, l.now.size, x + l.x, base, 1, &shape);
+        font_outline(l.now.font, l.now.glyph, l.now.size, x + l.x + l.now.shift, base, 1, &shape);
         float left = INFINITY, right = -INFINITY;
         for (size_t i = 0; i < shape.parts.count; i++) {
             const size_t start = shape.parts.items[i].start, end = i + 1 < shape.parts.count ? shape.parts.items[i + 1].start : shape.points.count;

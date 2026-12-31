@@ -9,15 +9,31 @@ size_t count_letters(const char *text, size_t length) {
     return count;
 }
 
-// Returns where the next letter starts, or the one before. Many have more than one byte.
+// Where the letter that starts here ends. Emojis can be several characters, and flags are two letters.
+static size_t end_of_letter(const struct edit *e, size_t at) {
+    const char *next = e->text + at, *end = e->text + e->length;
+    uint32_t last = read_utf8(&next, end);
+    int is_half = last - 0x1f1e6 < 26;
+    for (const char *after = next; after < end; next = after) {
+        const uint32_t c = read_utf8(&after, end);
+        if (!is_added(c) && last != 0x200d && !(is_half && c - 0x1f1e6 < 26))
+            break;
+        is_half = 0;
+        last = c;
+    }
+    return next - e->text;
+}
+
+// Returns where the next letter starts, or the one before.
 static size_t next_place(const struct edit *e, size_t at, int back) {
-    if (back)
-        while (at && (e->text[--at] & 0xc0) == 0x80)
-            ;
-    else
-        while (at < e->length && (e->text[++at] & 0xc0) == 0x80)
-            ;
-    return at;
+    size_t from = at;
+    if (!back)
+        return at < e->length ? end_of_letter(e, at) : at;
+    while (from && e->text[--from] & 0x80)  // up to one that's surely the start of a letter
+        ;
+    for (size_t next; from < at && (next = end_of_letter(e, from)) < at; from = next)
+        ;
+    return from;
 }
 
 size_t edit_from(const struct edit *e) { return e->cursor < e->mark ? e->cursor : e->mark; }

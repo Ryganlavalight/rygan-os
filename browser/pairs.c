@@ -68,7 +68,7 @@ static void find_tables(const struct font *f, uint32_t table, const uint32_t *fe
         for (const uint32_t *wanted = features; number < u16(f, all) && *wanted; wanted++)
             for (uint32_t j = 0; u32(f, name) == *wanted && j < u16(f, feature + 2); j++)
                 if (u16(f, feature + 4 + 2 * j) < count)
-                    used[u16(f, feature + 4 + 2 * j)] |= 1 + (*wanted >> 24 == 'r');
+                    used[u16(f, feature + 4 + 2 * j)] |= 1 + (*wanted == TAG('r', 'l', 'i', 'g') || *wanted == TAG('c', 'c', 'm', 'p'));
         page_steps(1 + u16(f, feature + 2) / 8);
     }
     for (uint32_t i = 0; i < count; i++) {
@@ -140,7 +140,7 @@ void pairs_free(struct pairs *p) {
 }
 
 struct pairs *pairs_read(const struct font *f) {
-    static const uint32_t kern[] = { TAG('k', 'e', 'r', 'n'), 0 }, join[] = { TAG('r', 'l', 'i', 'g'), TAG('l', 'i', 'g', 'a'), TAG('c', 'l', 'i', 'g'), 0 };
+    static const uint32_t kern[] = { TAG('k', 'e', 'r', 'n'), 0 }, join[] = { TAG('r', 'l', 'i', 'g'), TAG('c', 'c', 'm', 'p'), TAG('l', 'i', 'g', 'a'), TAG('c', 'l', 'i', 'g'), 0 };
     const uint32_t gpos = font_table(f, "GPOS"), gsub = font_table(f, "GSUB");
     struct pairs *p = calloc(1, sizeof *p);
     if (!p)
@@ -220,13 +220,18 @@ int font_join(const struct font *f, int *glyphs, int count, int is_spaced) {
         for (uint32_t k = 0; set && k < u16(f, set); k++) {
             const uint32_t join = set + u16(f, set + 2 + 2 * k);
             const int letters = u16(f, join + 2);
-            int same = 1;
-            while (same < letters && same < count && (int)u16(f, join + 4 + 2 * (same - 1)) == glyphs[same])
-                same++;
+            int same = 1, used = 1;
+            while (same < letters) {
+                const int wanted = u16(f, join + 4 + 2 * (same - 1)), is_same = used < count && wanted == glyphs[used];
+                if (!is_same && !(f->emoji_sign && (wanted == f->emoji_sign || (used < count && glyphs[used] == f->emoji_sign))))
+                    break;       // that sign can be missing, and some texts have too many of them
+                same += is_same || wanted == f->emoji_sign;
+                used += is_same || wanted != f->emoji_sign;
+            }
             page_steps(1);
             if (letters > 1 && same == letters && (int)u16(f, join) < f->glyph_count) {
                 glyphs[0] = u16(f, join);
-                return letters - 1;
+                return used - 1;
             }
         }
     }

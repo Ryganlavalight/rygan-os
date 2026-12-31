@@ -110,6 +110,9 @@ struct font {
     int is_bold;                 // that's what its file says
     int is_bolder;               // because it isn't bold itself
     uint32_t cff;                // curves.c
+    uint32_t colr, cpal;         // glyphs in color, and their colors
+    float down;                  // its glyphs are drawn this much lower, for a size of 1
+    int emoji_sign;              // if this is the font with the emojis, the glyph for "this is one", U+FE0F. Otherwise 0
     struct pairs *pairs;         // pairs.c
     struct pair *known_pairs;
 #define MOST_AXES 20
@@ -120,6 +123,7 @@ struct font {
 };
 const struct font *font_find(word family, int weight, int italic);  // the closest one of the browser's own, or NULL
 const struct font *font_symbols(void);   // has many characters that the others don't
+const struct font *font_emojis(void);
 void fonts_start(void);
 int font_glyph(const struct font *font, uint32_t character);  // 0 if it doesn't have this one
 float font_advance(const struct font *font, int glyph);       // how far the next letter is away, for a size of 1
@@ -130,5 +134,8 @@ int font_swap(const struct font *font, int glyph, const struct axis *features, i
 int font_joins(const struct font *font, int glyph, int is_spaced);  // how many letters can become one that starts with this one, or 0
 int font_join(const struct font *font, int *glyphs, int count, int is_spaced);  // changes the first one. Returns how many of the others are in it
 void font_outline(const struct font *font, int glyph, float size, float x, float y, int crisp, struct shape *shape);
-void draw_glyph(const struct font *font, int glyph, float size, float x, float baseline, int slanted, uint32_t color);
+int font_layers(const struct font *font, int glyph, uint32_t *first);  // how many glyphs on top of each other this one is, if it's in color
+int font_layer(const struct font *font, uint32_t number, uint32_t *color);  // the glyph of one of them. If it has no color, that stays
+void draw_glyph(const struct font *font, int glyph, float size, float x, float baseline, int slanted, uint32_t color, int is_plain);  // plain:
+                                 // only in this color
 void glyphs_forget(void);

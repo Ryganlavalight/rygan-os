@@ -386,6 +386,12 @@ uint32_t read_utf8(const char **from, const char *end) {
     return character;
 }
 
+// Some emojis are several characters: a family is its people with a sign between them that joins them, and some hearts only are
+// one because of the sign behind them.
+int is_added(uint32_t c) {
+    return c == 0x200d || c == 0x20e3 || c == 0xfe0e || c == 0xfe0f || (c >= 0x1f3fb && c <= 0x1f3ff) || (c >= 0xe0020 && c <= 0xe007f);
+}
+
 int write_utf8(char *to, uint32_t c) {
     if (c < 0x80) {
         *to = c;

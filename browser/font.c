@@ -5,6 +5,7 @@
 
 static struct font *fonts, *likes;
 static const struct font *symbols;
+static struct font *emojis;
 
 uint32_t font_table(const struct font *f, const char name[4]) {
     for (uint32_t i = 0; i < u16(f, 4); i++) {
@@ -166,6 +167,8 @@ struct font *font_read(const uint8_t *data, size_t size) {
     f->loca = font_table(f, "loca");
     f->hmtx = font_table(f, "hmtx");
     f->cff = f->glyf ? 0 : font_table(f, "CFF ");
+    f->cpal = font_table(f, "CPAL");
+    f->colr = f->cpal ? font_table(f, "COLR") : 0;
     if (!head || !hhea || !maxp || !f->hmtx || (!f->cff && (!f->glyf || !f->loca)) || !u16(f, head + 18) || !u16(f, hhea + 34)) {
         free(f);
         return NULL;
@@ -276,6 +279,28 @@ const struct font *font_find(word family, int weight, int italic) {
 
 const struct font *font_symbols(void) {
     return symbols;
+}
+
+int font_layers(const struct font *f, int glyph, uint32_t *first) {
+    const uint32_t list = f->colr + u32(f, f->colr + 4);
+    int low = 0, high = f->colr ? u16(f, f->colr + 2) : 0;
+    while (low < high) {
+        const int middle = (low + high) / 2, other = u16(f, list + 6 * middle);
+        if (other == glyph) {
+            *first = u16(f, list + 6 * middle + 2);
+            return u16(f, list + 6 * middle + 4);
+        }
+        *(other < glyph ? &low : &high) = other < glyph ? middle + 1 : middle;
+    }
+    return 0;
+}
+
+int font_layer(const struct font *f, uint32_t number, uint32_t *color) {
+    const uint32_t at = f->colr + u32(f, f->colr + 8) + 4 * number, name = u16(f, at + 2);
+    const uint32_t from = f->cpal + u32(f, f->cpal + 8) + 4 * (u16(f, f->cpal + 12) + name);
+    if (name != 0xffff)
+        *color = u8(f, from + 3) << 24 | u8(f, from + 2) << 16 | u8(f, from + 1) << 8 | u8(f, from);
+    return u16(f, at);
 }
 
 static float place_y(const struct font *f, const struct zones *z, float y) {
@@ -479,7 +504,7 @@ static void add_glyph(struct outline *o, int glyph, struct matrix m, int depth) 
 
 void font_outline(const struct font *f, int glyph, float size, float x, float y, int crisp, struct shape *shape) {
     const float scale = size / f->units;
-    struct outline o = { f, shape, { scale, f->x_height * scale, f->cap_height * scale, crisp && f->is_crisp }, x, y };
+    struct outline o = { f, shape, { scale, f->x_height * scale, f->cap_height * scale, crisp && f->is_crisp }, x, y + f->down * size };
     o.zones.small = max2(1, floorf(o.zones.small + 0.4f));
     o.zones.big = max2(o.zones.small + 1, floorf(o.zones.big + 0.5f));
     add_glyph(&o, glyph, same_place, 0);
@@ -554,16 +579,34 @@ static const struct mask *glyph_mask(const struct font *f, int glyph, float size
 }
 
 // Letters can be between two dots, in steps of a quarter. Their lower edge is always between two rows.
-void draw_glyph(const struct font *f, int glyph, float size, float x, float baseline, int slanted, uint32_t color) {
-    if (glyph < 0)               // the letter before has it, too
-        return;
+static void draw_one(const struct font *f, int glyph, float size, float x, float baseline, int slanted, uint32_t color) {
     const struct paint paint = plain(color);
     const int steps = floorf(x * 4 + 0.5f);
-    const struct mask *kept_mask = glyph_mask(f, glyph, size, steps & 3, slanted);
-    struct mask mask = *kept_mask;
+    struct mask mask = *glyph_mask(f, glyph, size, steps & 3, slanted);
     mask.at.x += steps >> 2;
     mask.at.y += (int)floorf(baseline + 0.5f);
     draw_area(mask.at, &mask, &paint);
+}
+
+void draw_glyph(const struct font *f, int glyph, float size, float x, float baseline, int slanted, uint32_t color, int is_plain) {
+    uint32_t first;
+    if (glyph < 0)               // the letter before has it, too
+        return;
+    const int count = font_layers(f, glyph, &first), is_faded = count && !is_plain && color >> 24 < 255;
+    const struct dots around = dots_of((struct area){ x - size, baseline - 2 * size, 3 * size, 3 * size });
+    struct layer all;
+    if (!count)
+        draw_one(f, glyph, size, x, baseline, slanted, color);
+    if (is_faded)                // what's below its parts mustn't shine through
+        layer_start(&all, dots_both(around, layer->clip));
+    for (int i = 0; i < count; i++) {
+        uint32_t own = color | 0xff000000;
+        const int part = font_layer(f, first + i, &own);
+        page_steps(1);
+        draw_one(f, part, size, x, baseline, slanted, is_plain ? color : own);
+    }
+    if (is_faded)
+        layer_end((color >> 24) / 255.0f, NULL);
 }
 
 // The fonts are files, which the Makefile puts into the program as they are.
@@ -575,11 +618,25 @@ void draw_glyph(const struct font *f, int glyph, float size, float x, float base
 #define X(name, family, weight, italic) extern const uint8_t font_##name[], font_##name##_end[];
 FONTS(X)
 #undef X
-extern const uint8_t font_symbols_file[], font_symbols_file_end[];
+extern const uint8_t font_symbols_file[], font_symbols_file_end[], font_emojis_file[], font_emojis_file_end[];
 
 void fonts_start(void) {
 #define X(name, family, weight, italic) font_add(font_##name, font_##name##_end - font_##name, W_##family, weight, italic);
     FONTS(X)
 #undef X
     symbols = font_add(font_symbols_file, font_symbols_file_end - font_symbols_file, W_symbol, 400, 0);
+}
+
+// This one is packed, because most pages don't need it. Its emojis get as big as those of other browsers, and stand as high.
+const struct font *font_emojis(void) {
+    size_t size;
+    if (emojis)
+        return emojis;
+    const uint8_t *data = font_unpack(font_emojis_file, font_emojis_file_end - font_emojis_file, &size);
+    struct font *f = font_read(data, size);
+    f->emoji_sign = font_glyph(f, 0xfe0f);
+    f->units *= 109 / 118.0f;
+    f->down = 22 / 109.0f - 64 / f->units;
+    f->ascent = 0.9277f * f->units, f->descent = 0.2441f * f->units, f->gap = 0;
+    return emojis = f;
 }

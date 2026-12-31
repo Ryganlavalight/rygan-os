@@ -278,7 +278,9 @@ struct wish {                    // what a style says about its letters
 };
 extern const struct font_variant { word name, property; uint32_t feature; int value; } font_variants[];  // until one without a name
 #define NO_JOINS 0xaa  // the bits of all of them that start with "no"
-struct sign { uint32_t letter; const struct font *font; int glyph; float advance; };  // how a letter looks, and how wide it is
+struct sign { uint32_t letter; const struct font *font; int glyph; float advance, shift; };  // how a letter looks, how wide it is, and how far
+                                 // from its left side it's drawn
+enum { AS_EMOJI = 1 << 29, AS_TEXT = 1 << 30 };  // with a letter, to ask for that. Otherwise, it depends on the letter
 struct fonts {                   // what that comes to
     const struct font *first;    // the first one that's here. It says how high lines are
     struct fonts *next;

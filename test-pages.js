@@ -1,11 +1,12 @@
 // Writes down where Chromium puts the parts of a page, for test-pages.sh: node test-pages.js test-pages/*.html
-// It needs Playwright, and the fonts that make puts into build/fonts. Take out the lines with parts where RYGAN's browser is meant
-// to be different. With test-scripts/*.html, it writes down what the scripts say, and `git diff` shows what RYGAN's browser says instead.
+// It needs Playwright, the fonts that make puts into build/fonts, and Noto Color Emoji, because RYGAN's emojis take as much room as
+// those. Take out the lines with parts where RYGAN's browser is meant to be different. With test-scripts/*.html, it writes down what
+// the scripts say, and `git diff` shows what RYGAN's browser says instead.
 const { chromium } = require('playwright'), fs = require('fs'), path = require('path');
 
 const usual = { 'sans-serif': 'Sans', Arial: 'Sans', serif: 'Serif', 'Times New Roman': 'Serif', monospace: 'Mono', 'Courier New': 'Mono' };
 const config = path.resolve('build/fonts/fonts.conf');
-fs.writeFileSync(config, `<fontconfig><dir>${path.dirname(config)}</dir>` + Object.entries(usual).map(([name, font]) =>
+fs.writeFileSync(config, `<fontconfig><dir>${path.dirname(config)}/usr</dir><dir>/usr/share/fonts/truetype/noto</dir>` + Object.entries(usual).map(([name, font]) =>
   `<alias binding="same"><family>${name}</family><prefer><family>Liberation ${font}</family></prefer></alias>`).join('') + '</fontconfig>');
 
 (async () => {
