@@ -43,7 +43,8 @@ struct scope {
     struct entry *hosts, *slotted, *parts;  // those for the part that has this inside, for what its slots show, and for insides of what's in here
     uint32_t places;             // how many such lists there are, a power of 2
     struct frames *frames;
-    struct custom *customs;
+    const struct custom **customs;  // each one is at the place that comes from its name, or behind it
+    uint32_t custom_places;
     const struct face **faces;
     int face_count;
 };
@@ -72,7 +73,7 @@ static const char *read_escape(const char *at, const char *end, char *to, size_t
         c = at < end ? read_utf8(&at, end) : 0xfffd;
     } else {
         at += at < end && is_blank(*at);
-        c = !c || c > 0x10ffff ? 0xfffd : c;
+        c = !c || c > 0x10ffff || (c >= 0xd800 && c < 0xe000) ? 0xfffd : c;
     }
     *length += write_utf8(to + *length, c);
     return at;
@@ -921,22 +922,37 @@ static void add_rule(struct selector *selector, const struct body *body, const s
     reads->last = &rule->next;
 }
 
+int css_is_value(struct tokens *t) {
+    const struct token *last = t->end - 1, *out = t->at;
+    const int is_important = last > t->at && last->kind == NAME && same(last->text, last->length, "important") && is_mark(last - 1, t->end, '!');
+    int depth = 0;
+    t->end = is_important ? last - 1 : t->end;
+    for (const struct token *a = t->at; a < t->end; a++) {
+        depth += (a->kind == OPEN_ || a->kind == FUNCTION) - (a->kind == CLOSE);
+        if (depth < 0 || is_mark(a, t->end, '\n'))  // that's a text that doesn't end
+            return 0;
+        if (a < out)
+            continue;                // everything can be in brackets
+        if (a->kind == OPEN_)
+            out = after(a, t->end);
+        if (is_mark(a, t->end, '!') || is_mark(a, t->end, ';'))
+            return 0;
+    }
+    return 1 + is_important;
+}
+
 static struct declaration *read_declaration(struct tokens t) {
     const struct token *name = t.at;
     if (name >= t.end || name->kind != NAME || !is_mark(name + 1, t.end, ':'))
         return NULL;
+    struct tokens value = { name + 2, t.end };
+    const int good = css_is_value(&value);
+    if (!good)
+        return NULL;
     struct declaration *d = pool_take(read_pool(), sizeof *d);
-    d->property = name->name;
-    d->value = (struct tokens){ name + 2, t.end };
-    for (const struct token *a = d->value.at; a < d->value.end; a++) {
+    *d = (struct declaration){ .property = name->name, .value = value, .important = good == 2 };
+    for (const struct token *a = value.at; a < value.end; a++)
         d->has_var |= a->kind == FUNCTION && a->name == W_var;
-        if (is_mark(a, t.end, '\n'))  // a text that doesn't end
-            return NULL;
-        if (is_mark(a, t.end, '!') && a + 2 == t.end && a[1].kind == NAME && same(a[1].text, a[1].length, "important")) {
-            d->important = 1;
-            d->value.end = a;
-        }
-    }
     return d;
 }
 
@@ -1004,15 +1020,26 @@ static void read_frames(struct tokens prelude, struct tokens t) {
     reads->frames = f;
 }
 
+// shortcut: values that don't have the right kind count, too, when a page needs that
 static void read_property(struct tokens prelude, struct tokens t) {
+    struct custom new = { .next = reads->customs };
+    int has_kind = 0, has_way = 0, is_free = 0;
     while (prelude.at < prelude.end && t.at < t.end) {
         const struct declaration *d = read_declaration(css_split(&t, ';'));
-        if (!d || d->property != W_initial_value)
+        const struct token *a = d ? d->value.at : NULL;
+        if (!d || (a >= d->value.end && d->property != W_initial_value))
             continue;
-        struct custom *c = pool_take(read_pool(), sizeof *c);
-        *c = (struct custom){ prelude.at->name, d->value, reads->customs };
-        reads->customs = c;
+        if (d->property == W_initial_value)
+            new.value = d->value;
+        else if (d->property == W_inherits)
+            has_way = 1, new.stays = a->name == W_false;
+        else if (d->property == W_syntax)
+            has_kind = 1, is_free = a->kind == STRING && a->length == 1 && *a->text == '*';
     }
+    if (!has_kind || !has_way || (!is_free && !new.value.at))
+        return;
+    new.name = prelude.at->name;
+    *(reads->customs = pool_take(read_pool(), sizeof new)) = new;
 }
 
 int css_is_name(const char *text) {
@@ -1120,10 +1147,16 @@ static void read_import(struct tokens t) {
         return;
     const struct token *address = t.at->kind == FUNCTION ? t.at + 1 : t.at;
     t.at = after(t.at, t.end);
-    while (t.at < t.end && ((t.at->kind == NAME && t.at->name == W_layer) || (t.at->kind == FUNCTION && (t.at->name == W_layer || t.at->name == W_supports))))
+    struct import new = { .address = address };
+    while (t.at < t.end && ((t.at->kind == NAME && t.at->name == W_layer) || (t.at->kind == FUNCTION && (t.at->name == W_layer || t.at->name == W_supports)))) {
+        if (t.at->name == W_layer)
+            new.has_layer = 1, new.layer = t.at->kind == FUNCTION ? inside(t.at, t.end) : (struct tokens){ t.at, t.at };
+        if (t.at->name == W_supports && !css_can(inside(t.at, t.end)) && !css_supports(inside(t.at, t.end)))
+            return;
         t.at = after(t.at, t.end);
+    }
     if (css_media(t))
-        ADD(&css_imports) = (struct tokens){ address, address + 1 };
+        ADD(&css_imports) = new;
 }
 
 static int supports(struct tokens t) {
@@ -1226,20 +1259,24 @@ static void read_rules(struct tokens t, const struct place *place, void *list) {
 }
 
 // They can only be at the start. Most style sheets don't have any.
-void css_look_for_imports(const char *text, size_t length) {
+size_t css_look_for_imports(const char *text, size_t length) {
+    size_t before = 0;
     css_imports.count = 0;
     if (!memmem(text, length, "@import", 7))
-        return;
+        return 0;
     struct tokens t = css_tokens(text, length);
     while (t.at < t.end && t.at->kind == AT) {
         const word name = t.at->name;
         struct tokens one = css_split(&t, ';');
+        if (name == W_import && !before && one.at->text > text && one.at->text < text + length)
+            before = one.at->text - text - 1;
         one.at++;
         if (name == W_import)
             read_import(one);
         else if (name != W_layer && name != word_of("charset", 7))
-            return;
+            break;
     }
+    return before;
 }
 
 static uint64_t hash_of(const char *text, size_t length) {
@@ -1355,12 +1392,15 @@ static void add_rules(struct scope *s, const struct sheet *sheet, const word *la
     for (const struct frames *f = sheet->frames; f; f = f->next, last_frames = &(*last_frames)->next)
         *(*last_frames = pool_take(&s->memory->pool, sizeof *f)) = *f;
     *last_frames = other_frames;
-    struct custom *other_customs = s->customs, **last_customs = &s->customs;
-    for (const struct custom *c = sheet->customs; c; c = c->next, last_customs = &(*last_customs)->next)
-        *(*last_customs = pool_take(&s->memory->pool, sizeof *c)) = *c;
-    *last_customs = other_customs;
     for (const struct face *f = sheet->faces; f; f = f->next)
         s->faces[s->face_count++] = f;
+}
+
+static const struct custom **custom_place(const struct scope *s, word name) {
+    uint32_t at = name & (s->custom_places - 1);
+    while (s->customs[at] && s->customs[at]->name != name)
+        at = (at + 1) & (s->custom_places - 1);
+    return &s->customs[at];
 }
 
 struct scope *css_scope_of(struct sheet *const *list, int count) {
@@ -1369,13 +1409,15 @@ struct scope *css_scope_of(struct sheet *const *list, int count) {
             s->users++;
             return s;
         }
-    int rule_count = 0, face_count = 0;
+    int rule_count = 0, face_count = 0, custom_count = 0;
     LIST(word) layers = { 0 };
     for (int i = 0; i < count; i++) {
         for (const struct rule *r = list[i]->rules; r; r = r->next)
             rule_count++;
         for (const struct face *f = list[i]->faces; f; f = f->next)
             face_count++;
+        for (const struct custom *c = list[i]->customs; c; c = c->next)
+            custom_count++;
         for (size_t j = 0; j < list[i]->layers.count; j++) {
             size_t known = 0;
             while (known < layers.count && layers.items[known] != list[i]->layers.items[j])
@@ -1399,6 +1441,14 @@ struct scope *css_scope_of(struct sheet *const *list, int count) {
         add_rules(s, list[i], layers.items, layers.count, &number);
     }
     free(layers.items);
+    for (s->custom_places = 8; s->custom_places < (uint32_t)custom_count * 2;)
+        s->custom_places *= 2;
+    s->customs = pool_take(&memory->pool, s->custom_places * sizeof *s->customs);
+    for (int i = count; i-- > 0;)    // the last ones with a name count, and each sheet has its last one first
+        for (const struct custom *c = list[i]->customs; c; c = c->next) {
+            const struct custom **place = custom_place(s, c->name);
+            *place = *place ? *place : c;
+        }
     return scopes = s;
 }
 
@@ -1441,10 +1491,7 @@ void css_forget(void) {
 }
 
 const struct custom *css_custom(word name) {
-    const struct custom *c = page_rules ? page_rules->customs : NULL;
-    while (c && c->name != name)
-        c = c->next;
-    return c;
+    return page_rules ? *custom_place(page_rules, name) : NULL;
 }
 
 const struct face *const *css_faces(const struct scope *rules, int *count) {

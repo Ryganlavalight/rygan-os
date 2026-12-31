@@ -28,11 +28,11 @@ struct gradient {
     int count;
 };
 struct image {
-    enum { NO_IMAGE, FROM_ADDRESS, FROM_GRADIENT, ONE_COLOR } kind;
+    enum { NO_IMAGE, FROM_ADDRESS, FROM_GRADIENT } kind;
     const char *address;
     size_t length;
     const struct gradient *gradient;
-    uint32_t color;
+    float sharp;                 // how many of its dots go next to each other into one of the window, or 0 for one
 };
 struct position { struct length x, y; };
 struct picture_size { word fit; struct length wide, high; };  // W_cover, W_contain or 0
@@ -291,9 +291,24 @@ int read_length(struct tokens *t, const struct context *c, int can, struct lengt
 int read_px(struct tokens *t, const struct context *c, float *px);
 int read_number(struct tokens *t, const struct context *c, float *number);
 int read_angle(struct tokens *t, const struct context *c, float *angle);  // in radians
-int read_color(struct tokens *t, const struct context *c, uint32_t *color);
+int read_math(struct tokens *t, const struct context *c, float whole, float *number);  // also from calc() and the like. Returns 1 for a number, 2 for a part
+                                                                                       // of `whole`, and 0 if it's something else. Angles are in degrees
+struct tokens enter_function(struct tokens *t);       // what's in it. `t` goes on behind it
+extern struct known_number { word name; float number; } known_numbers[4];  // for a moment, these names can be used like numbers
+extern int known_count;
+int is_picture_type(const char *type, size_t length);  // like "image/png": whether RYGAN can show that
 int read_image(struct tokens *t, const struct context *c, struct image *image);
 int read_position(struct tokens *t, const struct context *c, struct position *position);
 int read_word(struct tokens *t, const word *choices, word *found);
 int read_mark(struct tokens *t, char mark);
+
+// colors.c
+struct tint { int space; float p[3], alpha; int missing, is_old; };  // a color in numbers. is_old: it was said in one of the ways that always were there
+struct mixing { int space, way; };                    // like "in oklch longer hue"
+int read_color(struct tokens *t, const struct context *c, uint32_t *color);
+int read_tint(struct tokens *t, const struct context *c, struct tint *tint);
+int read_mixing(struct tokens *t, struct mixing *how);
+struct mixing usual_mixing(int is_old);
+struct tint mix_tints(struct tint a, struct tint b, float part, struct mixing how);
+uint32_t color_of_tint(struct tint t);
 void colors_start(void);

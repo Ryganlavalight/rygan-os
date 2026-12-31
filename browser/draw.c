@@ -3,10 +3,10 @@
 
 struct layer *layer;
 
-// Multiplies all four parts of a color with a number from 0 to 255, two parts at a time.
+// Multiplies all four parts of a color with a number from 0 to 255, two parts at a time, and divides them by 255.
 static inline uint32_t times(uint32_t color, uint32_t by) {
-    by += by >> 7;
-    return ((color & 0xff00ff) * by >> 8 & 0xff00ff) | ((color >> 8 & 0xff00ff) * by & 0xff00ff00);
+    const uint32_t a = (color & 0xff00ff) * by + 0x800080, b = (color >> 8 & 0xff00ff) * by + 0x800080;
+    return ((a + (a >> 8 & 0xff00ff)) >> 8 & 0xff00ff) | ((b + (b >> 8 & 0xff00ff)) & 0xff00ff00);
 }
 
 static inline uint32_t over(uint32_t below, uint32_t color) {

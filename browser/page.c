@@ -239,23 +239,40 @@ static int for_this_screen(const struct node *n) {
 
 static LIST(struct sheet *) sheets;  // those that count, in their order
 
-// A style sheet can begin with others. Their rules come before its own.
-static void add_sheet(const char *text, size_t length, const char *address, int stays, int depth) {
+// A style sheet can begin with others. Their rules come before its own, and all of them can be in a layer of the one that wants them.
+static void add_sheet(const char *text, size_t length, const char *address, int stays, int depth, const struct import *in) {
     char base[ADDRESS_ROOM];
     memcpy(base, now.base, sizeof base);
     if (address)
         memcpy(now.base, address, strlen(address) + 1);
-    css_look_for_imports(text, length);
-    const size_t count = css_imports.count;
-    struct tokens *imports = pool_take(read_pool(), count * sizeof *imports + 1);
+    const size_t start = css_look_for_imports(text, length), count = css_imports.count;
+    struct import *imports = pool_take(read_pool(), count * sizeof *imports + 1);
     if (count)
         memcpy(imports, css_imports.items, count * sizeof *imports);
+    if (count && memmem(text, start, "@layer", 6))
+        ADD(&sheets) = css_sheet(text, start, now.base, stays);
     for (size_t i = 0; i < count && depth < 8; i++) {
-        struct file *f = page_file(imports[i].at->text, imports[i].at->length, STYLES);
+        struct file *f = page_file(imports[i].address->text, imports[i].address->length, STYLES);
         if (f && f->state == HERE)
-            add_sheet((const char *)f->data, f->size, f->address, 1, depth + 1);
+            add_sheet((const char *)f->data, f->size, f->address, 1, depth + 1, &imports[i]);
     }
-    ADD(&sheets) = css_sheet(text, length, now.base, stays);
+    if (in && in->has_layer) {       // shortcut: those that this one begins with aren't in that layer, when a page needs it
+        chars all = { 0 };
+        static const char start[] = "@layer ";
+        for (const char *c = start; *c; c++)
+            ADD(&all) = *c;
+        for (const struct token *a = in->layer.at; a < in->layer.end; a++)
+            for (size_t i = 0; i < (a->kind == NAME ? a->length : 1); i++)
+                ADD(&all) = a->kind == NAME ? a->text[i] : (char)a->name;
+        ADD(&all) = '{';
+        for (size_t i = 0; i < length; i++)
+            ADD(&all) = text[i];
+        ADD(&all) = '}';
+        ADD(&sheets) = css_sheet(all.items, all.count, now.base, 0);
+        free(all.items);
+    } else {
+        ADD(&sheets) = css_sheet(text, length, now.base, stays);
+    }
     memcpy(now.base, base, sizeof base);
 }
 
@@ -276,7 +293,7 @@ static void order_imports(const char *text, size_t length, const char *address) 
     struct chunk *moment = chunk_new(4096), *before = read_into(moment);
     css_look_for_imports(text, length);
     for (size_t i = 0; i < css_imports.count; i++)
-        page_file(css_imports.items[i].at->text, css_imports.items[i].at->length, STYLES);
+        page_file(css_imports.items[i].address->text, css_imports.items[i].address->length, STYLES);
     read_into(before);
     chunk_leave(moment);
     memcpy(now.base, base, sizeof base);
@@ -298,21 +315,21 @@ static void add_sheets(struct node *top) {
         if (n->state & OWN_RULES && scripts) {
             text = !is_link || page_sheet(n) ? script_sheet(n, 0, &size) : NULL;
             if (text && for_this_screen(n))
-                add_sheet(text, size, is_link ? page_sheet(n)->address : NULL, 0, 0);
+                add_sheet(text, size, is_link ? page_sheet(n)->address : NULL, 0, 0, NULL);
             continue;
         }
         if (n->kind == ELEMENT && n->name == W_style && n->first && for_this_screen(n)) {
             const size_t length = node_text_length(n);
             char *text = pool_take(read_pool(), length + 1);
             node_text(n, text, length + 1);
-            add_sheet(text, length, NULL, 0, 0);
+            add_sheet(text, length, NULL, 0, 0, NULL);
         }
         const struct file *f = is_link ? page_sheet(n) : NULL;
         if (f && f->state == HERE)
-            add_sheet((const char *)f->data, f->size, f->address, 1, 0);
+            add_sheet((const char *)f->data, f->size, f->address, 1, 0, NULL);
     }
     for (int i = 0; top->state & HAS_SHEETS && scripts && (text = script_sheet(top, i, &size)); i++)
-        add_sheet(text, size, NULL, 0, 0);
+        add_sheet(text, size, NULL, 0, 0, NULL);
 }
 
 struct scope *page_rules_in(struct node *top) {

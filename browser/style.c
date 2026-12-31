@@ -46,7 +46,8 @@ const void *style_keep(const void *data, size_t size) {
 struct variables {
     const struct variables *around;
     int count, room;             // more than 16 have a place that comes from their name
-    struct variable { word name; struct tokens value; int known; } items[];
+    int alone;                   // how many of them the parts inside don't get
+    struct variable { word name; struct tokens value; enum { UNKNOWN, KNOWN, HAS_OTHERS, WAITS, GOES_IN_CIRCLES } state; } items[];
 };
 
 static const struct variable *find_variable(const struct variables *v, word name) {
@@ -67,14 +68,18 @@ struct making {                  // a style while it's worked out
     const struct style *parent, *usual;  // usual: what everything has at first
     struct context context;
     struct node *node;
-    const struct match *matches;
-    size_t match_count;
+    const struct source *sources, *strong;  // all rules for it, from the weakest to the strongest, and those with "!important"
+    int source_count, strong_count;
+    uint64_t order;              // of the one that's used right now
     int late;                    // the font is known by now
 };
 static struct style usual_style;
 static const struct node *FLEETING styled;  // the part that gets its style right now
 static word FLEETING styled_pseudo;
 static int apply(struct making *m, word property, struct tokens value);
+static void use(struct making *m, const struct declaration *d);
+static void settle(const struct variables *all, struct variable *v);
+static LIST(struct variable *) unsettled;  // names whose value is worked out right now. Each one needs the next one
 
 // Replaces var(--name) with its value, or with what comes after the comma if there's no such name.
 typedef LIST(struct token) token_list;
@@ -94,7 +99,14 @@ static int replace_variables(const struct variables *v, struct tokens t, token_l
         const size_t before = to->count;
         int good = 0;
         page_steps(1);
-        if (found && found->known) {
+        if (found && found->state == HAS_OTHERS)
+            settle(v, (struct variable *)found);
+        for (size_t i = unsettled.count; found && found->state >= WAITS && i > 0; i--) {  // it needs itself, so there's no value
+            unsettled.items[i - 1]->state = GOES_IN_CIRCLES;
+            if (unsettled.items[i - 1] == found)
+                break;
+        }
+        if (found && found->state == KNOWN) {
             value = found->value;
         } else if (!found && in.at < in.end) {
             const struct custom *c = css_custom(in.at->name);
@@ -338,7 +350,8 @@ const word *style_parts(word property) { return property < WORD_COUNT && group_o
 
 struct tokens style_variable(const struct style *s, word name) {
     const struct variable *v = find_variable(s->variables, name);
-    return v && v->known ? v->value : (struct tokens){ 0 };
+    const struct custom *c = v ? NULL : css_custom(name);
+    return v && v->state == KNOWN ? v->value : c ? c->value : (struct tokens){ 0 };
 }
 
 static int is_inherited(size_t offset) {
@@ -346,13 +359,17 @@ static int is_inherited(size_t offset) {
 }
 
 static int covers(word group, word property) {  // whether one is a part of the other, or the same
-    if (group == property)
+    if (group == property || (group == W_white_space && property == W_text_wrap))
         return 1;
     for (const word *part = group_of[group] ? groups[group_of[group] - 1].parts : NULL; part && *part; part++)
         if (covers(*part, property))
             return 1;
     return 0;
 }
+
+struct source { const struct body *body; int is_page; uint64_t order; };  // where rules are, see struct match
+#define OF_HINTS (1ull << 61)    // attributes from the time before style sheets come after the browser's own rules
+#define OF_ITSELF (~0ull)        // and the part's own style after all others
 
 // "inherit", "initial", "unset" and "revert". A group sets all of its parts.
 static void reset(struct making *m, word property, word how) {
@@ -365,15 +382,18 @@ static void reset(struct making *m, word property, word how) {
     const int is_back = how == W_revert || how == W_revert_layer;
     if (is_back) {
         const struct style now = *m->style;
+        const uint64_t order = m->order, end = how == W_revert_layer ? order >> 51 : OF_HINTS >> 51;
         reset(m, property, W_unset);
-        for (size_t i = 0; i < m->match_count; i++)
-            for (int j = 0; j < m->matches[i].body->count && !(m->matches[i].order >> 61); j++) {
-                const struct declaration *d = &m->matches[i].body->items[j];
-                if (covers(style_name(d->property), property))
-                    apply(m, d->property, d->value);
+        for (int i = 0; i < m->source_count && m->sources[i].order >> 51 < end; i++)
+            for (int j = 0; j < m->sources[i].body->count; j++) {
+                const struct declaration *d = &m->sources[i].body->items[j];
+                m->order = m->sources[i].order;
+                if ((!d->important || !m->sources[i].is_page) && covers(style_name(d->property), property))
+                    use(m, d);
             }
         made = *m->style;
         *m->style = now;
+        m->order = order;
     }
     const struct field *f = field_of[property] ? &fields[field_of[property] - 1] : NULL;
     for (size_t i = 0; i < (f ? 1 : sizeof more_fields / sizeof *more_fields); i++) {
@@ -2255,14 +2275,15 @@ int style_with_font(struct tokens value, struct style *style) {
 
 int css_can(struct tokens t) {
     struct style style;
-    if (t.at + 2 >= t.end || t.at->kind != NAME)
+    struct tokens value = { t.at + 2, t.end };
+    if (t.at + 1 >= t.end || t.at->kind != NAME || t.at[1].kind != MARK || t.at[1].name != ':' || !css_is_value(&value))
         return 0;
     if (t.at->name >= WORD_COUNT && t.at->text[0] == '-' && t.at->text[1] == '-')
-        return 1;
-    for (const struct token *a = t.at; a < t.end; a++)
+        return t.at->length > 2;
+    for (const struct token *a = value.at; a < value.end; a++)
         if (a->kind == FUNCTION && a->name == W_var)
             return 1;
-    return style_try(t.at->name, (struct tokens){ t.at + 2, t.end }, &style);
+    return style_try(t.at->name, value, &style);
 }
 
 static void use(struct making *m, const struct declaration *d) {
@@ -2281,26 +2302,42 @@ static void use(struct making *m, const struct declaration *d) {
 static uint8_t gives_look[WORD_COUNT];  // backgrounds and borders. A button or a field that has its own is drawn like any other box
 static uint8_t takes_dots[WORD_COUNT];  // sizes that need no unit on an old page, like in "width: 100"
 
-struct source { const struct body *body; int origin; };  // where the rules are, from the weakest to the strongest
-static void use_all(struct making *m, const struct source *sources, int count, int early) {
+static void use_some(struct making *m, const struct source *sources, int count, int important) {
     const int plain_numbers = m->context.plain_numbers;
-    m->late = !early;
-    for (int important = 0; important < 2; important++)
-        for (int origin = FROM_PAGE; origin >= FROM_BROWSER; origin -= important ? 2 : FROM_PAGE + 1)
-            for (int i = 0; i < count; i++) {
-                const struct body *b = sources[i].body;
-                if ((important && !b->important) || (important && (sources[i].origin == FROM_BROWSER) != (origin == FROM_BROWSER)))
-                    continue;
-                for (int j = 0; j < b->count; j++) {
-                    const word property = b->items[j].property;
-                    m->context.plain_numbers = plain_numbers || (page_age == OLD && property < WORD_COUNT && takes_dots[property]);
-                    if (b->items[j].important == important && ((property < WORD_COUNT && is_early[property]) == early || property == W_font || property == W_all))
-                        use(m, &b->items[j]);
-                    if (sources[i].origin == FROM_PAGE && property < WORD_COUNT && gives_look[property])
-                        m->style->own_look = 1;
-                }
-            }
+    for (int i = 0; i < count; i++) {
+        const struct body *b = sources[i].body;
+        m->order = sources[i].order;
+        for (int j = 0; j < b->count; j++) {
+            const word property = b->items[j].property;
+            m->context.plain_numbers = plain_numbers || (page_age == OLD && property < WORD_COUNT && takes_dots[property]);
+            if (b->items[j].important == important && ((property < WORD_COUNT && is_early[property]) == !m->late || property == W_font || property == W_all))
+                use(m, &b->items[j]);
+            if (sources[i].is_page && property < WORD_COUNT && gives_look[property])
+                m->style->own_look = 1;
+        }
+    }
     m->context.plain_numbers = plain_numbers;
+}
+
+static void use_all(struct making *m) {
+    use_some(m, m->sources, m->source_count, 0);
+    use_some(m, m->strong, m->strong_count, 1);
+}
+
+// Important rules count the other way around: the first layer is the strongest one, and the browser's own rules are even stronger.
+static int sort_strong(const struct source *from, int count, struct source *to) {
+    const int own = count && from[count - 1].order == OF_ITSELF ? count - 1 : count;
+    int all = 0, is_done = own == count;
+    for (int end = own, start; end >= 0; end = start) {
+        start = end - 1;
+        if (!is_done && (!end || from[start].order < OF_HINTS))
+            to[all] = from[own], all += from[own].body->important > 0, is_done = 1;
+        while (start > 0 && from[start - 1].order >> 51 == from[start].order >> 51)
+            start--;
+        for (int i = max2(start, 0); i < end; i++)
+            to[all] = from[i], all += from[i].body->important > 0;
+    }
+    return all;
 }
 
 static struct variables *new_variables(const struct variables *around, int count) {
@@ -2319,18 +2356,18 @@ static struct variables *new_variables(const struct variables *around, int count
     return v;
 }
 
-static void set_variable(struct variables *v, word name, struct tokens value, int known) {
+static void set_variable(struct variables *v, word name, struct tokens value, int state) {
     if (v->room) {
         uint32_t i = name;
         while (v->items[i & (v->room - 1)].name && v->items[i & (v->room - 1)].name != name)
             i++;
-        v->items[i & (v->room - 1)] = (struct variable){ name, value, known };
+        v->items[i & (v->room - 1)] = (struct variable){ name, value, state };
         return;
     }
     int i = 0;
     while (i < v->count && v->items[i].name != name)
         i++;
-    v->items[i] = (struct variable){ name, value, known };
+    v->items[i] = (struct variable){ name, value, state };
     v->count += i == v->count;
 }
 
@@ -2344,46 +2381,81 @@ static int same_tokens(struct tokens a, struct tokens b) {
     return 1;
 }
 
+static int is_wide(struct tokens t) {  // these words can be the value of everything
+    const word w = t.at + 1 == t.end && t.at->kind == NAME ? t.at->name : 0;
+    return w == W_inherit || w == W_initial || w == W_unset || w == W_revert || w == W_revert_layer;
+}
+
+static void take_over(const struct variables *around, struct variable *v) {
+    if (!is_wide(v->value))
+        return;
+    const word w = v->value.at->name;
+    const struct custom *c = css_custom(v->name);
+    const struct variable *from = w == W_inherit || (w != W_initial && !(c && c->stays)) ? find_variable(around, v->name) : NULL;
+    v->value = from ? from->value : c ? c->value : (struct tokens){ 0 };
+    v->state = from ? from->state : v->value.at ? KNOWN : UNKNOWN;
+}
+
+static const struct token unset_value = { .kind = NAME, .name = W_unset }, initial_value = { .kind = NAME, .name = W_initial };
+static const struct tokens unset = { &unset_value, &unset_value + 1 }, initial = { &initial_value, &initial_value + 1 };
+
+static void settle(const struct variables *all, struct variable *v) {
+    token_list list = { 0 };
+    v->state = WAITS;
+    ADD(&unsettled) = v;
+    const int good = unsettled.count < 500 && replace_variables(all, v->value, &list, 0) && v->state == WAITS;
+    unsettled.count--;
+    list.count = good ? list.count : 0;
+    v->value = keep_tokens(&list);
+    v->state = good ? KNOWN : UNKNOWN;
+    if (!good && css_custom(v->name))
+        v->value = unset;
+    take_over(all->around, v);
+}
+
+static void set_some_variables(struct variables *all, const struct source *sources, int count, int important) {
+    for (int i = 0; i < count; i++) {
+        const struct body *b = sources[i].body;
+        for (int j = 0; b->custom && j < b->count; j++) {
+            const struct declaration *d = &b->items[j];
+            if (d->important == important && d->property >= WORD_COUNT && word_text(d->property)[0] == '-' && word_text(d->property)[1] == '-')
+                set_variable(all, d->property, d->value, d->has_var || is_wide(d->value) ? HAS_OTHERS : KNOWN);
+        }
+    }
+}
+
 // Names that a rule gives to values, like --color: red. They can stand for others, which are replaced right away.
-static void set_variables(struct making *m, const struct source *sources, int count) {
-    int own = 0;
-    for (int i = 0; i < count; i++)
-        own += sources[i].body->custom;
+static void set_variables(struct making *m) {
+    const struct variables *around = m->parent->variables;
+    int own = around ? around->alone : 0;
+    for (int i = 0; i < m->source_count; i++)
+        own += m->sources[i].body->custom;
     if (!own)
         return;
-    struct variables *all = new_variables(m->parent->variables, own);
-    for (int important = 0; important < 2; important++)
-        for (int i = 0; i < count; i++) {
-            const struct body *b = sources[i].body;
-            for (int j = 0; b->custom && j < b->count; j++) {
-                const struct declaration *d = &b->items[j];
-                if (d->important != important || d->property < WORD_COUNT || word_text(d->property)[0] != '-' || word_text(d->property)[1] != '-')
-                    continue;
-                const word w = d->value.at + 1 == d->value.end && d->value.at->kind == NAME ? d->value.at->name : 0;
-                const struct variable *around = w == W_inherit || w == W_unset || w == W_revert ? find_variable(m->parent->variables, d->property) : NULL;
-                if (w == W_inherit || w == W_unset || w == W_revert || w == W_initial)
-                    set_variable(all, d->property, around ? around->value : (struct tokens){ 0 }, around ? around->known : 0);
-                else
-                    set_variable(all, d->property, d->value, 1);
-            }
-        }
+    struct variables *all = new_variables(around, own);
+    for (int i = 0; around && around->alone && i < (around->room ? around->room : around->count); i++) {
+        const struct custom *c = around->items[i].name ? css_custom(around->items[i].name) : NULL;
+        if (c && c->stays)
+            set_variable(all, c->name, initial, HAS_OTHERS);
+    }
+    set_some_variables(all, m->sources, m->source_count, 0);
+    set_some_variables(all, m->strong, m->strong_count, 1);
+    unsettled.count = 0;
     // Now each one gets the values of those that it mentions, as they are here. Many parts have the same ones as those around
     // them, and then they can share them.
     int different = 0;
     const int slots = all->room ? all->room : all->count;
     for (int i = 0; i < slots; i++) {
         struct variable *v = &all->items[i];
-        int has_var = 0;
-        for (const struct token *a = v->value.at; v->known && a < v->value.end; a++)
-            has_var |= a->kind == FUNCTION && a->name == W_var;
-        if (has_var) {
-            token_list list = { 0 };
-            const int good = replace_variables(all, v->value, &list, 0);
-            v->value = keep_tokens(&list);
-            v->known = good;
-        }
-        const struct variable *before = v->name && !different ? find_variable(m->parent->variables, v->name) : NULL;
-        different |= v->name && (!before || before->known != v->known || !same_tokens(before->value, v->value));
+        if (!v->name)
+            continue;
+        if (v->state == HAS_OTHERS)
+            settle(all, v);
+        const struct custom *c = css_custom(v->name);
+        if (c && c->stays)
+            all->alone += v->state != (c->value.at ? KNOWN : UNKNOWN) || !same_tokens(v->value, c->value);
+        const struct variable *before = !different ? find_variable(around, v->name) : NULL;
+        different |= !before || before->state != v->state || !same_tokens(before->value, v->value);
     }
     if (different)
         m->style->variables = style_keep(all, sizeof *all + slots * sizeof *all->items);
@@ -2578,7 +2650,8 @@ static void hint_picture(letters *text, const struct node *n) {
         hint(text, "border-style", "solid", "");
         hint_size(text, n, W_border, "border-width");
     }
-    if (wide && high && atof(wide) > 0 && atof(high) > 0 && !strchr(wide, '%') && !strchr(high, '%')) {
+    const int has_ratio = n->name != W_iframe && n->name != W_embed && n->name != W_object;
+    if (has_ratio && wide && high && atof(wide) > 0 && atof(high) > 0 && !strchr(wide, '%') && !strchr(high, '%')) {
         char ratio[64];
         snprintf(ratio, sizeof ratio, "auto %g / %g", atof(wide), atof(high));
         hint(text, "aspect-ratio", ratio, "");
@@ -2805,7 +2878,7 @@ float style_room(int is_high) {
 
 int style_says(const struct style *s, struct tokens t) {
     const struct variable *v = t.at < t.end ? find_variable(s->variables, t.at->name) : NULL;
-    const int is_there = v && v->known && v->value.at < v->value.end;
+    const int is_there = v && v->state == KNOWN && v->value.at < v->value.end;
     return t.end - t.at < 3 ? is_there : is_there && same_tokens(v->value, (struct tokens){ t.at + 2, t.end });
 }
 
@@ -2832,25 +2905,20 @@ static struct style *make_style(struct node *n, const struct style *around, word
     size_t count = css_find(n, pseudo, &matches);
     if (pseudo && !count)
         return NULL;
-    struct style new = usual_style, *s = &new;
-    memcpy(s, around, OFFSET(own));
-    if (n->space == SVG && !(n->name == W_svg && n->parent && n->parent->space == HTML))
-        s->turn_origin = (struct position){ 0 };
-    struct making m = { .style = s, .parent = around, .usual = &usual_style, .context = { s, around, n->space == SVG }, .node = n,
-                        .matches = matches, .match_count = count };
-    struct source list[256], *sources = count + 3 <= 256 ? list : pool_take(&style_pool, (count + 3) * sizeof *sources);
+    struct style new, *s = &new;
+    struct source list[256], *sources = 2 * (count + 3) <= 256 ? list : pool_take(&style_pool, 2 * (count + 3) * sizeof *sources), *strong = &sources[count + 3];
     int sources_count = 0;
     size_t i = 0;
     for (; i < count && !(matches[i].order >> 61); i++)
-        sources[sources_count++] = (struct source){ matches[i].body, FROM_BROWSER };
+        sources[sources_count++] = (struct source){ matches[i].body, 0, matches[i].order };
     if (!pseudo) {
         if (!n->hints)
             n->hints = hints_of(n);
         if (n->hints->count)
-            sources[sources_count++] = (struct source){ n->hints, FROM_HINTS };
+            sources[sources_count++] = (struct source){ n->hints, 0, OF_HINTS };
     }
     for (; i < count; i++)
-        sources[sources_count++] = (struct source){ matches[i].body, FROM_PAGE };
+        sources[sources_count++] = (struct source){ matches[i].body, 1, matches[i].order };
     const char *own = pseudo ? NULL : node_value(n, W_style), *moved = pseudo ? NULL : node_value(n, W_MOVED);
     if ((own || moved) && !n->own_style) {
         struct chunk *before = read_into(looks_of(n));
@@ -2865,20 +2933,30 @@ static struct style *make_style(struct node *n, const struct style *around, word
         read_into(before);
     }
     if (n->own_style && !pseudo)
-        sources[sources_count++] = (struct source){ n->own_style, FROM_PAGE };
-    set_variables(&m, sources, sources_count);
-    use_all(&m, sources, sources_count, 1);
-    if (s->size_word)
-        set_size_by_word(s);
-    else if (!s->size_is_fixed && is_mono(s) != is_mono(around))
-        s->font_size *= is_mono(s) ? 13 / 16.0f : 16 / 13.0f;
-    if (wants_other_fonts(s, around))
-        set_font(s);
-    use_all(&m, sources, sources_count, 0);
-    // Nothing moves here. So what an animation leads to is there right away. shortcut: only for the first one of several
-    const struct frames *f = s->act.name_count && s->animation_stays ? css_frames(n, s->act.names[0]) : NULL;
-    if (f && f->last)
-        use_all(&m, &(struct source){ f->last, FROM_PAGE }, 1, 0);
+        sources[sources_count++] = (struct source){ n->own_style, 1, OF_ITSELF };
+    struct making m = { .style = s, .parent = around, .usual = &usual_style, .context = { s, around, n->space == SVG }, .node = n, .sources = sources,
+                        .source_count = sources_count, .strong = strong, .strong_count = sort_strong(sources, sources_count, strong) };
+    for (const struct frames *f = NULL;;) {
+        new = usual_style;
+        memcpy(s, around, OFFSET(own));
+        if (n->space == SVG && !(n->name == W_svg && n->parent && n->parent->space == HTML))
+            s->turn_origin = (struct position){ 0 };
+        set_variables(&m);
+        m.late = 0;
+        use_all(&m);
+        if (s->size_word)
+            set_size_by_word(s);
+        else if (!s->size_is_fixed && is_mono(s) != is_mono(around))
+            s->font_size *= is_mono(s) ? 13 / 16.0f : 16 / 13.0f;
+        if (wants_other_fonts(s, around))
+            set_font(s);
+        m.late = 1;
+        use_all(&m);
+        // Nothing moves here. So what an animation leads to is there right away. shortcut: only for the first one of several
+        if (f || !s->act.name_count || !s->animation_stays || !(f = css_frames(n, s->act.names[0])) || !f->last)
+            break;
+        sources[m.source_count++] = (struct source){ f->last, 1, OF_ITSELF };  // once more, together with that
+    }
     if (n->state & IS_ABOVE && !pseudo && s->position != W_fixed)
         s->position = W_absolute;
     finish(&m, n->parent && n->parent->kind == DOCUMENT && !pseudo);

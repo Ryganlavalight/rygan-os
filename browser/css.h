@@ -47,10 +47,9 @@ struct selector {
     int across;                  // SLOTTED or PART if it's for something in another tree: a.x::part(b) means an a here, and a b in its inside
     uint32_t around[4];          // names that must be on the way up, for a quick no
 };
-enum { FROM_BROWSER, FROM_HINTS, FROM_PAGE };
 
 struct frames { word name; const struct body *last; struct frames *next; };      // an animation, and how it ends
-struct custom { word name; struct tokens value; struct custom *next; };          // what @property says
+struct custom { word name; struct tokens value; int stays; struct custom *next; };  // what @property says. If it stays, the parts inside don't get it
 struct face {                    // and @font-face: a font of the page. Several of them can be one family
     struct face *next;
     word family;
@@ -74,8 +73,8 @@ void css_scope_leave(struct scope *scope);                   // one less. NULL i
 void css_use(struct scope *browser, struct scope *page);     // from now on, and leaves those before
 void css_aside(struct scope *drawing);                       // drawings only have their own. NULL brings those of the page back
 void css_forget(void);                                       // the page is gone with all of them
-void css_look_for_imports(const char *text, size_t length);
-extern LIST(struct tokens) css_imports;                      // what it found: the addresses of those that are for this screen
+size_t css_look_for_imports(const char *text, size_t length);  // returns how much is in front of the first one: names of layers, in their order
+extern LIST(struct import { const struct token *address; struct tokens layer; int has_layer; }) css_imports;  // what it found, if it's for this screen
 const struct body *css_body(const char *text, size_t length);  // of a style attribute
 struct tokens css_tokens(const char *text, size_t length);
 struct tokens css_split(struct tokens *rest, char mark);     // what's before the next one of these marks. It's not in brackets
@@ -114,3 +113,4 @@ extern float root_font_size;
 int style_says(const struct style *style, struct tokens value);  // whether it has this name with this value, like --look: big
 float css_dots(struct tokens length, const struct style *style);  // in value.c: how long that is, or NOTHING if it isn't a length
 int css_can(struct tokens declaration);   // in style.c: whether the browser understands this
+int css_is_value(struct tokens *value);    // whether it could be one. If it ends with "!important", that goes away, and it returns 2

@@ -36,6 +36,7 @@ struct look {
     float border[4], radii[8], inner_radii[8];
     int has_no_background;                      // the window shows it instead
     const struct look *whole;                   // if this is a piece of a link that goes over several lines: all of them, one after the other
+    struct area reach;                          // if it can be scrolled: where all that's in it is
 };
 struct look look_of(const struct style *s, struct area outer, const float border[4], const float padding[4]);
 void paint_look(const struct look *look, const struct box *b);  // shadows, background and border. The box is for text that cuts out its background

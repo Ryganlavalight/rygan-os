@@ -24,7 +24,7 @@ static int is_function(const struct tokens *t, word name) {
     return t->at < t->end && t->at->kind == FUNCTION && t->at->name == name;
 }
 
-static struct tokens enter(struct tokens *t) {  // what's in a function. `t` goes on behind it
+struct tokens enter_function(struct tokens *t) {
     const struct token *start = t->at + 1, *stop = start + t->at->length;
     stop = stop < t->end ? stop : t->end;
     t->at = stop < t->end ? stop + 1 : t->end;
@@ -160,7 +160,7 @@ static const struct sum *read_sum(struct tokens *t, const struct context *c);
 
 static const struct sum *read_function(struct tokens *t, const struct context *c) {
     const word name = t->at->name;
-    struct tokens in = enter(t);
+    struct tokens in = enter_function(t);
     const struct sum *first = read_sum(&in, c), *second = NULL, *third = NULL;
     switch (name) {
     case W_calc: case W__webkit_calc:
@@ -222,14 +222,22 @@ static const struct sum *read_function(struct tokens *t, const struct context *c
     }
 }
 
+struct known_number known_numbers[4];
+int FLEETING known_count;
+
 static const struct sum *read_item(struct tokens *t, const struct context *c) {
     if (t->at >= t->end)
         return NULL;
     const struct token *a = t->at;
+    for (int i = 0; i < known_count && a->kind == NAME; i++)
+        if (known_numbers[i].name == a->name) {
+            t->at++;
+            return new_sum((struct sum){ .kind = JUST_NUMBER, .number = known_numbers[i].number });
+        }
     if (a->kind == FUNCTION)
         return read_function(t, c);
     if (a->kind == OPEN_ && a->name == '(') {
-        struct tokens in = enter(t);
+        struct tokens in = enter_function(t);
         const struct sum *s = read_sum(&in, c);
         return in.at >= in.end ? s : NULL;
     }
@@ -413,7 +421,7 @@ int read_length(struct tokens *t, const struct context *c, int can, struct lengt
             return 0;
         t->at++;
     } else if (a->kind == FUNCTION && a->name == W_fit_content && (can & CAN_CONTENT)) {
-        struct tokens in = enter(t);
+        struct tokens in = enter_function(t);
         if (!read_length(&in, c, NOT_NEGATIVE, &l)) {
             t->at = a;
             return 0;
@@ -484,348 +492,23 @@ int read_angle(struct tokens *t, const struct context *c, float *angle) {
     return read_number(t, c, angle);
 }
 
-// Colors
-static const char color_names[] =
-    "aliceblue f0f8ff antiquewhite faebd7 aqua 00ffff aquamarine 7fffd4 azure f0ffff beige f5f5dc bisque ffe4c4 black 000000 "
-    "blanchedalmond ffebcd blue 0000ff blueviolet 8a2be2 brown a52a2a burlywood deb887 cadetblue 5f9ea0 chartreuse 7fff00 "
-    "chocolate d2691e coral ff7f50 cornflowerblue 6495ed cornsilk fff8dc crimson dc143c cyan 00ffff darkblue 00008b "
-    "darkcyan 008b8b darkgoldenrod b8860b darkgray a9a9a9 darkgreen 006400 darkgrey a9a9a9 darkkhaki bdb76b darkmagenta 8b008b "
-    "darkolivegreen 556b2f darkorange ff8c00 darkorchid 9932cc darkred 8b0000 darksalmon e9967a darkseagreen 8fbc8f "
-    "darkslateblue 483d8b darkslategray 2f4f4f darkslategrey 2f4f4f darkturquoise 00ced1 darkviolet 9400d3 deeppink ff1493 "
-    "deepskyblue 00bfff dimgray 696969 dimgrey 696969 dodgerblue 1e90ff firebrick b22222 floralwhite fffaf0 forestgreen 228b22 "
-    "fuchsia ff00ff gainsboro dcdcdc ghostwhite f8f8ff gold ffd700 goldenrod daa520 gray 808080 green 008000 greenyellow adff2f "
-    "grey 808080 honeydew f0fff0 hotpink ff69b4 indianred cd5c5c indigo 4b0082 ivory fffff0 khaki f0e68c lavender e6e6fa "
-    "lavenderblush fff0f5 lawngreen 7cfc00 lemonchiffon fffacd lightblue add8e6 lightcoral f08080 lightcyan e0ffff "
-    "lightgoldenrodyellow fafad2 lightgray d3d3d3 lightgreen 90ee90 lightgrey d3d3d3 lightpink ffb6c1 lightsalmon ffa07a "
-    "lightseagreen 20b2aa lightskyblue 87cefa lightslategray 778899 lightslategrey 778899 lightsteelblue b0c4de lightyellow ffffe0 "
-    "lime 00ff00 limegreen 32cd32 linen faf0e6 magenta ff00ff maroon 800000 mediumaquamarine 66cdaa mediumblue 0000cd "
-    "mediumorchid ba55d3 mediumpurple 9370db mediumseagreen 3cb371 mediumslateblue 7b68ee mediumspringgreen 00fa9a "
-    "mediumturquoise 48d1cc mediumvioletred c71585 midnightblue 191970 mintcream f5fffa mistyrose ffe4e1 moccasin ffe4b5 "
-    "navajowhite ffdead navy 000080 oldlace fdf5e6 olive 808000 olivedrab 6b8e23 orange ffa500 orangered ff4500 orchid da70d6 "
-    "palegoldenrod eee8aa palegreen 98fb98 paleturquoise afeeee palevioletred db7093 papayawhip ffefd5 peachpuff ffdab9 peru cd853f "
-    "pink ffc0cb plum dda0dd powderblue b0e0e6 purple 800080 rebeccapurple 663399 red ff0000 rosybrown bc8f8f royalblue 4169e1 "
-    "saddlebrown 8b4513 salmon fa8072 sandybrown f4a460 seagreen 2e8b57 seashell fff5ee sienna a0522d silver c0c0c0 skyblue 87ceeb "
-    "slateblue 6a5acd slategray 708090 slategrey 708090 snow fffafa springgreen 00ff7f steelblue 4682b4 tan d2b48c teal 008080 "
-    "thistle d8bfd8 tomato ff6347 turquoise 40e0d0 violet ee82ee wheat f5deb3 white ffffff whitesmoke f5f5f5 yellow ffff00 "
-    "yellowgreen 9acd32 ";
-static struct { word name; uint32_t color; } colors[160];
-static int color_count;
-static word first_color;         // the lowest one. A page can have used some of these words before
-
-void colors_start(void) {
-    color_count = 0;
-    first_color = 0xffffffff;
-    for (const char *at = color_names; *at; at += 7) {
-        const char *end = strchr(at, ' ');
-        const word name = colors[color_count].name = word_of(at, end - at);
-        first_color = name < first_color ? name : first_color;
-        at = end + 1;
-        colors[color_count++].color = 0xff000000 | strtoul(at, NULL, 16);
-    }
-}
-
-static int color_of(word name, const struct context *c, uint32_t *color) {
-    const int dark = c->style && c->style->dark;
-    switch (name) {
-    case W_transparent:
-        *color = 0;
-        return 1;
-    case W_currentcolor:
-        *color = CURRENT;
-        return 1;
-    case W_canvas: case W_field: case W_window: case W_menu: case W_infobackground:
-        *color = dark ? 0xff121212 : 0xffffffff;
-        return 1;
-    case W_canvastext: case W_fieldtext: case W_buttontext: case W_windowtext: case W_menutext: case W_infotext: case W_marktext: case W_captiontext:
-        *color = dark ? 0xffffffff : 0xff000000;
-        return 1;
-    case W_linktext: case W__webkit_link:
-        *color = dark ? 0xff9e9eff : 0xff0000ee;
-        return 1;
-    case W_visitedtext:
-        *color = dark ? 0xffd0adf0 : 0xff551a8b;
-        return 1;
-    case W_activetext:
-        *color = 0xffff0000;
-        return 1;
-    case W_buttonface: case W_threedface: case W_threedhighlight: case W_threedlightshadow: case W_threedshadow: case W_threeddarkshadow:
-        *color = dark ? 0xff6b6b6b : 0xffefefef;
-        return 1;
-    case W_buttonborder:
-        *color = dark ? 0xffffffff : 0xff000000;
-        return 1;
-    case W_graytext:
-        *color = 0xff808080;
-        return 1;
-    case W_highlight:
-        *color = 0xcc0041c6;
-        return 1;
-    case W_selecteditem:
-        *color = 0xff1967d2;
-        return 1;
-    case W_accentcolor:
-        *color = 0xff0075ff;
-        return 1;
-    case W_highlighttext: case W_selecteditemtext: case W_accentcolortext:
-        *color = 0xffffffff;
-        return 1;
-    case W_mark:
-        *color = 0xffffff00;
-        return 1;
-    }
-    if (name < first_color)
+int read_math(struct tokens *t, const struct context *c, float whole, float *number) {
+    const struct tokens start = *t;
+    struct tokens inside = start;
+    float more = 1;
+    if (t->at >= t->end || (t->at->kind != NUMBER && t->at->kind != NAME && !is_math(t->at)))
         return 0;
-    for (int i = 0; i < color_count; i++)
-        if (colors[i].name == name) {
-            *color = colors[i].color;
-            return 1;
-        }
-    return 0;
-}
-
-static uint32_t byte_of(float number) {
-    return number >= 1 ? 255 : number > 0 ? number * 255 + 0.5f : 0;
-}
-
-static uint32_t color_from(const float rgb[3], float alpha) {
-    return byte_of(alpha) << 24 | byte_of(rgb[0]) << 16 | byte_of(rgb[1]) << 8 | byte_of(rgb[2]);
-}
-
-static float curve(float x) {  // from an amount of light to what screens expect
-    const float a = fabsf(x), y = a <= 0.0031308f ? 12.92f * a : 1.055f * powf(a, 1 / 2.4f) - 0.055f;
-    return x < 0 ? -y : y;
-}
-
-static float curve_back(float x) {
-    return x <= 0.04045f ? x / 12.92f : powf((x + 0.055f) / 1.055f, 2.4f);
-}
-
-static void from_hue(float hue, float saturation, float lightness, float rgb[3]) {
-    hue = fmodf(hue, 360);
-    hue += hue < 0 ? 360 : 0;
-    const float a = saturation * min2(lightness, 1 - lightness);
-    static const float start[3] = { 0, 8, 4 };
-    for (int i = 0; i < 3; i++) {
-        const float k = fmodf(start[i] + hue / 30, 12);
-        rgb[i] = lightness - a * max2(-1, min2(min2(k - 3, 9 - k), 1));
-    }
-}
-
-static void from_oklab(float l, float a, float b, float rgb[3]) {
-    const float x = powf(l + 0.3963377774f * a + 0.2158037573f * b, 3), y = powf(l - 0.1055613458f * a - 0.0638541728f * b, 3);
-    const float z = powf(l - 0.0894841775f * a - 1.2914855480f * b, 3);
-    rgb[0] = curve(4.0767416621f * x - 3.3077115913f * y + 0.2309699292f * z);
-    rgb[1] = curve(-1.2684380046f * x + 2.6097574011f * y - 0.3413193965f * z);
-    rgb[2] = curve(-0.0041960863f * x - 0.7034186147f * y + 1.7076147010f * z);
-}
-
-static void to_oklab(const float rgb[3], float lab[3]) {
-    const float r = curve_back(rgb[0]), g = curve_back(rgb[1]), b = curve_back(rgb[2]);
-    const float x = cbrtf(0.4122214708f * r + 0.5363325363f * g + 0.0514459929f * b);
-    const float y = cbrtf(0.2119034982f * r + 0.6806995451f * g + 0.1073969566f * b);
-    const float z = cbrtf(0.0883024619f * r + 0.2817188376f * g + 0.6299787005f * b);
-    lab[0] = 0.2104542553f * x + 0.7936177850f * y - 0.0040720468f * z;
-    lab[1] = 1.9779984951f * x - 2.4285922050f * y + 0.4505937099f * z;
-    lab[2] = 0.0259040371f * x + 0.7827717662f * y - 0.8086757660f * z;
-}
-
-static void from_lab(float l, float a, float b, float rgb[3]) {
-    const float fy = (l + 16) / 116, fx = fy + a / 500, fz = fy - b / 200, e = 216 / 24389.0f, k = 24389 / 27.0f;
-    const float x = (fx * fx * fx > e ? fx * fx * fx : (116 * fx - 16) / k) * 0.9642956f;
-    const float y = l > k * e ? fy * fy * fy : l / k, z = (fz * fz * fz > e ? fz * fz * fz : (116 * fz - 16) / k) * 0.8251046f;
-    rgb[0] = curve(3.1341359f * x - 1.6173864f * y - 0.4906619f * z);
-    rgb[1] = curve(-0.9787955f * x + 1.9162543f * y + 0.0334423f * z);
-    rgb[2] = curve(0.0719554f * x - 0.2289768f * y + 1.4053860f * z);
-}
-
-// The numbers in a color function. A percentage stands for a part of `whole`.
-static int read_parts(struct tokens *in, const struct context *c, const float whole[3], float parts[4]) {
-    parts[3] = 1;
-    for (int i = 0; i < 4; i++) {
-        if (i == 3 && !read_mark(in, '/') && !read_mark(in, ','))
-            return 0;
-        if (i && i < 3)
-            read_mark(in, ',');
-        if (in->at >= in->end)
-            return 0;
-        const struct token *a = in->at;
-        if (a->kind == PERCENT) {
-            parts[i] = a->number / 100 * (i == 3 ? 1 : whole[i]);
-            in->at++;
-        } else if (a->kind == SIZED && angle_of(a->name) != NOTHING) {
-            parts[i] = a->number * angle_of(a->name) * 180 / (float)M_PI;
-            in->at++;
-        } else if (a->kind == NAME && a->name == W_none) {
-            parts[i] = 0;
-            in->at++;
-        } else if (is_math(a)) {
-            const struct sum *s = read_function(in, c);
-            if (!s)
-                return 0;
-            parts[i] = is_size(s) ? worth(s, i == 3 ? 1 : whole[i]) : s->number;
-        } else if (!read_number(in, c, &parts[i])) {
-            return 0;
-        }
-        if (i == 2 && in->at >= in->end)
-            return 1;
-    }
-    return in->at >= in->end;
-}
-
-static int read_mix(struct tokens *in, const struct context *c, uint32_t *color) {
-    uint32_t two[2];
-    float share[2] = { -1, -1 };
-    int in_oklab = 0;
-    if (in->at < in->end && in->at->kind == NAME && in->at->name == W_in) {
-        in->at++;
-        in_oklab = in->at < in->end && (in->at->name == W_oklab || in->at->name == W_oklch || in->at->name == W_lab || in->at->name == W_lch);
-        while (in->at < in->end && !(in->at->kind == MARK && in->at->name == ','))
-            in->at++;
-        if (!read_mark(in, ','))
-            return 0;
-    }
-    for (int i = 0; i < 2; i++) {
-        for (int side = 0; side < 2; side++) {
-            if (in->at < in->end && in->at->kind == PERCENT)
-                share[i] = in->at++->number / 100;
-            if (!side && !read_color(in, c, &two[i]))
-                return 0;
-        }
-        if (two[i] == CURRENT)
-            two[i] = c->style ? c->style->color : 0xff000000;
-        if (!i && !read_mark(in, ','))
-            return 0;
-    }
-    if (share[0] < 0 && share[1] < 0)
-        share[0] = share[1] = 0.5f;
-    share[0] = share[0] < 0 ? 1 - share[1] : share[0];
-    share[1] = share[1] < 0 ? 1 - share[0] : share[1];
-    const float sum = share[0] + share[1];
-    if (sum <= 0)
-        return 0;
-    const float a[2] = { (two[0] >> 24) / 255.0f, (two[1] >> 24) / 255.0f };
-    const float p = share[0] / sum, q = 1 - p, alpha = a[0] * p + a[1] * q;
-    float parts[2][3], rgb[3], mixed[3];
-    for (int i = 0; i < 2; i++) {
-        for (int j = 0; j < 3; j++)
-            parts[i][j] = (two[i] >> (16 - 8 * j) & 255) / 255.0f;
-        if (in_oklab) {
-            memcpy(rgb, parts[i], sizeof rgb);
-            to_oklab(rgb, parts[i]);
-        }
-    }
-    for (int j = 0; j < 3; j++)
-        mixed[j] = alpha > 0 ? (parts[0][j] * a[0] * p + parts[1][j] * a[1] * q) / alpha : 0;
-    if (in_oklab)
-        from_oklab(mixed[0], mixed[1], mixed[2], rgb);
-    else
-        memcpy(rgb, mixed, sizeof rgb);
-    *color = color_from(rgb, alpha * min2(sum, 1));
-    return 1;
-}
-
-static int read_color_function(struct tokens *t, const struct context *c, uint32_t *color) {
-    const word name = t->at->name;
-    struct tokens in = enter(t);
-    float p[4], rgb[3];
-    if (name == W_color_mix)
-        return read_mix(&in, c, color);
-    if (name == W_light_dark) {
-        struct tokens light = css_split(&in, ',');
-        return read_color(c->style && c->style->dark ? &in : &light, c, color);
-    }
-    if (in.at < in.end && in.at->kind == NAME && in.at->name == W_from)  // shortcut: colors made out of others, like rgb(from red r g b), when a page needs them
-        return 0;
-    switch (name) {
-    case W_rgb: case W_rgba:
-        if (!read_parts(&in, c, (float[]){ 255, 255, 255 }, p))
-            return 0;
-        for (int i = 0; i < 3; i++)
-            rgb[i] = floorf(p[i] + 0.5f) / 255;
-        break;
-    case W_hsl: case W_hsla:
-        if (!read_parts(&in, c, (float[]){ 360, 100, 100 }, p))
-            return 0;
-        from_hue(p[0], max2(0, min2(p[1] / 100, 1)), max2(0, min2(p[2] / 100, 1)), rgb);
-        break;
-    case W_hwb:
-        if (!read_parts(&in, c, (float[]){ 360, 100, 100 }, p))
-            return 0;
-        from_hue(p[0], 1, 0.5f, rgb);
-        for (int i = 0; i < 3; i++) {
-            const float sum = p[1] + p[2];
-            rgb[i] = sum >= 100 ? p[1] / sum : rgb[i] * (1 - sum / 100) + p[1] / 100;
-        }
-        break;
-    case W_oklab: case W_oklch:
-        if (!read_parts(&in, c, name == W_oklab ? (float[]){ 1, 0.4f, 0.4f } : (float[]){ 1, 0.4f, 360 }, p))
-            return 0;
-        if (name == W_oklch)
-            from_oklab(p[0], p[1] * cosf(p[2] * (float)M_PI / 180), p[1] * sinf(p[2] * (float)M_PI / 180), rgb);
-        else
-            from_oklab(p[0], p[1], p[2], rgb);
-        break;
-    case W_lab: case W_lch:
-        if (!read_parts(&in, c, name == W_lab ? (float[]){ 100, 125, 125 } : (float[]){ 100, 150, 360 }, p))
-            return 0;
-        if (name == W_lch)
-            from_lab(p[0], p[1] * cosf(p[2] * (float)M_PI / 180), p[1] * sinf(p[2] * (float)M_PI / 180), rgb);
-        else
-            from_lab(p[0], p[1], p[2], rgb);
-        break;
-    case W_color: {
-        const word space = in.at < in.end ? in.at++->name : 0;
-        if (!read_parts(&in, c, (float[]){ 1, 1, 1 }, p))
-            return 0;
-        memcpy(rgb, p, sizeof rgb);
-        if (space == W_srgb_linear)
-            for (int i = 0; i < 3; i++)
-                rgb[i] = curve(p[i]);
-        if (space == W_display_p3) {
-            const float r = curve_back(p[0]), g = curve_back(p[1]), b = curve_back(p[2]);
-            rgb[0] = curve(1.2249401f * r - 0.2249404f * g);
-            rgb[1] = curve(-0.0420569f * r + 1.0420571f * g);
-            rgb[2] = curve(-0.0196376f * r - 0.0786361f * g + 1.0982735f * b);
-        }
-        break;
-    }
-    default:
+    const int is_function = t->at->kind == FUNCTION;
+    if (is_function)
+        for (inside = enter_function(&inside); inside.at < inside.end; inside.at++)
+            more = inside.at->kind == SIZED && angle_of(inside.at->name) != NOTHING ? 180 / (float)M_PI : more;
+    const struct sum *s = is_function ? read_function(t, c) : read_item(t, c);
+    if (!s) {
+        *t = start;
         return 0;
     }
-    *color = color_from(rgb, max2(0, min2(p[3], 1)));
-    return 1;
-}
-
-static int read_hex(const struct token *a, uint32_t *color) {
-    uint32_t digits[8];
-    const uint32_t count = a->length;
-    if (count != 3 && count != 4 && count != 6 && count != 8)
-        return 0;
-    for (uint32_t i = 0; i < count; i++) {
-        const char d = a->text[i] | 32;
-        if (!is_digit(a->text[i]) && !(d >= 'a' && d <= 'f'))
-            return 0;
-        digits[i] = is_digit(a->text[i]) ? a->text[i] - '0' : d - 'a' + 10;
-    }
-    uint32_t p[4] = { 0, 0, 0, 255 };
-    for (uint32_t i = 0; i < (count < 6 ? count : count / 2); i++)
-        p[i] = count < 6 ? digits[i] * 17 : digits[2 * i] * 16 + digits[2 * i + 1];
-    *color = p[3] << 24 | p[0] << 16 | p[1] << 8 | p[2];
-    return 1;
-}
-
-int read_color(struct tokens *t, const struct context *c, uint32_t *color) {
-    if (t->at >= t->end)
-        return 0;
-    const struct token *start = t->at;
-    if ((start->kind == HASH && read_hex(start, color)) || (start->kind == NAME && color_of(start->name, c, color))) {
-        t->at++;
-        return 1;
-    }
-    if (start->kind == FUNCTION && read_color_function(t, c, color))
-        return 1;
-    t->at = start;
-    return 0;
+    *number = worth(s, whole) * more;
+    return is_size(s) ? 2 : 1;
 }
 
 // Places like "center", "right 10px top 20%" or "50% 0"
@@ -871,16 +554,29 @@ int read_position(struct tokens *t, const struct context *c, struct position *po
     return 1;
 }
 
-static int read_stops(struct tokens *in, const struct context *c, struct gradient *g) {
-    LIST(struct gradient_stop) stops = { 0 };
-    int good = 1;
+struct color_stop { struct tint tint; struct length at, middle; int has_place, has_middle; };
+
+// Where the middle between two colors is, if the page wants to have it somewhere else: 0.5 is in the middle.
+static float middle_of(const struct color_stop *stop, int is_first, int is_last) {
+    float px[3] = { 0 }, part[3] = { 0, 0, 1 };
+    if ((stop[0].has_place ? !length_parts(stop[0].at, &px[0], &part[0]) : !is_first) || !length_parts(stop[0].middle, &px[1], &part[1])
+        || (stop[1].has_place ? !length_parts(stop[1].at, &px[2], &part[2]) : !is_last))
+        return 0.5f;
+    const float *at = part[0] || part[1] || part[2] ? part : px;
+    if (at == part && (px[0] || px[1] || px[2]))
+        return 0.5f;  // shortcut: how far that is isn't known before the box has its size, when a page mixes percentages and dots there
+    return at[2] > at[0] ? (at[1] - at[0]) / (at[2] - at[0]) : 0.5f;
+}
+
+static int read_stops(struct tokens *in, const struct context *c, struct gradient *g, const struct mixing *wanted) {
+    LIST(struct color_stop) stops = { 0 };
+    LIST(struct gradient_stop) all = { 0 };
+    int good = 1, is_old = 1;
     while (good && in->at < in->end) {
         struct tokens one = css_split(in, ',');
-        struct gradient_stop stop = { 0 };
+        struct color_stop stop = { 0 };
         int places = 0;
-        const int has_color = read_color(&one, c, &stop.color);
-        if (stop.color == CURRENT && has_color)
-            stop.color = c->style ? c->style->color : 0xff000000;
+        const int has_color = read_tint(&one, c, &stop.tint);
         while (one.at < one.end && good && places < 2) {
             float angle;
             struct tokens before = one;
@@ -895,27 +591,57 @@ static int read_stops(struct tokens *in, const struct context *c, struct gradien
             if (has_color && good)
                 ADD(&stops) = stop;
         }
-        if (!has_color && places)
-            continue;  // shortcut: a place without a color moves the middle between two of them, when a page needs that
-        good &= has_color && one.at >= one.end;
+        good &= one.at >= one.end;
+        if (good && !has_color && places == 1 && stops.count && !stops.items[stops.count - 1].has_middle) {
+            stops.items[stops.count - 1].middle = stop.at;
+            stops.items[stops.count - 1].has_middle = 1;
+            continue;
+        }
+        good &= has_color;
         if (!places && good)
             ADD(&stops) = stop;
-        if (!has_color && read_color(&one, c, &stop.color))
-            good = 0;
+        is_old &= stop.tint.is_old;
     }
-    if (good && stops.count) {
-        g->count = stops.count;
-        g->stops = style_keep(stops.items, stops.count * sizeof *g->stops);
+    good &= stops.count && !stops.items[stops.count - 1].has_middle;
+    // Drawing only knows how to go straight from one color to the next. All other ways are made of many short steps.
+    const struct mixing how = wanted ? *wanted : usual_mixing(is_old);
+    const int count = stops.count, steps = (wanted || !is_old) && count > 1 ? 240 / (count - 1) < 48 ? 240 / (count - 1) + 1 : 48 : 1;
+    for (int i = 0; i < count && good; i++) {
+        const struct color_stop *s = &stops.items[i];
+        ADD(&all) = (struct gradient_stop){ color_of_tint(s->tint), s->at, s->has_place };
+        const int half = s->has_middle ? steps > 8 ? steps / 2 : 4 : 0;
+        const float middle = half ? middle_of(s, !i, i + 2 == count) : 0.5f, power = middle > 0 && middle < 1 ? logf(0.5f) / logf(middle) : 1;
+        for (int k = 1; i + 1 < count && k < (half ? 2 * half : steps); k++) {
+            const float part = !half ? (float)k / steps : k <= half ? middle * k / half : middle + (1 - middle) * (k - half) / half;
+            const float weight = !half ? part : middle <= 0 ? 1 : middle >= 1 ? 0 : powf(part, power);
+            ADD(&all) = (struct gradient_stop){ color_of_tint(mix_tints(s[0].tint, s[1].tint, weight, how)), k == half ? s->middle : (struct length){ 0 }, k == half };
+        }
+    }
+    if (good) {
+        g->count = all.count;
+        g->stops = style_keep(all.items, all.count * sizeof *g->stops);
     }
     free(stops.items);
-    return good && g->count;
+    free(all.items);
+    return good;
 }
 
 static int read_gradient(struct tokens *t, const struct context *c, struct image *image) {
     struct gradient new, *g = memset(&new, 0, sizeof new);
     const word name = t->at->name;
-    struct tokens in = enter(t), rest = in, first = css_split(&rest, ',');
-    int taken = 0;
+    struct tokens in = enter_function(t), rest = in, first = css_split(&rest, ',');
+    struct mixing how;
+    int taken = 0, has_way = first.at < first.end && first.at->kind == NAME && first.at->name == W_in;
+    if (has_way && !read_mixing(&first, &how))
+        return 0;
+    for (const struct token *a = first.at; a < first.end && !has_way; a += a->kind == FUNCTION || a->kind == OPEN_ ? a->length + 2 : 1)
+        if (a->kind == NAME && a->name == W_in) {
+            struct tokens way = { a, first.end };
+            if (!read_mixing(&way, &how) || way.at < way.end)
+                return 0;
+            first.end = a;
+            has_way = 1;
+        }
     g->repeats = name == W_repeating_linear_gradient || name == W_repeating_radial_gradient || name == W_repeating_conic_gradient;
     g->x = g->y = (struct length){ .part = 0.5f };
     if (name == W_linear_gradient || name == W_repeating_linear_gradient || name == W__webkit_linear_gradient || name == W__moz_linear_gradient) {
@@ -978,15 +704,52 @@ static int read_gradient(struct tokens *t, const struct context *c, struct image
             taken = 1;
         }
     }
-    if (first.at < first.end && first.at->kind == NAME && first.at->name == W_in) {  // in which kind of colors it's mixed
-        first.at = first.end;
-        taken = 1;
-    }
+    taken |= has_way;
     if (taken && first.at < first.end)
         return 0;
-    if (!read_stops(taken ? &rest : &in, c, g))
+    if (!read_stops(taken ? &rest : &in, c, g, has_way ? &how : NULL))
         return 0;
     *image = (struct image){ .kind = FROM_GRADIENT, .gradient = style_keep(g, sizeof *g) };
+    return 1;
+}
+
+int is_picture_type(const char *type, size_t length) {
+    static const char *const known[] = { "image/png", "image/jpeg", "image/jpg", "image/gif", "image/svg+xml", "image/bmp", "image/apng", "image/webp" };
+    for (size_t i = 0; i < sizeof known / sizeof *known; i++)
+        if (length >= strlen(known[i]) && same(type, strlen(known[i]), known[i]))
+            return 1;
+    return 0;
+}
+
+// Several versions of a picture: the smallest one that's sharp enough, or else the sharpest one.
+static int read_image_set(struct tokens in, const struct context *c, struct image *image) {
+    float best = 0;
+    while (in.at < in.end) {
+        struct tokens one = css_split(&in, ',');
+        struct image new = { 0 };
+        float sharp = 1;
+        int is_known = 1;
+        if (one.at < one.end && one.at->kind == STRING)
+            new = (struct image){ .kind = FROM_ADDRESS, .address = one.at->text, .length = one.at->length }, one.at++;
+        else if (!read_image(&one, c, &new))
+            return 0;
+        while (one.at < one.end) {
+            const struct token *a = one.at;
+            if (is_function(&one, W_type)) {
+                struct tokens type = enter_function(&one);
+                is_known = type.at < type.end && type.at->kind == STRING && is_picture_type(type.at->text, type.at->length);
+                continue;
+            }
+            if (a->kind != SIZED || (a->name != W_x && a->name != W_dppx && a->name != W_dpi && a->name != W_dpcm))
+                return 0;
+            sharp = a->number / (a->name == W_dpi ? 96 : a->name == W_dpcm ? 96 / 2.54f : 1);
+            one.at++;
+        }
+        if (is_known && sharp > 0 && (!best || (best < 1 ? sharp > best : sharp >= 1 && sharp < best)))
+            *image = new, image->sharp = best = sharp;
+    }
+    if (!best)
+        *image = (struct image){ 0 };
     return 1;
 }
 
@@ -1002,7 +765,7 @@ int read_image(struct tokens *t, const struct context *c, struct image *image) {
     if (a->kind == ADDRESS || is_function(t, W_url)) {
         struct tokens in = { a, a + 1 };
         if (a->kind == FUNCTION)
-            in = enter(t);
+            in = enter_function(t);
         else
             t->at++;
         if (in.at >= in.end || (in.at->kind != ADDRESS && in.at->kind != STRING))
@@ -1010,13 +773,17 @@ int read_image(struct tokens *t, const struct context *c, struct image *image) {
         *image = (struct image){ .kind = in.at->length ? FROM_ADDRESS : NO_IMAGE, .address = in.at->text, .length = in.at->length };
         return 1;
     }
-    if (is_function(t, W_image_set) || is_function(t, W__webkit_image_set)) {
-        struct tokens in = enter(t), one = css_split(&in, ',');
-        if (one.at < one.end && one.at->kind == STRING) {
-            *image = (struct image){ .kind = FROM_ADDRESS, .address = one.at->text, .length = one.at->length };
-            return 1;
-        }
-        return read_image(&one, c, image);
+    if (is_function(t, W_image_set) || is_function(t, W__webkit_image_set))
+        return read_image_set(enter_function(t), c, image);
+    if (is_function(t, W_image)) {
+        struct tokens in = enter_function(t);
+        struct gradient_stop stop = { 0 };
+        if (!read_color(&in, c, &stop.color) || in.at < in.end)
+            return 0;
+        stop.color = c->style ? real_color(stop.color, c->style) : stop.color;
+        const struct gradient all = { .kind = LINEAR, .stops = style_keep(&stop, sizeof stop), .count = 1 };
+        *image = (struct image){ .kind = FROM_GRADIENT, .gradient = style_keep(&all, sizeof all) };
+        return 1;
     }
     if (a->kind != FUNCTION)
         return 0;

@@ -700,6 +700,11 @@ static void paint_back(const struct box *b) {
         }
         struct look look = look_of(b->style, area, border, b->padding);
         look.has_no_background = b == canvas;
+        if (b->style->attachment_count && can_scroll(b)) {
+            float right, down;
+            scroll_room(b, &right, &down);
+            look.reach = (struct area){ look.inner.x - b->node->scroll_x, look.inner.y - b->node->scroll_y, look.inner.wide + max2(0, right), look.inner.high + max2(0, down) };
+        }
         if (b->legend)
             paint_around(&look, b);
         else
@@ -789,15 +794,16 @@ static void paint_content(const struct box *b) {
     if (is_svg) {
         paint_svg(b->node, on_dots(b, area), area.wide, area.high);
     } else {
-        const word fit = s->object_fit;
         const float room = area.high > 0 ? area.wide / area.high : 1;
         float new_w = area.wide, new_h = area.high;
-        if (ratio && (fit == W_contain || fit == W_cover || (fit == W_scale_down && (w > area.wide || h > area.high)))) {
+        picture_fill_in(&w, &h, ratio, area.wide, area.high);
+        const word fit = s->object_fit != W_scale_down ? s->object_fit : w > area.wide || h > area.high ? W_contain : W_none;
+        if (ratio && (fit == W_contain || fit == W_cover)) {
             if ((ratio > room) == (fit == W_cover))
                 new_w = area.high * ratio;
             else
                 new_h = area.wide / ratio;
-        } else if (w && h && (fit == W_none || fit == W_scale_down)) {
+        } else if (fit == W_none) {
             new_w = w, new_h = h;
         }
         const struct dots at = dots_of((struct area){ area.x + shift(area.wide, new_w, s->object_position.x),
@@ -1056,14 +1062,17 @@ static const struct box *box_of(const struct box *b, const struct node *n) {
 }
 
 static int has_background(const struct style *s) {
-    return s->background_color >> 24 || s->image_count;
+    int has_image = 0;
+    for (int i = 0; i < s->image_count; i++)
+        has_image |= s->images[i].kind != NO_IMAGE;
+    return s->background_color >> 24 || has_image;
 }
 
 static void paint_canvas(void) {
     canvas = NULL;
     const struct box *html = box_of(page_box, now.page.html), *body = html ? box_of(html->first, now.page.body) : NULL;
     draw_area(paint_view, NULL, &(struct paint){ .color = 0xffffffff, .alpha = 1 });
-    const struct box *from = html && has_background(html->style) ? html : body;
+    const struct box *from = html && (has_background(html->style) || (body && (html->style->contain || body->style->contain))) ? html : body;
     if (!from || !has_background(from->style) || !html)
         return;
     struct look look = look_at(html, moved);

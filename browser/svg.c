@@ -575,12 +575,13 @@ static void draw_picture(const struct node *n, struct matrix m, struct sight in)
     }
     struct file *file = link ? page_file(link, strlen(link), PICTURES) : NULL;
     float w, h, ratio;
-    if (!picture_size(file, &w, &h, &ratio) || w <= 0 || h <= 0)
+    if (!picture_size(file, &w, &h, &ratio))
         return;
+    picture_fill_in(&w, &h, ratio, 300, 150);
     const float wide = extent_of(n, 0, in, w), high = extent_of(n, 1, in, h), scale = scale_of(m);
     const char *way = node_value(n, W_preserveaspectratio);
     const float by_x = wide / w, by_y = high / h, by = way && strstr(way, "slice") ? max2(by_x, by_y) : min2(by_x, by_y);
-    const int is_free = way && strstr(way, "none");
+    const int is_free = !ratio || (way && strstr(way, "none"));
     const float new_w = is_free ? wide : w * by, new_h = is_free ? high : h * by;
     const int dots_w = roundf(new_w * scale), dots_h = roundf(new_h * scale);
     struct paint paint = { .kind = PICTURE, .alpha = 1, .dots = picture_dots(file, dots_w, dots_h), .wide = dots_w, .high = dots_h };

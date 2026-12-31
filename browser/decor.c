@@ -51,8 +51,9 @@ void mix_shades(const struct shade *stops, int count, int by_alpha, uint32_t sha
         const float at = first + whole * i / (SHADES - 1);
         while (now < count - 2 && at >= stops[now + 1].at)
             now++;
-        const float wide = stops[now + 1].at - stops[now].at, by = wide > 0 ? max2(0, min2(1, (at - stops[now].at) / wide)) : 1;
-        const uint32_t a = by_alpha ? multiplied(stops[now].color) : stops[now].color, b = by_alpha ? multiplied(stops[now + 1].color) : stops[now + 1].color;
+        const struct shade *next = &stops[now + (count > 1)];
+        const float wide = next->at - stops[now].at, by = wide > 0 ? max2(0, min2(1, (at - stops[now].at) / wide)) : 1;
+        const uint32_t a = by_alpha ? multiplied(stops[now].color) : stops[now].color, b = by_alpha ? multiplied(next->color) : next->color;
         uint32_t color = 0;
         for (int part = 0; part < 32; part += 8)
             color |= (uint32_t)((a >> part & 255) * (1 - by) + (b >> part & 255) * by + 0.5f) << part;
@@ -61,8 +62,8 @@ void mix_shades(const struct shade *stops, int count, int by_alpha, uint32_t sha
 }
 
 static void fill_shades(const struct gradient *g, float whole, uint32_t shades[SHADES], float *first, float *last) {
-    struct shade stops[65] = { 0 };
-    const int count = g->count < 64 ? g->count : 64;
+    struct shade stops[257] = { 0 };
+    const int count = g->count < 256 ? g->count : 256;
     for (int i = 0; i < count; i++) {
         stops[i].color = g->stops[i].color;
         stops[i].at = g->stops[i].has_place ? at_of(&g->stops[i], whole, g->kind == CONIC) : i == 0 ? 0 : i == count - 1 ? 1 : NOTHING;
@@ -132,14 +133,10 @@ static struct paint gradient_paint(const struct gradient *g, float w, float h, u
 // A picture of the background: how big one of them is, and where the first one goes.
 struct tile { float w, h, x, y, step_x, step_y; };  // the steps are 0 if it doesn't repeat
 
-static void repeat(word way, float room, float *size, float *at, float *step) {
+static void repeat(word way, float room, float *size, float *at, float *step) {  // a round one has the right size already
     *step = 0;
-    if (way == W_repeat) {
+    if (way == W_repeat || way == W_round) {
         *step = *size;
-    } else if (way == W_round) {
-        const float count = max2(1, roundf(room / *size));
-        *size = *step = room / count;
-        *at = 0;
     } else if (way == W_space) {
         const float count = floorf(room / *size);
         if (count > 1)
@@ -147,26 +144,42 @@ static void repeat(word way, float room, float *size, float *at, float *step) {
     }
 }
 
+static float rounded_size(float size, float room) {  // so that it fits a whole number of times
+    return size > 0 ? room / max2(1, roundf(room / size)) : 0;
+}
+
 static struct tile tile_of(const struct image *image, struct file *file, struct area area, struct picture_size size, struct position at, struct repeats repeats) {
     float w = 0, h = 0, ratio = 0;
     if (image->kind == FROM_ADDRESS)
         picture_size(file, &w, &h, &ratio);
+    w /= image->sharp ? image->sharp : 1, h /= image->sharp ? image->sharp : 1;
     float wide = size.fit ? NOTHING : length_of(size.wide, area.wide), high = size.fit ? NOTHING : length_of(size.high, area.high);
+    const int is_free_w = wide == NOTHING && !size.fit, is_free_h = high == NOTHING && !size.fit;
     if (wide == NOTHING && high == NOTHING) {
-        const int fits = size.fit || !w || !h;
-        if (ratio && fits) {
+        if (ratio && size.fit) {
             const int by_width = (area.wide / ratio <= area.high) != (size.fit == W_cover);
             wide = by_width ? area.wide : area.high * ratio;
             high = by_width ? area.wide / ratio : area.high;
         } else {
-            wide = w && !size.fit ? w : area.wide, high = h && !size.fit ? h : area.high;
+            wide = size.fit ? area.wide : w, high = size.fit ? area.high : h;
+            picture_fill_in(&wide, &high, ratio, area.wide, area.high);
         }
     } else if (wide == NOTHING) {
         wide = ratio ? high * ratio : w ? w : area.wide;
     } else if (high == NOTHING) {
         high = ratio ? wide / ratio : h ? h : area.high;
     }
-    struct tile t = { wide > 0 ? max2(1, roundf(wide)) : 0, high > 0 ? max2(1, roundf(high)) : 0, 0, 0, 0, 0 };
+    if (repeats.x == W_round) {
+        const float before = wide;
+        wide = rounded_size(wide, area.wide);
+        high = is_free_h && repeats.y != W_round && before > 0 ? high * wide / before : high;
+    }
+    if (repeats.y == W_round) {
+        const float before = high;
+        high = rounded_size(high, area.high);
+        wide = is_free_w && repeats.x != W_round && before > 0 ? wide * high / before : wide;
+    }
+    struct tile t = { wide > 1e-9f ? max2(1, repeats.x == W_round ? wide : roundf(wide)) : 0, high > 1e-9f ? max2(1, repeats.y == W_round ? high : roundf(high)) : 0, 0, 0, 0, 0 };
     if (t.w <= 0 || t.h <= 0)
         return t;
     t.x = length_of(at.x, area.wide - t.w);
@@ -182,11 +195,6 @@ void paint_image(const struct image *image, struct area area, struct picture_siz
                  struct area clip, const float radii[8]) {
     if (image->kind == NO_IMAGE)
         return;
-    if (image->kind == ONE_COLOR) {
-        const struct paint paint = plain(image->color);
-        draw_round(clip, radii, &paint);
-        return;
-    }
     struct file *file = image->kind == FROM_ADDRESS ? page_file(image->address, image->length, PICTURES) : NULL;
     if (image->kind == FROM_ADDRESS && (!file || file->state != HERE))
         return;
@@ -240,21 +248,43 @@ static struct area by_word(const struct look *look, word box, float radii[8]) {
     return box == W_border_box ? look->outer : box == W_content_box ? look->content : look->inner;
 }
 
-static void paint_backgrounds(const struct look *look, struct dots *all) {
-    const struct style *s = look->style;
-    const word last = s->clip_count ? s->clips[(s->image_count ? s->image_count - 1 : 0) % s->clip_count] : W_border_box;
+// The same box, but as big as everything that's in it, and moved along when that's scrolled.
+static struct look all_inside(const struct look *look) {
+    struct look all = *look;
+    const float border[4] = { -look->border[TOP], -look->border[RIGHT], -look->border[BOTTOM], -look->border[LEFT] };
+    all.outer = smaller(look->reach, border);
+    all.content = (struct area){ look->reach.x + look->content.x - look->inner.x, look->reach.y + look->content.y - look->inner.y,
+                                 look->reach.wide - (look->inner.wide - look->content.wide), look->reach.high - (look->inner.high - look->content.high) };
+    all.inner = look->reach;
+    memset(all.radii, 0, sizeof all.radii);
+    memset(all.inner_radii, 0, sizeof all.inner_radii);
+    return all;
+}
+
+static void paint_backgrounds(const struct look *still, struct dots *all) {
+    const struct style *s = still->style;
+    const int last = s->image_count ? s->image_count - 1 : 0;
+    const struct look moving = still->reach.wide ? all_inside(still) : *still;
     float radii[8];
-    if (s->background_color >> 24 && !all) {
-        const struct paint paint = plain(s->background_color);
-        draw_round(by_word(look, last == W_text ? W_border_box : last, radii), radii, &paint);
-    } else if (all) {
-        const struct paint paint = plain(s->background_color);
-        draw_area(*all, NULL, &paint);
-    }
-    for (int i = s->image_count - 1; i >= 0; i--) {  // the first one is on top
+    for (int i = s->image_count; i >= 0; i--) {  // the first one is on top, and the color is behind all of them
+        const int is_color = i == s->image_count, k = is_color ? last : i;
+        const word attachment = s->attachment_count ? s->attachments[k % s->attachment_count] : W_scroll;
+        const word clip = s->clip_count ? s->clips[k % s->clip_count] : W_border_box;
+        const struct look *look = attachment == W_local ? &moving : still;
+        const int is_inside = look == &moving && still->reach.wide;
+        const struct clip before = is_inside ? clip_to(still->inner, still->inner_radii) : (struct clip){ 0 };
+        if (is_color) {
+            const struct paint paint = plain(s->background_color);
+            if (all)
+                draw_area(*all, NULL, &paint);
+            else if (s->background_color >> 24)
+                draw_round(by_word(look, clip == W_text ? W_border_box : clip, radii), radii, &paint);
+            if (is_inside)
+                clip_back(before);
+            continue;
+        }
         const word origin = s->origin_count ? s->origins[i % s->origin_count] : W_padding_box;
-        const word clip = s->clip_count ? s->clips[i % s->clip_count] : W_border_box;
-        const int is_fixed = s->attachment_count && s->attachments[i % s->attachment_count] == W_fixed;
+        const int is_fixed = attachment == W_fixed;
         const struct picture_size size = s->size_count ? s->sizes[i % s->size_count] : (struct picture_size){ 0, { .kind = AUTO }, { .kind = AUTO } };
         const struct position at = s->position_count ? s->positions[i % s->position_count] : (struct position){ 0 };
         const struct repeats repeats = s->repeat_count ? s->image_repeats[i % s->repeat_count] : (struct repeats){ W_repeat, W_repeat };
@@ -267,6 +297,8 @@ static void paint_backgrounds(const struct look *look, struct dots *all) {
         layer->blend = blend == W_normal ? 0 : blend;  // shortcut: with what's behind the box, too, if its own background is see-through
         paint_image(&s->images[i], from, size, at, repeats, to, radii);
         layer->blend = 0;
+        if (is_inside)
+            clip_back(before);
     }
 }
 
@@ -535,7 +567,14 @@ static void paint_shadows(const struct look *look, int inside) {
         const float by = inside ? i->spread : -i->spread, all[4] = { by, by, by, by };
         struct area area = smaller(inside ? look->inner : look->outer, all);
         float radii[8];
-        smaller_radii(inside ? look->inner_radii : look->radii, all, radii);
+        const float *before = inside ? look->inner_radii : look->radii;
+        smaller_radii(before, all, radii);
+        for (int k = 0; k < 8; k++)
+            if (radii[k] > 0 && -by > before[k]) {  // nearly sharp corners have to stay that way in a much bigger shadow, but not round boxes
+                const struct area own = inside ? look->inner : look->outer;
+                const float less = 1 + before[k] / by, round = min2(1, 2 * min2(before[k & ~1] / own.wide, before[k | 1] / own.high));
+                radii[k] = before[k] - by * (1 - less * less * less * (1 - round * round * round));
+            }
         area.x += i->x, area.y += i->y;
         if (inside)
             draw_inner_shadow(look->inner, look->inner_radii, area, radii, i->blur, i->color);

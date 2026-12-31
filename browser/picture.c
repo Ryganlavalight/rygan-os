@@ -24,6 +24,7 @@ struct picture {
     int w, h;
     struct node *svg;
     int is_broken, is_webp;
+    int way_up;                  // from 1 to 8, see way_up()
     uint32_t *dots;              // in the size that it was asked for last
     int dots_w, dots_h;
     unsigned used;               // when that was
@@ -107,20 +108,11 @@ static float shown_width(const struct node *n) {
     return screen.wide;
 }
 
-static int is_known_type(const char *type) {
-    static const char *const known[] = { "image/png", "image/jpeg", "image/jpg", "image/gif", "image/svg+xml", "image/bmp", "image/apng",
-                                         "image/webp" };
-    for (size_t i = 0; type && i < sizeof known / sizeof *known; i++)
-        if (!strncmp(type, known[i], strlen(known[i])))
-            return 1;
-    return !type;
-}
-
 // A <picture> can offer several versions. This finds the first one that's for this screen, or returns NULL.
 static const struct node *version_of(const struct node *n, const char **best, size_t *length) {
     for (const struct node *s = node_is(n->parent, W_picture) ? n->parent->first : NULL; s && s != n; s = s->after) {
-        const char *list = node_is(s, W_source) ? node_value(s, W_srcset) : NULL, *media = node_value(s, W_media);
-        if (list && is_known_type(node_value(s, W_type)) && (!media || css_media(css_tokens(media, strlen(media))))
+        const char *list = node_is(s, W_source) ? node_value(s, W_srcset) : NULL, *media = node_value(s, W_media), *type = node_value(s, W_type);
+        if (list && (!type || is_picture_type(type, strlen(type))) && (!media || css_media(css_tokens(media, strlen(media))))
             && (*best = best_source(list, shown_width(s), NULL, length)))
             return s;
     }
@@ -218,6 +210,41 @@ void svg_size(const struct node *svg, float *w, float *h, float *ratio) {
     }
 }
 
+static uint32_t number_at(const uint8_t *at, int size, int is_little) {
+    uint32_t number = 0;
+    for (int i = 0; i < size; i++)
+        number = number << 8 | at[is_little ? size - 1 - i : i];
+    return number;
+}
+
+// Photos are stored the way the camera was held, with a note that says which way is up: a number from 1 to 8. 1 is right already,
+// 2 to 4 have to be mirrored or turned around, and from 5 on, the rows of the file are the columns of the picture.
+// shortcut: "image-orientation: none" is ignored, when a page needs that
+static int way_up(const uint8_t *data, size_t size) {
+    const uint8_t *note = NULL, *end = data + size;
+    size_t at = 0;
+    if (size > 12 && data[0] == 0xff && data[1] == 0xd8)
+        for (at = 2; at + 4 < size && data[at] == 0xff && data[at + 1] != 0xda && !note; at += 2 + number_at(data + at + 2, 2, 0))
+            note = data[at + 1] == 0xe1 && at + 18 < size && !memcmp(data + at + 4, "Exif\0", 6) ? data + at + 10 : NULL;
+    else if (size > 12 && !memcmp(data, "RIFF", 4))
+        for (at = 12; at + 16 < size && !note; at += 8 + ((size_t)number_at(data + at + 4, 4, 1) + 1) / 2 * 2)
+            note = !memcmp(data + at, "EXIF", 4) ? data + at + 8 + (memcmp(data + at + 8, "Exif\0", 6) ? 0 : 6) : NULL;
+    else if (size > 12 && !memcmp(data, "\x89PNG", 4))
+        for (at = 8; at + 16 < size && !note; at += 12 + (size_t)number_at(data + at, 4, 0))
+            note = !memcmp(data + at + 4, "eXIf", 4) ? data + at + 8 : NULL;
+    if (!note || end - note < 14)
+        return 1;
+    const int is_little = *note == 'I';
+    const uint32_t first = number_at(note + 4, 4, is_little);
+    const uint8_t *list = first < (size_t)(end - note) - 2 ? note + first : NULL;
+    for (int i = 0; list && i < (int)number_at(list, 2, is_little) && end - list >= 14 + 12 * i; i++)
+        if (number_at(list + 2 + 12 * i, 2, is_little) == 0x112) {
+            const int way = number_at(list + 10 + 12 * i, 2, is_little);
+            return way > 1 && way <= 8 ? way : 1;
+        }
+    return 1;
+}
+
 static struct picture *open_picture(struct file *f) {
     if (!f || f->state != HERE)
         return NULL;
@@ -226,8 +253,14 @@ static struct picture *open_picture(struct file *f) {
     struct picture *p = f->picture = pool_take(&page_pool, sizeof *p);
     int parts;
     p->is_webp = WebPGetInfo(f->data, f->size, &p->w, &p->h);
-    if (p->is_webp || stbi_info_from_memory(f->data, f->size, &p->w, &p->h, &parts))
+    if (p->is_webp || stbi_info_from_memory(f->data, f->size, &p->w, &p->h, &parts)) {
+        p->way_up = way_up(f->data, f->size);
+        if (p->way_up > 4) {
+            const int w = p->w;
+            p->w = p->h, p->h = w;
+        }
         return p;
+    }
     size_t length;
     const char *start = memmem(f->data, f->size, "<svg", 4);
     if (start) {  // it's a drawing, and it's written like a part of a page
@@ -251,8 +284,6 @@ int picture_size(struct file *f, float *w, float *h, float *ratio) {
         return 0;
     if (p->svg) {
         svg_size(p->svg, w, h, ratio);
-        if (*w == NOTHING && *h == NOTHING && !*ratio)
-            *w = 300, *h = 150;
         *w = *w == NOTHING ? *h != NOTHING && *ratio ? *h * *ratio : 0 : *w;
         *h = *h == NOTHING ? *w && *ratio ? *w / *ratio : 0 : *h;
         return 1;
@@ -261,6 +292,16 @@ int picture_size(struct file *f, float *w, float *h, float *ratio) {
     *h = p->h;
     *ratio = (float)p->w / p->h;
     return 1;
+}
+
+void picture_fill_in(float *w, float *h, float ratio, float wide, float high) {
+    if (*w && *h)
+        return;
+    const int by_width = *w || (!*h && (!ratio || wide / ratio <= high));
+    if (!*w)
+        *w = !ratio ? wide : by_width ? wide : (*h ? *h : high) * ratio;
+    if (!*h)
+        *h = !ratio ? high : by_width ? *w / ratio : high;
 }
 
 // Makes a picture smaller or bigger. Every new dot is made of all the old ones that it covers.
@@ -331,7 +372,19 @@ static uint32_t *read_dots(const struct file *f, int *w, int *h) {
         const uint32_t c = dots[i];
         dots[i] = multiplied((c & 0xff00ff00) | (c & 255) << 16 | (c >> 16 & 255));
     }
-    return dots;
+    const int way = f->picture->way_up, from_right = way == 2 || way == 3 || way == 7 || way == 8, from_below = way == 3 || way == 4 || way == 6 || way == 7;
+    if (!dots || way < 2)
+        return dots;
+    const int from_w = *w, from_h = *h, is_turned = way > 4;
+    uint32_t *right = malloc((size_t)from_w * from_h * 4);
+    for (int i = 0; right && i < from_h; i++)
+        for (int k = 0; k < from_w; k++) {
+            const int x = from_right ? from_w - 1 - k : k, y = from_below ? from_h - 1 - i : i;
+            right[is_turned ? (size_t)x * from_h + y : (size_t)y * from_w + x] = dots[(size_t)i * from_w + k];
+        }
+    free(dots);
+    *w = is_turned ? from_h : from_w, *h = is_turned ? from_w : from_h;
+    return right;
 }
 
 const uint32_t *picture_dots(struct file *f, int w, int h) {

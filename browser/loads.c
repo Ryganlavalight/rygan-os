@@ -16,7 +16,7 @@ static int has_word(const char *list, const char *word) {
 
 static int is_loaded_by(const struct node *n) {  // whether it has a file that a script can wait for
     const char *rel = node_is(n, W_link) && node_has(n, W_href) ? node_value(n, W_rel) : NULL;
-    return node_is(n, W_iframe) || (node_is(n, W_img) ? node_has(n, W_src) || node_has(n, W_srcset) : 0) || has_word(rel, "stylesheet") || has_word(rel, "preload") || has_word(rel, "modulepreload");
+    return node_is(n, W_iframe) || (node_is(n, W_style) && n->first) || (node_is(n, W_img) ? node_has(n, W_src) || node_has(n, W_srcset) : 0) || has_word(rel, "stylesheet") || has_word(rel, "preload") || has_word(rel, "modulepreload");
 }
 
 void load_watch(struct node *n) {
@@ -28,7 +28,7 @@ void load_watch(struct node *n) {
 
 void loads_look(struct node *top) {
     for (struct node *n = top; n; n = node_next_whole(n, top))
-        if (n->kind == ELEMENT && (n->name == W_img || n->name == W_link || n->name == W_iframe))
+        if (n->kind == ELEMENT && (n->name == W_img || n->name == W_link || n->name == W_iframe || n->name == W_style))
             load_watch(n);
 }
 
@@ -45,6 +45,8 @@ static const char *what_happened(struct node *n) {  // NULL if that's still open
     const int is_link = node_is(n, W_link);
     if (node_is(n, W_iframe))    // see js/frames.js
         return "load";
+    if (node_is(n, W_style))     // with all others that it begins with
+        return page_waits() || node_top(n) != now.page.root ? NULL : "load";
     struct file *f = file_of(n);
     if (!f && is_link)           // it's for another screen, or for later. Scripts often only wait for this to use it then
         return node_top(n) == now.page.root ? "load" : NULL;
@@ -74,6 +76,8 @@ static JSValue get_picture(JSContext *ctx, JSValueConst this, int argc, JSValueC
     struct file *f = n ? file_of(n) : NULL;
     float w = 0, h = 0, ratio;
     const int is_here = f && picture_size(f, &w, &h, &ratio);
+    if (is_here)
+        picture_fill_in(&w, &h, ratio, 300, 150);
     const JSValue all[] = { JS_NewBool(ctx, !f ? !n || !is_loaded_by(n) : f->state == HERE || f->state == MISSING), JS_NewInt32(ctx, is_here ? w : 0),
                             JS_NewInt32(ctx, is_here ? h : 0), JS_NewString(ctx, f ? f->address : "") }, list = JS_NewArray(ctx);
     for (int i = 0; i < 4; i++)

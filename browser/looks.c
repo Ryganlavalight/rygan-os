@@ -922,7 +922,7 @@ FUNCTION(get_parts) {            // of a property like margin. Of all others, on
     const char *name = JS_ToCString(ctx, argv[0]);
     if (!name)
         return JS_EXCEPTION;
-    const word wanted = word_of(name, strlen(name)), property = style_usual(wanted) ? wanted : style_name(wanted);
+    const word wanted = word_of(name, strlen(name)), property = style_usual(wanted) || wanted == W_all ? wanted : style_name(wanted);
     uint32_t count = 0;
     JS_FreeCString(ctx, name);
     if (!property)

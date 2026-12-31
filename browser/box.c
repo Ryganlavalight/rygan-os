@@ -380,6 +380,8 @@ static struct box *image_box(struct node *n, const struct style *s, struct file 
     b->on_line = 1;
     float w = 0, h = 0, ratio = 0;
     if (image && picture_size(image, &w, &h, &ratio)) {
+        if (!w && !h && !ratio)
+            w = 300, h = 150;
         b->natural_w = w ? w : NOTHING;
         b->natural_h = h ? h : NOTHING;
         b->ratio = ratio;
@@ -441,6 +443,8 @@ static struct marker *make_marker(struct node *n, const struct style *item, cons
         float ratio;
         m->image = page_file(item->list_image.address, item->list_image.length, PICTURES);
         m->kind = m->image && picture_size(m->image, &m->w, &m->h, &ratio) ? MARK_IMAGE : DISC;
+        if (m->kind == MARK_IMAGE)
+            picture_fill_in(&m->w, &m->h, ratio, item->font_size, item->font_size);
         return m;
     } else if (item->list_mark) {
         add_letters(&text, item->list_mark, item->list_mark_length);
