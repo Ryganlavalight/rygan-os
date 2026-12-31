@@ -189,7 +189,7 @@ class StorageManager {
     async persist() { return false; }
     async persisted() { return false; }
 }
-class UserActivation { get isActive() { return mouse.clicks > 0; } get hasBeenActive() { return mouse.clicks > 0; } }
+class UserActivation { get isActive() { return native.clock() - mouse.usedAt < 5000; } get hasBeenActive() { return mouse.usedAt > 0; } }
 class Navigator {
     constructor() { illegal(); }
     javaEnabled() { return false; }
@@ -306,9 +306,20 @@ for (const name of timingNames)
     defineProperty(PerformanceNavigationTiming.prototype, name, { get() { return times[name] ?? 0; }, enumerable: true, configurable: true });
 constants(PerformanceNavigationTiming.prototype, { type: 'navigate', redirectCount: 0, transferSize: 0, encodedBodySize: 0, decodedBodySize: 0, initiatorType: 'navigation', nextHopProtocol: 'http/1.1' });
 
-// Pages can open another window, but RYGAN goes there in this one.
-const openedWindow = () => ({ closed: false, opener: window, name: '', document: document.implementation.createHTMLDocument(''), focus() {}, blur() {}, postMessage() {}, moveTo() {}, resizeTo() {},
-    addEventListener() {}, removeEventListener() {}, close() { this.closed = true; }, get location() { return location; }, set location(address) { goTo(address, 'assign'); } });
+// Another window of the browser. shortcut: the two pages can't talk to each other, until a website needs that.
+function openWindow(address) {
+    const to = readURL(`${address}`, readURL(document.baseURI));
+    if (/^https?:$/.test(to?.scheme))
+        native.openWindow(writeURL(to));
+    else
+        goTo(address, 'assign');
+}
+const openedWindow = () => {
+    const place = { get href() { return 'about:blank'; }, set href(address) { openWindow(address); }, assign: openWindow, replace: openWindow, toString() { return this.href; } };
+    return { closed: false, opener: window, name: '', document: document.implementation.createHTMLDocument(''), focus() {}, blur() {}, postMessage() {}, moveTo() {}, resizeTo() {},
+        addEventListener() {}, removeEventListener() {}, close() { this.closed = true; }, get location() { return place; }, set location(address) { openWindow(address); } };
+};
+let openedAt = -Infinity;        // by the click or key from then
 class BarProp { get visible() { return true; } }
 show(window, {
     alert(message = '') { native.ask(0, `${message}`, ''); },
@@ -318,10 +329,14 @@ show(window, {
         return answer === false ? null : answer;
     },
     print() {}, focus() {}, blur() {}, close() {}, stop() {}, moveTo() {}, moveBy() {}, resizeTo() {}, resizeBy() {}, captureEvents() {}, releaseEvents() {},
-    open(address = '') {
-        if (`${address}` && `${address}` !== 'about:blank')
-            goTo(address, 'assign');
-        return openedWindow();
+    open(address = '', target = '') {
+        const isHere = /^_(self|parent|top)$/i.test(target), hasPlace = `${address}` && `${address}` !== 'about:blank';
+        if (!isHere && !(mouse.usedAt > openedAt && navigator.userActivation.isActive))
+            return null;         // nobody wants that window
+        if (hasPlace)
+            (isHere ? goTo : openWindow)(address, 'assign');
+        openedAt = isHere ? openedAt : mouse.usedAt;
+        return isHere ? window : openedWindow();
     },
     postMessage(message, options, transfer) {
         const wants = isObject(options) ? options : { targetOrigin: options, transfer };

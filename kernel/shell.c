@@ -235,7 +235,9 @@ static void remove(void) {
 }
 
 static void browse(void) {
-    program_browse(words);
+    const char *problem = program_browse(words);
+    if (problem)
+        print(problem);
 }
 
 static void get(void) {

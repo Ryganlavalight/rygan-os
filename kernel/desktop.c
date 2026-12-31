@@ -544,8 +544,10 @@ static void close_window(int app) {
 // Opens another browser. Its window comes on its own, and if not, the terminal says why. Returns which app should come to
 // the front now, or -1.
 static int open_browser(void) {
-    if (program_browse(""))
+    const char *problem = program_browse("");
+    if (!problem)
         return -1;
+    print(problem);
     print("> ");
     return TERMINAL;
 }

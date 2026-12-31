@@ -26,7 +26,7 @@ struct program {
     char title[NAME_ROOM];                   // of its window
     int drew;                                // whether it has drawn on the screen, instead of just printing
     volatile int may_paste;                  // someone pressed Ctrl+V, so the browser gets to know what's on the clipboard
-    volatile int may_use_files;              // so many files it can save or ask for, because someone clicked or pressed a key that often
+    volatile int may_use_files;              // so many files and windows it can ask for, because someone clicked or pressed a key that often
     volatile uint32_t keys[PROGRAM_KEYS];
     volatile uint16_t added, taken;
 

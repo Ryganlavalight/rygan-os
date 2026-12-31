@@ -389,14 +389,11 @@ void program_stop(const char *name) {
                                   : "There is no program with that name. To see what's running, type: running\n");
 }
 
-int program_browse(const char *address) {
+const char *program_browse(const char *address) {
     char words[WORDS_ROOM] = "";
     program_words(words, address);
     browser_start();
-    const char *problem = start("browser", words, NULL, 0, THE_BROWSER);  // it gets its file later
-    if (problem)
-        print(problem);
-    return !problem;
+    return start("browser", words, NULL, 0, THE_BROWSER);  // it gets its file later
 }
 
 static void add_key(struct program *p, uint32_t key) {

@@ -246,7 +246,7 @@ int program_close_all(const char *name);  // with this name. Returns how many th
 size_t program_words(char *to, const char *typed);  // makes a list like that where there are only zeros. Returns its length
 int program_compiler(const char *file, const char words[WORDS_ROOM]);  // runs RYGAN's compiler, which is in this file, in the
                                  // terminal. Returns its result, or -1 if it didn't get to its end
-int program_browse(const char *address);  // opens the web browser. 0 if that didn't work, and it printed why
+const char *program_browse(const char *address);  // opens a window of the web browser. Returns why that didn't work, or NULL
 void program_key(int number, char key);
 void program_point(int number, int key, uint32_t x, uint32_t y);  // for the browser and for apps, see calls.h. The key is
                                  // KEY_CLICK, KEY_DRAG, KEY_MOVE, KEY_WHEEL_UP or KEY_WHEEL_DOWN

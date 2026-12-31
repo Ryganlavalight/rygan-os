@@ -36,7 +36,7 @@ pages = {
         :checked + nav { display: block } @media (max-width: 1000px) { body { background: #f0f } }""" + places,
     "/more.css": "@import \"style.css\"; input { display: none }",
     "/second": """<title>Second page</title><style>body { font: 16px/20px sans-serif } b { position: fixed; right: 0; top: 0;
-        width: 50px; height: 50px; background: red }</style><b></b><p><a href="#the%20end">To the end</a><p>""" + "a line<br>" * 100
+        width: 50px; height: 50px; background: red }</style><b></b><p><a href="#the%20end">To the end</a><i style="user-select: none"> Not this</i><br>and on<p>""" + "a line<br>" * 100
         + """<p id="the end"><img src="yellow.png" width="100" height="100"></p>""" + "another line<br>" * 100,
     "/hostile": """<title>Hostile page</title><img src=huge.png><img src=half.jpg><img src=loop><img src=file:///x>
         <img src=red.gif width=99999999 height=99999999><img src=yellow.png width=1000%><style>@import url(style.css);
@@ -70,7 +70,8 @@ pages = {
         });</script>""",
     "/files": """<title>Files</title><style>form *, a { position: fixed; left: 100px; width: 300px; height: 50px }</style>
         <form method=post enctype=multipart/form-data><input type=file name=it style="top: 100px; height: 22px">
-        <button name=go style="top: 200px">Send</button></form><a href=/file download=film.txt style="top: 300px">Get</a><script>
+        <button name=go style="top: 200px">Send</button></form><a href=/file download=film.txt style="top: 300px">Get</a>
+        <p style="position: fixed; left: 100px; top: 384px" onclick="window.open('/second')">Another window</p><script>
         const field = document.querySelector("input");
         field.oncancel = () => document.title = "Nothing chosen";
         field.onchange = async () => document.title = `Chose ${field.files[0].name} with ${(await field.files[0].text()).trim()}`;</script>""",
@@ -219,7 +220,8 @@ free() {
         press ctrl-l && line "$site/files" && saw 1 "^Files$" && sleep 1 && click 140 167 && sleep 1 && press esc && saw 1 "^Nothing chosen$" &&
         click 140 167 && sleep 1 && click 136 496 && click 136 496 && saw 1 "^Chose hello.txt with hi there$" &&
         click 140 380 && sleep 1 && click 140 280 && saw 1 "^Got it$" && press alt-1 && line "read downloads/film.txt" && saw 2 "^from the website$" &&
-        press alt-4 && sleep 0.5 && press ctrl-l && line "$site/busy" && sleep 3 && click 1260 12 && sleep 0.5 && app 4 && saw 3 "^Browser$" && click 1260 12 && sleep 0.5 &&
+        press alt-4 && sleep 0.5 && click 140 465 && saw 3 "^Second page$" && sleep 1 && press alt-f4 && sleep 0.5 &&
+        press ctrl-l && line "$site/busy" && sleep 3 && click 1260 12 && sleep 0.5 && app 4 && saw 4 "^Browser$" && click 1260 12 && sleep 0.5 &&
         line "mem" && sleep 1 && line "uptime" && saw 1 "running for" && free > "$log.5"
     echo quit 2> /dev/null
 } | vm -nic user,model=e1000,net=203.0.113.0/24

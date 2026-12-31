@@ -209,7 +209,7 @@ void paint_text(const struct box *b, const struct piece *p, struct move move, fl
         return;
     limit += b->page_x + move.x;
     uint32_t from, to;
-    if (select_in(b, p->start, p->length, &from, &to)) {
+    if (s->user_select != W_none && select_in(b, p->start, p->length, &from, &to)) {
         struct letters l = { .at = b->lines->text + p->start, .end = b->lines->text + from, .style = s, .stretch = p->stretch };
         while (next_letter(&l))
             ;

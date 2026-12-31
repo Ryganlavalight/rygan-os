@@ -251,6 +251,23 @@ static void save_made(struct program *p, struct fetched *fetched, uint64_t from,
         memcpy(fetched->problem, problem, strlen(problem));
 }
 
+static void open_window(struct program *p, struct fetched *fetched) {
+    if (!program_owns(p, (uint64_t)fetched, sizeof *fetched))
+        program_end(NOT_ITS_MEMORY);
+    char address[WORDS_ROOM - 1];
+    size_t length = 0;
+    while (length < sizeof address - 1 && fetched->address[length])
+        length++;
+    memcpy(address, fetched->address, length);
+    address[length] = 0;
+    // shortcut: longer addresses can't be opened like that, until a website needs one.
+    const char *problem = fetched->address[length] ? "The page wants to open a window with an address that's too long.\n"
+        : may_use_file(p) ? program_browse(address) : "The page wants to open a window, but nobody has clicked on anything.\n";
+    memset(fetched, 0, sizeof *fetched);
+    if (problem)
+        memcpy(fetched->problem, problem, strlen(problem));
+}
+
 // Gives the browser the file that someone has chosen. It doesn't get to know the folder.
 static uint64_t give_file(struct program *p, int number, struct fetched *fetched, uint64_t to, uint64_t room) {
     if (!program_owns(p, (uint64_t)fetched, sizeof *fetched) || (to && !program_owns(p, to, room)))
@@ -339,6 +356,9 @@ uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, 
         return send(p, order, b, c);
     case ASK_SAVE:
         save_made(p, (struct fetched *)a, b, c);
+        break;
+    case ASK_OPEN:
+        open_window(p, (struct fetched *)a);
         break;
     case ASK_CHOOSE:
         return choose(p, number, a != 0);

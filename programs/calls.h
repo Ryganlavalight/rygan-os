@@ -23,7 +23,8 @@ enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, A
        ASK_NAME, ASK_DRAW, ASK_FETCH, ASK_FETCHED, ASK_COPY,  // these five are only for RYGAN's browser
        ASK_WINDOW, ASK_WRITE,
        ASK_PASTE,                                             // and so are these
-       ASK_COOKIES, ASK_COOKIE, ASK_KEPT, ASK_KEEP, ASK_MORE, ASK_SEND, ASK_SAVE, ASK_CHOOSE, ASK_CHOSEN };
+       ASK_COOKIES, ASK_COOKIE, ASK_KEPT, ASK_KEEP, ASK_MORE, ASK_SEND, ASK_SAVE, ASK_CHOOSE, ASK_CHOSEN,
+       ASK_OPEN };
 
 // ASK_WINDOW gives the program's window another name and another size, counted in characters. From then on, the program is an
 // app: it gets to know what the mouse does, and its window closes when it ends. ASK_WRITE writes a text at any place, with a
@@ -79,7 +80,8 @@ struct fetched {
 // bytes are and how many. ASK_CHOOSE lets someone choose a file from the disk, or stops that if the first number is 0. ASK_CHOSEN finds
 // out which one it is: it returns 0 as long as nobody knows, and NOTHING_CHOSEN if it's none at all. The first number is where a struct
 // fetched for its name and size goes. The second one is where to put the file, or 0, and the third one how much room there is. It takes
-// whole sectors of 512 bytes. For each file that a page saves or wants to have, someone has to click or to press a key first.
+// whole sectors of 512 bytes. ASK_OPEN opens another window of the browser. The number is where a struct fetched with its address is,
+// which gets the answer, too. For each of these files and windows, someone has to click or to press a key first.
 #define IS_COMING      2
 #define NOTHING_CHOSEN 2
 

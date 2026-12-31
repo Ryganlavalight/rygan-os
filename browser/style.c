@@ -199,7 +199,7 @@ static const struct field fields[] = {
     WORD(W_border_collapse, border_collapse, W_separate, W_collapse),
     WORD(W_caption_side, caption_side, W_top, W_bottom),
     WORD(W_empty_cells, empty_cells, W_show, W_hide),
-    WORD(W_pointer_events, pointer_events, W_auto, W_none, W_all, W_visible, W_fill, W_stroke),
+    WORD(W_pointer_events, pointer_events, W_auto, W_none, W_all, W_visible, W_fill, W_stroke), WORD(W_user_select, user_select, W_auto, W_none, W_text, W_all),
     WORD(W_fill_rule, fill_rule, W_nonzero, W_evenodd), WORD(W_clip_rule, clip_rule, W_nonzero, W_evenodd),
     WORD(W_stroke_linecap, line_cap, W_butt, W_round, W_square), WORD(W_stroke_linejoin, line_join, W_miter, W_round, W_bevel),
     WORD(W_font_synthesis_weight, fake_weight, W_auto, W_none), WORD(W_font_synthesis_style, fake_style, W_auto, W_none),
@@ -2301,7 +2301,7 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         t->at = t->end;
         return 1;
     // What this browser knows, but doesn't need: nothing moves in it, and it has its own pointer and bars.
-    case W_user_select: case W_resize: case W_touch_action:
+    case W_resize: case W_touch_action:
     case W_scrollbar_color: case W_scrollbar_gutter: case W_text_rendering: case W_vector_effect: case W_zoom:
     case W_perspective_origin: case W_font_smooth:
     case W_border_image: case W_writing_mode:
@@ -2347,7 +2347,7 @@ static const word early_ones[] = { W_font, W_font_size, W_font_family, W_font_we
 // Applies one declaration. Returns 0 if the value makes no sense for it, and then nothing changes.
 static int apply(struct making *m, word property, struct tokens value) {
     property = style_name(property);
-    if (!property || value.at >= value.end)
+    if (!property || value.at >= value.end || (value.end[-1].kind == MARK && value.end[-1].name == ','))  // a list never ends with a comma
         return 0;
     if (value.at + 1 == value.end && value.at->kind == NAME)
         switch (value.at->name) {
@@ -3469,7 +3469,7 @@ void style_prepare(void) {
         .color = 0xff000000, .text_fill = CURRENT, .caret = CURRENT, .families = families, .font_size = 16, .size_word = 4, .line_height = NOTHING, .line_factor = NOTHING, .tab_size = 8, .weight = 400,
         .text_align = W_start, .text_align_last = W_auto, .text_transform = W_none, .white_space = W_collapse, .text_wrap = W_wrap,
         .word_break = W_normal, .line_break = W_auto, .hyphens = W_manual, .skip_ink = W_auto, .overflow_wrap = W_normal, .visibility = W_visible, .cursor = W_auto, .direction = W_ltr, .list_type = W_disc,
-        .list_position = W_outside, .border_collapse = W_separate, .caption_side = W_top, .empty_cells = W_show, .pointer_events = W_auto,
+        .list_position = W_outside, .border_collapse = W_separate, .caption_side = W_top, .empty_cells = W_show, .pointer_events = W_auto, .user_select = W_auto,
         .fill = { .kind = INK, .color = 0xff000000 }, .stroke_width.px = 1, .fill_opacity = 1, .stroke_opacity = 1, .miter = 4, .fill_rule = W_nonzero,
         .clip_rule = W_nonzero, .line_cap = W_butt, .line_join = W_miter, .text_anchor = W_start, .kerning = W_auto, .display = W_inline, .position = W_static,
         .floats = W_none, .clear = W_none, .box_sizing = W_content_box, .overflow_x = W_visible, .overflow_y = W_visible, .text_overflow = W_clip,

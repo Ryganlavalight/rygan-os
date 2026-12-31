@@ -26,6 +26,14 @@ FUNCTION(go_to) {                // an address, or null for the same one again, 
     return JS_UNDEFINED;
 }
 
+FUNCTION(open_window) {          // with this address
+    UNUSED;
+    const char *address = JS_ToCString(ctx, argv[0]);
+    snprintf(now.opens, sizeof now.opens, "%s", address ? address : "");
+    JS_FreeCString(ctx, address);
+    return JS_UNDEFINED;
+}
+
 FUNCTION(go_back) {
     UNUSED;
     int32_t by;
@@ -338,7 +346,8 @@ FUNCTION(keep) {                 // a text, and the same again
 }
 
 const struct functions window_functions[] = {
-    FUNCTIONS("native", JS_CFUNC_DEF("address", 0, get_address), JS_CFUNC_DEF("from", 0, get_from), JS_CFUNC_DEF("go", 2, go_to), JS_CFUNC_DEF("back", 1, go_back),
+    FUNCTIONS("native", JS_CFUNC_DEF("address", 0, get_address), JS_CFUNC_DEF("from", 0, get_from), JS_CFUNC_DEF("go", 2, go_to), JS_CFUNC_DEF("openWindow", 1, open_window),
+        JS_CFUNC_DEF("back", 1, go_back),
               JS_CFUNC_DEF("visit", 3, set_visit), JS_CFUNC_DEF("visits", 0, count_visits), JS_CFUNC_DEF("visitState", 0, get_visit_state),
               JS_CFUNC_DEF("showAnchor", 1, show_anchor), JS_CFUNC_DEF("restores", 1, set_restores), JS_CFUNC_DEF("send", 2, send_form),
               JS_CFUNC_DEF("ask", 3, ask_someone), JS_CFUNC_DEF("bytes", 1, get_bytes), JS_CFUNC_DEF("fromBytes", 3, read_bytes), JS_CFUNC_DEF("encoding", 1, name_encoding), JS_CFUNC_DEF("decode", 2, decode), JS_CFUNC_DEF("encode", 1, encode),

@@ -111,7 +111,7 @@ struct style {
     word kerning;
     word text_align, text_align_last, text_transform, white_space, text_wrap, word_break, line_break, hyphens, overflow_wrap, skip_ink, visibility, cursor;
     word fake_weight, fake_style, fake_caps;  // font-synthesis: whether letters may be made bold, slanted or small if the font can't do that
-    word direction, list_type, list_position, border_collapse, caption_side, empty_cells, pointer_events, small_caps;
+    word direction, list_type, list_position, border_collapse, caption_side, empty_cells, pointer_events, small_caps, user_select;
     const char *list_mark;       // a text instead of a type
     size_t list_mark_length;
     struct image list_image;

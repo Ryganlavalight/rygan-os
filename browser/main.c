@@ -695,6 +695,14 @@ static void look_after_choice(void) {
     scripts_hear("file", field, bytes != NULL, 0, 0);
 }
 
+static void open_window(void) {
+    snprintf(fetched.address, sizeof fetched.address, "%s", now.opens);
+    *now.opens = 0;
+    ask(ASK_OPEN, (uint64_t)&fetched, 0, 0, 0);
+    if (*fetched.problem)
+        say("%s", fetched.problem, "");
+}
+
 static void look_after_orders(void) {
     const uint64_t state = is_loading ? ask(ASK_FETCHED, page_order, (uint64_t)&fetched, 0, 0) : 0;
     if (state && *fetched.file) {  // it isn't a page. So the old one stays, and the next one gets another order
@@ -708,6 +716,8 @@ static void look_after_orders(void) {
     }
     look_after_downloads();
     look_after_choice();
+    if (*now.opens)
+        open_window();
     if (goes_on_at && !is_loading && now_is() >= goes_on_at)
         go(goes_on_to, now.address, goes_on_soon ? visit : -1);
     look_after_all();
@@ -971,15 +981,14 @@ static void press_button(void) {
     }
     is_typing = 0;
     news |= PAINT;
-    select_nothing();
     if (bar.high && mouse_x >= window.at.wide - EDGE) {
         holds = MOVING_BAR;
         grabbed = mouse_y >= bar.y && mouse_y < bar.y + bar.high ? mouse_y - bar.y : bar.high / 2;
     } else if (!act(scripts ? page_press(now.hovered, mouse_x, mouse_y) : page_click(now.hovered, mouse_x, mouse_y))) {
-        holds = SELECTING;
-        select_start(now.hovered, mouse_x, mouse_y);
+        holds = select_start(now.hovered, mouse_x, mouse_y) ? SELECTING : NOT_DOWN;
     } else if (page_typing() && now.hovered == now.focused) {
         holds = IN_FIELD;
+        select_nothing();
     }
 }
 

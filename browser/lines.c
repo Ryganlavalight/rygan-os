@@ -241,6 +241,13 @@ static void add_letter(struct collector *c, size_t bit, uint32_t letter) {
     l->bits[bit].length += size;
 }
 
+static void end_line(struct collector *c, struct box *box) {
+    c->solid = add_bit(c, NEW_LINE, box) + 1;
+    add_letter(c, c->solid - 1, '\n');  // only for copying the text
+    c->l->bits[c->solid - 1].length = 0;
+    c->last = '\n';
+}
+
 static void collect_text(struct collector *c, struct box *t) {
     const struct style *s = t->style;
     const int keeps_lines = s->white_space != W_collapse, keeps = keeps_lines && s->white_space != W_preserve_breaks;
@@ -256,9 +263,8 @@ static void collect_text(struct collector *c, struct box *t) {
             if (letter == '\n' && keeps_lines) {
                 if (c->solid && c->l->bits[c->solid - 1].drops && !keeps)
                     c->l->bits[c->solid - 1].drops = 2;  // it isn't there at all
-                c->solid = add_bit(c, NEW_LINE, t) + 1;
+                end_line(c, t);
                 c->after_blank = !keeps;
-                c->last = letter;
                 continue;
             }
             if (letter == '\r' || (!keeps && c->after_blank)) {
@@ -345,9 +351,8 @@ static void collect(struct collector *c, struct box *b) {
         if (i->kind == TEXT_BOX) {
             collect_text(c, i);
         } else if (i->kind == BREAK_BOX) {
-            c->solid = add_bit(c, NEW_LINE, i) + 1;
+            end_line(c, i);
             c->after_blank = 1;
-            c->last = '\n';
             c->starts_word = 1;
         } else if (i->kind == CHANCE_BOX) {
             if (c->solid && !c->l->bits[c->solid - 1].can_end)

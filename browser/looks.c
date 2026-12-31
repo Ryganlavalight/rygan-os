@@ -799,7 +799,7 @@ static void write_look(const struct style *s, const struct box *b, word property
         return;
     }
     // What never happens here, or doesn't matter:
-    case W_touch_action: case W_user_select: case W_scrollbar_gutter: case W_scrollbar_width: case W_scrollbar_color:
+    case W_touch_action: case W_scrollbar_gutter: case W_scrollbar_width: case W_scrollbar_color:
         add(to, "auto");
         return;
     case W_clip_path: case W_resize: case W_quotes: case W_counter_reset: case W_counter_increment: case W_grid_template_areas:

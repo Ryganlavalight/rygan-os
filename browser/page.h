@@ -35,6 +35,7 @@ struct page_state {
     const char *link;            // the one that someone followed, ...
     const char *save_as;         // what it says after "download", or NULL if it leads to a page
     const struct wanted *form;   // ... or what a form sends
+    char opens[ADDRESS_ROOM];    // what should come into a window of its own, or nothing
 };
 extern struct page_state now;    // the page that's open
 extern LIST(struct node *) page_above;  // dialogs and menus that lie above all of it, from the lowest to the highest

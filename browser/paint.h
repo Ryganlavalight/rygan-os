@@ -80,7 +80,7 @@ float paint_letters(const struct style *s, const char *text, size_t length, floa
 extern uint32_t paint_text_as;                  // a color for all text, or 0
 
 // select.c: text that's selected, for copying it. All places are in the window
-void select_start(struct node *on, float x, float y);  // this part of the page is there
+int select_start(struct node *on, float x, float y);   // this part of the page is there. Returns 0 if moving the mouse doesn't change what's marked
 void select_go_on(struct node *on, float x, float y);
 void select_all(void);
 void select_nothing(void);

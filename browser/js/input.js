@@ -1,6 +1,6 @@
 
 // What someone does with the mouse and the keys. The browser calls these, see events.c, and does what it usually does unless one returns false.
-const mouse = { on: null, pressed: null, captured: null, x: 0, y: 0, downX: 0, downY: 0, clicks: 0, clickedAt: -Infinity, isQuiet: false };
+const mouse = { on: null, pressed: null, captured: null, x: 0, y: 0, downX: 0, downY: 0, clicks: 0, clickedAt: -Infinity, usedAt: -Infinity, isQuiet: false };  // usedAt: the last click or key
 
 const mouseInit = (x, y, buttons, more) => ({ bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y,
     movementX: x - mouse.x, movementY: y - mouse.y, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: buttons ? 0.5 : 0, ...more });
@@ -92,7 +92,7 @@ const inputs = {
     look(target, x, y, buttons) { moveMouse(target, x, y, buttons, false); },
     down(target, x, y) {
         const now = native.clock(), isAgain = now - mouse.clickedAt < 500 && Math.abs(x - mouse.downX) < 4 && Math.abs(y - mouse.downY) < 4;
-        assign(mouse, { clicks: isAgain ? mouse.clicks + 1 : 1, clickedAt: now, downX: x, downY: y, x, y, pressed: target });
+        assign(mouse, { clicks: isAgain ? mouse.clicks + 1 : 1, clickedAt: now, usedAt: now, downX: x, downY: y, x, y, pressed: target });
         const init = mouseInit(x, y, 1);
         mouse.isQuiet = !fire(target, 'pointerdown', init, PointerEvent);
         return mouse.isQuiet || native.isOff(target) || fire(target, 'mousedown', { ...init, detail: mouse.clicks }, MouseEvent);
@@ -118,6 +118,7 @@ const inputs = {
     wheel(target, x, y, down) { return fire(target, 'wheel', mouseInit(x, y, 0, { deltaY: down }), WheelEvent); },
     click(target, x, y) { click(target, { clientX: x, clientY: y, screenX: x, screenY: y }); },  // with a key
     keydown(target, number) {
+        mouse.usedAt = native.clock();
         const init = keyInit(number), isTyped = (number >= 32 && number < 127) || number === 10;
         const goesOn = fire(target, 'keydown', init, KeyboardEvent)
             && (!isTyped || fire(target, 'keypress', { ...init, charCode: number === 10 ? 13 : number, keyCode: number === 10 ? 13 : number }, KeyboardEvent));
