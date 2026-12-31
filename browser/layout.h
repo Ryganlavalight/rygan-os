@@ -73,6 +73,7 @@ struct box {
     uint8_t stays_whole;         // an inline box that isn't cut like that, because something is done to all of it at once
     uint8_t has_out;             // there's something in it that has a place of its own
     uint8_t own_flow;            // floats and margins in it have nothing to do with those outside
+    uint8_t goes_across;         // all columns of the box around
     uint8_t centers;             // like in a button, what's in it is in the middle
     uint8_t is_anonymous;
     uint8_t is_placed;           // of an inline box: x, y, w and h are around all pieces of it
@@ -93,11 +94,12 @@ struct box {
     struct marker *marker;
     struct box *legend;          // of a fieldset. It's not in the list of boxes
     union {
-        struct { int columns, clamped; };  // how many columns it has, and how many lines are shown if there's a limit
+        struct { int rule_count, clamped; };  // how many lines there are between its columns, and how many lines of text are shown if there's a limit
         struct { uint32_t first_piece, last_piece; };  // of an inline box
     };
     struct stretch { float x, y, h; } *parts;  // only if it goes over several columns: where, from its own place. h above is the first one's
     int part_count;
+    struct stretch *rules;       // the lines between its columns. If h is negative, they go to the bottom
     struct file *image;          // in a REPLACED_BOX
     struct table *table;         // table.c
     struct item *items;          // flex.c
@@ -203,4 +205,4 @@ float layout_table(struct box *b, float w, float h, float least);
 float table_width(struct box *b, int most);          // 2: as wide as it can get
 float table_corner(const struct table *t, int row, int column, const struct edge *own);  // of its shared borders: how far this one goes into it
 void table_start(struct box *b);                      // which cell is where, and which borders they share
-float cut_into_columns(struct box *b, float inside, int count, float width_and_gap, float most_h);
+float cut_into_columns(struct box *b, float inside, int count, float wide, float gap, float most_h);

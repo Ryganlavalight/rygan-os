@@ -156,4 +156,11 @@
     X(in2) X(result) X(stddeviation) X(mode) X(operator) X(k1) X(k2) X(k3) X(k4) X(radius) X(tablevalues) X(slope) X(intercept) X(amplitude) X(exponent) \
     X(basefrequency) X(numoctaves) X(seed) X(xchannelselector) X(ychannelselector) X(color_interpolation_filters) X(flood_color) X(flood_opacity) \
     X(values) X(marker_start) X(marker_mid) X(marker_end) X(markerwidth) X(markerheight) X(markerunits) X(refx) X(refy) X(orient) \
-    X(upper_armenian) X(lower_armenian) X(no_open_quote) X(no_close_quote)
+    X(upper_armenian) X(lower_armenian) X(no_open_quote) X(no_close_quote) \
+    X(recto) X(verso) X(column_fill) \
+    X(page_break_inside) X(page_break_before) X(page_break_after) X(column_break_inside) \
+    X(font_synthesis) X(font_synthesis_weight) X(font_synthesis_style) X(font_synthesis_small_caps) \
+    X(weight) \
+    X(initial_only) X(fullscreen) X(paged) X(slow) X(less) X(more) X(custom) X(font_format) X(font_tech) X(at_rule) X(opentype) X(truetype) X(woff) \
+    X(woff2) X(features_opentype) X(variations) X(tan) X(asin) X(acos) X(atan) X(atan2) X(log) X(exp) \
+    X(to_zero)

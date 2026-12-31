@@ -174,6 +174,7 @@ struct font *font_read(const uint8_t *data, size_t size) {
     f->long_places = u16(f, head + 50);
     f->glyph_count = u16(f, maxp + 4);
     f->advance_count = u16(f, hhea + 34);
+    f->is_bold = os2 && u16(f, os2 + 4) >= 600;
     f->average = os2 ? s16(f, os2 + 2) : f->units / 2;
     f->widest = s16(f, head + 40) - s16(f, head + 36);
     find_map(f);
@@ -222,8 +223,9 @@ const struct font *font_like(const struct font *f, const struct face *face, cons
     like.ascent = face->up == NOTHING ? f->ascent : face->up * f->units;
     like.descent = face->down == NOTHING ? f->descent : face->down * f->units;
     like.gap = face->gap == NOTHING ? f->gap : face->gap * f->units;
-    like.italic = f->italic || face->italic;
-    like.is_bolder = wish->weight >= 600 && face->weight[1] < 600 && !(face->is_open && vary_has(f, TAG('w', 'g', 'h', 't')));
+    like.italic = f->italic || face->italic || wish->no_fakes & 2;
+    like.is_bolder = wish->weight >= 600 && face->weight[1] < 600 && !(wish->no_fakes & 1)
+                     && !(face->is_open && (f->is_bold || vary_has(f, TAG('w', 'g', 'h', 't'))));
     if (like.axis_count) {
         set_axes(&like, face, wish);
         like.x_height += vary_height(&like, TAG('x', 'h', 'g', 't'));

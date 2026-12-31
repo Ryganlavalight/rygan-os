@@ -109,6 +109,7 @@ struct style {
     uint32_t joins, figures;     // font-variant-ligatures and font-variant-numeric: a bit for each word in font_variants[]
     word kerning;
     word text_align, text_align_last, text_transform, white_space, text_wrap, word_break, line_break, hyphens, overflow_wrap, skip_ink, visibility, cursor;
+    word fake_weight, fake_style, fake_caps;  // font-synthesis: whether letters may be made bold, slanted or small if the font can't do that
     word direction, list_type, list_position, border_collapse, caption_side, empty_cells, pointer_events, small_caps;
     const char *list_mark;       // a text instead of a type
     size_t list_mark_length;
@@ -119,6 +120,7 @@ struct style {
     const struct underline *underlines;  // from all parts around it
     const struct variables *variables;
     int dark;                    // its form fields and so on are dark
+    int orphans, widows;         // how many lines at least stay together where a column ends, and where the next one begins
     struct ink fill, stroke;
     const struct marks *marks;   // at the start, in the middle and at the end of the lines of a drawing, or NULL
     struct length stroke_width;
@@ -132,7 +134,7 @@ struct style {
     word display, position, floats, clear, box_sizing, overflow_x, overflow_y, text_overflow, unicode_bidi;
     word flex_direction, flex_wrap, justify_content, align_items, align_self, align_content, justify_items, justify_self, auto_flow;
     int safe;                    // alignments that don't let anything stand over the start: a bit for each, see SAFE_CONTENT
-    word table_layout, object_fit, appearance, break_inside, isolation, column_rule_style, content_visibility, box_orient;
+    word table_layout, object_fit, appearance, break_inside, break_before, break_after, column_span, column_fill, isolation, column_rule_style, content_visibility, box_orient;
     int dense, is_flex_item;
     int by_text;                 // which of its colors were given as `currentcolor`, a bit for each one in own_colors[] (style.c)
     int no_bar[2];               // to the right, and down: the page doesn't want to show how far something was scrolled
@@ -268,7 +270,7 @@ extern float root_font_size;
 // faces.c: which font a letter gets.
 struct wish {                    // what a style says about its letters
     const word *families;
-    int weight, italic;
+    int weight, italic, no_fakes;  // the last one: a font that isn't bold (1) or slanted (2) stays that way
     float size;                  // in dots, if some font looks different when it's big. Otherwise 0
     const struct axis *axes, *features;  // its version, and which shapes of letters: all of the "font-variant" and "font-feature-settings"
     int axis_count, feature_count;
@@ -309,6 +311,7 @@ int read_length(struct tokens *t, const struct context *c, int can, struct lengt
 int read_px(struct tokens *t, const struct context *c, float *px);
 int read_number(struct tokens *t, const struct context *c, float *number);
 int read_angle(struct tokens *t, const struct context *c, float *angle);  // in radians
+int read_time(struct tokens *t, const struct context *c, float *seconds);
 int read_math(struct tokens *t, const struct context *c, float whole, float *number);  // also from calc() and the like. Returns 1 for a number, 2 for a part
                                                                                        // of `whole`, and 0 if it's something else. Angles are in degrees
 struct tokens enter_function(struct tokens *t);       // what's in it. `t` goes on behind it

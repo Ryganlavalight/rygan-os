@@ -20,7 +20,8 @@ int only_sizes(void) {
 
 // What the outermost part of a page says about scrolling is meant for the window. If it says nothing, it's what the <body> says.
 static int is_for_window(const struct node *n) {
-    return n && (n == now.page.html || (n == now.page.body && now.page.html->style->overflow_x == W_visible));
+    const struct node *html = now.page.html;
+    return n && (n == html || (n == now.page.body && html->style->overflow_x == W_visible && !html->style->contain && !n->style->contain));
 }
 
 static int is_table_part(const struct box *b) {
@@ -229,7 +230,8 @@ static int goes_by_around(const struct box *b) {  // if its height is a part of 
 
 // How wide a box has to be, and how wide it would like to be. Both come from what's in it.
 static void measure(struct box *b) {
-    float least = 0, most = 0, w, h, sides = 0;
+    float least = 0, most = 0, w, h, sides = 0, least_across = 0, most_across = 0;  // the last two are for what goes across all columns
+    const int has_columns = b->kind == FLOW_BOX && (b->style->columns || b->style->column_width.kind == FIXED);
     if (b->least != NOTHING && b->measured_given == b->given && (b->measured_high == high_around || !goes_by_around(b)))
         return;
     page_steps(1);
@@ -276,6 +278,10 @@ static void measure(struct box *b) {
                 continue;
             set_sides(c, NOTHING);
             w = content_width(c, 0) + side_margins(c), h = content_width(c, 1) + side_margins(c);
+            if (has_columns && c->style->column_span == W_all && !is_loose(c)) {
+                least_across = max2(least_across, w), most_across = max2(most_across, h);
+                continue;
+            }
             least = max2(least, w);
             if (c->style->clear != W_none)
                 sides = 0;
@@ -291,12 +297,12 @@ static void measure(struct box *b) {
     b->grid = grid;
     if (is_empty && b->style->empty_width.kind != NONE)
         least = most = length_of(b->style->empty_width, 0);
-    if (!is_empty && (b->style->columns > 1 || b->style->column_width.kind == FIXED)) {
+    if (!is_empty && has_columns) {
         const float gap = b->style->column_gap.kind == AUTO ? b->style->font_size : length_of(b->style->column_gap, 0);
         const float wide = b->style->column_width.kind == FIXED ? b->style->column_width.px : 0;
         const int count = max2(b->style->columns, 1);
-        least = wide ? min2(max2(least, wide), max2(least, wide)) : least * count + gap * (count - 1);
-        most = max2(most, wide) * count + gap * (count - 1);
+        least = max2(wide ? min2(least, wide) : least * count + gap * (count - 1), least_across);
+        most = max2(max2(most, wide) * count + gap * (count - 1), most_across);
     }
     if (b->legend) {
         set_sides(b->legend, NOTHING);
@@ -472,6 +478,20 @@ static float unknown_height(const struct box *b, float around_h);
 
 // Adds all margins that touch the one at the top of a block. Returns 1 if the one at its bottom touches them, too, because it's empty,
 // and 2 if it only has floats. Without the margins, it would begin at y in the flow.
+static const struct box FLEETING *in_columns;  // the box with columns whose inside is laid out now
+static float columns_w;          // and how wide it is, without its border
+static int has_across;           // something in it goes across all columns
+static float across_h;           // how high all of that is
+
+static int goes_across(const struct box *b) { return in_columns && b && b->style->column_span == W_all && b->own_flow && !is_loose(b) && b->kind != INLINE_BOX; }
+
+static const struct box *in_flow_of(const struct box *b) {  // the first box in it that stands between the others
+    const struct box *c = b->has_lines ? NULL : b->first;
+    while (c && is_loose(c))
+        c = c->next;
+    return c;
+}
+
 static int margins_at_top(struct box *b, const struct flow *f, float around, float around_h, float y, struct strut *s) {
     const struct style *style = b->style;
     const float h = chosen_height(b, style->height, around_h), least = chosen_height(b, style->min_height, around_h);
@@ -481,6 +501,8 @@ static int margins_at_top(struct box *b, const struct flow *f, float around, flo
     if (b->own_flow || b->border[TOP] || b->padding[TOP] || (b->has_lines && !has_no_lines(b)))
         return 0;
     int seen_float = 0, is_empty;
+    if (in_columns && !holds_away(style) && goes_across(in_flow_of(b)))
+        return 0;
     for (struct box *c = b->has_lines ? NULL : b->first; c; c = c->next) {
         seen_float |= !is_out(c) && c->style->floats != W_none;
         if (is_out(c) || c->style->floats != W_none)
@@ -545,8 +567,9 @@ static void lay_block(struct box *b, struct flow *f, float x, float y, float aro
     b->base = b->last_base = NOTHING;
     const float shaped = h == NOTHING && ratio_of(b) ? height_by_ratio(b, b->w) : NOTHING;
     const float inner_h = h != NOTHING ? max2(h - upright(b), 0) : shaped != NOTHING ? shaped - upright(b) : unknown_height(b, around_h);
-    const float inside = lay_inside(b, f, x, y, inner_h, !b->border[TOP] && !b->padding[TOP], &under);
+    const float before = across_h, inside = lay_inside(b, f, x, y, inner_h, !b->border[TOP] && !b->padding[TOP], &under);
     const int is_empty = b->style->apart & APART_HEIGHT;
+    h = h == NOTHING ? NOTHING : h + across_h - before;  // that doesn't take any of its height
     const int is_closed = h != NOTHING || b->border[BOTTOM] || b->padding[BOTTOM] || is_empty || shaped != NOTHING;
     float natural = (is_empty ? empty_height(b) : max2(inside + (is_closed && shaped == NOTHING ? sum(under) : 0), 0)) + upright(b);
     if (shaped != NOTHING)
@@ -588,6 +611,19 @@ static float lay_beside(struct box *b, const struct style *around, struct flow *
     }
 }
 
+// A block that goes across all columns stands there for itself: its margins touch no others. Returns where it ends.
+static float lay_across(struct box *b, float x, float y, float around_h) {
+    set_sides(b, columns_w);
+    b->w = block_width(b, columns_w, around_h);
+    layout(b, b->w, NOTHING, 0, columns_w, around_h);
+    b->x = block_x(b, in_columns->style, columns_w) + x;
+    b->y = y;
+    b->goes_across = 1;
+    has_across = 1;
+    across_h += b->h;
+    return y + b->h;
+}
+
 static float lay_blocks(struct box *b, struct flow *f, float x, float y, float w, float h, int is_open, struct strut *under) {
     float pos = 0;               // where the last block ends
     struct strut margins = { 0 };  // since then
@@ -608,6 +644,13 @@ static float lay_blocks(struct box *b, struct flow *f, float x, float y, float w
             place_float(c, f, x, y, w, h, y + here);
             c->x += left;
             c->y += top;
+            continue;
+        }
+        if (goes_across(c)) {
+            pos = lay_across(c, left - x + in_columns->border[LEFT] + in_columns->padding[LEFT], top + here, h) - top;
+            b->base = b->base == NOTHING && c->base != NOTHING ? c->y + c->base : b->base;
+            margins = (struct strut){ 0 };
+            is_open = stays_in = 0;
             continue;
         }
         struct strut all = margins;
@@ -673,7 +716,11 @@ static float clamp(struct box *b, int *lines) {
     return NOTHING;
 }
 
-static float lay_columns(struct box *b, float w, float h);
+static float lay_columns(struct box *b, float w, float most_h, float h);
+
+static float line_up(const struct style *s) {  // from the top of an empty line to where its letters stand
+    return floorf((line_height_of(s) - letters_up(s) - letters_down(s)) / 2) + letters_up(s);
+}
 
 // What's in a box. Its border begins at x, y in the flow, and what's in it can go by the height h. If the box is open,
 // the margins at the top were already counted by the one around it. Returns how high it all is, without the last margins.
@@ -682,17 +729,27 @@ static float lay_inside(struct box *b, struct flow *f, float x, float y, float h
     x += b->border[LEFT] + b->padding[LEFT];
     y += b->border[TOP] + b->padding[TOP];
     float inside;
+    const struct box *before = in_columns;
     *under = (struct strut){ 0 };
+    if (b != in_columns && holds_away(b->style))
+        in_columns = NULL;           // nothing in it goes across all columns
     if (b->has_lines)
         inside = layout_lines(b, f, x, y, w, h);
     else
         inside = lay_blocks(b, f, x, y, w, h, is_open, under);
+    in_columns = before;
     if (b->marker && !inside && b->base == NOTHING) {  // an empty item of a list still has its mark
         const struct style *s = b->style;
         inside = line_height_of(s);
-        b->base = b->border[TOP] + b->padding[TOP] + floorf((inside - letters_up(s) - letters_down(s)) / 2) + letters_up(s);
+        b->base = b->border[TOP] + b->padding[TOP] + line_up(s);
     }
     if (b->marker) {
+        const float up = max2(line_up(b->marker->style), b->marker->h), more = up - (b->base - b->border[TOP] - b->padding[TOP]);
+        if (b->base != NOTHING && more > 0.02f) {  // a high mark needs its room, too
+            push_down(b, more);
+            b->down -= more;         // this isn't about where it stands in its box
+            inside += more;
+        }
         float from = x, to = x + w;
         flow_room(f, y - b->border[TOP] - b->padding[TOP] + (b->base == NOTHING ? 0 : b->base - letters_up(b->marker->style)), 1 / 64.0f, &from, &to);
         b->marker->side = b->style->direction == W_rtl ? to - x - w : from - x;
@@ -744,6 +801,8 @@ void push_down(struct box *b, float by) {
         b->lines->pieces[i].y += by;
     for (size_t i = 0; b->has_lines && b->lines && i < b->lines->count; i++)
         b->lines->items[i].y += by;
+    for (int i = 0; b->rules && i < b->rule_count; i++)
+        b->rules[i].y += by;
     b->base = b->base == NOTHING ? NOTHING : b->base + by;
     b->last_base = b->last_base == NOTHING ? NOTHING : b->last_base + by;
     b->down += by;
@@ -841,10 +900,13 @@ void layout(struct box *b, float w, float h, int h_counts, float around_w, float
         struct flow f = new_flow();
         struct strut under;
         if (b->style->columns || b->style->column_width.kind == FIXED) {
-            inside = lay_columns(b, inner_w, h == NOTHING ? limited_height(b, 1e9f, around_h) - sides : h - sides);
+            inside = lay_columns(b, inner_w, h == NOTHING ? limited_height(b, 1e9f, around_h) - sides : h - sides, inner_h);
             break;
         }
+        const struct box *before_columns = in_columns;
+        in_columns = NULL;           // what goes across all of them has to be in the same flow
         inside = lay_inside(b, &f, 0, 0, inner_h, 0, &under);
+        in_columns = before_columns;
         inside = max2(max2(inside + sum(under), 0), flow_bottom(&f, W_both) - b->border[TOP] - b->padding[TOP]);
         floats.count = f.first;
     }
@@ -901,22 +963,28 @@ float content_height(struct box *b, float w, float around_w, float around_h) {
 }
 
 // Several columns, if there's room for them.
-static float lay_columns(struct box *b, float w, float most_h) {
+static float lay_columns(struct box *b, float w, float most_h, float h) {
     const struct style *s = b->style;
     const float gap = s->column_gap.kind == AUTO ? s->font_size : max2(length_of(s->column_gap, w), 0), whole = b->w;
     const float wide = s->column_width.kind == FIXED ? max2(s->column_width.px, 1) : 0;
     int count = wide ? max2(1, floorf((w + gap) / (wide + gap))) : s->columns;
     count = s->columns ? min2(count, s->columns) : count;
-    const float each = max2((w - gap * (count - 1)) / count, 0);
+    const float each = max2((w - gap * (count - 1)) / count, 0), before_w = columns_w, before_h = across_h;
+    const struct box *before = in_columns;
+    const int had_across = has_across;
     struct flow f = new_flow();
     struct strut under;
     b->w = each + across(b);
-    float inside = lay_inside(b, &f, 0, 0, NOTHING, 0, &under);
-    inside = max2(inside + sum(under), flow_bottom(&f, W_both) - b->border[TOP] - b->padding[TOP]);
+    b->rule_count = 0;
+    in_columns = b, columns_w = w, has_across = 0;
+    const float in_flow = lay_inside(b, &f, 0, 0, h, 0, &under) + sum(under);
+    float inside = max2(in_flow, flow_bottom(&f, W_both) - b->border[TOP] - b->padding[TOP]);
     floats.count = f.first;
     b->w = whole;
-    b->columns = count;
-    return count < 2 || inside <= 0 ? inside : cut_into_columns(b, inside, count, each + gap, max2(most_h, 0));
+    if (inside > 0 && (count > 1 || has_across || inside > most_h))
+        inside = cut_into_columns(b, in_flow, count, each, gap, max2(most_h, 0));
+    in_columns = before, columns_w = before_w, has_across = had_across, across_h = before_h;
+    return inside;
 }
 
 // What comes in the end: where everything is on the page, and the boxes that have a place of their own.

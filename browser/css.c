@@ -345,6 +345,7 @@ static int read_nth(struct tokens *t, struct test *test) {
     return 1;
 }
 
+static int is_exact;             // while someone asks whether a selector is known. Then one that makes no sense isn't fine in :is(), either
 struct reading {
     int is_single;               // it's only about one part, like in :host(a.b)
     struct selector **parents;   // the selectors around a rule that's in another one. & stands for them
@@ -384,7 +385,7 @@ static word plain_element(const struct token *t) {  // W_NONE if nobody knows it
     case W__webkit_details_marker:
         return W_marker;
     default:
-        return t->kind == NAME ? !strncmp(name, "-webkit-", 8) || is_listed(known_elements, name) ? W_none : W_NONE : is_listed(known_functions, name) ? W_none : W_NONE;
+        return t->kind == NAME ? (!is_exact && !strncmp(name, "-webkit-", 8)) || is_listed(known_elements, name) ? W_none : W_NONE : is_listed(known_functions, name) ? W_none : W_NONE;
     }
 }
 
@@ -449,7 +450,7 @@ static int read_state(struct tokens *t, struct test *test, struct selector *sele
     switch (name->name) {
     case W_not: case W_is: case W_where: case W__webkit_any: case W_has: {
         struct reading inner = { .parents = how->parents, .parent_count = how->parent_count, .is_inside = 1,
-                                 .forgives = name->name != W_not && name->name != W_has, .relative = name->name == W_has };
+                                 .forgives = !is_exact && name->name != W_not && name->name != W_has, .relative = name->name == W_has };
         test->kind = LIST_;
         test->list = read_selectors(in, &test->count, &inner);
         if (!test->list)
@@ -672,17 +673,12 @@ static int asks_nonsense;            // for something that no part has. Then non
 
 // What someone compares a feature with, or NOTHING if that makes no sense for it.
 static float value_in(struct tokens t, word name) {
-    const struct token *v = t.at;
-    if (v >= t.end)
-        return NOTHING;
+    const struct style *style = asked ? asked->style : NULL;
     switch (name) {
     case W_width: case W_height: case W_device_width: case W_device_height: case W_inline_size: case W_block_size:
-        return css_dots(t, asked ? asked->style : NULL);
-    case W_resolution:
-        return v->kind != SIZED ? NOTHING : v->name == W_dppx || v->name == W_x ? v->number : v->name == W_dpi ? v->number / 96
-               : v->name == W_dpcm ? v->number * 2.54f / 96 : NOTHING;
+        return css_dots(t, style);
     default:
-        return v->kind != NUMBER ? NOTHING : t.end - v == 3 && is_mark(v + 1, t.end, '/') && v[2].number ? v->number / v[2].number : v->number;
+        return css_number(t, style, name == W_resolution);
     }
 }
 
@@ -708,37 +704,27 @@ static float feature(word name) {
     }
 }
 
-static word feature_word(word name) {  // 0 for what nobody knows
-    if (name == W_orientation)
-        return (asked ? asked->wide > asked->high : screen.wide >= screen.high) ? W_landscape : W_portrait;
-    switch (asked ? 0 : name) {
-    case W_prefers_color_scheme:
-        return screen.dark ? W_dark : W_light;
-    case W_prefers_reduced_motion:  // nothing moves here, and pages that know that show everything at once
-        return W_reduce;
-    case W_prefers_contrast: case W_prefers_reduced_transparency:
-        return W_no_preference;
-    case W_hover: case W_any_hover:
-        return W_hover;
-    case W_pointer: case W_any_pointer:
-        return W_fine;
-    case W_scripting:
-        return screen.no_scripts ? W_none : W_enabled;
-    case W_forced_colors:
-        return W_none;
-    case W_update:
-        return W_fast;
-    case W_display_mode:
-        return W_browser;
-    case W_color_gamut:
-        return W_srgb;
-    case W_dynamic_range:
-        return W_standard;
-    case W_overflow_block: case W_overflow_inline:
-        return W_scroll;
-    default:
-        return 0;
+// Features that are words: what they are here, and what else they could be. 0 if nobody knows the feature or the value.
+static word feature_word(word name, word value) {
+    static const word all[][6] = {
+        { W_orientation, W_portrait, W_landscape }, { W_prefers_color_scheme, W_light, W_dark }, { W_scripting, W_enabled, W_none, W_initial_only },
+        { W_prefers_reduced_motion, W_reduce, W_no_preference },  // nothing moves here, and pages that know that show everything at once
+        { W_prefers_contrast, W_no_preference, W_more, W_less, W_custom }, { W_prefers_reduced_transparency, W_no_preference, W_reduce },
+        { W_hover, W_hover, W_none }, { W_any_hover, W_hover, W_none }, { W_pointer, W_fine, W_coarse, W_none }, { W_any_pointer, W_fine, W_coarse, W_none },
+        { W_forced_colors, W_none, W_active }, { W_update, W_fast, W_slow, W_none }, { W_color_gamut, W_srgb, W_p3, W_rec2020 },
+        { W_display_mode, W_browser, W_fullscreen, W_standalone, W_minimal_ui }, { W_dynamic_range, W_standard, W_high },
+        { W_overflow_block, W_scroll, W_none, W_paged }, { W_overflow_inline, W_scroll, W_none },
+    };
+    for (size_t i = 0; i < (asked ? 1 : sizeof all / sizeof *all); i++) {
+        if (all[i][0] != name)
+            continue;
+        const int other = i == 0 ? (asked ? asked->wide > asked->high : screen.wide >= screen.high) : i == 1 ? screen.dark : i == 2 && screen.no_scripts;
+        for (int k = 1; k < 6 && value; k++)
+            if (all[i][k] == value)
+                return all[i][1 + other];
+        return value ? 0 : all[i][1 + other];
     }
+    return 0;
 }
 
 static int compare(float a, const struct token *mark, const struct token *end, float b, int *used) {
@@ -747,7 +733,7 @@ static int compare(float a, const struct token *mark, const struct token *end, f
     return mark->name == '<' ? (equal ? a <= b : a < b) : mark->name == '>' ? (equal ? a >= b : a > b) : a == b;
 }
 
-enum { UNCLEAR = 2 };            // the answer if nobody knows what a question is about. Neither it nor "not" makes that true
+enum { UNCLEAR = 2, WRONG = 4 };  // nobody knows what a question is about, or how to read it. "not" doesn't make that true, either
 
 // (width), (min-width: 400px) or (hover: none)
 static int plain_feature(struct tokens t) {
@@ -755,12 +741,13 @@ static int plain_feature(struct tokens t) {
     const int least = !strncmp(rest, "min-", 4), most = !strncmp(rest, "max-", 4);
     char plain[64];
     snprintf(plain, sizeof plain, "%.*s%s", (int)(rest - name), name, rest + (least || most ? 4 : 0));
-    const word about = word_of(plain, strlen(plain)), here = least || most ? 0 : feature_word(about);
     const struct tokens value = { t.at + 2, t.end };
+    const word about = word_of(plain, strlen(plain)), said = value.end - value.at == 1 && value.at->kind == NAME ? value.at->name : 0;
+    const word here = least || most ? 0 : feature_word(about, said);
     if (t.at + 1 == t.end)
         return here ? here != W_none && here != W_no_preference : least || most || feature(about) == NOTHING ? UNCLEAR : feature(about) != 0;
-    if (here)
-        return value.end - value.at == 1 && value.at->kind == NAME ? value.at->name == here : UNCLEAR;
+    if (here && said)
+        return said == here;
     const float is = feature(about), number = value_in(value, about);
     return is == NOTHING || number == NOTHING ? UNCLEAR : least ? is >= number : most ? is <= number : is == number;
 }
@@ -795,69 +782,98 @@ static int media_feature(struct tokens t) {
 }
 
 typedef int question(struct tokens);
-static int condition(struct tokens t, question *ask) {  // with and, or and not. Can be UNCLEAR, too
-    int result = -1, no = 0, either = 0;
-    for (; t.at < t.end; t.at = after(t.at, t.end)) {
-        int is;
-        if (t.at->kind == NAME && t.at->name == W_not) {
-            no = 1;
-            continue;
-        } else if (t.at->kind == NAME && t.at->name == W_and) {
-            continue;
-        } else if (t.at->kind == NAME && t.at->name == W_or) {
-            either = 1;
-            continue;
-        } else if (t.at->kind == NAME) {
-            if (t.at->name == W_only)
-                continue;
-            is = t.at->name == W_all || t.at->name == W_screen;
-        } else if (t.at->kind == OPEN_ && t.at->name == '(') {
-            const struct tokens in = inside(t.at, t.end);
-            const int nested = in.at < in.end && ((in.at->kind == OPEN_ && in.at->name == '(') || in.at->kind == FUNCTION
-                                                  || (in.at->kind == NAME && in.at->name == W_not));
-            is = nested && !(ask == media_feature && in.at->kind == FUNCTION) ? condition(in, ask) : ask(in);
-            asks_nonsense |= is == UNCLEAR;
-        } else if (t.at->kind == FUNCTION && t.at->name == W_selector) {
-            int count;
-            is = css_selectors(inside(t.at, t.end), &count) != NULL;
-        } else if (t.at->kind == FUNCTION && t.at->name == W_style && asked) {
-            is = style_says(asked->style, inside(t.at, t.end));
-        } else {
-            is = ask == media_feature ? UNCLEAR : 0;
-            asks_nonsense |= t.at->kind != FUNCTION || t.at->name != W_scroll_state;
-        }
-        if (is != UNCLEAR)
-            is ^= no;
-        no = 0;
-        if (result < 0)
-            result = is;
-        else if (either)
-            result = result == 1 || is == 1 ? 1 : result | is;
-        else
-            result = result && is ? max2(result, is) : 0;
+static int condition(struct tokens t, question *ask, int can_or);
+static int supports(struct tokens t) { return css_can(t); }
+
+static int is_in(word name, const word *list) {
+    while (*list && *list != name)
+        list++;
+    return *list != 0;
+}
+
+static int is_name(const struct token *a, const struct token *end, word name) { return a < end && a->kind == NAME && a->name == name; }
+
+static int ask_function(word name, struct tokens in) {  // of @supports and @container
+    static const word rules[] = { W_media, W_supports, W_container, W_layer, W_keyframes, W_property, W_font_face, W_import, 0 };
+    static const word formats[] = { W_opentype, W_truetype, W_woff, W_woff2, 0 }, techs[] = { W_features_opentype, W_variations, 0 };
+    const int is_one = in.end - in.at == 1;
+    if (asked)
+        return name == W_style ? style_says(asked->style, in) : UNCLEAR;
+    if (name == W_selector) {
+        int count;
+        is_exact = 1;
+        const int is = css_selectors(in, &count) && count == 1;
+        is_exact = 0;
+        return is;
     }
-    return result < 0 ? 1 : result;
+    return is_one && ((name == W_at_rule && in.at->kind == AT && is_in(in.at->name, rules)) || (name == W_font_format && in.at->kind == NAME && is_in(in.at->name, formats))
+                      || (name == W_font_tech && in.at->kind == NAME && is_in(in.at->name, techs)));
+}
+
+static int one_condition(const struct tokens t, question *ask) {  // what's in brackets, or a function
+    const struct tokens in = inside(t.at, t.end);
+    const int is_media = ask == media_feature;
+    int is = t.at->kind == FUNCTION ? is_media && !asked ? UNCLEAR : ask_function(t.at->name, in) : WRONG;
+    if (is == WRONG && in.at < in.end && ((in.at->kind == OPEN_ && in.at->name == '(') || in.at->kind == FUNCTION || is_name(in.at, in.end, W_not)))
+        is = condition(in, ask, 1);
+    if (is == WRONG)
+        is = ask(in);
+    asks_nonsense |= is >= UNCLEAR && !(t.at->kind == FUNCTION && t.at->name == W_scroll_state);
+    return is < UNCLEAR ? is : is_media ? UNCLEAR : 0;
+}
+
+// With either and, or, or not
+static int condition(struct tokens t, question *ask, int can_or) {
+    const int no = is_name(t.at, t.end, W_not);
+    int result = -1;
+    word joint = 0;
+    for (t.at += no; t.at < t.end; t.at = after(t.at, t.end)) {
+        if (result >= 0) {
+            if (no || !(is_name(t.at, t.end, W_and) || (can_or && is_name(t.at, t.end, W_or))) || (joint && joint != t.at->name))
+                return WRONG;
+            joint = t.at++->name;
+        }
+        if (t.at >= t.end || (t.at->kind != FUNCTION && !(t.at->kind == OPEN_ && t.at->name == '(')))
+            return WRONG;
+        const int is = one_condition(t, ask);
+        result = result < 0 ? is : joint == W_or ? (result == 1 || is == 1 ? 1 : result | is) : result && is ? max2(result, is) : 0;
+    }
+    return result < 0 ? WRONG : result == UNCLEAR ? UNCLEAR : result ^ no;
+}
+
+static int is_media(struct tokens t) {  // "not screen and (width > 400px)", or only questions
+    static const word joints[] = { W_and, W_or, W_not, W_only, W_layer, 0 };
+    const int has_word = t.end - t.at > 1 && t.at[1].kind == NAME && (is_name(t.at, t.end, W_not) || is_name(t.at, t.end, W_only));
+    const struct token *type = t.at + has_word;
+    if (type >= t.end || type->kind != NAME || (!has_word && type->name == W_not))
+        return condition(t, media_feature, 1) == 1;
+    if (is_in(type->name, joints) || (type + 1 < t.end && !is_name(type + 1, t.end, W_and)))
+        return 0;
+    int is = type->name == W_all || type->name == W_screen;
+    if (type + 1 < t.end) {
+        const int more = condition((struct tokens){ type + 2, t.end }, media_feature, 0);
+        if (more == WRONG)
+            return 0;
+        is = is && more ? more : 0;
+    }
+    return is == !is_name(t.at, t.end, W_not);
 }
 
 int css_media(struct tokens t) {
-    if (t.at >= t.end)
-        return 1;
-    while (t.at < t.end) {
-        const struct tokens one = css_split(&t, ',');
-        // "not" at the start stands for all that follows it
-        const int no = one.end - one.at > 1 && one.at->kind == NAME && one.at->name == W_not && one.at[1].kind == NAME;
-        if (condition((struct tokens){ one.at + no, one.end }, media_feature) == !no)
-            return 1;
-    }
-    return 0;
+    int is = t.at >= t.end;
+    while (t.at < t.end && !is)
+        is = is_media(css_split(&t, ','));
+    return is;
 }
+
+int css_supports(struct tokens t) { return condition(t, supports, 1) == 1; }
 
 int css_is_true(const struct asks *a, const struct room *room) {
     asked = room;
     asks_nonsense = 0;
-    const int is = condition(a->tokens, media_feature);
+    const int is = a->tokens.at >= a->tokens.end || condition(a->tokens, media_feature, 1) == 1;
     asked = NULL;
-    return is == 1 && !asks_nonsense;
+    return is && !asks_nonsense;
 }
 
 static const struct asks *read_asks(struct tokens t, const struct asks *around) {
@@ -865,7 +881,10 @@ static const struct asks *read_asks(struct tokens t, const struct asks *around) 
     static const word high[] = { W_height, W_block_size, W_min_height, W_max_height, W_min_block_size, W_max_block_size, W_aspect_ratio, W_min_aspect_ratio,
                                  W_max_aspect_ratio, W_orientation, 0 };
     struct asks *a = pool_take(read_pool(), sizeof *a);
+    struct tokens rest = t;
+    t = css_split(&rest, ',');
     a->around = around;
+    a->other = rest.at < rest.end ? read_asks(rest, NULL) : NULL;
     if (t.at < t.end && t.at->kind == NAME && t.at->name != W_not) {
         a->name = word_of(t.at->text, t.at->length);  // these can have big letters
         t.at++;
@@ -1053,8 +1072,11 @@ int css_is_name(const char *text) {
 }
 
 word css_family(struct tokens t, int as_written) {  // names with blanks don't need quotes
+    static const word wide[] = { W_inherit, W_initial, W_unset, W_revert, W_revert_layer, W_default, 0 };
     char name[200];
     size_t length = 0;
+    if (t.end - t.at == 1 && t.at->kind == NAME && is_in(t.at->name, wide))
+        return 0;
     for (const struct token *a = t.at; a < t.end; a++) {
         if ((a->kind != STRING || t.end - t.at > 1) && a->kind != NAME)
             return 0;
@@ -1111,6 +1133,8 @@ static void read_face(struct tokens t) {
             f->sources = d->value;
             break;
         case W_font_weight:
+            if (v->kind == NAME && v->name == W_auto)
+                break;
             f->weight[0] = min2(weight_of(v), weight_of(d->value.end - 1));
             f->weight[1] = max2(weight_of(v), weight_of(d->value.end - 1));
             f->is_open = 0;
@@ -1162,12 +1186,6 @@ static void read_import(struct tokens t) {
         ADD(&css_imports) = new;
 }
 
-static int supports(struct tokens t) {
-    return css_can(t);
-}
-
-int css_supports(struct tokens t) { return condition(t, supports) == 1; }
-
 static void at_rule(word name, struct tokens prelude, struct tokens body, int has_body, const struct place *place, void *list) {
     struct place inner = *place;
     switch (name) {
@@ -1176,7 +1194,7 @@ static void at_rule(word name, struct tokens prelude, struct tokens body, int ha
             read_rules(body, place, list);
         break;
     case W_supports:
-        if (condition(prelude, supports))
+        if (css_supports(prelude))
             read_rules(body, place, list);
         break;
     case W_container:

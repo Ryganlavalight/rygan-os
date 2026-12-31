@@ -253,7 +253,7 @@ float table_corner(const struct table *t, int row, int column, const struct edge
 }
 
 static float width_part(const struct style *s) {  // like 0.2 for 20%
-    return s->width.kind == FIXED && s->width.part > NO_PART ? s->width.part : 0;
+    return s->width.kind == FIXED && s->width.part > 0 && !s->width.px ? s->width.part : 0;
 }
 
 static void spread(struct column *c, int count, float target, float all);
@@ -359,7 +359,7 @@ static void measure_columns(struct box *b) {
         }
     }
     float parts = 0;             // more than 100% can't be
-    for (int i = 0; i < t->column_count; i++) {
+    for (int i = 0; i < t->column_count && !is_fixed; i++) {
         struct column *c = &t->columns[i];
         c->part = min2(c->part, max2(1 - parts, 0));
         parts += c->part;
@@ -384,7 +384,7 @@ float table_width(struct box *b, int most) {
         least += !is_fixed ? c->least : c->is_fixed ? c->most : 0;
         all += c->most;
         parts += c->part;
-        if (c->part)
+        if (c->part > NO_PART)
             by_part = max2(by_part, c->most / c->part);
         else
             rest += c->most;
@@ -445,20 +445,28 @@ static void spread(struct column *c, int count, float target, float all) {
 }
 
 static void spread_fixed(struct table *t, float target) {
-    float used = 0, parts = 0;
+    float used = 0, sizes = 0, loose = 0, parts = 0;
     int open = 0;
+    for (int i = 0; i < t->column_count; i++)
+        parts += t->columns[i].part;
     for (int i = 0; i < t->column_count; i++) {
         struct column *c = &t->columns[i];
-        c->w = c->part ? c->part * target + c->sides : c->is_fixed ? c->most : 0;
+        c->w = c->part ? c->part / max2(parts, 1) * target + c->sides : c->is_fixed ? c->most : 0;
         used += c->w;
-        parts += c->part;
+        sizes += c->part ? 0 : c->w;
+        loose += c->part ? c->w : 0;
         open += !c->part && !c->is_fixed;
     }
+    const float more = target - used;
     for (int i = 0; i < t->column_count; i++) {
         struct column *c = &t->columns[i];
-        if (open && !c->part && !c->is_fixed)
-            c->w = max2(target - used, 0) / open;
-        else if (!open && used > 0 && target > used)
+        if (more < 0)            // only those with a percentage get smaller
+            c->w *= !c->part ? 1 : max2(1 + more / loose, 0);
+        else if (open)
+            c->w += !c->part && !c->is_fixed ? more / open : 0;
+        else if (sizes > 0)
+            c->w += c->part ? 0 : more * c->w / sizes;
+        else if (used > 0)
             c->w *= target / used;
     }
 }

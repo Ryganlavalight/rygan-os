@@ -34,7 +34,7 @@ uint32_t letter_upper(uint32_t c) {
 
 struct letter letter_of(const struct style *s, uint32_t c) {
     float size = s->font_size;
-    if (s->small_caps && (letter_upper(c) != c || s->small_caps == W_all_small_caps)) {
+    if (s->small_caps && s->fake_caps != W_none && (letter_upper(c) != c || s->small_caps == W_all_small_caps)) {
         c = letter_upper(c);
         size *= 0.7f;
     }
@@ -330,6 +330,13 @@ static void look_at_height(struct bit *b, const struct font *f) {
     b->down = max2(b->down, down + more - floorf(more / 2));
 }
 
+static int ends_line(const struct lines *l, size_t i) {  // whether this blank is never seen, because nothing comes after it
+    while (++i < l->bit_count && l->bits[i].kind != NEW_LINE)
+        if (l->bits[i].kind == WORD || l->bits[i].kind == WHOLE || l->bits[i].kind == TAB || (l->bits[i].kind == BLANKS && !l->bits[i].drops))
+            return 0;
+    return 1;
+}
+
 // How wide the words and blanks are. Some letters are closer to each other, like in "To", even if one of them is in another part.
 static void measure_letters(struct lines *l) {
     struct letters at = { 0 };
@@ -345,7 +352,7 @@ static void measure_letters(struct lines *l) {
         at.style = b->box->style;
         at.x = at.wide = at.joined = 0;
         next_letter(&at);
-        if (before)
+        if (before && !(b->kind == BLANKS && b->drops && ends_line(l, i)))
             before->w += at.x;
         at.x = 0;
         do {
@@ -448,7 +455,7 @@ static float outer_width(const struct box *b) {
 void measure_lines(struct box *b) {
     struct lines *l = lines_of(b);
     int tears = 0;               // whether the last word can be cut everywhere, even at its end
-    float least = 0, most = 0, part = 0, blanks = 0, all = length_has_part(b->style->indent) ? 0 : length_of(b->style->indent, 0), sides = 0;
+    float least = 0, most = 0, part = 0, blanks = 0, all = length_of(b->style->indent, 0), sides = 0;
     part = all;
     for (size_t i = 0; i < l->bit_count; i++) {
         const struct bit *bit = &l->bits[i];

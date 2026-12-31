@@ -91,16 +91,21 @@ static float angle_of(word unit) {
     return unit == W_deg ? (float)M_PI / 180 : unit == W_rad ? 1 : unit == W_turn ? 2 * (float)M_PI : unit == W_grad ? (float)M_PI / 200 : NOTHING;
 }
 
+static float resolution_of(word unit) {
+    return unit == W_dppx || unit == W_x ? 1 : unit == W_dpi ? 1.0f / 96 : unit == W_dpcm ? 2.54f / 96 : NOTHING;
+}
+
 // calc(). Most of them come down to a fixed size and a percentage. Only min(), max() and so on may have to wait until it's
 // known how big the percentage is.
 struct sum {
     enum { JUST_NUMBER, SIZE_, PLUS, TIMES, LEAST, MOST, BETWEEN, ROUND_ } kind;
     float number, part;
-    int no_gap;                  // like in struct length
+    enum { COUNT, ANGLE, TIME, DENSITY } sort;  // of a JUST_NUMBER: in radians, seconds, or dots for each dot
     const struct sum *items[4];
     const struct sum *next;      // more of them
 };
 
+#define TO_ZERO 2                // the way to round
 #define MOST_DOTS 33554432.0f  // for "infinity". Bigger numbers wouldn't be exact
 static const struct sum *new_sum(struct sum sum) { return style_keep(&sum, sizeof sum); }
 
@@ -129,7 +134,7 @@ static float worth(const struct sum *s, float whole) {
         return s->items[0] ? max2(a, worth(s->items[0], whole)) : a;
     default:
         a = worth(s->items[0], whole), b = worth(s->items[1], whole);
-        return b ? floorf(a / b + s->number) * b : a;
+        return !b ? 0 : (s->number == TO_ZERO ? truncf(a / b) : floorf(a / b + s->number)) * b;
     }
 }
 
@@ -149,11 +154,14 @@ static int is_size(const struct sum *s) {  // or else it's a plain number
     return s->kind == SIZE_ || (s->kind != JUST_NUMBER && ((s->items[0] && is_size(s->items[0])) || (s->kind == BETWEEN && is_size(s->items[1]))));
 }
 
+static const struct sum *a_number(int sort, float number) { return new_sum((struct sum){ .kind = JUST_NUMBER, .sort = sort, .number = number }); }
+static int is_alike(const struct sum *a, const struct sum *b) { return is_size(a) == is_size(b) && a->sort == b->sort; }
+
 static const struct sum *simpler(struct sum s) {
     const struct sum *kept = new_sum(s);
     if (has_part(kept))
         return kept;
-    return new_sum((struct sum){ .kind = is_size(kept) ? SIZE_ : JUST_NUMBER, .number = worth(kept, 0) });
+    return new_sum((struct sum){ .kind = is_size(kept) ? SIZE_ : JUST_NUMBER, .sort = s.sort, .number = worth(kept, 0) });
 }
 
 static const struct sum *read_sum(struct tokens *t, const struct context *c);
@@ -166,11 +174,11 @@ static const struct sum *read_function(struct tokens *t, const struct context *c
     case W_calc: case W__webkit_calc:
         return in.at >= in.end ? first : NULL;
     case W_min: case W_max: {
-        struct sum all = { .kind = name == W_min ? LEAST : MOST, .items = { first } };
+        struct sum all = { .kind = name == W_min ? LEAST : MOST, .sort = first ? first->sort : COUNT, .items = { first } };
         const struct sum *list = NULL;
         while (first && read_mark(&in, ',')) {
             const struct sum *more = read_sum(&in, c);
-            if (!more)
+            if (!more || !is_alike(more, first))
                 return NULL;
             list = new_sum((struct sum){ .kind = TIMES, .number = 1, .items = { more }, .next = list });
         }
@@ -185,38 +193,55 @@ static const struct sum *read_function(struct tokens *t, const struct context *c
         if (!read_mark(&in, ',') || !(second = read_sum(&in, c)) || !read_mark(&in, ','))
             return NULL;
         third = read_sum(&in, c);
-        return simpler((struct sum){ .kind = BETWEEN, .items = { first, second, third } });
+        if ((first && !is_alike(first, second)) || (third && !is_alike(third, second)))
+            return NULL;
+        return simpler((struct sum){ .kind = BETWEEN, .sort = second->sort, .items = { first, second, third } });
     case W_round: case W_mod: case W_rem: {
         float add = 0.5f;
         if (!first && in.at < in.end && in.at->kind == NAME) {
-            add = in.at->name == W_up ? 0.9999f : in.at->name == W_nearest ? 0.5f : 0;
+            add = in.at->name == W_up ? 0.9999f : in.at->name == W_nearest ? 0.5f : in.at->name == W_to_zero ? TO_ZERO : 0;
             in.at++;
             if (!read_mark(&in, ',') || !(first = read_sum(&in, c)))
                 return NULL;
         }
-        second = read_mark(&in, ',') ? read_sum(&in, c) : new_sum((struct sum){ .kind = JUST_NUMBER, .number = 1 });
-        if (!first || !second)
+        second = read_mark(&in, ',') ? read_sum(&in, c) : a_number(COUNT, 1);
+        if (!first || !second || !is_alike(first, second))
             return NULL;
         if (name == W_round)
-            return simpler((struct sum){ .kind = ROUND_, .number = add, .items = { first, second } });
-        return new_sum((struct sum){ .kind = is_size(first) ? SIZE_ : JUST_NUMBER, .number = fmodf(worth(first, 0), worth(second, 0)) });
+            return simpler((struct sum){ .kind = ROUND_, .sort = first->sort, .number = add, .items = { first, second } });
+        const float by = worth(second, 0), rest = by ? fmodf(worth(first, 0), by) : 0;
+        return new_sum((struct sum){ .kind = is_size(first) ? SIZE_ : JUST_NUMBER, .sort = first->sort, .number = name == W_mod && rest * by < 0 ? rest + by : rest });
     }
-    case W_env:  // how much of the window's edges is covered by a phone's camera and so on: nothing
+    case W_env:                  // how much of the window's edges is covered by a phone's camera and so on: nothing
         if (in.at < in.end && in.at->kind == NAME && !strncmp(word_text(in.at->name), "safe-area", 9))
             return new_sum((struct sum){ .kind = SIZE_ });
         while (in.at < in.end && !(in.at->kind == MARK && in.at->name == ','))
             in.at++;
         first = read_mark(&in, ',') ? read_sum(&in, c) : NULL;
         return first ? first : new_sum((struct sum){ .kind = SIZE_ });
-    case W_abs: case W_sign: case W_sqrt: case W_sin: case W_cos: case W_pow: case W_hypot: {
-        if (!first)
+    case W_abs: case W_sign: case W_sqrt: case W_exp: case W_log: case W_pow: case W_hypot: case W_sin: case W_cos: case W_tan: case W_asin: case W_acos:
+    case W_atan: case W_atan2: {
+        const int keeps = name == W_abs || name == W_hypot, turns = name == W_asin || name == W_acos || name == W_atan || name == W_atan2;
+        const int can_angle = name == W_sin || name == W_cos || name == W_tan;
+        if (!first || (!keeps && name != W_sign && name != W_atan2 && (is_size(first) || (first->sort && !(can_angle && first->sort == ANGLE)))))
             return NULL;
         const float a = worth(first, 0), b = read_mark(&in, ',') && (second = read_sum(&in, c)) ? worth(second, 0) : 0;
-        const float result = name == W_abs ? fabsf(a) : name == W_sign ? (a > 0) - (a < 0) : name == W_sqrt ? sqrtf(a) : name == W_sin ? sinf(a)
-                             : name == W_cos ? cosf(a) : name == W_pow ? powf(a, b) : hypotf(a, b);
-        const int size = is_size(first) && (name == W_abs || name == W_hypot);
-        return new_sum((struct sum){ .kind = size ? SIZE_ : JUST_NUMBER, .number = isfinite(result) ? result : 0 });
+        if (second && !is_alike(first, second))
+            return NULL;
+        float result = name == W_abs ? fabsf(a) : name == W_sign ? (a > 0) - (a < 0) : name == W_sqrt ? sqrtf(a) : name == W_exp ? expf(a)
+                       : name == W_log ? second ? logf(a) / logf(b) : logf(a) : name == W_pow ? powf(a, b) : name == W_hypot ? hypotf(a, b) : name == W_sin ? sinf(a)
+                       : name == W_cos ? cosf(a) : name == W_tan ? tanf(a) : name == W_asin ? asinf(a) : name == W_acos ? acosf(a) : name == W_atan ? atanf(a) : atan2f(a, b);
+        while (name == W_hypot && read_mark(&in, ',') && (second = read_sum(&in, c)))
+            result = hypotf(result, worth(second, 0));
+        return new_sum((struct sum){ .kind = keeps && is_size(first) ? SIZE_ : JUST_NUMBER, .sort = keeps ? first->sort : turns ? ANGLE : COUNT,
+                                     .number = isnan(result) ? 0 : max2(-MOST_DOTS, min2(result, MOST_DOTS)) });
     }
+    case W_progress:             // how far the first one is from the second to the third
+        if (!first || !read_mark(&in, ',') || !(second = read_sum(&in, c)) || !read_mark(&in, ',') || !(third = read_sum(&in, c))
+            || !is_alike(first, second) || !is_alike(first, third))
+            return NULL;
+        const float from = worth(second, 0), way = worth(third, 0) - from;
+        return a_number(COUNT, way ? max2(0, min2((worth(first, 0) - from) / way, 1)) : 0);
     default:
         return NULL;
     }
@@ -232,7 +257,7 @@ static const struct sum *read_item(struct tokens *t, const struct context *c) {
     for (int i = 0; i < known_count && a->kind == NAME; i++)
         if (known_numbers[i].name == a->name) {
             t->at++;
-            return new_sum((struct sum){ .kind = JUST_NUMBER, .number = known_numbers[i].number });
+            return a_number(COUNT, known_numbers[i].number);
         }
     if (a->kind == FUNCTION)
         return read_function(t, c);
@@ -243,7 +268,7 @@ static const struct sum *read_item(struct tokens *t, const struct context *c) {
     }
     t->at++;
     if (a->kind == NUMBER)
-        return new_sum((struct sum){ .kind = JUST_NUMBER, .number = a->number });
+        return a_number(COUNT, a->number);
     if (a->kind == PERCENT)
         return new_sum((struct sum){ .kind = SIZE_, .part = a->number ? a->number / 100 : NO_PART });
     if (a->kind == SIZED) {
@@ -251,19 +276,21 @@ static const struct sum *read_item(struct tokens *t, const struct context *c) {
         if (unit != NOTHING)
             return new_sum((struct sum){ .kind = SIZE_, .number = a->number * unit });
         if (angle != NOTHING)
-            return new_sum((struct sum){ .kind = JUST_NUMBER, .number = a->number * angle });
+            return a_number(ANGLE, a->number * angle);
         if (a->name == W_s || a->name == W_ms)
-            return new_sum((struct sum){ .kind = JUST_NUMBER, .number = a->number });
+            return a_number(TIME, a->number / (a->name == W_ms ? 1000 : 1));
+        if (resolution_of(a->name) != NOTHING)
+            return a_number(DENSITY, a->number * resolution_of(a->name));
     }
     if (a->kind == NAME && (a->name == W_infinity || a->name == W_pi || a->name == W_e || a->name == W__infinity))
-        return new_sum((struct sum){ .kind = JUST_NUMBER, .number = a->name == W_pi ? (float)M_PI : a->name == W_e ? (float)M_E : a->name == W_infinity ? MOST_DOTS : -MOST_DOTS });
+        return a_number(COUNT, a->name == W_pi ? (float)M_PI : a->name == W_e ? (float)M_E : a->name == W_infinity ? MOST_DOTS : -MOST_DOTS);
     t->at--;
     return NULL;
 }
 
 static const struct sum *times(const struct sum *s, float number) {
     if (s->kind == JUST_NUMBER || s->kind == SIZE_)
-        return new_sum((struct sum){ .kind = s->kind, .number = s->number * number, .part = s->part * number });
+        return new_sum((struct sum){ .kind = s->kind, .sort = s->sort, .number = s->number * number, .part = s->part && !number ? NO_PART : s->part * number });
     return new_sum((struct sum){ .kind = TIMES, .number = number, .items = { s } });
 }
 
@@ -272,34 +299,29 @@ static const struct sum *read_product(struct tokens *t, const struct context *c)
     while (a && t->at < t->end && t->at->kind == MARK && (t->at->name == '*' || t->at->name == '/')) {
         const int by = t->at++->name == '/';
         const struct sum *b = read_item(t, c);
-        if (!b)
+        const int is_plain = b && !is_size(b) && !b->sort;
+        if (!b || (!is_plain && (by ? !is_alike(a, b) : is_size(a) || a->sort)))
             return NULL;
-        if (by) {
-            const float d = worth(b, 0);
-            a = is_size(b) && is_size(a) ? new_sum((struct sum){ .kind = JUST_NUMBER, .number = d ? worth(a, 0) / d : 0 }) : times(a, d ? 1 / d : 0);
-        } else {
-            a = is_size(b) ? times(b, worth(a, 0)) : times(a, worth(b, 0));
-        }
+        const float d = worth(b, 0), part = by ? d ? 1 / d : MOST_DOTS : d;
+        a = is_plain ? times(a, part) : by ? a_number(COUNT, worth(a, 0) * part) : times(b, worth(a, 0));
     }
     return a;
 }
 
 static const struct sum *read_sum(struct tokens *t, const struct context *c) {
     static int FLEETING depth;
-    if (depth > 30)
+    if (depth > 200)
         return NULL;
     depth++;
     const struct sum *a = read_product(t, c);
     while (a && t->at < t->end && t->at->kind == MARK && (t->at->name == '+' || t->at->name == '-')) {
         const float sign = t->at++->name == '-' ? -1 : 1;
         const struct sum *b = read_product(t, c);
-        if (!b)
-            a = NULL;
-        else if (is_size(a) != is_size(b))
+        const float part = b ? a->part + sign * b->part : 0;
+        if (!b || !is_alike(a, b))
             a = NULL;
         else if ((a->kind == JUST_NUMBER || a->kind == SIZE_) && (b->kind == JUST_NUMBER || b->kind == SIZE_))
-            a = new_sum((struct sum){ .kind = a->kind == SIZE_ || b->kind == SIZE_ ? SIZE_ : JUST_NUMBER, .number = a->number + sign * b->number,
-                                      .part = a->part + sign * b->part });
+            a = new_sum((struct sum){ .kind = a->kind, .sort = a->sort, .number = a->number + sign * b->number, .part = (a->part || b->part) && fabsf(part) < 1e-7f ? NO_PART : part });
         else
             a = simpler((struct sum){ .kind = PLUS, .number = sign, .items = { a, b } });
     }
@@ -312,7 +334,8 @@ static int is_math(const struct token *a) {
         return 0;
     switch (a->name) {
     case W_calc: case W_min: case W_max: case W_clamp: case W_env: case W_round: case W_abs: case W_mod: case W_rem: case W_sign:
-    case W_sqrt: case W_pow: case W_hypot: case W_sin: case W_cos: case W__webkit_calc:
+    case W_sqrt: case W_exp: case W_log: case W_pow: case W_hypot: case W_sin: case W_cos: case W_tan: case W_asin: case W_acos: case W_atan: case W_atan2:
+    case W__webkit_calc: case W_progress:
         return 1;
     default:
         return 0;
@@ -373,7 +396,7 @@ int read_length(struct tokens *t, const struct context *c, int can, struct lengt
         t->at++;
     } else if (is_math(a)) {
         const struct sum *s = read_function(t, c);
-        if (!s || (!is_size(s) && !c->plain_numbers && s->number != 0) || ((can & ONLY_FIXED) && has_part(s))) {
+        if (!s || (!is_size(s) && !c->plain_numbers) || ((can & ONLY_FIXED) && has_part(s))) {
             t->at = a;
             return 0;
         }
@@ -458,23 +481,45 @@ int read_px(struct tokens *t, const struct context *c, float *px) {
     return 1;
 }
 
-int read_number(struct tokens *t, const struct context *c, float *number) {
-    if (t->at >= t->end)
-        return 0;
-    if (t->at->kind == NUMBER) {
-        *number = t->at++->number;
-        return 1;
-    }
-    if (!is_math(t->at))
-        return 0;
+static int read_sort(struct tokens *t, const struct context *c, unsigned sort, float *number) {  // from a function
     const struct token *start = t->at;
-    const struct sum *s = read_function(t, c);
-    if (!s || s->kind != JUST_NUMBER) {
+    const struct sum *s = start < t->end && is_math(start) ? read_function(t, c) : NULL;
+    if (!s || s->kind != JUST_NUMBER || s->sort != sort) {
         t->at = start;
         return 0;
     }
     *number = s->number;
     return 1;
+}
+
+int read_number(struct tokens *t, const struct context *c, float *number) {
+    if (t->at >= t->end || t->at->kind != NUMBER)
+        return read_sort(t, c, COUNT, number);
+    *number = t->at++->number;
+    return 1;
+}
+
+int read_time(struct tokens *t, const struct context *c, float *seconds) {
+    if (t->at >= t->end || t->at->kind != SIZED || (t->at->name != W_s && t->at->name != W_ms))
+        return read_sort(t, c, TIME, seconds);
+    *seconds = t->at->number / (t->at->name == W_ms ? 1000 : 1);
+    t->at++;
+    return 1;
+}
+
+float css_number(struct tokens t, const struct style *style, int is_resolution) {
+    const struct context c = { .style = style };
+    float number, by;
+    if (t.at < t.end && t.at->kind == SIZED && is_resolution && resolution_of(t.at->name) != NOTHING)
+        number = t.at->number * resolution_of(t.at->name), t.at++;
+    else if (is_resolution ? !read_sort(&t, &c, DENSITY, &number) : !read_number(&t, &c, &number))
+        return NOTHING;
+    if (!is_resolution && read_mark(&t, '/')) {
+        if (!read_number(&t, &c, &by))
+            return NOTHING;
+        number = by ? number / by : HUGE_VALF;
+    }
+    return t.at == t.end ? number : NOTHING;
 }
 
 int read_angle(struct tokens *t, const struct context *c, float *angle) {
@@ -489,25 +534,19 @@ int read_angle(struct tokens *t, const struct context *c, float *angle) {
         *angle = t->at++->number * (float)M_PI / 180;
         return 1;
     }
-    return read_number(t, c, angle);
+    return read_sort(t, c, ANGLE, angle);
 }
 
 int read_math(struct tokens *t, const struct context *c, float whole, float *number) {
     const struct tokens start = *t;
-    struct tokens inside = start;
-    float more = 1;
     if (t->at >= t->end || (t->at->kind != NUMBER && t->at->kind != NAME && !is_math(t->at)))
         return 0;
-    const int is_function = t->at->kind == FUNCTION;
-    if (is_function)
-        for (inside = enter_function(&inside); inside.at < inside.end; inside.at++)
-            more = inside.at->kind == SIZED && angle_of(inside.at->name) != NOTHING ? 180 / (float)M_PI : more;
-    const struct sum *s = is_function ? read_function(t, c) : read_item(t, c);
+    const struct sum *s = t->at->kind == FUNCTION ? read_function(t, c) : read_item(t, c);
     if (!s) {
         *t = start;
         return 0;
     }
-    *number = worth(s, whole) * more;
+    *number = worth(s, whole) * (s->sort == ANGLE ? 180 / (float)M_PI : 1);
     return is_size(s) ? 2 : 1;
 }
 
@@ -585,7 +624,7 @@ static int read_stops(struct tokens *in, const struct context *c, struct gradien
         while (one.at < one.end && good && places < 2) {
             float angle;
             struct tokens before = one;
-            if (g->kind == CONIC && one.at->kind == SIZED && read_angle(&one, c, &angle)) {
+            if (g->kind == CONIC && one.at->kind != NUMBER && read_angle(&one, c, &angle)) {
                 stop.at = (struct length){ .part = angle / (2 * (float)M_PI) };
             } else {
                 one = before;

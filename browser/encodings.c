@@ -166,7 +166,7 @@ static const char *read_attribute(const char *at, const char *end, struct value 
 // What a page says about itself, in a <meta> at its start.
 static int encoding_in_page(const char *text, size_t size) {
     const char *at = text, *end = text + size;
-    while ((at = memchr(at, '<', end - at))) {
+    while (at < end && (at = memchr(at, '<', end - at))) {
         if (end - at > 3 && !memcmp(at, "<!--", 4)) {
             const char *close = memmem(at + 2, end - at - 2, "-->", 3);
             if (!close)
@@ -265,7 +265,7 @@ char *text_read(const uint8_t *data, size_t size, int encoding, size_t *length) 
     if (!text)
         return NULL;
     uint32_t letters[128];
-    if (is_clean)
+    if (is_clean && size)
         to = memcpy(text, data, size), to += size;
     else if (encoding != UTF8 && !is_two)
         letters_of(encoding, letters);

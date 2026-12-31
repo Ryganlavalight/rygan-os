@@ -165,7 +165,7 @@ static struct builder *place_for(struct builder *b, int kind) {
 
 // Counters. A new one is seen by everything that comes after it in the same part of the page.
 struct counter { word name; int value, step; const struct node *scope; struct counter *older; };
-static struct counter *counters;
+static struct counter *counters, *outside;  // the second: those that can't be counted up here, because of "contain: style"
 static int quote_depth;
 
 static struct counter *find_counter(word name) {
@@ -187,8 +187,15 @@ static struct counter *set_counter(word name, int value, const struct node *scop
 }
 
 static struct counter *any_counter(word name, const struct node *scope) {
-    struct counter *c = find_counter(name);
-    return c ? c : set_counter(name, 0, scope);
+    struct counter *c = find_counter(name), *mine = counters;
+    while (mine != outside && mine != c)
+        mine = mine->older;
+    if (c && mine == c && c != outside)
+        return c;
+    const int step = c ? c->step : 1;
+    c = set_counter(name, 0, scope);
+    c->step = step;
+    return c;
 }
 
 static void count(const struct node *n, const struct style *s, const struct node *scope, int part) {
@@ -214,9 +221,9 @@ static void count(const struct node *n, const struct style *s, const struct node
     if (s->display == W_list_item && !is_counted) {
         struct counter *c = any_counter(W_list_item, scope);
         c->value += c->step;
-        if (!part && node_is(n, W_li) && node_value(n, W_value))
-            c->value = atoi(node_value(n, W_value));
     }
+    if (!part && node_is(n, W_li) && node_value(n, W_value))  // it counts like a "counter-set"
+        any_counter(W_list_item, scope)->value = atoi(node_value(n, W_value));
     for (int i = 0; i < s->set_count; i++)
         any_counter(s->counter_set[i].name, scope)->value = s->counter_set[i].number;
 }
@@ -436,6 +443,10 @@ static struct box *image_box(struct node *n, const struct style *s, struct file 
     } else if (part || (n->name != W_video && n->name != W_iframe && n->name != W_object && n->name != W_embed)) {  // these have the usual size
         b->natural_w = b->natural_h = 0;
     }
+    if ((s->apart | s->contain) & APART_WIDTH)  // its size has nothing to do with the picture
+        b->natural_w = length_of(s->empty_width, 0) == NOTHING ? 0 : length_of(s->empty_width, 0), b->ratio = 0;
+    if ((s->apart | s->contain) & APART_HEIGHT)
+        b->natural_h = length_of(s->empty_height, 0) == NOTHING ? 0 : length_of(s->empty_height, 0), b->ratio = 0;
     return b;
 }
 
@@ -592,12 +603,15 @@ static struct node *boxed_parent(struct node *n) {
 }
 
 static void add_inside(struct builder *b, struct node *n) {
-    struct counter *before = counters;
+    struct counter *before = counters, *before_outside = outside;
     static int FLEETING depth;
+    const int quotes = quote_depth, is_apart = n->style && n->style->apart & APART_NUMBERS;
     const int is_closed = node_is(n, W_details) && !node_has(n, W_open);
     if (depth > 500)
         return;
     depth++;
+    if (is_apart)
+        outside = counters;
     if (n->style && n->style->display == W_list_item)
         add_marker(b, n, n->style, n->marker_style);
     if (n->before_style)
@@ -615,6 +629,8 @@ static void add_inside(struct builder *b, struct node *n) {
     depth--;
     if (!n->style || n->style->display != W_contents)
         counters = before;
+    outside = before_outside;
+    quote_depth = is_apart ? quotes : quote_depth;
 }
 
 // An inline part that's faded, moved and so on as a whole can't be taken apart when there are blocks in it.
@@ -666,7 +682,7 @@ static int is_on_line(const struct style *s) {
 static int has_own_flow(const struct box *b, int is_item) {
     const struct style *s = b->style;
     return b->kind != FLOW_BOX || is_item || is_on_line(s) || is_loose(b) || s->display == W_flow_root || s->display == W__webkit_box
-           || is_scroller(b) || s->apart & OWN_FLOW || s->align_content != W_normal || s->columns || s->column_width.kind != AUTO
+           || is_scroller(b) || s->apart & OWN_FLOW || s->align_content != W_normal || s->columns || s->column_span == W_all || s->column_width.kind != AUTO
            || (b->node && !b->part && (node_is(b->node, W_button) || node_is(b->node, W_fieldset) || (b->node->parent && b->node->parent->kind == DOCUMENT)));
 }
 
@@ -791,7 +807,7 @@ static void add_node(struct builder *b, struct node *n) {
 }
 
 struct box *boxes_make(struct node *root) {
-    counters = NULL;
+    counters = outside = NULL;
     quote_depth = 0;
     for (struct node *n = root; n; n = node_next(n, root))
         n->box = NULL;

@@ -107,6 +107,7 @@ struct font {
     int glyph_count, advance_count, long_places, pair_count, map_kind;
     int is_crisp;                // its letters are stretched a little, so that they look sharper
     uint16_t quick[256];         // the glyphs for the first characters
+    int is_bold;                 // that's what its file says
     int is_bolder;               // because it isn't bold itself
     uint32_t cff;                // curves.c
     struct pairs *pairs;         // pairs.c

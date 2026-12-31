@@ -95,6 +95,7 @@ struct asks {
     struct tokens tokens;
     int is_wide, is_high;                                    // it's about its width, or its height
     const struct asks *around;                               // of the one around it. All of them have to be true
+    const struct asks *other;                                // or this one instead
 };
 struct room { float wide, high, font_size; const struct style *style; };
 int css_is_true(const struct asks *asks, const struct room *room);  // for a part with this size
@@ -113,5 +114,6 @@ extern int page_age;                      // in style.c, too
 extern float root_font_size;
 int style_says(const struct style *style, struct tokens value);  // whether it has this name with this value, like --look: big
 float css_dots(struct tokens length, const struct style *style);  // in value.c: how long that is, or NOTHING if it isn't a length
+float css_number(struct tokens number, const struct style *style, int is_resolution);  // the same for 2, 16 / 9 or 2dppx
 int css_can(struct tokens declaration);   // in style.c: whether the browser understands this
 int css_is_value(struct tokens *value);    // whether it could be one. If it ends with "!important", that goes away, and it returns 2

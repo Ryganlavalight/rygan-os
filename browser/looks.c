@@ -455,6 +455,12 @@ static void write_look(const struct style *s, const struct box *b, word property
         add(to, " ");
         write_look(s, b, W_font_family, to);
         return;
+    case W_font_synthesis:
+        add(to, s->fake_weight == W_auto ? "weight" : "");
+        add(to, s->fake_style == W_auto ? to->count ? " style" : "style" : "");
+        add(to, s->fake_caps == W_auto ? to->count ? " small-caps" : "small-caps" : "");
+        add(to, to->count ? "" : "none");
+        return;
     case W_font_family:
         for (const word *family = s->families; family && *family; family++) {
             const char *name = word_text(*family);

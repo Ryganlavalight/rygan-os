@@ -562,6 +562,26 @@ static void paint_in_cells(const struct look *look, const struct box *b) {
     }
 }
 
+static void paint_rules(const struct box *b) {  // the lines between its columns
+    const struct style *s = b->style;
+    const word style = s->column_rule_style == W_inset ? W_ridge : s->column_rule_style == W_outset ? W_groove : s->column_rule_style;
+    const struct move before = moved;
+    const int clips = box_clips(b);
+    const float bottom = b->h - b->border[BOTTOM] - b->padding[BOTTOM];
+    struct clip clip;
+    if (clips)
+        clip = clip_inside(b, moved);
+    if (can_scroll(b))
+        moved.x -= b->node->scroll_x, moved.y -= b->node->scroll_y;
+    for (int i = 0; i < b->rule_count; i++) {
+        const struct stretch *r = &b->rules[i];
+        paint_edge((struct area){ b->page_x + moved.x + r->x - s->column_rule_width / 2, b->page_y + moved.y + r->y, s->column_rule_width, r->h < 0 ? bottom - r->y : r->h }, LEFT, style, s->column_rule_color);
+    }
+    moved = before;
+    if (clips)
+        clip_back(clip);
+}
+
 static void paint_back(const struct box *b) {
     const int count = b->part_count > 1 ? b->part_count : 1;
     if (b->style->visibility != W_visible || (b->kind == FLOW_BOX && b->is_anonymous && !b->part) || b->is_missing || paint_text_as)
@@ -609,6 +629,8 @@ static void paint_back(const struct box *b) {
         else
             paint_look(&look, b);
     }
+    if (b->kind == FLOW_BOX && b->rule_count && !finding)
+        paint_rules(b);
 }
 
 static word shared_style(word style) { return style == W_outset ? W_groove : style == W_inset ? W_ridge : style; }  // a line between two cells has no inside
@@ -871,8 +893,6 @@ static void paint_inside(struct box *b, int phase) {
     const struct move before = moved;
     const int clips = box_clips(b);
     struct clip clip;
-    if (phase == LINES && b->marker && b->kind != REPLACED_BOX && !finding && b->style->visibility == W_visible)
-        paint_marker(b, moved);
     if (phase == LINES && b->kind == REPLACED_BOX) {
         paint_content(b);
         depth--;
@@ -884,6 +904,8 @@ static void paint_inside(struct box *b, int phase) {
             moved.x -= b->node->scroll_x, moved.y -= b->node->scroll_y;
     }
     if (!clips || (layer->clip.wide && layer->clip.high)) {
+        if (phase == LINES && b->marker && !finding && b->style->visibility == W_visible)
+            paint_marker(b, moved);
         if (b->legend)
             paint_part(b, b->legend, phase);
         if (!b->has_lines)
