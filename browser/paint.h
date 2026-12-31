@@ -20,6 +20,7 @@ void paint_text_of(const struct box *b);        // only what's written in it
 extern struct dots paint_view;                  // the part of the window for the page
 struct area inside_window(const struct box *b);  // where what's in a box goes
 struct area outside_window(const struct box *b);  // where the box itself is
+struct area inside_page(const struct box *b);   // the first one, but on the page, which stays the same when that gets scrolled
 struct area look_inside(const struct box *b);   // without its border
 struct area turned_window(const struct box *b, struct area area);  // the same for any part of it, if "transform" turns it or makes it bigger, too. The
                                                 // area is on the page, and what comes back is the rectangle around it
@@ -65,6 +66,10 @@ int select_in(const struct box *b, uint32_t start, uint32_t length, uint32_t *fr
 
 // svg.c
 void paint_svg(const struct node *svg, struct area area, float w, float h);  // it's w x h big, and gets as big as the area
+struct node *svg_find(const struct node *svg, struct area area, float w, float h);  // which part of it is at the dot that the layer has, or NULL
+int svg_measure(const struct node *n, struct area *own, struct matrix *out);  // how big a part of it is in its own numbers, and the way from these to
+                                                // the page. Returns 0 if it can't be seen
+float svg_length(const struct node *n, float at, struct point *point);  // how long a line is, and where it is after that much of it
 
 // fields.c
 int paint_frame(const struct box *b, struct area area);  // the box of a field that looks like in other browsers. Returns 0 if it doesn't

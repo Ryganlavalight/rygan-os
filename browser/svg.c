@@ -4,6 +4,11 @@
 
 struct sight { float w, h; };    // how big the drawing is, in its own numbers. Sizes in % go by that
 static int FLEETING only_covers;          // shapes only say what they cover, for cutting something else to their form
+// Scripts want to know how big the parts of a drawing are, and the mouse which of them it's on. Then nothing is drawn.
+static FLEETING enum { DRAWS, MEASURES, FINDS } job;
+static struct edges reach;                // what was measured so far
+static const struct node *found;          // the last one that covers the dot
+static const struct node *only;           // measures nothing else of a text
 
 static void draw_part(const struct node *n, struct matrix m, struct sight in);
 
@@ -352,9 +357,56 @@ static int paint_of(const struct node *n, const struct ink *ink, const struct sh
     return from && from->name == W_pattern && pattern_of(from, box_around(shape), m, in, paint);
 }
 
+static void measure(const struct shape *shape, struct matrix m) {
+    for (size_t i = 0; i < shape->points.count; i++) {
+        const struct point p = shape->points.items[i];
+        const float x = m.a * p.x + m.c * p.y + m.e, y = m.b * p.x + m.d * p.y + m.f;
+        reach = (struct edges){ min2(reach.left, x), min2(reach.top, y), max2(reach.right, x), max2(reach.bottom, y) };
+    }
+}
+
+static int is_hit(const struct shape *shape, struct matrix m, enum filling filling) {
+    const struct mask mask = mask_of(shape, m, filling, layer->clip);
+    const int is = mask.cover && mask.at.wide && mask.at.high && mask.cover[0];
+    free(mask.cover);
+    return is;
+}
+
+static void find_outline(const struct node *n, const struct shape *shape, struct matrix m, struct sight in) {
+    const struct style *s = n->style;
+    const float wide = length_of(s->stroke_width, sqrtf((in.w * in.w + in.h * in.h) / 2));
+    const int by_all = s->pointer_events == W_all, takes = s->pointer_events != W_none && (by_all || s->visibility == W_visible);
+    if (takes && (by_all || s->fill.kind != NO_INK) && is_hit(shape, m, s->fill_rule == W_evenodd ? EVEN_ODD : NOT_ZERO))
+        found = n;
+    if (!takes || !(by_all || s->stroke.kind != NO_INK) || wide <= 0)
+        return;
+    struct shape line = { .detail = shape->detail };
+    shape_stroke(&line, shape, &(struct stroke){ wide, s->miter, s->line_cap, s->line_join, s->dashes, s->dash_count, s->dash_start });
+    if (is_hit(&line, m, NOT_ZERO))
+        found = n;
+    shape_free(&line);
+}
+
+static void take_room(const struct node *n, struct area area, struct matrix m) {  // of a text or a picture
+    struct shape shape = { 0 };
+    shape_round(&shape, area, NULL);
+    if (job == MEASURES)
+        measure(&shape, m);
+    else if (n->style->visibility == W_visible && n->style->pointer_events != W_none && is_hit(&shape, m, SIMPLE))
+        found = n;
+    shape_free(&shape);
+}
+
 static void draw_outline(const struct node *n, const struct shape *shape, struct matrix m, struct sight in) {
     const struct style *s = n->style;
     struct paint paint;
+    if (job != DRAWS) {
+        if (job == MEASURES)
+            measure(shape, m);
+        else
+            find_outline(n, shape, m, in);
+        return;
+    }
     if (s->visibility != W_visible || !shape->points.count)
         return;
     if (only_covers) {
@@ -446,6 +498,16 @@ static void draw_text(const struct node *n, struct matrix m, struct sight in) {
         int count = 0;
         for (size_t k = i; k < end; k++) {
             const struct run *r = &w.runs.items[k];
+            if (job != DRAWS) {
+                const struct style *own = r->node->style;
+                const struct node *in = r->node;
+                while (only && in && in != only)
+                    in = in->parent;
+                if (only && !in)
+                    continue;
+                take_room(r->node, (struct area){ r->x + left, r->y + down - letters_up(own), r->wide, letters_up(own) + letters_down(own) }, m);
+                continue;
+            }
             struct shape shape = { .detail = scale_of(m) };
             struct letters l = { .at = w.text.items + r->start, .end = w.text.items + r->start + r->length, .style = r->node->style };
             while (next_letter(&l))
@@ -490,7 +552,7 @@ static void draw_view(const struct node *n, struct matrix m, float w, float h) {
     const char *overflow = node_value(n, W_overflow);
     struct sight in = { w, h };
     const struct matrix own = matrix_then(view_of(n, &in), m);
-    if (overflow && !strcmp(overflow, "visible")) {
+    if (job == MEASURES || (overflow && !strcmp(overflow, "visible"))) {
         draw_all(n, own, in);
         return;
     }
@@ -507,6 +569,10 @@ static void draw_view(const struct node *n, struct matrix m, float w, float h) {
 
 static void draw_picture(const struct node *n, struct matrix m, struct sight in) {
     const char *link = link_of(n);
+    if (job != DRAWS) {
+        take_room(n, (struct area){ size_of(n, W_x, in.w, 0), size_of(n, W_y, in.h, 0), extent_of(n, 0, in, 0), extent_of(n, 1, in, 0) }, m);
+        return;
+    }
     struct file *file = link ? page_file(link, strlen(link), PICTURES) : NULL;
     float w, h, ratio;
     if (!picture_size(file, &w, &h, &ratio) || w <= 0 || h <= 0)
@@ -542,10 +608,13 @@ static struct mask cut_by(const struct node *from, const struct node *n, struct 
         in = (struct sight){ 1, 1 };
     }
     struct layer drawn;
+    const typeof(job) job_before = job;
+    job = DRAWS;
     layer_start(&drawn, layer->clip);
     only_covers = is_clip;
     draw_all(from, from->style ? matrix_then(turns_of(from->style, (struct area){ 0, 0, in.w, in.h }), m) : m, in);
     only_covers = before;
+    job = job_before;
     layer = drawn.below;
     const size_t count = (size_t)drawn.at.wide * drawn.at.high;
     struct mask mask = { drawn.at, malloc(count + 1) };
@@ -560,7 +629,7 @@ static struct mask cut_by(const struct node *from, const struct node *n, struct 
 }
 
 static void draw_kind(const struct node *n, struct matrix m, struct sight in) {
-    struct shape shape = { .detail = scale_of(m) };
+    struct shape shape = { .detail = job == MEASURES ? 1000 : scale_of(m) };
     if (outline_of(n, &shape, in)) {
         draw_outline(n, &shape, m, in);
         shape_free(&shape);
@@ -582,11 +651,13 @@ static void draw_kind(const struct node *n, struct matrix m, struct sight in) {
         draw_view(n, moved, extent_of(n, 0, in, in.w), extent_of(n, 1, in, in.h));
         break;
     case W_use: {
-        const struct node *c = n->first;
+        const struct node *c = n->first, *found_before = found;
         if (c && c->style && c->style->display != W_none && (c->name == W_symbol || c->name == W_svg))
             draw_view(c, moved, size_of(n, W_width, in.w, extent_of(c, 0, in, in.w)), size_of(n, W_height, in.h, extent_of(c, 1, in, in.h)));
         else if (c)
             draw_part(c, moved, in);
+        if (found != found_before)   // nobody knows about the copy
+            found = n;
         break;
     }
     case W_text:
@@ -601,7 +672,9 @@ static void draw_kind(const struct node *n, struct matrix m, struct sight in) {
 static void draw_part(const struct node *n, struct matrix m, struct sight in) {
     static int FLEETING depth;
     const struct style *s = n->style;
-    if (n->kind != ELEMENT || n->space != SVG || !s || s->display == W_none || s->opacity <= 0 || depth > 60 || !layer->clip.wide || !layer->clip.high)
+    if (n->kind != ELEMENT || n->space != SVG || !s || s->display == W_none || depth > 60)
+        return;
+    if (job != MEASURES && ((job == DRAWS && s->opacity <= 0) || !layer->clip.wide || !layer->clip.high))
         return;
     const struct token *clip = s->clip_path.at;
     const char *by_mask = node_value(n, W_mask);
@@ -614,8 +687,8 @@ static void draw_part(const struct node *n, struct matrix m, struct sight in) {
     struct clip before = { 0 };
     struct mask left = { 0 };
     struct layer own;
-    const int is_layer = !only_covers && (s->opacity < 1 || (mask && mask->name == W_mask));
-    if (cut && cut->name == W_clippath)
+    const int is_layer = job == DRAWS && !only_covers && (s->opacity < 1 || (mask && mask->name == W_mask)), is_cut = job != MEASURES && cut && cut->name == W_clippath;
+    if (is_cut)
         before = clip_to_mask(cut_by(cut, n, m, in));
     if (is_layer) {
         if (mask && mask->name == W_mask)
@@ -630,9 +703,85 @@ static void draw_part(const struct node *n, struct matrix m, struct sight in) {
             layer_end(s->opacity, NULL);
         free(left.cover);
     }
-    if (cut && cut->name == W_clippath)
+    if (is_cut)
         clip_back(before);
     depth--;
+}
+
+// The way from the numbers of a part to those of the area that the whole drawing has. Also says how big the drawing around it is.
+static struct matrix way_out(const struct node *n, struct sight *in, struct area area) {
+    if (!n->parent || n->parent->space != SVG || n->name == W_foreignobject) {
+        *in = (struct sight){ area.wide, area.high };
+        return matrix_then(view_of(n, in), (struct matrix){ 1, 0, 0, 1, area.x, area.y });
+    }
+    struct matrix m = way_out(n->parent, in, area);
+    if (n->style)
+        m = matrix_then(turns_of(n->style, (struct area){ 0, 0, in->w, in->h }), m);
+    if (n->name != W_svg)
+        return m;
+    m = matrix_then((struct matrix){ 1, 0, 0, 1, size_of(n, W_x, in->w, 0), size_of(n, W_y, in->h, 0) }, m);
+    *in = (struct sight){ extent_of(n, 0, *in, in->w), extent_of(n, 1, *in, in->h) };
+    return matrix_then(view_of(n, in), m);
+}
+
+int svg_measure(const struct node *n, struct area *own, struct matrix *out) {
+    const struct node *svg = n;
+    while (svg && svg->space == SVG && !(svg->name == W_svg && svg->box))
+        svg = svg->parent;
+    if (!svg || svg->space != SVG)
+        return 0;
+    const struct area area = inside_page(svg->box);
+    struct sight in = { 0 };
+    *out = way_out(n, &in, area);
+    reach = (struct edges){ INFINITY, INFINITY, -INFINITY, -INFINITY };
+    job = MEASURES;
+    const struct node *text = n;
+    while (text->space == SVG && text->name != W_text && text->parent)
+        text = text->parent;
+    only = text != n && text->space == SVG && text->name == W_text && text->style ? n : NULL;
+    if (n->name == W_svg)
+        draw_all(n, same_place, in);
+    else if (n->style)
+        draw_kind(only ? text : n, same_place, in);
+    only = NULL;
+    job = DRAWS;
+    *own = reach.right >= reach.left ? (struct area){ reach.left, reach.top, reach.right - reach.left, reach.bottom - reach.top } : (struct area){ 0 };
+    return 1;
+}
+
+float svg_length(const struct node *n, float at, struct point *point) {
+    struct sight in = { 0 };
+    struct shape s = { .detail = 8 };
+    float length = 0;
+    const struct node *svg = n;
+    while (svg->parent && svg->parent->space == SVG)
+        svg = svg->parent;
+    way_out(n, &in, svg->box ? inside_page(svg->box) : (struct area){ 0 });
+    *point = (struct point){ 0 };
+    if (!outline_of(n, &s, in) || !s.points.count)
+        return 0;
+    int is_there = at == NOTHING;
+    for (size_t p = 0; p < s.parts.count; p++) {
+        const size_t start = s.parts.items[p].start, end = p + 1 < s.parts.count ? s.parts.items[p + 1].start : s.points.count;
+        for (size_t i = start; i + !s.parts.items[p].closed < end; i++) {
+            const struct point a = s.points.items[i], b = s.points.items[i + 1 < end ? i + 1 : start];
+            const float step = hypotf(b.x - a.x, b.y - a.y), part = step > 0 ? max2(0, min2(1, (at - length) / step)) : 0;
+            if (!is_there)
+                *point = (struct point){ a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part };
+            length += step;
+            is_there |= length >= at;
+        }
+    }
+    shape_free(&s);
+    return length;
+}
+
+struct node *svg_find(const struct node *svg, struct area area, float w, float h) {
+    found = NULL;
+    job = FINDS;
+    paint_svg(svg, area, w, h);
+    job = DRAWS;
+    return (struct node *)found;
 }
 
 void paint_svg(const struct node *svg, struct area area, float w, float h) {
@@ -654,11 +803,14 @@ uint32_t *svg_dots(struct node *svg, int w, int h) {
     else  // then all of it gets bigger or smaller
         own_w = own_w == NOTHING ? w : own_w, own_h = own_h == NOTHING ? h : own_h;
     const int before = only_covers;
+    const typeof(job) job_before = job;
     only_covers = 0;
+    job = DRAWS;
     layer_start(&all, (struct dots){ 0, 0, w, h });
     paint_svg(svg, (struct area){ 0, 0, w, h }, own_w, own_h);
     layer = all.below;
     only_covers = before;
+    job = job_before;
     return all.dots;
 }
 

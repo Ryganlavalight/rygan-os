@@ -279,6 +279,7 @@ static struct look look_at(const struct box *b, struct move m) {
 }
 
 struct area inside_window(const struct box *b) { return look_at(b, move_of(b)).content; }
+struct area inside_page(const struct box *b) { return look_at(b, (struct move){ 0, 0 }).content; }
 struct area outside_window(const struct box *b) { return look_at(b, move_of(b)).outer; }
 struct area look_inside(const struct box *b) { return look_at(b, move_of(b)).inner; }
 
@@ -664,8 +665,12 @@ static void paint_content(const struct box *b) {
         paint_mark(b->marker, b->parent->style, area.x, area.y, area.wide);
         return;
     }
-    if (finding)
+    if (finding) {
+        struct node *in = b->node && !b->part && b->node->space == SVG ? svg_find(b->node, on_dots(b, area), area.wide, area.high) : NULL;
+        if (in)
+            ADD(&paint_all_there) = found = in;
         return;
+    }
     if (b->is_missing) {             // a sheet of paper with a corner missing
         const uint32_t grey = 0xffa3a3a3;
         const float x = roundf(area.x), y = roundf(area.y);

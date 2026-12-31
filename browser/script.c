@@ -63,6 +63,19 @@ static void note_lost(JSContext *ctx, JSValueConst promise, JSValueConst reason,
 
 extern const char prelude_js[], prelude_js_end[];
 
+// The browser's own scripts are only read for the first page. The others get what came out of that.
+static JSValue run_prelude(JSContext *ctx) {
+    static uint8_t *known;
+    static size_t known_size;
+    JSValue code = known ? JS_ReadObject(ctx, known, known_size, JS_READ_OBJ_BYTECODE)
+                         : JS_Eval(ctx, prelude_js, prelude_js_end - prelude_js, "browser", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+    uint8_t *made = known || JS_IsException(code) ? NULL : JS_WriteObject(ctx, &known_size, code, JS_WRITE_OBJ_BYTECODE);
+    if (made && (known = malloc(known_size)))
+        memcpy(known, made, known_size);
+    js_free(ctx, made);
+    return JS_IsException(code) ? code : JS_EvalFunction(ctx, code);
+}
+
 static void install(JSContext *ctx, const char *name, size_t length, JSValueConst object) {
     static const struct functions *const files[] = { script_functions, object_functions, live_functions, value_functions, place_functions, look_functions, window_functions,
                                                   load_functions, event_functions, net_functions };
@@ -104,7 +117,7 @@ JSContext *scripts_start(void) {
     style_prepare();
     started = clock_now();
     JS_SetStripInfo(runtime, JS_STRIP_SOURCE);   // functions of a browser don't show how they're made
-    const JSValue make = JS_Eval(ctx, prelude_js, prelude_js_end - prelude_js, "browser", JS_EVAL_TYPE_GLOBAL), native = JS_NewObject(ctx);
+    const JSValue make = run_prelude(ctx), native = JS_NewObject(ctx);
     install(ctx, "native", 6, native);
     JS_DefinePropertyValueStr(ctx, native, "install", JS_NewCFunction(ctx, install_all, "install", 2), JS_PROP_C_W_E);
     const JSValue window = JS_GetGlobalObject(ctx);
@@ -122,10 +135,12 @@ JSContext *scripts_start(void) {
     JS_FreeValue(ctx, make);
     JS_FreeValue(ctx, native);
     JS_FreeValue(ctx, window);
+    looks_watch(1);
     return ctx;
 }
 
 void scripts_stop(void) {
+    looks_watch(0);
     objects_stop();
     modules_stop();
     net_forget();
@@ -144,6 +159,7 @@ void scripts_stop(void) {
 
 // What waits for its turn, like what's behind an await, comes when nothing else runs any more.
 static void work(void) {
+    depth++;                     // nothing in there starts this once more
     do {
         while (!is_off && engine_work(scripts))
             ;
@@ -153,6 +169,7 @@ static void work(void) {
             script_tell(HOOK_error, 3, (JSValue[]){ JS_NewString(scripts, "unhandledrejection"), reason, promise });
         }
     } while (!is_off && engine_work(scripts));
+    depth--;
 }
 
 // Everything that runs has one of these before it, and one after it.
@@ -173,14 +190,17 @@ void script_failed(void) {
         script_tell(HOOK_error, 2, (JSValue[]){ JS_NewString(scripts, "error"), error });
 }
 
-void script_tell(enum hook hook, int count, JSValue *args) {
+JSValue script_ask(enum hook hook, int count, JSValue *args) {
     const JSValue result = JS_Call(scripts, hooks[hook], JS_UNDEFINED, count, (JSValueConst *)args);
     for (int i = 0; i < count; i++)
         JS_FreeValue(scripts, args[i]);
-    if (JS_IsException(result))
-        JS_FreeValue(scripts, JS_GetException(scripts));
-    JS_FreeValue(scripts, result);
+    if (!JS_IsException(result))
+        return result;
+    JS_FreeValue(scripts, JS_GetException(scripts));
+    return JS_UNDEFINED;
 }
+
+void script_tell(enum hook hook, int count, JSValue *args) { JS_FreeValue(scripts, script_ask(hook, count, args)); }
 
 JSValue script_hook(enum hook hook, int count, JSValue *args) {
     begin();

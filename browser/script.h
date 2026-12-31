@@ -26,7 +26,7 @@ void scripts_leave(void);        // another page comes now, so this one's script
 
 // Functions in js/end.js that the browser calls.
 #define HOOKS(X) X(error) X(make_error) X(fire) X(tick) X(frame) X(look) X(resolve) X(changed) X(custom) X(moved) X(sheet) X(input) X(details) \
-                 X(answered) X(leave)
+                 X(answered) X(leave) X(motion)
 enum hook {
 #define X(name) HOOK_##name,
     HOOKS(X)
@@ -34,8 +34,10 @@ enum hook {
     HOOK_COUNT
 };
 JSValue script_hook(enum hook hook, int count, JSValue *args);  // calls one, and then everything that waits for its turn. Frees the arguments
-void script_tell(enum hook hook, int count, JSValue *args);     // the same without the rest, for hooks that only remember something
+JSValue script_ask(enum hook hook, int count, JSValue *args);   // the same without the rest: nothing of the page runs in there
+void script_tell(enum hook hook, int count, JSValue *args);
 JSValue script_error(JSContext *ctx, const char *name, const char *message);  // throws a DOMException
+void looks_watch(int is_on);      // tells scripts when parts look different
 char *script_sheet(struct node *n, size_t *length);  // the rules that scripts have made of it. NULL is for those that don't belong to a part
 void script_failed(void);        // nobody caught the error that just happened, so the page gets to know
 

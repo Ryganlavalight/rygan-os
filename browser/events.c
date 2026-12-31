@@ -1,5 +1,6 @@
 // Scripts get to know what someone does with the mouse and the keys, and can do the same things themselves. See js/input.js.
 #include "script.h"
+#include <bearssl.h>
 #include <stdio.h>
 #include <sys/random.h>
 
@@ -74,8 +75,29 @@ FUNCTION(get_random) {           // so many bytes that nobody can guess
     return result;
 }
 
+FUNCTION(get_digest) {           // of these bytes, like "SHA-256" makes it. Nothing if it doesn't know that way
+    static const struct { const char *name; const br_hash_class *way; } ways[] = { { "SHA-1", &br_sha1_vtable }, { "SHA-256", &br_sha256_vtable },
+                                                                                    { "SHA-384", &br_sha384_vtable }, { "SHA-512", &br_sha512_vtable } };
+    (void)this, (void)argc;
+    size_t length;
+    const char *name = JS_ToCString(ctx, argv[0]);
+    const uint8_t *bytes = bytes_in(ctx, argv[1], &length);
+    JSValue result = JS_UNDEFINED;
+    for (size_t i = 0; name && bytes && i < sizeof ways / sizeof *ways; i++)
+        if (!strcasecmp(name, ways[i].name)) {
+            br_hash_compat_context c;
+            uint8_t digest[64];
+            ways[i].way->init(&c.vtable);
+            ways[i].way->update(&c.vtable, bytes, length);
+            ways[i].way->out(&c.vtable, digest);
+            result = JS_NewArrayBufferCopy(ctx, digest, ways[i].way->desc >> BR_HASHDESC_OUT_OFF & BR_HASHDESC_OUT_MASK);
+        }
+    JS_FreeCString(ctx, name);
+    return result;
+}
+
 const struct functions event_functions[] = {
     FUNCTIONS("native", JS_CFUNC_DEF("focus", 2, give_focus), JS_CFUNC_DEF("follow", 1, follow_link_of), JS_CFUNC_DEF("isAbove", 1, is_above_page),
-              JS_CFUNC_DEF("measure", 2, measure_text), JS_CFUNC_DEF("random", 1, get_random)),
+              JS_CFUNC_DEF("measure", 2, measure_text), JS_CFUNC_DEF("random", 1, get_random), JS_CFUNC_DEF("digest", 2, get_digest)),
     { 0 }
 };

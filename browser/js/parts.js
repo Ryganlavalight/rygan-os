@@ -78,7 +78,7 @@ function toldToggle(node, isOpened = hasAttribute(node, 'open')) {  // if it cha
 }
 const tellToggle = (node, isOpened) => fire(node, 'beforetoggle', { cancelable: isOpened, oldState: isOpened ? 'closed' : 'open', newState: isOpened ? 'open' : 'closed' }, window.ToggleEvent);
 
-for (const kind of [HTMLElement, SVGElement])
+for (const kind of [HTMLElement, SVGElement, MathMLElement])
     show(kind.prototype, {
         focus({ preventScroll = false } = {}) {
             if (native.focus(this, true) && !preventScroll)
@@ -208,8 +208,12 @@ show(HTMLElement.prototype, {
     },
 });
 // What a button does with another part. New pages say it with "command", and others with "popovertarget".
+const targetOfButton = (button, name) => {  // a script can say which part that is, or the attribute has its id
+    const id = getAttribute(button, name);
+    return id === null ? null : id === '' ? store(button)[name] ?? null : button.getRootNode().getElementById?.(id) ?? null;
+};
 function useButton(button) {
-    const target = name => button.getRootNode().getElementById?.(getAttribute(button, name)) ?? null;
+    const target = name => targetOfButton(button, name);
     if (hasAttribute(button, 'commandfor')) {
         const node = target('commandfor'), command = getAttribute(button, 'command') ?? '';
         if (!node || !fire(node, 'command', { cancelable: true, source: button, command }, CommandEvent))
@@ -231,7 +235,7 @@ function closePopovers(target) { // someone clicked there
     while (nodeKind(button) === 1 && !hasAttribute(button, 'popovertarget') && !hasAttribute(button, 'commandfor'))
         button = parentOf(button);
     for (const { node } of openPopovers())
-        if (!belongsTo(node, target) && !(nodeKind(button) === 1 && [getAttribute(button, 'popovertarget'), getAttribute(button, 'commandfor')].includes(node.id)))
+        if (!belongsTo(node, target) && !(nodeKind(button) === 1 && [targetOfButton(button, 'popovertarget'), targetOfButton(button, 'commandfor')].includes(node)))
             node.hidePopover();
 }
 const openDialogs = () => Array.prototype.filter.call(document.querySelectorAll('dialog[open]'), isOpen);
@@ -363,7 +367,7 @@ class MediaError {}
 class TimeRanges { get length() { return 0; } start() { fail('IndexSizeError', 'There are no ranges.'); } end() { this.start(); } }
 class TextTrackList extends EventTarget { get length() { return 0; } }
 share({ MediaError, TimeRanges, TextTrackList });
-native.reflect(HTMLMediaElement.prototype, 'string', 'preload crossOrigin=crossorigin');
+native.reflect(HTMLMediaElement.prototype, 'string', 'preload');
 native.reflect(HTMLMediaElement.prototype, 'switch', 'autoplay loop controls defaultMuted=muted');
 native.reflect(html.HTMLVideoElement.prototype, 'string', 'poster');
 native.reflect(html.HTMLVideoElement.prototype, 'number', 'width height');
@@ -453,8 +457,6 @@ show(html.HTMLImageElement.prototype, {
     get x() { return placeOf(this).x + window.scrollX; },
     get y() { return placeOf(this).y + window.scrollY; },
     get currentSrc() { return native.picture(this)[3]; },
-    get crossOrigin() { return getAttribute(this, 'crossorigin'); },
-    set crossOrigin(value) { if (value === null) removeAttribute(this, 'crossorigin'); else setAttribute(this, 'crossorigin', value); },
     decode() {
         return new Promise((resolve, reject) => {
             const [isHere, width] = native.picture(this), broken = () => reject(new DOMException('The source image cannot be decoded.', 'EncodingError'));

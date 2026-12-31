@@ -169,15 +169,15 @@ build/engine/engine.a: Makefile $(QUICKJS) browser/engine.c browser/engine.h
 	ar rcs $@ build/engine/objects/*.o
 
 # The browser is a standard program, too: RYGAN keeps it away from everything else, as nobody knows what's in a web page.
-build/browser/cd/browser: Makefile $(wildcard browser/* browser/js/*) $(wildcard programs/*.h) $(STB) build/webp/webp.a build/engine/engine.a $(LIBERATION) $(DEJAVU)
+build/browser/cd/browser: Makefile $(wildcard browser/* browser/js/*) $(wildcard programs/*.h) $(STB) build/webp/webp.a build/engine/engine.a build/bearssl/bearssl.a $(LIBERATION) $(DEJAVU)
 	rm -rf build/browser build/fonts
 	mkdir -p build/browser/cd build/browser/objects
 	dpkg-deb -x $(LIBERATION) build/fonts
 	dpkg-deb -x $(DEJAVU) build/fonts
 	cd build/browser/objects && printf '%s\n' $(addprefix ../../../,$(filter-out browser/engine.c,$(wildcard browser/*.c)) browser/files.S) | xargs -P 4 -n 1 \
-		musl-gcc -O2 -Wall -Wextra -isystem ../.. -isystem ../../webp/src -isystem ../../engine -Wa,-I../../../browser \
+		musl-gcc -O2 -Wall -Wextra -isystem ../.. -isystem ../../webp/src -isystem ../../engine -isystem ../../bearssl/inc -Wa,-I../../../browser \
 		-Wa,-I../../../$(FONTS)/liberation -Wa,-I../../../$(FONTS)/dejavu -c
-	musl-gcc -static -no-pie -s -o $@ build/browser/objects/*.o build/webp/webp.a build/engine/engine.a -lm
+	musl-gcc -static -no-pie -s -o $@ build/browser/objects/*.o build/webp/webp.a build/engine/engine.a build/bearssl/bearssl.a -lm
 
 $(TCC):
 	mkdir -p build

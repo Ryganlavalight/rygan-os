@@ -4,6 +4,7 @@ form, frameset, h1, h2, h3, h4, h5, h6, header, hgroup, hr, legend, listing, mai
 search, section, summary, ul, xmp { display: block }
 [hidden], area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp, script, style, template, title, source, track,
 svg|style { display: none }
+@media (scripting: enabled) { noscript { display: none !important } }
 embed[hidden] { display: inline; height: 0; width: 0 }
 input[type=hidden i] { display: none !important }
 

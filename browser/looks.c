@@ -178,7 +178,7 @@ static int makes_sense(word property, struct tokens value) {
     for (const struct token *a = value.at; a < value.end; a++)
         if (a->kind == MARK && (a->name == '!' || a->name == ';'))
             return 0;
-    return value.at < value.end && (has_var(value) || style_try(property, value, &style));
+    return value.at < value.end && (has_var(value) || style_usual(property) || style_try(property, value, &style));
 }
 
 FUNCTION(clean_value) {          // the property and a value for it. Returns how a browser writes that, or nothing if it makes no sense
@@ -234,6 +234,18 @@ FUNCTION(read_declarations) {    // of a style attribute: [name, value, is impor
 }
 
 // The look of a part in the end.
+static void write_times(const float *times, int count, const char *unit, const char *usual, chars *to) {
+    for (int i = 0; i < count; i++) {
+        add(to, i ? ", " : "");
+        if (times[i] == INFINITY)
+            add(to, "infinite");
+        else
+            add_number(to, times[i], unit);
+    }
+    if (!count)
+        add(to, usual);
+}
+
 static void write_length(struct length l, chars *to) {
     static const char *const names[] = { [AUTO] = "auto", [NONE] = "none", [MIN_CONTENT] = "min-content", [MAX_CONTENT] = "max-content", [FIT_CONTENT] = "fit-content", [STRETCH] = "stretch" };
     float px, part;
@@ -627,13 +639,30 @@ static void write_look(const struct style *s, const struct box *b, word property
     case W_tab_size:
         add_number(to, s->tab_size, "");
         return;
-    case W_animation_name:
-        add(to, s->animation ? word_text(s->animation) : "none");
+    case W_transition_property: case W_animation_name: {
+        const struct motions *m = property == W_transition_property ? &s->change : &s->act;
+        for (int i = 0; i < m->name_count; i++)
+            add(to, i ? ", " : ""), add(to, word_text(m->names[i]));
+        if (!m->name_count)
+            add(to, property == W_transition_property ? "all" : "none");
+        return;
+    }
+    case W_transition_duration:
+        write_times(s->change.times, s->change.time_count, "s", "0s", to);
+        return;
+    case W_transition_delay:
+        write_times(s->change.delays, s->change.delay_count, "s", "0s", to);
+        return;
+    case W_animation_duration:
+        write_times(s->act.times, s->act.time_count, "s", "0s", to);
+        return;
+    case W_animation_delay:
+        write_times(s->act.delays, s->act.delay_count, "s", "0s", to);
+        return;
+    case W_animation_iteration_count:
+        write_times(s->act.counts, s->act.counts_count, "", "1", to);
         return;
     // What never happens here, or doesn't matter:
-    case W_transition:
-        add(to, "all 0s ease 0s");
-        return;
     case W_will_change: case W_touch_action: case W_user_select: case W_scrollbar_gutter: case W_scrollbar_width: case W_scrollbar_color: case W_caret_color: case W_accent_color:
         add(to, "auto");
         return;
@@ -663,13 +692,117 @@ FUNCTION(get_look) {             // a part, "" or "::before" and the like, and a
         const word w = word_known(name, strlen(name));
         write_tokens(w ? style_variable(s, w) : (struct tokens){ 0 }, W_NONE, &text);
     } else if (s) {
-        write_look(s, *pseudo ? NULL : n->box, style_name(word_of(name, strlen(name))), &text);
+        const word property = word_of(name, strlen(name));
+        const char *usual = style_usual(property);
+        if (usual)
+            add(&text, usual);
+        else
+            write_look(s, *pseudo ? NULL : n->box, style_name(property), &text);
     }
     if (n && !s && *pseudo && !strcmp(name, "content"))
         add(&text, "none");
     JS_FreeCString(ctx, pseudo);
     JS_FreeCString(ctx, name);
     return text_from(ctx, &text);
+}
+
+// Nothing moves in this browser. But scripts wait for the end of changes and animations, so they get to know what begins and how long it would take.
+static struct { const struct style *before, *after; JSValue part, list; uint32_t count; int i; } change;
+
+static int can_move(word property, const char *value) {  // whether there's something between two values of it
+    static const word can[] = { W_visibility, W_color, W_font_size, W_font_weight, W_line_height, W_background_position, W_background_size, W_box_shadow, W_transform, W_translate,
+        W_rotate, W_scale, W_transform_origin, W_object_position, W_filter, W_clip_path, W_vertical_align, W_z_index, W_order, W_column_count, W_fill, W_stroke,
+        W_border_top_left_radius, W_border_top_right_radius, W_border_bottom_left_radius, W_border_bottom_right_radius, 0 };
+    const struct field *f = style_field(property);
+    if (f && f->kind != WORDS_ONLY)
+        return f->kind != LENGTH_ || is_digit(*value) || *value == '-' || *value == 'c';  // not "auto" or "none"
+    for (const word *w = can; *w; w++)
+        if (*w == property)
+            return 1;
+    return 0;
+}
+
+static void add_motion(const struct motions *m, int i, word name) {
+    JSContext *ctx = scripts;
+    const double time = motion_time(m->times, m->time_count, i, 0), delay = motion_time(m->delays, m->delay_count, i, 0);
+    const JSValue values[] = { JS_DupValue(ctx, change.part), JS_NewString(ctx, word_text(name)), JS_NewFloat64(ctx, round(time * 1e6) / 1e6),
+                               JS_NewFloat64(ctx, round(delay * 1e6) / 1e6), JS_NewFloat64(ctx, motion_time(m->counts, m->counts_count, i, 1)) };
+    for (int v = 0; v < 5; v++)
+        JS_DefinePropertyValueUint32(ctx, change.list, change.count++, values[v], JS_PROP_C_W_E);
+}
+
+static int is_text_color(const struct style *s, word property) {
+    const struct field *f = style_field(property);
+    return f && f->kind == COLOR_ && *(const uint32_t *)((const char *)s + f->offset) == s->color;
+}
+
+static void note_change(word property) {
+    const struct motions *m = &change.after->change;
+    chars before = { 0 }, after = { 0 };
+    for (int later = change.i + 1; later < m->name_count; later++)
+        if (style_covers(m->names[later] == W_all ? 0 : m->names[later], property))
+            return;
+    if (is_text_color(change.before, property) && is_text_color(change.after, property))  // only what it's the color of has changed
+        return;
+    write_look(change.before, NULL, property, &before);
+    write_look(change.after, NULL, property, &after);
+    ADD(&before) = ADD(&after) = 0;
+    if (strcmp(before.items, after.items) && can_move(property, before.items) && can_move(property, after.items))
+        add_motion(m, change.i, property);
+    free(before.items);
+    free(after.items);
+}
+
+static uint64_t known_animations;    // which ones there were the last time
+
+static void looks_changed(const struct looked *seen, size_t count, int has_animations) {
+    static const word everything[] = { W_all };
+    uint64_t hash = 0;
+    change.list = JS_NewArray(scripts);
+    change.count = 0;
+    for (size_t i = 0; i < count; i++) {
+        change.before = seen[i].style, change.after = seen[i].node->style;
+        const struct motions *m = change.after ? &change.after->change : NULL;
+        if (!m || !m->time_count || change.before->display == W_none || change.after->display == W_none)
+            continue;
+        const word *names = m->name_count ? m->names : everything;
+        change.part = JS_UNDEFINED;
+        for (change.i = 0; change.i < max2(m->name_count, 1); change.i++) {
+            const float time = motion_time(m->times, m->time_count, change.i, 0);
+            if (names[change.i] == W_none || time + motion_time(m->delays, m->delay_count, change.i, 0) <= 0)
+                continue;
+            if (JS_IsUndefined(change.part))
+                change.part = object_of(scripts, seen[i].node);
+            style_compare(change.before, change.after, names[change.i] == W_all ? 0 : names[change.i], note_change);
+        }
+        JS_FreeValue(scripts, change.part);
+    }
+    const JSValue changes = change.count ? change.list : (JS_FreeValue(scripts, change.list), JS_UNDEFINED);
+    for (const struct node *n = has_animations ? now.page.root : NULL; n; n = node_next(n, NULL))
+        for (int i = 0; n->style && n->style->display != W_none && i < n->style->act.name_count; i++)
+            hash = (hash ^ (uintptr_t)n ^ (uint64_t)n->style->act.names[i] << 40) * 0x9e3779b97f4a7c15, hash ^= hash >> 32;
+    JSValue acts = JS_UNDEFINED;
+    if (hash != known_animations) {
+        known_animations = hash;
+        acts = change.list = JS_NewArray(scripts);
+        change.count = 0;
+        for (struct node *n = has_animations ? now.page.root : NULL; n; n = node_next(n, NULL))
+            if (n->style && n->style->display != W_none && n->style->act.name_count) {
+                change.part = object_of(scripts, n);
+                for (int i = 0; i < n->style->act.name_count; i++)
+                    if (n->style->act.names[i] != W_none && css_frames(n->style->act.names[i]))
+                        add_motion(&n->style->act, i, n->style->act.names[i]);
+                JS_FreeValue(scripts, change.part);
+            }
+    }
+    if (JS_IsUndefined(changes) && JS_IsUndefined(acts))
+        return;
+    script_tell(HOOK_motion, 2, (JSValue[]){ changes, acts });
+}
+
+void looks_watch(int is_on) {
+    known_animations = 0;
+    style_watcher = is_on ? looks_changed : NULL;
 }
 
 static void add_parts(JSContext *ctx, JSValue list, uint32_t *count, word property) {
@@ -685,7 +818,7 @@ FUNCTION(get_parts) {            // of a property like margin. Of all others, on
     const char *name = JS_ToCString(ctx, argv[0]);
     if (!name)
         return JS_EXCEPTION;
-    const word property = style_name(word_of(name, strlen(name)));
+    const word wanted = word_of(name, strlen(name)), property = style_usual(wanted) ? wanted : style_name(wanted);
     uint32_t count = 0;
     JS_FreeCString(ctx, name);
     if (!property)
@@ -747,6 +880,9 @@ FUNCTION(get_properties) {       // the names of all that this browser knows
         if (style_name(word_of(old, length)) != W_NONE && word_of(old, length) >= WORD_COUNT)
             JS_DefinePropertyValueUint32(ctx, list, count++, JS_NewStringLen(ctx, old, length), JS_PROP_C_W_E);
     }
+    for (const struct unused *u = style_unused; u->names; u++)
+        for (const char *at = u->names; *at; at += strcspn(at, " "), at += *at == ' ')
+            JS_DefinePropertyValueUint32(ctx, list, count++, JS_NewStringLen(ctx, at, strcspn(at, " ")), JS_PROP_C_W_E);
     return list;
 }
 

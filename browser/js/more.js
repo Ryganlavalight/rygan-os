@@ -23,6 +23,21 @@ class Crypto {
     }
 }
 const cryptoObject = create(Crypto.prototype);
+class SubtleCrypto {             // shortcut: only fingerprints of data, which logins need. Add keys when a page that matters wants them
+    constructor() { illegal(); }
+    async digest(way, data) {
+        const name = typeof way === 'object' ? way.name : `${way}`;
+        return native.digest(name, new Uint8Array(bytesIn(data))) ?? fail('NotSupportedError', `Unrecognized name: ${name}`);
+    }
+}
+for (const name of ['decrypt', 'deriveBits', 'deriveKey', 'encrypt', 'exportKey', 'generateKey', 'importKey', 'sign', 'unwrapKey', 'verify', 'wrapKey'])
+    defineProperty(SubtleCrypto.prototype, name, { value: { async [name]() { fail('NotSupportedError', 'RYGAN can\'t do that yet.'); } }[name], writable: true, enumerable: true, configurable: true });
+const isSafe = /^https:|^http:\/\/(localhost|127\.)/.test(location.href);
+if (isSafe) {                    // like in other browsers, only pages that nobody can have changed on the way have it
+    const subtle = create(SubtleCrypto.prototype);
+    defineProperty(Crypto.prototype, 'subtle', { get() { return subtle; }, enumerable: true, configurable: true });
+    share({ SubtleCrypto });
+}
 share({ Crypto });
 
 // Messages between parts of a page. Each one is told on its own, a little later.
@@ -334,7 +349,7 @@ show(window, {
     },
     get crypto() { return cryptoObject; }, get navigator() { return navigator; }, get clientInformation() { return navigator; }, get performance() { return performance; },
     set performance(value) { defineProperty(window, 'performance', { value, writable: true, enumerable: true, configurable: true }); },
-    get closed() { return false; }, get length() { return 0; }, get frameElement() { return null; }, get isSecureContext() { return /^https:|^http:\/\/(localhost|127\.)/.test(location.href); },
+    get closed() { return false; }, get length() { return 0; }, get frameElement() { return null; }, get isSecureContext() { return isSafe; },
     get crossOriginIsolated() { return false; }, get external() { return {}; },
 });
 assign(window, { name: '', opener: null, status: '', event: undefined });

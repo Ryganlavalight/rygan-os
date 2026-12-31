@@ -33,11 +33,27 @@ struct module *module_of(const char *address) {
     return m;
 }
 
+static void add_need(struct module *m, struct module *need) {
+    if (m->need_count == m->need_room) {
+        struct module **more = pool_take(&page_pool, (m->need_room * 2 + 8) * sizeof *more);
+        if (m->need_count)
+            memcpy(more, m->needs, m->need_count * sizeof *more);
+        m->needs = more;
+        m->need_room = m->need_room * 2 + 8;
+    }
+    m->needs[m->need_count++] = need;
+}
+
 static void read_module(struct module *m, const char *text, size_t length) {
     struct module *before = reading;
     reading = m;
     m->read = engine_module(scripts, text, length, m->address);
     reading = before;
+    int i = 0;
+    for (JSModuleDef *need; m->read && (need = engine_need(m->read, i++));)  // module_needs() doesn't hear of those that have been read already
+        for (struct module *one = modules; one; one = one->next)
+            if (one->read == need)
+                add_need(m, one);
     if (m->read)
         engine_set_kind(scripts, m->read, m->attributes);
     else
@@ -56,14 +72,7 @@ void module_needs(const char *address, JSValueConst attributes) {
     struct module *m = module_of(address);
     if (!m->read && JS_IsUndefined(m->attributes))
         m->attributes = JS_DupValue(scripts, attributes);
-    if (reading->need_count == reading->need_room) {
-        struct module **more = pool_take(&page_pool, (reading->need_room * 2 + 8) * sizeof *more);
-        if (reading->need_count)
-            memcpy(more, reading->needs, reading->need_count * sizeof *more);
-        reading->needs = more;
-        reading->need_room = reading->need_room * 2 + 8;
-    }
-    reading->needs[reading->need_count++] = m;
+    add_need(reading, m);
 }
 
 static void look_at_file(struct module *m) {
@@ -111,19 +120,22 @@ static int look_through(struct module *m, int connects) {  // the state of this 
             m->error = JS_DupValue(scripts, m->needs[i]->error);
         }
     }
-    if (connects && !m->is_connected)
-        m->is_connected = engine_connect(scripts, m->read);
+    if (connects && !m->is_connected && !(m->is_connected = engine_connect(scripts, m->read))) {
+        JS_ThrowTypeError(scripts, "%s can't be put together with what it needs", m->address);
+        m->error = JS_GetException(scripts);
+        m->is_broken = 1;
+        return -1;
+    }
     return state;
 }
 
 int module_state(struct module *m) {
     walk++;
     const int state = look_through(m, 0);
-    if (state > 0 && !m->is_connected) {
-        walk++;
-        look_through(m, 1);
-    }
-    return state;
+    if (state <= 0 || m->is_connected)
+        return state;
+    walk++;
+    return look_through(m, 1);
 }
 
 void module_run(struct module *m) {
@@ -140,7 +152,7 @@ void module_run(struct module *m) {
 
 // Called by the engine for names like "./tools.js", or "vue" if the page has a list of such names.
 char *module_address(JSContext *ctx, const char *from, const char *name) {
-    const JSValue address = script_hook(HOOK_resolve, 2, (JSValue[]){ JS_NewString(ctx, scheme_of(from) ? from : now.base), JS_NewString(ctx, name) });
+    const JSValue address = script_ask(HOOK_resolve, 2, (JSValue[]){ JS_NewString(ctx, scheme_of(from) ? from : now.base), JS_NewString(ctx, name) });
     const char *text = JS_IsString(address) ? JS_ToCString(ctx, address) : NULL;
     char *copy = text && *text ? js_strdup(ctx, text) : NULL;
     if (!copy)

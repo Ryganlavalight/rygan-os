@@ -394,18 +394,6 @@ static struct node *named_item(struct list *l, word name) {
     return NULL;
 }
 
-static JSValue get_named_item(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
-    (void)argc;
-    struct list *l = list_of(ctx, this);
-    size_t length;
-    const char *name = l ? JS_ToCStringLen(ctx, &length, argv[0]) : NULL;
-    if (!name)
-        return JS_EXCEPTION;
-    struct node *n = named_item(l, word_known(name, length));
-    JS_FreeCString(ctx, name);
-    return object_of(ctx, n);
-}
-
 // Fields with the same name are mostly round ones that belong together, so a form gives you all of them.
 static JSValue fields_named(JSContext *ctx, struct list *l, word name) {
     LIST(struct node *) found = { 0 };
@@ -418,6 +406,19 @@ static JSValue fields_named(JSContext *ctx, struct list *l, word name) {
         JS_SetPrototype(ctx, value, protos[LIST_RADIOS]);
     free(found.items);
     return value;
+}
+
+static JSValue get_named_item(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
+    (void)argc;
+    struct list *l = list_of(ctx, this);
+    size_t length;
+    const char *name = l ? JS_ToCStringLen(ctx, &length, argv[0]) : NULL;
+    if (!name)
+        return JS_EXCEPTION;
+    const word wanted = word_known(name, length);
+    JS_FreeCString(ctx, name);
+    const JSValue all = l->kind == LIST_FIELDS ? fields_named(ctx, l, wanted) : object_of(ctx, named_item(l, wanted));
+    return JS_IsUndefined(all) ? JS_NULL : all;
 }
 
 JSValue list_field(JSContext *ctx, JSValueConst owner, JSAtom name) {
@@ -605,7 +606,7 @@ const struct functions live_functions[] = {
     FUNCTIONS("Element Document", JS_CFUNC_MAGIC_DEF("getElementsByTagName", 1, find_list, LIST_TAGS),
               JS_CFUNC_MAGIC_DEF("getElementsByClassName", 1, find_list, LIST_CLASSES)),
     FUNCTIONS("Element", JS_CGETSET_MAGIC_DEF("classList", get_word_list, set_word_list, W_class)),
-    FUNCTIONS("HTMLElement SVGElement", JS_CGETSET_DEF("dataset", get_data, NULL)),
+    FUNCTIONS("HTMLElement SVGElement MathMLElement", JS_CGETSET_DEF("dataset", get_data, NULL)),
     FUNCTIONS("HTMLAnchorElement HTMLLinkElement", JS_CGETSET_MAGIC_DEF("relList", get_word_list, set_word_list, W_rel)),
     FUNCTIONS("HTMLIFrameElement", JS_CGETSET_MAGIC_DEF("sandbox", get_word_list, set_word_list, W_sandbox)),
     FUNCTIONS("Document", JS_CFUNC_MAGIC_DEF("getElementsByName", 1, find_list, LIST_NAMES), JS_CGETSET_MAGIC_DEF("links", get_list, NULL, LIST_LINKS),

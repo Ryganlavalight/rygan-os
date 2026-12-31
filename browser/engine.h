@@ -8,6 +8,7 @@ JSRuntime *engine_new(void);     // its memory comes from base.c, so all of it g
 
 // A module is a script that says which others it needs. These come from the web, so it has to wait until all of them are here.
 JSModuleDef *engine_module(JSContext *ctx, const char *text, size_t length, const char *address);  // reads it. NULL if it's broken
+JSModuleDef *engine_need(JSModuleDef *module, int i);        // the modules that one needs, one after the other, and then NULL
 int engine_connect(JSContext *ctx, JSModuleDef *module);     // with those that it needs. 0 if one of them isn't here
 JSValue engine_run(JSContext *ctx, JSModuleDef *module);     // returns a promise
 void engine_set_kind(JSContext *ctx, JSModuleDef *module, JSValueConst attributes);  // like { type: "json" }

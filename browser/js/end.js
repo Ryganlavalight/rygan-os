@@ -89,5 +89,6 @@ return {
     details: tellDetails,
     answered,
     leave,
+    motion,
 };
 })

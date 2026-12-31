@@ -59,6 +59,13 @@ struct tracks {
 struct areas { word *names; int columns, rows; };
 struct grid_line { int number, span; word name; };  // all of them are 0 for auto
 
+struct motions {                 // changes or animations, and how many seconds they take. If there are less of these than names, they start over
+    const word *names;
+    const float *times, *delays, *counts;
+    int name_count, time_count, delay_count, counts_count;
+};
+float motion_time(const float *list, int count, int i, float usual);
+
 struct ink { enum { NO_INK, INK, INK_CURRENT, INK_FROM } kind; uint32_t color; const char *address; size_t length; };  // for SVG
 struct counts { word name; int number; };
 
@@ -153,7 +160,7 @@ struct style {
     struct grid_line column[2], row[2];
     uint32_t stop_color;
     float stop_opacity;
-    word animation;
+    struct motions change, act;
     int animation_stays;
 };
 
@@ -169,6 +176,12 @@ const struct field *style_field(word property);          // NULL for all others
 const word *style_parts(word property);                  // of one that stands for several, like margin. NULL if it's only one
 word style_name(word property);
 int style_knows(word property);                          // whether it's one at all
+const char *style_usual(word property);                  // what one always is that doesn't matter here, or NULL if it's none of these
+extern const struct unused { const char *usual, *names; } style_unused[];  // all of those
+void style_compare(const struct style *a, const struct style *b, word group, void (*tell)(word property));  // tells what could be different. 0 is all
+int style_covers(word group, word property);             // whether one of them sets the other
+struct looked { struct node *node; const struct style *style; };                          // what a part looked like before
+extern void (*style_watcher)(const struct looked *seen, size_t count, int has_animations);  // gets to know that when it may have changed
 void style_prepare(void);                                // so that all of these work, even if the page has no styles yet
 struct tokens style_variable(const struct style *s, word name);  // like --color
 int style_try(word property, struct tokens value, struct style *style);  // returns 0 if the value makes no sense

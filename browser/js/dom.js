@@ -481,8 +481,13 @@ const svgValue = (element, name) => {   // like a.className.baseVal
     const value = { get baseVal() { return getAttribute(element, name) ?? ''; }, set baseVal(text) { setAttribute(element, name, text); }, get animVal() { return this.baseVal; } };
     return value;
 };
-share({ SVGElement });
-giveHandlers(SVGElement.prototype, handlerNames);
+class MathMLElement extends Element {}
+share({ SVGElement, MathMLElement });
+for (const kind of [SVGElement, MathMLElement]) {
+    giveHandlers(kind.prototype, handlerNames);
+    for (const name of ['tabIndex', 'nonce', 'autofocus'])
+        defineProperty(kind.prototype, name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name));
+}
 native.looks('svg', '', SVGElement.prototype);
-native.looks('math', '', Element.prototype);
+native.looks('math', '', MathMLElement.prototype);
 native.looks('other', '', Element.prototype);

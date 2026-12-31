@@ -28,11 +28,50 @@ static struct area on_page(const struct box *b) {  // with the parts of it that 
 
 FUNCTION(get_place) {            // [left, top, width, height] in the window, or nothing if it can't be seen
     (void)this, (void)argc;
+    const struct node *n = node_of(argv[0]);
     const struct box *b = box_of(node_of(argv[0]));
-    if (!b)
+    struct area a;
+    struct matrix m;
+    if (!b && n && n->space == SVG && node_root(n) == now.page.root && svg_measure(n, &a, &m)) {
+        const struct edges e = turned_edges((struct edges){ a.x, a.y, a.x + a.wide, a.y + a.high }, m);
+        for (b = NULL; !b; n = n->parent)
+            b = n->box;
+        a = turned_window(b, (struct area){ e.left, e.top, e.right - e.left, e.bottom - e.top });
+    } else if (b) {
+        a = turned_window(b, on_page(b));
+    } else {
         return JS_UNDEFINED;
-    const struct area a = turned_window(b, on_page(b));
+    }
     return list_of_numbers(ctx, (float[]){ a.x - paint_view.x, a.y - paint_view.y, a.wide, a.high }, 4);
+}
+
+FUNCTION(measure_svg) {          // [left, top, width, height] of a part of a drawing in its own numbers, and then the six numbers of the way to the window
+    (void)this, (void)argc;
+    const struct node *n = node_of(argv[0]);
+    struct area a;
+    struct matrix m;
+    page_settle();
+    if (!n || n->space != SVG || node_root(n) != now.page.root || !svg_measure(n, &a, &m))
+        return JS_UNDEFINED;
+    while (!n->box)
+        n = n->parent;
+    const struct area page = inside_page(n->box), window = turned_window(n->box, page);
+    const float x = page.wide ? window.wide / page.wide : 1, y = page.high ? window.high / page.high : 1;
+    m = matrix_then(m, (struct matrix){ x, 0, 0, y, window.x - paint_view.x - page.x * x, window.y - paint_view.y - page.y * y });
+    return list_of_numbers(ctx, (float[]){ a.x, a.y, a.wide, a.high, m.a, m.b, m.c, m.d, m.e, m.f }, 10);
+}
+
+FUNCTION(measure_line) {         // of a drawing: how long it is, or where it is after that much of it
+    (void)this, (void)argc;
+    const struct node *n = node_of(argv[0]);
+    struct point p;
+    double at = 0;
+    const int is_length = JS_IsUndefined(argv[1]);
+    if (!n || n->space != SVG || (!is_length && JS_ToFloat64(ctx, &at, argv[1])))
+        return JS_UNDEFINED;
+    page_settle();
+    const float length = svg_length(n, is_length ? NOTHING : max2(0, at), &p);
+    return is_length ? JS_NewFloat64(ctx, length) : list_of_numbers(ctx, (float[]){ p.x, p.y }, 2);
 }
 
 FUNCTION(get_visible) {          // the same without what's cut off: by the parts around it, up to one of them or null, and by [left, top, right, bottom]
@@ -409,6 +448,6 @@ const struct functions place_functions[] = {
               JS_CGETSET_MAGIC_DEF("scrollLeft", get_scroll, set_scroll, 0), JS_CGETSET_MAGIC_DEF("scrollTop", get_scroll, set_scroll, 1)),
     FUNCTIONS("native", JS_CFUNC_DEF("place", 1, get_place), JS_CFUNC_DEF("visible", 6, get_visible), JS_CFUNC_DEF("rectangles", 1, get_rectangles), JS_CFUNC_DEF("around", 1, get_around), JS_CFUNC_DEF("window", 0, get_window),
               JS_CFUNC_DEF("scroll", 2, scroll_window), JS_CFUNC_DEF("at", 2, find_at), JS_CFUNC_DEF("allAt", 2, find_all_at), JS_CFUNC_DEF("showPart", 3, show_part),
-              JS_CFUNC_DEF("seen", 1, get_seen), JS_CFUNC_DEF("isShown", 1, is_shown)),
+              JS_CFUNC_DEF("seen", 1, get_seen), JS_CFUNC_DEF("isShown", 1, is_shown), JS_CFUNC_DEF("svg", 1, measure_svg), JS_CFUNC_DEF("svgLine", 2, measure_line)),
     { 0 }
 };

@@ -191,7 +191,11 @@ static const struct { word name; uint16_t offset, size; } more_fields[] = {
     MORE(W_grid_column_start, column[0]), MORE(W_grid_column_end, column[1]), MORE(W_grid_row_start, row[0]), MORE(W_grid_row_end, row[1]),
     MORE(W_z_index, z), MORE(W_z_index, has_z), MORE(W_order, order), MORE(W_column_count, columns), MORE(W_line_clamp, line_clamp),
     MORE(W_aspect_ratio, ratio), MORE(W_aspect_ratio, ratio_auto), MORE(W_appearance, appearance), MORE(W_color_scheme, dark), MORE(W_tab_size, tab_size),
-    MORE(W_font_variant, small_caps), MORE(W_animation_name, animation), MORE(W_animation_fill_mode, animation_stays), MORE(W_paint_order, stroke_first),
+    MORE(W_font_variant, small_caps), MORE(W_animation_fill_mode, animation_stays),
+#define TIMES(name, member) MORE(name, member##s), MORE(name, member##_count)
+    TIMES(W_transition_property, change.name), TIMES(W_transition_duration, change.time), TIMES(W_transition_delay, change.delay),
+    TIMES(W_animation_name, act.name), TIMES(W_animation_duration, act.time), TIMES(W_animation_delay, act.delay),
+    MORE(W_animation_iteration_count, act.counts), MORE(W_animation_iteration_count, act.counts_count), MORE(W_paint_order, stroke_first),
     MORE(W_border_top_left_radius, radius[0]), MORE(W_border_top_left_radius, radius[1]), MORE(W_border_top_right_radius, radius[2]),
     MORE(W_border_top_right_radius, radius[3]), MORE(W_border_bottom_right_radius, radius[4]), MORE(W_border_bottom_right_radius, radius[5]),
     MORE(W_border_bottom_left_radius, radius[6]), MORE(W_border_bottom_left_radius, radius[7]),
@@ -231,7 +235,8 @@ static const struct { word name; const word *parts; } groups[] = {
     { W_grid_template, CHOICES(W_grid_template_rows, W_grid_template_columns, W_grid_template_areas) },
     { W_grid, CHOICES(W_grid_template, W_grid_auto_rows, W_grid_auto_columns, W_grid_auto_flow) },
     { W_columns, CHOICES(W_column_width, W_column_count) },
-    { W_animation, CHOICES(W_animation_name, W_animation_fill_mode) },
+    { W_animation, CHOICES(W_animation_name, W_animation_duration, W_animation_delay, W_animation_iteration_count, W_animation_fill_mode) },
+    { W_transition, CHOICES(W_transition_property, W_transition_duration, W_transition_delay) },
     { W_margin_block, CHOICES(W_margin_top, W_margin_bottom) }, { W_margin_inline, CHOICES(W_margin_left, W_margin_right) },
     { W_padding_block, CHOICES(W_padding_top, W_padding_bottom) }, { W_padding_inline, CHOICES(W_padding_left, W_padding_right) },
     { W_inset_block, CHOICES(W_top, W_bottom) }, { W_inset_inline, CHOICES(W_left, W_right) },
@@ -1436,28 +1441,100 @@ static int read_ratio(struct tokens *t, struct making *m) {
     return 1;
 }
 
-static int read_animation(struct tokens *t, struct making *m, int whole) {
-    static const word known[] = { W_infinite, W_alternate, W_linear, W_ease, W_ease_in, W_ease_out, W_ease_in_out, W_running, W_paused, W_none,
-                                  W_normal, W_reverse, W_backwards, W_step_end, W_step_start, 0 };
-    static const word stays[] = { W_forwards, W_both, 0 };
-    word w;
-    if (whole)
-        m->style->animation_stays = 0;
-    m->style->animation = 0;
-    for (; t->at < t->end; t->at++) {  // shortcut: only the first animation, keep a list when a page needs more
-        if (t->at->kind == MARK && t->at->name == ',')
-            t->at = t->end - 1;
-        else if (whole && read_word(t, stays, &w))
-            m->style->animation_stays = 1, t->at--;
-        else if (whole && read_word(t, known, &w))
-            t->at--;
-        else if (t->at->kind == NAME && t->at->name != W_none && !m->style->animation)
-            m->style->animation = word_small(t->at->text, t->at->length);
-        else if (t->at->kind == FUNCTION)
-            t->at += t->at->length + 1;
+// Lists that are the same are only kept once, so that the styles they're in can be the same, too.
+static struct { const void *items; size_t size; } kept[256];
+static const void *keep_list(const void *items, size_t size) {
+    uint32_t hash = 0;
+    for (size_t i = 0; i < size / sizeof(uint32_t); i++)
+        hash = (hash ^ ((const uint32_t *)items)[i]) * 0x9e3779b1, hash ^= hash >> 15;
+    typeof(*kept) *place = &kept[hash % (sizeof kept / sizeof *kept)];
+    if (place->size != size || memcmp(place->items, items, size)) {
+        void *copy = pool_take(&style_pool, size);
+        place->items = memcpy(copy, items, size);
+        place->size = size;
+    }
+    return place->items;
+}
+
+enum { MOST_MOTIONS = 32 };
+float motion_time(const float *list, int count, int i, float usual) { return count ? list[i % count] : usual; }
+
+static int read_time(struct tokens *t, float *seconds) {
+    if (t->at >= t->end || t->at->kind != SIZED || (t->at->name != W_s && t->at->name != W_ms))
+        return 0;
+    *seconds = t->at->number / (t->at->name == W_ms ? 1000 : 1);
+    t->at++;
+    return 1;
+}
+
+static int read_times(struct tokens *t, const float **list, int *count) {  // also how often: that's a number or "infinite"
+    float times[MOST_MOTIONS];
+    int found = 0;
+    while (t->at < t->end && found < MOST_MOTIONS) {
+        struct tokens one = css_split(t, ',');
+        const int is_endless = one.at < one.end && one.at->kind == NAME && one.at->name == W_infinite;
+        if (!read_time(&one, &times[found]))
+            times[found] = is_endless ? INFINITY : one.at < one.end && one.at->kind == NUMBER ? one.at->number : 0;
+        found++;
     }
     t->at = t->end;
+    *list = keep_list(times, found * sizeof *times);
+    *count = found;
     return 1;
+}
+
+static word name_of_motion(const struct token *t, int is_act) {  // names of animations can have big letters
+    return is_act ? word_of(t->text, t->length) : style_name(t->name) ? style_name(t->name) : t->name;
+}
+
+static int read_names(struct tokens *t, struct motions *m, int is_act) {
+    word names[MOST_MOTIONS];
+    int found = 0;
+    while (t->at < t->end && found < MOST_MOTIONS) {
+        const struct tokens one = css_split(t, ',');
+        if (one.at < one.end && (one.at->kind == NAME || one.at->kind == STRING))
+            names[found++] = name_of_motion(one.at, is_act);
+    }
+    t->at = t->end;
+    m->names = keep_list(names, found * sizeof *names);
+    m->name_count = found;
+    return found > 0;
+}
+
+static int read_motions(struct tokens *t, struct motions *m, int is_act, int *stays) {  // "opacity 1s ease, width 2s", or "spin 1s infinite"
+    static const word known[] = { W_alternate, W_linear, W_ease, W_ease_in, W_ease_out, W_ease_in_out, W_running, W_paused, W_normal, W_reverse,
+                                  W_backwards, W_step_end, W_step_start, 0 };
+    word names[MOST_MOTIONS];
+    float times[3][MOST_MOTIONS];
+    int found = 0;
+    for (*stays = 0; t->at < t->end && found < MOST_MOTIONS; found++) {
+        struct tokens one = css_split(t, ',');
+        int count = 0;
+        word w;
+        names[found] = is_act ? W_none : W_all;
+        times[0][found] = times[1][found] = 0, times[2][found] = 1;
+        while (one.at < one.end) {
+            if (count < 2 && read_time(&one, &times[count][found])) {
+                count++;
+            } else if (one.at->kind == FUNCTION) {
+                one.at += one.at->length + 2;
+            } else if (one.at->kind == NUMBER || one.at->name == W_infinite) {
+                times[2][found] = one.at->kind == NUMBER ? one.at->number : INFINITY;
+                one.at++;
+            } else if (is_act && (one.at->name == W_forwards || one.at->name == W_both)) {
+                *stays |= !found;
+                one.at++;
+            } else if (!read_word(&one, known, &w)) {
+                if (one.at->kind == NAME)
+                    names[found] = name_of_motion(one.at, is_act);
+                one.at++;
+            }
+        }
+    }
+    t->at = t->end;
+    *m = (struct motions){ keep_list(names, found * sizeof *names), keep_list(times[0], found * sizeof(float)), keep_list(times[1], found * sizeof(float)),
+                           is_act ? keep_list(times[2], found * sizeof(float)) : NULL, found, found, found, is_act ? found : 0 };
+    return found > 0;
 }
 
 static int read_border(struct tokens *t, struct making *m, const word *styles, float *width, word *style, uint32_t *color) {
@@ -1869,8 +1946,24 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         s->stroke_first = t->at < t->end ? t->at->name : 0;
         t->at = t->end;
         return 1;
-    case W_animation: case W_animation_name:
-        return read_animation(t, m, property == W_animation);
+    case W_transition:
+        return read_motions(t, &s->change, 0, &(int){ 0 });
+    case W_transition_property:
+        return read_names(t, &s->change, 0);
+    case W_transition_duration:
+        return read_times(t, &s->change.times, &s->change.time_count);
+    case W_transition_delay:
+        return read_times(t, &s->change.delays, &s->change.delay_count);
+    case W_animation:
+        return read_motions(t, &s->act, 1, &s->animation_stays);
+    case W_animation_name:
+        return read_names(t, &s->act, 1);
+    case W_animation_duration:
+        return read_times(t, &s->act.times, &s->act.time_count);
+    case W_animation_delay:
+        return read_times(t, &s->act.delays, &s->act.delay_count);
+    case W_animation_iteration_count:
+        return read_times(t, &s->act.counts, &s->act.counts_count);
     case W_animation_fill_mode:
         s->animation_stays = t->at < t->end && (t->at->name == W_forwards || t->at->name == W_both);
         t->at = t->end;
@@ -1878,7 +1971,7 @@ static int read_property(struct making *m, word property, struct tokens *t) {
     case W_all:
         return 1;
     // What this browser knows, but doesn't need: nothing moves in it, and it has its own pointer and bars.
-    case W_user_select: case W_resize: case W_will_change: case W_transition: case W_touch_action: case W_font_feature_settings: case W_caret_color:
+    case W_user_select: case W_resize: case W_will_change: case W_touch_action: case W_font_feature_settings: case W_caret_color:
     case W_accent_color: case W_scrollbar_width: case W_scrollbar_color: case W_scrollbar_gutter: case W_hyphens: case W_font_kerning: case W_orphans:
     case W_widows: case W_break_after: case W_break_before: case W_text_rendering: case W_font_stretch: case W_vector_effect: case W_zoom:
     case W_contain: case W_column_span: case W_perspective: case W_perspective_origin: case W_font_smooth: case W_mix_blend_mode:
@@ -1904,7 +1997,8 @@ word style_name(word property) {
             W_flex_direction, W_flex_wrap, W_flex_flow, W_flex_grow, W_flex_shrink, W_flex_basis, W_order, W_align_items, W_align_self, W_justify_content,
             W_align_content, W_transform, W_transform_origin, W_border_radius, W_box_shadow, W_filter, W_user_select, W_clip_path, W_background_clip,
             W_background_size, W_columns, W_column_count, W_column_gap, W_column_width, W_animation, W_animation_name, W_animation_fill_mode, W_hyphens,
-            W_text_decoration_line, W_margin_start, W_margin_end, W_padding_start, W_tab_size, W_transition, 0 };
+            W_text_decoration_line, W_margin_start, W_margin_end, W_padding_start, W_tab_size, W_transition, W_transition_property, W_transition_duration,
+            W_transition_delay, W_animation_duration, W_animation_delay, W_animation_iteration_count, 0 };
         const word *n = new;
         while (*n && *n != property)
             n++;
@@ -2429,6 +2523,11 @@ static void finish(struct making *m, int is_root) {
 // Most parts look exactly like another one. Those share a style, because it's big.
 static struct style *shared[1 << 12];
 
+static void forget_shared(void) {
+    memset(shared, 0, sizeof shared);
+    memset(kept, 0, sizeof kept);
+}
+
 static struct style *share_style(const struct style *s) {
     uint64_t hash = 0, words[sizeof *s / 8];
     memcpy(words, s, sizeof words);
@@ -2451,6 +2550,10 @@ struct style *style_anonymous(const struct style *around, word display) {
     s->outline_width = s->column_rule_width = 0;
     return s;
 }
+
+void (*style_watcher)(const struct looked *seen, size_t count, int has_animations);
+static LIST(struct looked) seen;
+static int FLEETING has_animations;
 
 static struct style *make_style(struct node *n, const struct style *around, word pseudo) {
     struct match *matches;
@@ -2495,13 +2598,14 @@ static struct style *make_style(struct node *n, const struct style *around, word
     use_all(&m, sources, sources_count, 0);
     if (s->families != around->families || s->weight != around->weight || s->italic != around->italic || !s->font)
         set_font(s);
-    // Nothing moves here. So what an animation leads to is there right away.
-    const struct frames *f = s->animation && s->animation_stays ? css_frames(s->animation) : NULL;
+    // Nothing moves here. So what an animation leads to is there right away. shortcut: only for the first one of several
+    const struct frames *f = s->act.name_count && s->animation_stays ? css_frames(s->act.names[0]) : NULL;
     if (f && f->last)
         use_all(&m, &(struct source){ f->last, FROM_PAGE }, 1, 0);
     if (n->state & IS_ABOVE && !pseudo && s->position != W_fixed)
         s->position = W_absolute;
     finish(&m, n->parent && n->parent->kind == DOCUMENT && !pseudo);
+    has_animations |= s->act.name_count > 0;
     return share_style(s);
 }
 
@@ -2555,30 +2659,42 @@ struct style *style_part(struct node *top, const struct style *around) {
 void style_again(struct node *top) {
     if (!top->parent || !top->parent->style)
         return;
+    seen.count = 0;
+    for (struct node *n = top; style_watcher && n; n = node_next(n, top))
+        if (n->style)
+            ADD(&seen) = (struct looked){ n, n->style };
     for (const struct node *n = top->parent; n && n->kind == ELEMENT; n = n->parent)
         css_enter(n);
     style_part(top, inner_style(top->parent));
     for (const struct node *n = top->parent; n && n->kind == ELEMENT; n = n->parent)
         css_leave(n);
+    if (style_watcher)
+        style_watcher(seen.items, seen.count, has_animations);
 }
 
 void style_page(struct page *page) {
-    for (struct node *n = page->root; n; n = node_next(n, NULL))
+    seen.count = 0;
+    for (struct node *n = page->root; n; n = node_next(n, NULL)) {
+        if (n->style && style_watcher)
+            ADD(&seen) = (struct looked){ n, n->style };
         style_forget(n);
-    if (!old_styles.blocks) {
-        old_styles = style_pool;
-        style_pool = (struct pool){ 0 };
     }
-    pool_empty(&style_pool);
-    memset(shared, 0, sizeof shared);
+    struct pool never_painted = { 0 };
+    *(old_styles.blocks ? &never_painted : &old_styles) = style_pool;
+    style_pool = (struct pool){ 0 };
+    forget_shared();
     page_age = page->age;
     root_font_size = 16;
     if (!usual_style.font)
         set_font(&usual_style);
     usual_style.dark = screen.dark;
     usual_style.color = 0xff000000;
+    has_animations = 0;
     if (page->html)
         style_part(page->html, &usual_style);
+    if (style_watcher)
+        style_watcher(seen.items, seen.count, has_animations);
+    pool_empty(&never_painted);
 }
 
 // The page's own rules and styles wait while a drawing gets its own.
@@ -2586,7 +2702,7 @@ static struct { struct pool styles; float font_size; int age; } waiting;
 static int FLEETING is_waiting;
 
 static void go_back_to_page(void) {
-    memset(shared, 0, sizeof shared);
+    forget_shared();
     root_font_size = waiting.font_size;
     page_age = waiting.age;
     css_aside(0);
@@ -2615,7 +2731,7 @@ void style_drawing(struct node *svg) {
         node_text(n, text, length + 1);
         css_add(text, length, FROM_PAGE);
     }
-    memset(shared, 0, sizeof shared);
+    forget_shared();
     root_font_size = 16;
     page_age = MODERN;
     style_part(svg, &usual_style);
@@ -2623,6 +2739,58 @@ void style_drawing(struct node *svg) {
 }
 
 extern const char browser_css[], browser_css_end[];
+
+// Properties that don't matter here. Scripts still can write them, and see what's usual.
+const struct unused style_unused[] = {
+    { "auto", "alignment-baseline color-rendering dominant-baseline font-optical-sizing forced-color-adjust hyphenate-character image-rendering line-break overflow-anchor "
+              "overscroll-behavior overscroll-behavior-block overscroll-behavior-inline overscroll-behavior-x overscroll-behavior-y scroll-behavior scroll-padding "
+              "scroll-padding-block scroll-padding-block-end scroll-padding-block-start scroll-padding-bottom scroll-padding-inline scroll-padding-inline-end "
+              "scroll-padding-inline-start scroll-padding-left scroll-padding-right scroll-padding-top shape-rendering text-decoration-skip-ink text-justify text-size-adjust "
+              "text-underline-position font-synthesis-weight font-synthesis-style page-break-after page-break-before page-break-inside "
+              "-webkit-font-smoothing -webkit-locale -webkit-user-drag -webkit-text-size-adjust" },
+    { "none", "backdrop-filter -webkit-backdrop-filter border-image-source container container-name contain-intrinsic-height contain-intrinsic-width font-size-adjust marker-end marker-mid "
+              "marker-start scroll-snap-align scroll-snap-type shape-outside text-combine-upright text-emphasis-style -webkit-box-reflect -webkit-text-security" },
+    { "0px", "baseline-shift scroll-margin scroll-margin-block scroll-margin-block-end scroll-margin-block-start scroll-margin-bottom scroll-margin-inline scroll-margin-inline-end "
+             "scroll-margin-inline-start scroll-margin-left scroll-margin-right scroll-margin-top shape-margin -webkit-text-stroke-width" },
+    { "normal", "animation-direction -webkit-animation-direction background-blend-mode container-type font-palette font-variant-alternates font-variant-caps font-variant-east-asian "
+                "font-variant-ligatures font-variant-numeric font-variant-position font-variation-settings scroll-snap-stop transition-behavior" },
+    { "ease", "animation-timing-function -webkit-animation-timing-function transition-timing-function -webkit-transition-timing-function" },
+    { "running", "animation-play-state -webkit-animation-play-state" }, { "replace", "animation-composition" }, { "1", "border-image-width flood-opacity" },
+    { "0", "border-image-outset shape-image-threshold" }, { "100%", "border-image-slice" }, { "visible", "backface-visibility -webkit-backface-visibility overflow-block overflow-inline" },
+    { "stretch", "border-image-repeat" }, { "rgb(0, 0, 0)", "flood-color text-emphasis-color -webkit-text-stroke-color" }, { "slice", "box-decoration-break -webkit-box-decoration-break" },
+    { "border-box", "mask-clip mask-origin" }, { "over", "ruby-position text-emphasis-position" }, { "srgb", "color-interpolation" }, { "linearrgb", "color-interpolation-filters" },
+    { "balance", "column-fill" }, { "from-image", "image-orientation" }, { "rgb(255, 255, 255)", "lighting-color" }, { "add", "mask-composite" }, { "match-source", "mask-mode" },
+    { "luminance", "mask-type" }, { "economy", "print-color-adjust -webkit-print-color-adjust" }, { "mixed", "text-orientation" }, { "view-box", "transform-box" },
+    { "flat", "transform-style -webkit-transform-style" }, { "rgba(0, 0, 0, 0.18)", "-webkit-tap-highlight-color" }, { 0 }
+};
+
+const char *style_usual(word property) {
+    const char *name = word_text(property);
+    const size_t length = strlen(name);
+    for (const struct unused *u = style_unused; length && u->names; u++)
+        for (const char *at = u->names; (at = strstr(at, name)); at += length)
+            if ((at == u->names || at[-1] == ' ') && (at[length] == ' ' || !at[length]))
+                return u->usual;
+    return NULL;
+}
+
+int style_covers(word group, word property) {
+    for (const word *part = style_parts(group); part && *part; part++)
+        if (*part == property || style_covers(*part, property))
+            return 1;
+    return !group || group == W_all || group == property;
+}
+
+void style_compare(const struct style *a, const struct style *b, word group, void (*tell)(word property)) {
+    const char *x = (const char *)a, *y = (const char *)b;
+    word last = 0;
+    for (size_t i = 0; i < sizeof fields / sizeof *fields; i++)
+        if (memcmp(x + fields[i].offset, y + fields[i].offset, fields[i].size) && style_covers(group, fields[i].name))
+            tell(fields[i].name);
+    for (size_t i = 0; i < sizeof more_fields / sizeof *more_fields; i++)
+        if (more_fields[i].name != last && memcmp(x + more_fields[i].offset, y + more_fields[i].offset, more_fields[i].size) && style_covers(group, more_fields[i].name))
+            tell(last = more_fields[i].name);
+}
 
 int style_knows(word property) {
     static const word others[] = { W_mask, W_mask_position, W_mask_size, W_mask_repeat, W_background_position_x, W_background_position_y, 0 };

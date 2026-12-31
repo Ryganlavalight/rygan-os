@@ -47,8 +47,7 @@ const eventData = Event.data;
 delete Event.data;
 const isEvent = Event.is;
 delete Event.is;
-for (const place of [Event, Event.prototype])
-    assign(place, { NONE: 0, CAPTURING_PHASE: 1, AT_TARGET: 2, BUBBLING_PHASE: 3 });
+named(Event, 'NONE CAPTURING_PHASE AT_TARGET BUBBLING_PHASE');
 
 // Most kinds of events only have more values. What a page doesn't give them is what's in here.
 function eventKind(name, parent, values, methods = {}) {
@@ -120,10 +119,7 @@ share({ Event, CustomEvent, UIEvent, MouseEvent, PointerEvent, WheelEvent, DragE
     ToggleEvent: eventKind('ToggleEvent', Event, { oldState: '', newState: '' }),
     CloseEvent: eventKind('CloseEvent', Event, { wasClean: false, code: 0, reason: '' }),
     MediaQueryListEvent: eventKind('MediaQueryListEvent', Event, { media: '', matches: false }) });
-defineProperty(KeyboardEvent, 'DOM_KEY_LOCATION_STANDARD', { value: 0 });
-for (const [name, value] of [['DOM_DELTA_PIXEL', 0], ['DOM_DELTA_LINE', 1], ['DOM_DELTA_PAGE', 2]])
-    for (const place of [WheelEvent, WheelEvent.prototype])
-        defineProperty(place, name, { value, enumerable: true });
+named(WheelEvent, 'DOM_DELTA_PIXEL DOM_DELTA_LINE DOM_DELTA_PAGE');
 
 // Who listens. A listener is { callback, isCapture, isOnce, isPassive, isGone, handler }, where handler is true for what's in onclick and so on.
 function listenersOf(target, type) {
@@ -247,12 +243,20 @@ function pathOf(target, type) {
     return path;
 }
 
+const oldNames = { animationstart: 'webkitAnimationStart', animationiteration: 'webkitAnimationIteration', animationend: 'webkitAnimationEnd', transitionend: 'webkitTransitionEnd' };
 function tellListeners(target, event, data, isCapture) {
     if (nodeKind(target) === 1 ? !(ofWindow.has(data.type) && isBody(target)) : target === window)
         handlerOf(target, data.type);  // it may only be a text until now
     const known = Store.has(target) ? store(target).listeners : undefined, all = known && known[data.type];
-    if (!all || !all.length)
+    if (!all || !all.length) {
+        const { type } = data, old = data.isTrusted && oldNames[type];
+        if (old) {               // some pages only know what it was called before it became a standard
+            data.type = old;
+            tellListeners(target, event, data, isCapture);
+            data.type = type;
+        }
         return;
+    }
     const list = all.slice();
     data.current = target;
     for (let i = 0; i < list.length && data.stops < 2; i++) {

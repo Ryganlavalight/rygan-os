@@ -78,6 +78,10 @@ JSModuleDef *engine_module(JSContext *ctx, const char *text, size_t length, cons
     return m;
 }
 
+JSModuleDef *engine_need(JSModuleDef *m, int i) {
+    return i < m->req_module_entries_count ? m->req_module_entries[i].module : NULL;
+}
+
 int engine_connect(JSContext *ctx, JSModuleDef *m) {
     for (int i = 0; i < m->req_module_entries_count; i++) {
         JSReqModuleEntry *need = &m->req_module_entries[i];

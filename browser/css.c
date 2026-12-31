@@ -910,7 +910,7 @@ static void read_font(struct tokens t) {
 
 static void read_frames(struct tokens prelude, struct tokens t) {
     struct frames *f = pool_take(read_pool(), sizeof *f);
-    f->name = prelude.at < prelude.end ? prelude.at->kind == STRING ? word_small(prelude.at->text, prelude.at->length) : prelude.at->name : 0;
+    f->name = prelude.at < prelude.end ? word_of(prelude.at->text, prelude.at->length) : 0;  // these can have big letters
     while (t.at < t.end) {
         const struct token *open = t.at;
         int last = 0;

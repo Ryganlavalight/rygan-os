@@ -77,6 +77,9 @@ class DOMMatrixReadOnly {
     multiply(other) { return DOMMatrix.fromMatrix(this).multiplySelf(other); }
     translate(x, y) { return DOMMatrix.fromMatrix(this).translateSelf(x, y); }
     scale(x, y) { return DOMMatrix.fromMatrix(this).scaleSelf(x, y); }
+    scaleNonUniform(x, y = 1) { return DOMMatrix.fromMatrix(this).scaleSelf(x, y); }
+    skewX(angle) { return this.multiply({ c: Math.tan(angle * Math.PI / 180) }); }
+    skewY(angle) { return this.multiply({ b: Math.tan(angle * Math.PI / 180) }); }
     rotate(angle) { return DOMMatrix.fromMatrix(this).rotateSelf(angle); }
     inverse() { return DOMMatrix.fromMatrix(this).invertSelf(); }
     flipX() { return this.multiply(new DOMMatrix([-1, 0, 0, 1, 0, 0])); }

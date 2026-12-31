@@ -37,6 +37,14 @@ function show(object, ...parts) {
     return object;
 }
 
+// Numbers with a name, which are the same for the class and for all of its objects, like Node.TEXT_NODE.
+function named(kind, names, first = 0) {
+    names.split(' ').forEach((name, i) => {
+        for (const place of [kind, kind.prototype])
+            defineProperty(place, name, { value: first + i, enumerable: true });
+    });
+}
+
 const illegal = () => { throw new TypeError('Illegal constructor'); };
 const need = (count, least, where) => {
     if (count < least)

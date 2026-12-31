@@ -217,7 +217,7 @@ const newStyle = data => {
     assign(store(style), data);
     return style;
 };
-for (const kind of [HTMLElement, SVGElement])
+for (const kind of [HTMLElement, SVGElement, MathMLElement])
     show(kind.prototype, {
         get style() { return store(this).style ||= newStyle({ owner: this, text: null, list: [] }); },
         set style(text) { this.style.cssText = text; },

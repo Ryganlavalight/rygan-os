@@ -158,10 +158,7 @@ function readFile(reader, blob, make) {
             fire(reader, type, { lengthComputable: true, loaded: total, total }, ProgressEvent);
     });
 }
-[['EMPTY', 0], ['LOADING', 1], ['DONE', 2]].forEach(([name, value]) => {
-    for (const place of [FileReader, FileReader.prototype])
-        defineProperty(place, name, { value, enumerable: true });
-});
+named(FileReader, 'EMPTY LOADING DONE');
 giveHandlers(FileReader.prototype, ['loadstart', 'progress', 'load', 'abort', 'error', 'loadend']);
 share({ Blob, File, FileReader });
 
