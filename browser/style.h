@@ -247,7 +247,7 @@ static inline uint32_t real_color(uint32_t color, const struct style *s) { retur
 const struct style *style_plain(const struct style *around);  // of something in there that no rule is for
 struct scope *style_start(void);                         // the colors' names, and returns the browser's own rules
 void style_page(struct page *page);                      // works out the style of everything
-struct style *style_part(struct node *node, const struct style *around);  // of this one and all in it
+int style_rest(struct page *page);                       // only of what's stale. Returns whether anything looks different now
 void style_drawing(struct node *svg);                    // of a file. It only goes by its own rules
 struct style *style_anonymous(const struct style *around, word display);  // for boxes that aren't a part of the page
 float line_height_of(const struct style *style);          // in dots
@@ -257,7 +257,6 @@ float letters_down(const struct style *style);
 float letter_size(float size);                           // what letters with that size really get
 float font_up(const struct font *font, float size);        // the same for a font
 float font_down(const struct font *font, float size);
-void style_again(struct node *top);                     // the same with a new state, like when the mouse is on it
 const struct style *style_hidden(struct node *node, word pseudo);  // even if it's in something hidden. Only scripts want to know that
 void style_rescue(void);                                // after a page has failed
 void styles_empty(void);

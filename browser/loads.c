@@ -37,7 +37,7 @@ static struct file *file_of(struct node *n) {
     const int is_on_page = node_top(n) == now.page.root;
     if (node_is(n, W_link))
         return is_on_page ? page_sheet(n) : NULL;
-    return n->file || (is_on_page && (news & (STYLES_TOO | LOOKS | PLACES) || n->box)) ? n->file : picture_file(n);
+    return n->file || (is_on_page && (news & NOT_SETTLED || n->box)) ? n->file : picture_file(n);
 }
 
 static const char *what_happened(struct node *n) {  // NULL if that's still open
@@ -51,7 +51,7 @@ static const char *what_happened(struct node *n) {  // NULL if that's still open
     if (!f && is_link)           // it's for another screen, or for later. Scripts often only wait for this to use it then
         return node_top(n) == now.page.root ? "load" : NULL;
     if (!f)
-        return node_top(n) == now.page.root && news & (STYLES_TOO | LOOKS | PLACES) ? NULL : "error";
+        return node_top(n) == now.page.root && news & NOT_SETTLED ? NULL : "error";
     return f->state == MISSING ? "error" : f->state != HERE ? NULL : is_link || picture_size(f, &w, &h, &ratio) ? "load" : "error";
 }
 

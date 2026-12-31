@@ -111,6 +111,7 @@ void slots_look_at(struct node *parent);  // something in there has changed
 void slots_look_everywhere(void);
 void slot_filled(struct node *slot);  // its own content is another one, which it shows as long as it has nothing else
 void slot_left(struct node *slot);  // it isn't in its inside any more
+void slots_settle_page(void);    // finds out what each slot of the page shows
 void slots_rest(void);           // nothing runs any more
 void slots_forget(void);
 
@@ -147,6 +148,8 @@ int has_name(const struct node *n, word name);               // or its id is tha
 extern int is_watched;           // someone wants to know about every change
 void changes_listen(int is_reading);  // while the page is read, for those who watch
 void changes_tell_new(void);         // and now tells them what came
+void change_looks(struct node *node, int stale);  // it needs a new style: ITS_STYLE, or ALL_STYLES for everything in it, too
+void change_name(struct node *node, int uses);   // something that rules ask for has come or gone. Then that's who looks different now, from css_uses()
 void change_put(struct node *parent, struct node *before, struct node *node);  // a FRAGMENT puts everything that's in it there
 void change_take_out(struct node *node);
 void change_place(struct node *old, struct node *new);       // puts one where the other one is, and takes that out

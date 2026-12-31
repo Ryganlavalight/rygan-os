@@ -24,7 +24,7 @@ struct body { struct declaration *items; int count, important, custom; };  // ho
 
 struct test {                    // one thing that a selector asks for
     enum { ANY_TAG, TAG, ID, CLASS, ATTRIBUTE, STATE, NTH, LIST_, HOST, SLOTTED, PART, ALWAYS, NEVER } kind : 8;
-    uint8_t how;                 // for attributes: =, ~, |, ^, $ or *, or 0 if it only has to be there
+    uint8_t how;                 // for attributes: =, ~, |, ^, $ or *, or 0 if it only has to be there. For STATE, NTH and LIST_, see css_uses()
     uint8_t any_case;
     word name;                   // for lists: W_is, W_not or W_has. For HOST: W_host or W_host_context
     const char *value;
@@ -46,6 +46,7 @@ struct selector {
     uint32_t weight;             // which rule wins
     word pseudo;                 // for ::before and ::after
     int across;                  // SLOTTED or PART if it's for something in another tree: a.x::part(b) means an a here, and a b in its inside
+    int noted;                   // see css_uses()
     uint32_t around[4];          // names that must be on the way up, for a quick no
 };
 
@@ -106,9 +107,17 @@ int css_fits(const struct asks *asks, const struct node *node, word pseudo);  //
 struct match { const struct body *body; uint64_t order; };  // below 1 << 61, it's one of the browser's own rules
 size_t css_find(struct node *node, word pseudo, struct match **matches);  // all rules for it, from the weakest to the strongest
 int css_matches(const struct selector *selector, struct node *node);
+// Who can look different when a TAG, an ID, a CLASS, an ATTRIBUTE or a STATE like W_hover comes or goes, because some rule asks for
+// it: the part itself, those in it, those beside it, or those around it that have a rule with :has(). For LIST_ and W_has, it's
+// whether there's such a rule. SHOWN is for an attribute whose text is on the page.
+enum { ITSELF = 1, INNER = 2, NEIGHBORS = 4, OUTER = 8, SHOWN = 16 };
+int css_uses(int kind, word name);
+void css_shows(word attribute);
 extern word css_target;                    // the id that the page's address ends with, for :target
 extern int css_asks_for_target;            // whether any rule does
 extern struct node *css_scope, *css_host;  // what :scope and :host mean while a script looks for something
+void css_start(int is_all);  // everything gets a new style now, or only some parts. Until the next time, the page stays the way it is
+int css_ask_again(struct node *node);  // rules with :has() that were for this part, or not, after something in there has changed. Returns who looks different now
 void css_enter(const struct node *node);  // the parts in this one come next, and css_find() needs to know what's around them
 void css_leave(const struct node *node);
 const char *css_address(const char *link, size_t *length);  // in page.c: the whole address of something that a style sheet needs

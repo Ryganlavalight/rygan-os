@@ -32,14 +32,14 @@ static struct sheet *sheets[256];
 static struct sheet *reads;      // the one that's being read
 
 // How strong a rule is in there: its layer, its weight and its place, so that comparing this is enough.
-struct entry { const struct rule *rule; uint64_t order; struct entry *next; };
+struct entry { struct entry *next; const struct rule *rule; uint64_t order; uint32_t around[4]; };
 struct scope {
     struct scope *next;
     struct chunk *memory;
     int users;
     struct sheet **sheets;
     int count;
-    struct entry **by_name, *others;  // the ones with the same id, class or tag at the end of their selector are in one list
+    struct entry **by_name, *others;  // the ones with the same id, class, tag or attribute at the end of their selector are in one list
     struct entry *hosts, *slotted, *parts;  // those for the part that has this inside, for what its slots show, and for insides of what's in here
     uint32_t places;             // how many such lists there are, a power of 2
     struct frames *frames;
@@ -926,6 +926,40 @@ static int layer_of(word outer, const struct token *name, const struct token *en
     return reads->layers.count - 1;
 }
 
+// Names can share a place in here. So sometimes too many parts get another look, but never too few.
+static uint8_t uses[1 << 16];
+static uint8_t *use_of(int kind, word name) { return &uses[name_hash(kind, name) >> 16]; }
+int css_uses(int kind, word name) { return *use_of(kind, name); }
+void css_shows(word attribute) { *use_of(ATTRIBUTE, attribute) |= SHOWN; }
+
+#define FAR 128                  // in :has(:is(a b)), the a can be around the part with the rule
+static void note_uses(struct selector *s, int who);
+
+static void note_test(struct test *t, int who) {
+    if (t->kind == TAG || t->kind == ID || t->kind == CLASS || t->kind == ATTRIBUTE || t->kind == STATE)
+        *use_of(t->kind, t->name) |= who;
+    if (t->kind == STATE || t->kind == NTH || t->kind == LIST_)
+        t->how |= who;
+    const int inner = t->kind == LIST_ && t->name == W_has ? OUTER : t->kind == NTH ? who | NEIGHBORS : t->kind == HOST ? who | INNER : who | (who & OUTER ? FAR : 0);
+    if (t->kind == LIST_ && t->name == W_has)
+        *use_of(LIST_, W_has) |= ITSELF;
+    for (int i = 0; i < (t->kind == PART ? 0 : t->count); i++)
+        note_uses(t->list[i], inner);
+}
+
+static void note_uses(struct selector *s, int who) {  // who goes by the part at its end
+    if ((s->noted & who) == who)
+        return;
+    s->noted |= who;
+    for (int i = 0; i < s->count; i++) {
+        const struct compound *c = &s->compounds[i];
+        const int joint = i ? s->compounds[i - 1].joint : 0;
+        const int own = !i && s->across ? ITSELF | INNER : !i ? who : who & OUTER ? who | (who & FAR ? NEIGHBORS : 0) : joint == '+' || joint == '~' ? NEIGHBORS : INNER;
+        for (int j = 0; j < c->count; j++)
+            note_test(&c->tests[j], own);
+    }
+}
+
 struct place {                   // what's around a rule
     const struct asks *asks;
     int layer;                   // or -1
@@ -940,6 +974,7 @@ static void add_rule(struct selector *selector, const struct body *body, const s
             return;
     struct rule *rule = pool_take(read_pool(), sizeof *rule);
     *rule = (struct rule){ place->asks, selector, body, place->layer, NULL };
+    note_uses(selector, ITSELF);
     *reads->last = rule;
     reads->last = &rule->next;
 }
@@ -1390,14 +1425,22 @@ static int is_weaker_layer(const word *all, word a, word b) {
 
 static uint32_t name_place(const struct scope *s, int kind, word name) { return name_hash(kind, name) >> 8 & (s->places - 1); }
 
-static struct entry **list_for(struct scope *s, const struct selector *selector) {
-    const struct test *best = NULL;
-    for (int i = 0; i < selector->compounds->count; i++) {
-        const struct test *t = &selector->compounds->tests[i];
-        if ((t->kind == ID || t->kind == CLASS || t->kind == TAG) && (!best || (t->kind == ID && best->kind != ID) || best->kind == TAG))
-            best = t;
+// The rarest name that a part needs for this. Of :is(a, b), it needs only one, so there it's the list.
+static const struct test *best_name(const struct compound *c) {
+    static const uint8_t worth[] = { [ID] = 5, [CLASS] = 4, [TAG] = 3, [ATTRIBUTE] = 2 };
+    const struct test *best = NULL, *list = NULL;
+    int most = 0;
+    for (int i = 0; i < c->count; i++) {
+        const struct test *t = &c->tests[i];
+        const int is = t->kind <= ATTRIBUTE ? worth[t->kind] : 0;
+        if (is > most)
+            best = t, most = is;
+        int have = 0;
+        while (t->kind == LIST_ && t->name == W_is && have < t->count && best_name(t->list[have]->compounds))
+            have++;
+        list = have && have == t->count ? t : list;
     }
-    return best ? &s->by_name[name_place(s, best->kind, best->name)] : &s->others;
+    return best ? best : list;
 }
 
 static int asks_for_host(const struct compound *c);
@@ -1418,8 +1461,27 @@ static int asks_for_host(const struct compound *c) {  // the part that has the i
 
 static void add_entry(struct scope *s, struct entry **list, const struct rule *rule, uint64_t order) {
     struct entry *e = pool_take(&s->memory->pool, sizeof *e);
-    *e = (struct entry){ rule, order, *list };
+    *e = (struct entry){ *list, rule, order, { 0 } };
+    memcpy(e->around, rule->selector->around, sizeof e->around);
     *list = e;
+}
+
+static void add_by_name(struct scope *s, const struct compound *c, const struct rule *rule, uint64_t order) {
+    const struct test *best = best_name(c);
+    if (best && best->kind == LIST_)
+        for (int i = 0; i < best->count; i++)
+            add_by_name(s, best->list[i]->compounds, rule, order);
+    else
+        add_entry(s, best ? &s->by_name[name_place(s, best->kind, best->name)] : &s->others, rule, order);
+}
+
+// Those that this browser has something for. Other rules never count, like those for ::selection.
+static int is_shown(word pseudo) {
+    static const word all[] = { 0, W_before, W_after, W_marker, W_first_letter, W_placeholder, W_backdrop, W__webkit_scrollbar };
+    for (size_t i = 0; i < sizeof all / sizeof *all; i++)
+        if (all[i] == pseudo)
+            return 1;
+    return 0;
 }
 
 #define NO_LAYER 1023
@@ -1435,7 +1497,12 @@ static void add_rules(struct scope *s, const struct sheet *sheet, const word *la
         const struct selector *selector = r->selector;
         const uint64_t layer = r->layer < 0 ? NO_LAYER : places.items[r->layer];
         const uint64_t order = layer << 51 | (uint64_t)(selector->weight & 0x3fffffff) << 21 | (++*number & 0x1fffff);
-        add_entry(s, selector->across == SLOTTED ? &s->slotted : selector->across == PART ? &s->parts : list_for(s, selector), r, order);
+        if (!is_shown(selector->pseudo))
+            continue;
+        if (selector->across)
+            add_entry(s, selector->across == SLOTTED ? &s->slotted : &s->parts, r, order);
+        else
+            add_by_name(s, selector->compounds, r, order);
         if (!selector->across && asks_for_host(selector->compounds))
             add_entry(s, &s->hosts, r, order);
     }
@@ -1538,6 +1605,8 @@ void css_forget(void) {
         for (struct sheet *s = sheets[i]; s; s = s->next)
             free(s->layers.items);
     memset(sheets, 0, sizeof sheets);
+    memset(uses, 0, sizeof uses);
+    css_start(1);
     scopes = browser_rules = page_rules = NULL;
     css_asks_for_target = 0;
     reads = NULL;
@@ -1627,12 +1696,18 @@ static int in_list(const struct test *t, struct node *n) {
     return 0;
 }
 
+static void note_asked(const struct node *n, int what) {  // about a part and those beside it
+    if (n->parent)
+        n->parent->asked |= what;
+}
+
 static int is_nth(const struct test *t, struct node *n) {
     const int backwards = t->name == W_nth_last_child || t->name == W_nth_last_of_type;
     const int of_type = t->name == W_nth_of_type || t->name == W_nth_last_of_type;
     int place = 1;
     if (t->list && !in_list(t, n))
         return 0;
+    note_asked(n, backwards ? AFTER_MATTERS : BEFORE_MATTERS);
     for (struct node *o = backwards ? element_after(n) : element_before(n); o; o = backwards ? element_after(o) : element_before(o))
         place += of_type ? o->name == n->name && o->space == n->space : t->list ? in_list(t, o) : 1;
     page_steps(place / 8);
@@ -1640,9 +1715,10 @@ static int is_nth(const struct test *t, struct node *n) {
     return t->step ? left % t->step == 0 && left / t->step >= 0 : left == 0;
 }
 
-static int is_only(const struct node *n, word name) {
+static int is_only(const struct node *n, word name, int who) {
     const int first = name != W_last_child && name != W_last_of_type, last = name != W_first_child && name != W_first_of_type;
     const int of_type = name == W_first_of_type || name == W_last_of_type || name == W_only_of_type;
+    note_asked(n, !of_type && !(who & NEIGHBORS) ? ENDS_MATTER : (first ? BEFORE_MATTERS : 0) | (last ? AFTER_MATTERS : 0));
     for (int side = 0; side < 2; side++)
         for (const struct node *o = (side ? last : first) ? side ? element_after(n) : element_before(n) : NULL; o;
              o = side ? element_after(o) : element_before(o))
@@ -1689,8 +1765,9 @@ static int has_state(const struct test *t, struct node *n) {
     case W__internal_old:        // only the style sheet of the browser uses this
         return page_age == OLD;
     case W_first_child: case W_last_child: case W_only_child: case W_first_of_type: case W_last_of_type: case W_only_of_type:
-        return is_only(n, t->name);
+        return is_only(n, t->name, t->how);
     case W_empty:
+        n->asked |= EMPTY_MATTERS;
         for (const struct node *c = n->first; c; c = c->after)
             if (c->kind == ELEMENT || (c->kind == TEXT && c->length))
                 return 0;
@@ -1740,23 +1817,86 @@ static int has_state(const struct test *t, struct node *n) {
     }
 }
 
+// What :has() has said about parts, because it takes long to find that out.
+struct answer { struct node *node, *host; const struct test *test; int is; uint32_t pass; };
+static struct answer *answers;
+static size_t answer_count, answer_room;
+static struct pool answer_pool;
+static uint32_t pass;            // an answer from this one is still right
+
+void css_start(int is_all) {
+    pass++;
+    if (!is_all)
+        return;
+    pool_empty(&answer_pool);
+    answers = NULL;
+    answer_count = answer_room = 0;
+}
+
+static size_t answers_about(const struct node *n) { return ((uintptr_t)n >> 4) * 0x9e3779b97f4a7c15 >> 32 & (answer_room - 1); }
+
+static struct answer *answer_for(const struct node *n, const struct test *t) {  // or the empty place for it
+    size_t at = answers_about(n);
+    while (answers[at].node && (answers[at].node != n || answers[at].test != t))
+        at = (at + 1) & (answer_room - 1);
+    return &answers[at];
+}
+
+static void keep_answer(struct answer new) {
+    if (answer_count * 2 >= answer_room) {
+        const struct answer *old = answers;
+        const size_t count = answer_room;
+        answer_room = count ? count * 2 : 256;
+        answers = pool_take(&answer_pool, answer_room * sizeof *answers);
+        for (size_t i = 0; i < count; i++)
+            if (old[i].node)
+                *answer_for(old[i].node, old[i].test) = old[i];
+    }
+    struct answer *place = answer_for(new.node, new.test);
+    answer_count += !place->node;
+    *place = new;
+}
+
 // :has(...) looks the other way: whether something in this part, or after it, matches.
 struct node *css_scope, *css_host;
 static int has_match(const struct test *t, struct node *n) {
+    const struct answer *known = t->how && answers ? answer_for(n, t) : NULL;
+    if (known && known->node && known->pass == pass)
+        return known->is;
     struct node *before = css_scope, *inside = n == css_host ? node_shadow(n) : NULL;
     int found = 0;
     css_scope = n;
+    n->asked |= HAS_MATTERS;
     for (int i = 0; !found && i < t->count; i++) {
         const struct selector *s = t->list[i];
         const int beside = s->count > 1 && (s->compounds[s->count - 2].joint == '+' || s->compounds[s->count - 2].joint == '~');
         const struct node *top = inside ? inside : beside ? n->parent : n;
+        note_asked(n, beside ? NEXT_MATTERS : 0);
         for (struct node *o = beside && !inside ? n->after : node_next_seen(top, top); o && !found; o = node_next_seen(o, top)) {
             page_steps(1);
             found = o->kind == ELEMENT && css_matches(s, o);
         }
     }
     css_scope = before;
+    if (t->how)
+        keep_answer((struct answer){ n, css_host, t, found, pass });
     return found;
+}
+
+int css_ask_again(struct node *n) {
+    struct node *before = css_host;
+    LIST(struct answer) all = { 0 };
+    int who = 0;
+    for (size_t at = answers_about(n); answers && answers[at].node; at = (at + 1) & (answer_room - 1))
+        if (answers[at].node == n)
+            ADD(&all) = answers[at];
+    for (size_t i = 0; i < all.count; i++) {
+        css_host = all.items[i].host;
+        who |= has_match(all.items[i].test, n) != all.items[i].is ? all.items[i].test->how : 0;
+    }
+    css_host = before;
+    free(all.items);
+    return who;
 }
 
 // :host(...) and :host-context(...). What's in there is about how the part looks from outside.
@@ -1830,6 +1970,8 @@ static int matches_around(const struct selector *s, int at, struct node *n) {  /
     if (at + 1 == s->count)
         return 1;
     page_steps(1);
+    if (s->compounds[at].joint == '+' || s->compounds[at].joint == '~')
+        note_asked(n, BEFORE_MATTERS);
     switch (s->compounds[at].joint) {
     case '>':
         n = element_around(n);
@@ -1880,30 +2022,31 @@ static int matches_across(const struct selector *s, struct node *n, struct node 
     return fits && matches_around(s, 0, other);
 }
 
+// Everything for one part, together with what's for its ::before and the like, because all of them are asked for one after the other.
+static struct { const struct node *node; uint32_t pass; } found_for;
+static LIST(struct { struct match match; const struct rule *rule; }) all_found;
 static LIST(struct match) found;
 
-static void look_in(const struct entry *e, struct node *n, struct node *other, word pseudo, uint64_t rank) {
+static void look_in(const struct entry *e, struct node *n, struct node *other, uint64_t rank) {
     for (; e; e = e->next) {
-        const struct selector *s = e->rule->selector;
-        if (s->pseudo != pseudo)
-            continue;
         int possible = 1;
-        for (int i = 0; i < 4 && s->around[i]; i++)
-            possible &= around[s->around[i] >> 12 & 4095] != 0;
-        if (possible && (other ? matches_across(s, n, other) : css_matches(s, n)) && (!e->rule->asks || css_fits(e->rule->asks, n, pseudo)))
-            ADD(&found) = (struct match){ e->rule->body, rank << 61 | e->order };
+        for (int i = 0; i < 4 && e->around[i]; i++)
+            possible &= around[e->around[i] >> 12 & 4095] != 0;
+        if (possible && (other ? matches_across(e->rule->selector, n, other) : css_matches(e->rule->selector, n)))
+            ADD(&all_found) = (typeof(*all_found.items)){ { e->rule->body, rank << 61 | e->order }, e->rule };
     }
 }
 
-static void look_for(const struct scope *s, struct node *n, word pseudo, uint64_t rank) {
+static void look_for(const struct scope *s, struct node *n, uint64_t rank) {
     uint32_t seen[64];
     int count = 0;
     if (!s)
         return;
-    look_in(s->others, n, NULL, pseudo, rank);
-    for (int i = -2; i < n->class_count; i++) {
-        const word name = i == -2 ? n->name : i == -1 ? n->id : n->classes[i];
-        const uint32_t place = name_place(s, i == -2 ? TAG : i == -1 ? ID : CLASS, name);
+    look_in(s->others, n, NULL, rank);
+    for (int i = -2; i < n->class_count + n->attribute_count; i++) {
+        const int is_class = i >= 0 && i < n->class_count;
+        const word name = i == -2 ? n->name : i == -1 ? n->id : is_class ? n->classes[i] : n->attributes[i - n->class_count].name;
+        const uint32_t place = name_place(s, i == -2 ? TAG : i == -1 ? ID : is_class ? CLASS : ATTRIBUTE, name);
         int known = !name;
         for (int j = 0; j < count; j++)
             known |= seen[j] == place;
@@ -1911,7 +2054,7 @@ static void look_for(const struct scope *s, struct node *n, word pseudo, uint64_
             continue;
         if (count < 64)
             seen[count++] = place;
-        look_in(s->by_name[place], n, NULL, pseudo, rank);
+        look_in(s->by_name[place], n, NULL, rank);
     }
 }
 
@@ -1958,32 +2101,32 @@ static void pass_on_names(const char *text) {
     part_names = names;
 }
 
-static void look_for_parts(struct node *n, const struct node *inside, const char *names, word pseudo) {  // rules with ::part()
+static void look_for_parts(struct node *n, const struct node *inside, const char *names) {  // rules with ::part()
     part_names.count = 0;
     for (size_t length; *(names += strspn(names, " \t\n\r\f")); names += length)
         ADD(&part_names) = word_of(names, length = strcspn(names, " \t\n\r\f"));
     css_host = inside->parent;
-    look_in(inside->rules ? inside->rules->parts : NULL, n, inside->parent, pseudo, BY_ITS_TREE);
+    look_in(inside->rules ? inside->rules->parts : NULL, n, inside->parent, BY_ITS_TREE);
     for (uint64_t rank = BY_TREE_AROUND; inside && part_names.count; rank = BY_OUTER_TREE) {
         struct node *host = inside->parent;
-        look_in(rules_around(host)->parts, n, host, pseudo, rank);
+        look_in(rules_around(host)->parts, n, host, rank);
         inside = inside_of(host);
         pass_on_names(node_value(host, W_exportparts));
     }
 }
 
-static void look_in_insides(struct node *n, word pseudo) {  // everything that's not in its own tree
+static void look_in_insides(struct node *n) {  // everything that's not in its own tree
     const struct node *own = node_shadow(n), *inside = inside_of(n);
     const char *names = inside ? node_value(n, W_part) : NULL;
     if (own && own->rules) {
         css_host = n;
-        look_in(own->rules->hosts, n, NULL, pseudo, BY_ITS_INSIDE);
+        look_in(own->rules->hosts, n, NULL, BY_ITS_INSIDE);
     }
     uint64_t rank = BY_SLOT;
     for (struct node *slot = n; (slot = slot_of(slot)); rank = BY_DEEPER_SLOT)
-        look_in(rules_around(slot)->slotted, n, slot, pseudo, rank);
+        look_in(rules_around(slot)->slotted, n, slot, rank);
     if (names)
-        look_for_parts(n, inside, names, pseudo);
+        look_for_parts(n, inside, names);
     css_host = NULL;
 }
 
@@ -1999,12 +2142,21 @@ const struct frames *css_frames(const struct node *n, word name) {
 }
 
 size_t css_find(struct node *n, word pseudo, struct match **matches) {
+    if (found_for.node != n || found_for.pass != pass) {
+        all_found.count = 0;
+        look_for(browser_rules, n, BY_BROWSER);
+        look_for(rules_around(n), n, BY_ITS_TREE);
+        css_host = NULL;
+        if (page_insides)
+            look_in_insides(n);
+        found_for = (typeof(found_for)){ n, pass };
+    }
     found.count = 0;
-    look_for(browser_rules, n, pseudo, BY_BROWSER);
-    look_for(rules_around(n), n, pseudo, BY_ITS_TREE);
-    css_host = NULL;
-    if (page_insides)
-        look_in_insides(n, pseudo);
+    for (size_t i = 0; i < all_found.count; i++) {
+        const struct rule *r = all_found.items[i].rule;
+        if (r->selector->pseudo == pseudo && (!r->asks || css_fits(r->asks, n, pseudo)))
+            ADD(&found) = all_found.items[i].match;
+    }
     if (found.count > 1)
         qsort(found.items, found.count, sizeof *found.items, weaker);
     *matches = found.items;

@@ -473,9 +473,11 @@ static void add_content(struct builder *b, struct node *n, const struct style *s
             add_quote(&text, s, a->name == W_open_quote || a->name == W_no_open_quote, a->name == W_open_quote || a->name == W_close_quote);
         else if (a->kind == FUNCTION && (a->name == W_counter || a->name == W_counters))
             add_counter(&text, in, a->name == W_counters);
-        else if (a->kind == FUNCTION && a->name == W_attr && in.at < in.end && node_value(n, in.at->name))
-            add_letters(&text, node_value(n, in.at->name), strlen(node_value(n, in.at->name)));
-        else if ((a->kind == ADDRESS || a->kind == FUNCTION) && read_image(&copy, &(struct context){ s, s, 0 }, &image) && image.kind == FROM_ADDRESS) {
+        else if (a->kind == FUNCTION && a->name == W_attr && in.at < in.end) {
+            const char *value = node_value(n, in.at->name);
+            css_shows(in.at->name);
+            add_letters(&text, value ? value : "", value ? strlen(value) : 0);
+        } else if ((a->kind == ADDRESS || a->kind == FUNCTION) && read_image(&copy, &(struct context){ s, s, 0 }, &image) && image.kind == FROM_ADDRESS) {
             add_made_text(b, &text, s, n, part);
             first_letter.style = NULL;
             append(line_place(place_for(b, REPLACED_BOX)), image_box(n, style_anonymous(s, W_inline), page_file(image.address, image.length, PICTURES), part));

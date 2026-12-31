@@ -469,7 +469,7 @@ static void read_on(void) {
 void scripts_rest(void) {
     if (scripts)
         objects_rest();
-    if (!reader && !(news & (STYLES_TOO | LOOKS | PLACES)))  // what's on the page still looks like before
+    if (!reader && !(news & NOT_SETTLED))  // what's on the page still looks like before
         nodes_clean();
 }
 

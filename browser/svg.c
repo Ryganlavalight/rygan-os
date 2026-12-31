@@ -945,6 +945,7 @@ uint32_t *svg_dots(struct node *svg, int w, int h) {
 }
 
 // <use href="#icon"> shows a copy of another part. That can also be in a file of its own.
+int svg_waits;
 void svg_copy(struct node *use) {
     const char *link = link_of(use), *name = link ? strchr(link, '#') : NULL;
     int around = 0;
@@ -958,6 +959,7 @@ void svg_copy(struct node *use) {
         in = file && file->state == HERE ? picture_drawing(file) : NULL;
     }
     struct node *from = in ? node_by_id(in, name + 1, strlen(name + 1)) : NULL;
+    svg_waits |= !from;
     for (const struct node *a = use; a && from; a = a->parent)
         if (a == from)
             return;

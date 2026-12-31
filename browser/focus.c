@@ -6,36 +6,38 @@
 
 uint64_t page_time;
 
-// Gives a part with all in it new styles, because it has another state now.
-static int restyle(struct node *top) {
-    if (!top || !now.page.html->style)
-        return 0;
-    if (++now.restyle_count % 200 && top->kind == ELEMENT && shown_parent(top) && shown_parent(top)->style)
-        style_again(top);
-    else
-        style_page(&now.page);  // the old styles only go away when all of them do
+static int restyle(struct node *top) {  // with all in it
+    change_looks(top, ALL_STYLES);
     return PLACES;
 }
 
-// Takes a state away from one part and everything around it, and gives it to another. Only those that have rules for it matter,
-// with what's next to them and in them.
-static int move_state(struct node *from, struct node *to, int state, int matters) {
-    struct node *highest[2] = { 0 }, *both = to;
+// Whether something may look different, because this part has another state now. Only those that have rules for it matter.
+static int has_changed(struct node *n, uint32_t matters, word name) {
+    if (!(n->state & matters))
+        return 0;
+    change_name(n, css_uses(STATE, name));
+    return PLACES;
+}
+
+// Takes a state away from one part and everything around it, and gives it to another.
+static int move_state(struct node *from, struct node *to, int state, int matters, word name) {
+    struct node *both = to;
+    int result = 0;
     for (; both && !(both->state & state); both = shown_parent(both)) {
         both->state |= state;
-        highest[0] = both->state & matters ? both : highest[0];
+        result |= has_changed(both, matters, name);
     }
     for (struct node *n = from; n && n != both; n = shown_parent(n)) {
         n->state &= ~state;
-        highest[1] = n->state & matters ? n : highest[1];
+        result |= has_changed(n, matters, name);
     }
-    return restyle(highest[0] && highest[1] ? both : highest[0] ? shown_parent(highest[0]) : highest[1] ? shown_parent(highest[1]) : NULL);
+    return result;
 }
 
 int page_hover(struct node *on) {
     struct node *before = now.hovered;
     now.hovered = on;
-    return on == before ? 0 : move_state(before, on, HOVERED, HOVER_MATTERS);
+    return on == before ? 0 : move_state(before, on, HOVERED, HOVER_MATTERS, W_hover);
 }
 
 static int is_typed(const struct node *n) {
@@ -90,17 +92,19 @@ struct node *page_first_field(struct node *host) {
     return NULL;
 }
 
-// A part that gives the keys to a field in its inside looks as if it had them itself. Returns the outermost one with a rule for that.
-static struct node *mark_focus(struct node *n, uint32_t state) {
-    struct node *top = NULL;
+// A part that gives the keys to a field in its inside looks as if it had them itself.
+static int mark_focus(struct node *n, uint32_t state) {
+    int result = 0;
     for (int has_it = 1; n;) {
-        n->state = has_it ? (n->state & ~(FOCUSED | FOCUS_SEEN)) | state : n->state;
-        top = has_it && n->state & FOCUS_MATTERS ? n : top;
+        if (has_it) {
+            n->state = (n->state & ~(FOCUSED | FOCUS_SEEN)) | state;
+            result |= has_changed(n, FOCUS_MATTERS, W_focus) | has_changed(n, FOCUS_MATTERS, W_focus_visible);
+        }
         const struct node *root = node_root(n);
         n = root->state & IS_SHADOW ? root->parent : NULL;
         has_it = root->state & TAKES_KEYS;
     }
-    return top;
+    return result;
 }
 
 static int move_keys(struct node *n, int is_seen) {
@@ -113,13 +117,8 @@ static int move_keys(struct node *n, int is_seen) {
     now.list.select = NULL;
     if (before)
         before->scroll_x = is_typed(before) ? 0 : before->scroll_x;
-    struct node *old_top = mark_focus(before, 0), *new_top = mark_focus(n, new);
-    int result = PAINT;
-    if (old_top)
-        result |= restyle(shown_parent(old_top));
-    if (new_top && !(result & PLACES && shown_parent(old_top) == shown_parent(new_top)))
-        result |= restyle(shown_parent(new_top));
-    return result | move_state(before, n, FOCUS_IN, FOCUS_IN_MATTERS);
+    const int result = PAINT | mark_focus(before, 0) | mark_focus(n, new);
+    return result | move_state(before, n, FOCUS_IN, FOCUS_IN_MATTERS, W_focus_within);
 }
 
 // Scripts get to know both sides of that. Any of them can send the keys somewhere else.

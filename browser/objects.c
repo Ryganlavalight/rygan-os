@@ -1034,7 +1034,7 @@ static JSValue make_custom(JSContext *ctx, JSValueConst this, int argc, JSValueC
         n->name = name_argument(ctx, argv[0]);
     }
     n->state |= IS_CUSTOM | (argc > 1 && JS_ToBool(ctx, argv[1]) ? IS_FIELD : 0);
-    news |= node_top(n) == now.page.root ? LOOKS : 0;  // because of :defined
+    change_name(n, css_uses(STATE, W_defined));
     return object_of(ctx, n);
 }
 

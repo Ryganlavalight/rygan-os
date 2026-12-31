@@ -671,7 +671,7 @@ static void find_places(void) {
     else if (gets_keys)
         page_scroll_to(now.scroll_x, now.scroll_y + page_bring(now.focused));
     next_places = now_is() + PAUSE;
-    news = (news & ~MOVED) | PAINT;
+    news = (news & ~MOVED) | (is_first ? PAINT : 0);
 }
 
 static int tell_mouse(const char *what) {
@@ -720,7 +720,7 @@ static int catch_up(void) {
     if (news & TITLE)
         set_name();
     news &= ~TITLE;
-    if (is_shown ? news & (PLACES | STYLES_TOO | LOOKS | MOVED) && (time >= next_places || !is_busy()) : can_be_seen(time)) {
+    if (is_shown ? news & (NOT_SETTLED | MOVED) && (time >= next_places || !is_busy()) : can_be_seen(time)) {
         find_places();
         look_under_mouse();
     }

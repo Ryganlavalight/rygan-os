@@ -54,20 +54,38 @@ void slots_settle(struct node *shadow) {
     for (struct node *s = shadow; s; s = node_next_seen(s, shadow))
         if (is_slot(s))
             ADD(&slots) = (struct slot){ s, 0 };
+    int is_other = 0;            // what was in one of them isn't there any more
     for (struct node *c = shadow->after; c; c = c->after) {
+        const struct node *before = c->slot;
         size_t i = 0;            // the first one with the right name
         while (i < slots.count && ((c->kind != ELEMENT && c->kind != TEXT) || strcmp(name_in(slots.items[i].node, W_name), name_in(c, W_slot))))
             i++;
         c->slot = i < slots.count ? slots.items[i].node : NULL;
         if (c->slot)
             slots.items[i].sum = slots.items[i].sum * 31 + (uintptr_t)c;
+        is_other |= before && c->slot != before;
+        if (!before && c->slot)
+            change_looks(c, ALL_STYLES);
     }
-    for (size_t i = 0; i < slots.count; i++)
-        if (slots.items[i].node->length != slots.items[i].sum) {
-            slots.items[i].node->length = slots.items[i].sum;
-            note(&changed, slots.items[i].node);
-        }
+    for (size_t i = 0; i < slots.count; i++) {
+        struct node *slot = slots.items[i].node;
+        const size_t sum = slots.items[i].sum;
+        if (slot->length == sum)
+            continue;
+        is_other |= (!slot->length || !sum) && slot->first;  // it shows what's in it only as long as it's empty
+        slot->length = sum;
+        note(&changed, slot);
+    }
     free(slots.items);
+    news |= is_other && node_top(shadow) == now.page.root ? LOOKS : 0;
+}
+
+void slots_settle_page(void) {
+    static uint32_t version;
+    for (struct node *n = page_insides && version != page_version ? now.page.root : NULL; n; n = node_next_whole(n, NULL))
+        if (n->state & IS_SHADOW)
+            slots_settle(n);
+    version = page_version;
 }
 
 struct node *slot_of(const struct node *n) {

@@ -1151,7 +1151,7 @@ FUNCTION(hide_attribute) {
     if (n && name && is_hidden_attribute(word_of(name, strlen(name)))) {
         node_set(n, word_of(name, strlen(name)), text, length);
         style_attributes_changed(n);
-        news |= node_top(n) == now.page.root ? LOOKS : 0;
+        change_name(n, word_of(name, strlen(name)) == W_MOVED ? ITSELF : css_uses(ATTRIBUTE, word_of(name, strlen(name))));
     }
     JS_FreeCString(ctx, name);
     JS_FreeCString(ctx, text);

@@ -25,6 +25,7 @@ enum { HTML, SVG, MATH, OTHER };  // the languages that a part can be in
 struct node {
     struct node *parent, *first, *last, *before, *after;
     uint8_t kind, space;
+    uint8_t stale;               // needs new styles, see change_looks()
     word name;                   // of an element
     word id;
     word *classes;
@@ -32,6 +33,7 @@ struct node {
     uint16_t class_count, attribute_count;
     uint16_t class_room, attribute_room;  // how many fit into these lists if they have their own memory, or 0 if not
     uint32_t state;              // see below
+    uint16_t asked;              // what rules go by here, see below
     char *text;                  // of a text
     size_t length, room;         // room is 0 if it doesn't have its own memory, like all that came with the page
     struct style *style, *before_style, *after_style, *marker_style, *letter_style;
@@ -83,6 +85,15 @@ enum { HOVERED = 1, CHECKED = 2, VISITED = 4, FOCUSED = 8,  // it gets the keys
        IS_NOTED = 536870912,     // it's on one of the lists in slots.c
        IS_WRONG = 1073741824 };  // a script says that what's in this field isn't right
 #define WAS_USED (1u << 31)      // someone has changed this field, or tried to send it
+// What's stale: the style of the part itself, those of everything in it, too, only something in it, or what :has() has said about it.
+enum { ITS_STYLE = 1, ALL_STYLES = 2, STYLES_IN_IT = 4, ASKS_AGAIN = 8 };
+// What happens around a part that other parts look different after it. The first four are about what comes and goes in it:
+enum { BEFORE_MATTERS = 1, AFTER_MATTERS = 2,  // a part in it goes by what's before it, or after it
+       ENDS_MATTER = 4,          // or by whether it's the first or the last one
+       EMPTY_MATTERS = 8,        // whether it's empty
+       NEXT_MATTERS = 16,        // a part in it has a rule with :has(+ ...), so everything after it counts
+       PASSES_MORE = 32,         // a part in it took something over that usually isn't passed on
+       HAS_MATTERS = 64 };       // it has a rule with :has()
 
 // Pages that are OLD count on what browsers did before 2000. With those that are HALF_OLD, that's only how high a line is.
 enum { MODERN, HALF_OLD, OLD };

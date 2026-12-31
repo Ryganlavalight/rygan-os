@@ -48,6 +48,8 @@ enum {
     LOOKS = 64,                  // like STYLES_TOO, but with the same rules
     TITLE = 128,
     MOVED = 256,                 // everything has a new place now, but the window hasn't looked at that yet
+    SOME_LOOKS = 512,            // only what's stale needs a new style, see change_looks()
+    NOT_SETTLED = STYLES_TOO | LOOKS | SOME_LOOKS | PLACES,
 };
 extern int news;
 
@@ -106,5 +108,6 @@ int is_reset(const struct node *n);        // or one that empties it
 int form_send(struct node *form, struct node *button, float x, float y);  // the button is NULL if it was the Enter key
 int form_enter(struct node *field);        // the same for the Enter key
 void form_reset(struct node *form);
+extern int svg_waits;         // whether one of them shows something that isn't on the page yet
 void svg_copy(struct node *use);  // svg.c: gives a <use> what it shows
 void pictures_close(void);
