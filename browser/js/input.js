@@ -78,8 +78,10 @@ function keyInit(number) {
 
 let typedIn = null;              // the field that someone has typed in since it has the keys, and what was in it before
 function tellTyped() {
-    if (typedIn && typedIn.field.value !== typedIn.before)
+    if (typedIn && typedIn.field.value !== typedIn.before) {
+        native.setUsed(typedIn.field, true);
         fire(typedIn.field, 'change', { bubbles: true });
+    }
     typedIn = null;
 }
 const inputInit = (inputType, data) => ({ bubbles: true, composed: true, view: window, inputType, data: inputType === 'insertText' || inputType === 'insertFromPaste' ? data : null });
@@ -133,6 +135,7 @@ const inputs = {
         fire(field, 'input', inputInit(inputType, data), InputEvent);
     },
     chosen(select) {             // someone has picked another option
+        native.setUsed(select, true);
         fire(select, 'input', { bubbles: true, composed: true });
         fire(select, 'change', { bubbles: true });
     },

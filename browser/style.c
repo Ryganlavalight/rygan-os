@@ -161,7 +161,7 @@ static const struct field fields[] = {
     WORD(W_clear, clear, W_none, W_left, W_right, W_both, W_inline_start, W_inline_end),
     WORD(W_box_sizing, box_sizing, W_content_box, W_border_box),
     LIST_OF(W_overflow_x, overflow_x, overflows), LIST_OF(W_overflow_y, overflow_y, overflows),
-    WORD(W_text_overflow, text_overflow, W_clip, W_ellipsis),
+    WORD(W_text_overflow, text_overflow, W_clip, W_ellipsis), WORD(W_transform_box, turn_box, W_view_box, W_content_box, W_border_box, W_fill_box, W_stroke_box),
     WORD(W_flex_direction, flex_direction, W_row, W_row_reverse, W_column, W_column_reverse),
     WORD(W_flex_wrap, flex_wrap, W_nowrap, W_wrap, W_wrap_reverse),
     LIST_OF(W_justify_content, justify_content, contents), LIST_OF(W_align_content, align_content, contents),
@@ -234,12 +234,12 @@ static const struct { word name; uint16_t offset, size; } more_fields[] = {
     MORE(W_white_space, white_space), MORE(W_white_space, text_wrap), MORE(W_text_wrap, text_wrap), MORE(W_text_wrap, balances), MORE(W_cursor, cursor), MORE(W_list_style_type, list_type),
     MORE(W_list_style_type, list_mark), MORE(W_list_style_image, list_image), MORE(W_border_spacing, spacing), MORE(W_text_shadow, text_shadow),
     MORE(W_quotes, quotes), MORE(W_quotes, quote_count), MORE(W_fill, fill), MORE(W_stroke, stroke), MORE(W_stroke_dasharray, dashes),
-    MORE(W_stroke_dasharray, dash_count), MORE(W_background_image, images), MORE(W_background_image, image_count),
-    MORE(W_background_position, positions), MORE(W_background_position, position_count), MORE(W_background_size, sizes),
-    MORE(W_background_size, size_count), MORE(W_background_repeat, image_repeats), MORE(W_background_repeat, repeat_count),
-    MORE(W_background_clip, clips), MORE(W_background_clip, clip_count), MORE(W_background_origin, origins), MORE(W_background_origin, origin_count),
-    MORE(W_background_attachment, attachments), MORE(W_background_attachment, attachment_count), MORE(W_background_blend_mode, blends), MORE(W_background_blend_mode, blend_count),
-    MORE(W_mask_image, mask),
+    MORE(W_stroke_dasharray, dash_count), MORE(W_background_image, back.images), MORE(W_background_image, back.image_count),
+    MORE(W_background_position, back.positions), MORE(W_background_position, back.position_count), MORE(W_background_size, back.sizes),
+    MORE(W_background_size, back.size_count), MORE(W_background_repeat, back.repeats), MORE(W_background_repeat, back.repeat_count),
+    MORE(W_background_clip, back.clips), MORE(W_background_clip, back.clip_count), MORE(W_background_origin, back.origins), MORE(W_background_origin, back.origin_count),
+    MORE(W_background_attachment, back.attachments), MORE(W_background_attachment, back.attachment_count), MORE(W_background_blend_mode, back.blends), MORE(W_background_blend_mode, back.blend_count),
+    MORE(W_mask_image, mask), MORE(W_marker_start, marks), MORE(W_marker_mid, marks), MORE(W_marker_end, marks),
     MORE(W_box_shadow, shadow), MORE(W_transform, turns), MORE(W_transform, turn_count), MORE(W_translate, own_translate), MORE(W_rotate, own_rotate),
     MORE(W_scale, own_scale), MORE(W_transform_origin, turn_origin), MORE(W_object_position, object_position), MORE(W_filter, filters),
     MORE(W_filter, filter_count), MORE(W_backdrop_filter, backdrops), MORE(W_backdrop_filter, backdrop_count), MORE(W_contain, contain),
@@ -287,6 +287,7 @@ static const struct { word name; const word *parts; } groups[] = {
     { W_border_radius, CHOICES(W_border_top_left_radius, W_border_top_right_radius, W_border_bottom_right_radius, W_border_bottom_left_radius) },
     { W_background, CHOICES(W_background_color, W_background_image, W_background_position, W_background_size, W_background_repeat,
                             W_background_clip, W_background_origin, W_background_attachment) },
+    { W_mask, CHOICES(W_mask_image, W_mask_position, W_mask_size, W_mask_repeat, W_mask_origin, W_mask_clip, W_mask_composite, W_mask_mode) },
     { W_font_variant, CHOICES(W_font_variant_ligatures, W_font_variant_caps, W_font_variant_numeric) },
     { W_font, CHOICES(W_font_style, W_font_variant, W_font_kerning, W_font_feature_settings, W_font_variation_settings, W_font_weight, W_font_size, W_line_height, W_font_family) },
     { W_flex, CHOICES(W_flex_grow, W_flex_shrink, W_flex_basis) },
@@ -332,6 +333,7 @@ static const struct { word name, same; } other_names[] = {
     { W_border_block_end_style, W_border_bottom_style }, { W_border_inline_start_style, W_border_left_style },
     { W_border_inline_end_style, W_border_right_style }, { W_border_block_start_color, W_border_top_color },
     { W_border_block_end_color, W_border_bottom_color }, { W_border_inline_start_color, W_border_left_color },
+    { W_flood_color, W_stop_color }, { W_flood_opacity, W_stop_opacity },  // no part has both
     { W_border_inline_end_color, W_border_right_color }, { W_border_start_start_radius, W_border_top_left_radius },
     { W_border_start_end_radius, W_border_top_right_radius }, { W_border_end_end_radius, W_border_bottom_right_radius },
     { W_border_end_start_radius, W_border_bottom_left_radius }, { W_grid_gap, W_gap }, { W_grid_row_gap, W_row_gap },
@@ -864,22 +866,10 @@ static int read_turns(struct tokens *t, struct making *m, const struct turn **re
                 turn = (struct turn){ .kind = W_matrix, .a = o + x * x * (1 - o), .b = x * y * (1 - o) + z * n, .c = x * y * (1 - o) - z * n, .d = o + y * y * (1 - o),
                                       .is_back = o + z * z * (1 - o) < 0 };
             }
-            if (f->name == W_rotate && read_mark(&in, ',')) {  // SVG can also say around which point
-                float x = 0, y = 0;
-                read_px(&in, c, &x);
+            if (f->name == W_rotate && in.at < in.end && c->plain_numbers) {  // SVG can also say around which point
+                float x, y;
                 read_mark(&in, ',');
-                read_px(&in, c, &y);
-                if (count + 3 > 32)
-                    return 0;
-                turns[count++] = (struct turn){ .kind = W_translate, .x.px = x, .y.px = y };
-                turns[count++] = turn;
-                turn = (struct turn){ .kind = W_translate, .x.px = -x, .y.px = -y };
-            } else if (f->name == W_rotate && in.at < in.end && c->plain_numbers) {
-                float x = 0, y = 0;
-                read_px(&in, c, &x);
-                read_mark(&in, ',');
-                read_px(&in, c, &y);
-                if (count + 3 > 32)
+                if (!read_px(&in, c, &x) || (read_mark(&in, ','), !read_px(&in, c, &y)) || count + 3 > 32)
                     return 0;
                 turns[count++] = (struct turn){ .kind = W_translate, .x.px = x, .y.px = y };
                 turns[count++] = turn;
@@ -931,11 +921,17 @@ static int read_filters(struct tokens *t, struct making *m, const struct filter 
     }
     while (t->at < t->end && count < 8) {
         const struct token *f = t->at;
-        if (f->kind == ADDRESS) {
-            t->at++;
+        const struct token *link = cut_link(*t);
+        if (link) {
+            t->at = f->kind == FUNCTION ? f + f->length + 2 : f + 1;
+            filters[count++] = (struct filter){ .kind = W_url, .address = link->text, .length = link->length };
             continue;
         }
-        if (f->kind != FUNCTION)
+        static const word known[] = { W_blur, W_brightness, W_contrast, W_drop_shadow, W_grayscale, W_hue_rotate, W_invert, W_opacity, W_saturate, W_sepia, 0 };
+        const word *k = known;
+        while (*k && *k != f->name)
+            k++;
+        if (f->kind != FUNCTION || !*k)
             return 0;
         struct tokens in = { f + 1, f + 1 + f->length < t->end ? f + 1 + f->length : t->end };
         t->at = in.end < t->end ? in.end + 1 : t->end;
@@ -944,6 +940,7 @@ static int read_filters(struct tokens *t, struct making *m, const struct filter 
         if (f->name == W_drop_shadow) {
             if (!read_shadows(&in, m, &filter->shadow))
                 return 0;
+            filter->shadow = with_colors(filter->shadow, m->style);
         } else if (in.at < in.end && in.at->kind == PERCENT) {
             filter->amount = in.at->number / 100;
         } else if (in.at < in.end && !(f->name == W_blur ? read_px(&in, &m->context, &filter->amount)
@@ -988,8 +985,13 @@ static int read_picture_size(struct tokens *t, struct making *m, struct picture_
     return 1;
 }
 
+static const word mask_modes[] = { W_match_source, W_alpha, W_luminance, 0 };
+static const word mask_boxes[] = { W_border_box, W_padding_box, W_content_box, W_fill_box, W_stroke_box, W_view_box, W_no_clip, 0 };
+static const word joints[] = { W_add, W_subtract, W_intersect, W_exclude, W_source_over, W_source_out, W_source_in, W_xor, 0 };  // the last four are old names
+
 static int read_layers(struct tokens *t, struct making *m, word property) {
     struct style *s = m->style;
+    struct layers mask = s->mask ? *s->mask : (struct layers){ 0 }, *to = &mask;
     struct image images[MOST_LAYERS];
     struct position positions[MOST_LAYERS];
     struct picture_size sizes[MOST_LAYERS];
@@ -1018,6 +1020,17 @@ static int read_layers(struct tokens *t, struct making *m, word property) {
         case W_background_blend_mode:
             good = read_word(&one, blend_modes, &words[count]);
             break;
+        case W_mask_mode:
+            good = read_word(&one, mask_modes, &words[count]);
+            break;
+        case W_mask_composite:
+            good = read_word(&one, joints, &words[count]);
+            for (int i = 4; joints[i]; i++)
+                words[count] = words[count] == joints[i] ? joints[i - 4] : words[count];
+            break;
+        case W_mask_clip: case W_mask_origin:
+            good = read_word(&one, mask_boxes, &words[count]);
+            break;
         default:
             good = read_word(&one, boxes, &words[count]);
         }
@@ -1027,27 +1040,19 @@ static int read_layers(struct tokens *t, struct making *m, word property) {
     if (!count)
         return 0;
     switch (property) {
-#define KEEP(name, list, member, number) case name: s->member = style_keep(list, count * sizeof *list); s->number = count; break
-        KEEP(W_background_image, images, images, image_count);
-        KEEP(W_background_position, positions, positions, position_count);
-        KEEP(W_background_size, sizes, sizes, size_count);
-        KEEP(W_background_repeat, repeats, image_repeats, repeat_count);
-        KEEP(W_background_attachment, words, attachments, attachment_count);
-        KEEP(W_background_blend_mode, words, blends, blend_count);
-        KEEP(W_background_clip, words, clips, clip_count);
-        KEEP(W_background_origin, words, origins, origin_count);
-    case W_mask_image:
-        s->mask = images->kind ? style_keep(images, sizeof *images) : NULL;
-        break;
-    case W_mask_position:
-        s->mask_position = style_keep(positions, sizeof *positions);
-        break;
-    case W_mask_size:
-        s->mask_size = style_keep(sizes, sizeof *sizes);
-        break;
-    default:
-        s->mask_repeat = style_keep(repeats, sizeof *repeats);
+#define KEEP(name, for_mask, list, member, number) \
+        case name: to = &s->back; /* fall through */ case for_mask: to->member = style_keep(list, count * sizeof *list); to->number = count; break
+        KEEP(W_background_image, W_mask_image, images, images, image_count);
+        KEEP(W_background_position, W_mask_position, positions, positions, position_count);
+        KEEP(W_background_size, W_mask_size, sizes, sizes, size_count);
+        KEEP(W_background_repeat, W_mask_repeat, repeats, repeats, repeat_count);
+        KEEP(W_background_attachment, W_mask_mode, words, attachments, attachment_count);
+        KEEP(W_background_blend_mode, W_mask_composite, words, blends, blend_count);
+        KEEP(W_background_clip, W_mask_clip, words, clips, clip_count);
+        KEEP(W_background_origin, W_mask_origin, words, origins, origin_count);
     }
+    if (to == &mask)
+        s->mask = style_keep(&mask, sizeof mask);
     return 1;
 }
 
@@ -1056,11 +1061,10 @@ static int read_background(struct tokens *t, struct making *m, int is_mask) {
     struct position positions[MOST_LAYERS];
     struct picture_size sizes[MOST_LAYERS];
     struct repeats repeats[MOST_LAYERS];
-    word clips[MOST_LAYERS], origins[MOST_LAYERS], fixed[MOST_LAYERS];
+    word clips[MOST_LAYERS], origins[MOST_LAYERS], fixed[MOST_LAYERS], how[MOST_LAYERS];
     uint32_t color = 0;
     int count = 0;
     struct style *s = m->style;
-    static const word ignored[] = { W_alpha, W_luminance, W_add, W_intersect, W_subtract, W_match_source, 0 };
     for (; t->at < t->end && count < MOST_LAYERS; count++) {
         struct tokens one = css_split(t, ',');
         const int last = t->at >= t->end;
@@ -1071,7 +1075,8 @@ static int read_background(struct tokens *t, struct making *m, int is_mask) {
         repeats[count] = (struct repeats){ W_repeat, W_repeat };
         clips[count] = W_border_box;
         origins[count] = is_mask ? W_border_box : W_padding_box;
-        fixed[count] = W_scroll;
+        fixed[count] = is_mask ? W_match_source : W_scroll;
+        how[count] = W_add;
         if (one.at >= one.end)
             return 0;
         while (one.at < one.end) {
@@ -1083,39 +1088,31 @@ static int read_background(struct tokens *t, struct making *m, int is_mask) {
                     return 0;
             } else if (!has_repeat && read_repeats(&one, &repeats[count])) {
                 has_repeat = 1;
-            } else if (read_word(&one, attachments, &fixed[count])) {
+            } else if (read_word(&one, is_mask ? mask_modes : attachments, &fixed[count]) || (is_mask && read_word(&one, joints, &how[count]))) {
                 continue;
-            } else if (read_word(&one, boxes, &w)) {
+            } else if (read_word(&one, is_mask ? mask_boxes : boxes, &w)) {
                 clips[count] = w;
-                if (!has_box++)
+                if (w != W_no_clip && !has_box++)
                     origins[count] = w == W_text ? W_padding_box : w;
             } else if (!is_mask && last && !has_color && read_color(&one, &m->context, &color)) {
                 has_color = 1;
-            } else if (!is_mask || !read_word(&one, ignored, &w)) {
+            } else {
                 return 0;
             }
         }
     }
     if (!count)
         return 0;
-    if (is_mask) {
-        s->mask = images->kind ? style_keep(images, sizeof *images) : NULL;
-        s->mask_position = style_keep(positions, sizeof *positions);
-        s->mask_size = style_keep(sizes, sizeof *sizes);
-        s->mask_repeat = style_keep(repeats, sizeof *repeats);
-        return 1;
-    }
-    s->background_color = color;
-    s->image_count = s->position_count = s->size_count = s->repeat_count = s->clip_count = s->origin_count = s->attachment_count = count;
+    struct layers layers = { style_keep(images, count * sizeof *images), style_keep(positions, count * sizeof *positions), style_keep(sizes, count * sizeof *sizes),
+        style_keep(repeats, count * sizeof *repeats), style_keep(clips, count * sizeof *clips), style_keep(origins, count * sizeof *origins),
+        style_keep(fixed, count * sizeof *fixed), is_mask ? style_keep(how, count * sizeof *how) : s->back.blends, count, count, count, count, count, count, count,
+        is_mask ? count : s->back.blend_count };
     if (count == 1 && !images->kind)
-        s->image_count = 0;
-    s->images = style_keep(images, count * sizeof *images);
-    s->positions = style_keep(positions, count * sizeof *positions);
-    s->sizes = style_keep(sizes, count * sizeof *sizes);
-    s->image_repeats = style_keep(repeats, count * sizeof *repeats);
-    s->clips = style_keep(clips, count * sizeof *clips);
-    s->origins = style_keep(origins, count * sizeof *origins);
-    s->attachments = style_keep(fixed, count * sizeof *fixed);
+        layers.image_count = 0;
+    if (is_mask)
+        return s->mask = style_keep(&layers, sizeof layers), 1;
+    s->background_color = color;
+    s->back = layers;
     return 1;
 }
 
@@ -1128,14 +1125,14 @@ static int read_position_side(struct tokens *t, struct making *m, int vertical) 
         struct position p;
         if (!read_position(&one, &m->context, &p))
             return 0;
-        positions[count] = s->position_count ? s->positions[count % s->position_count] : (struct position){ 0 };
+        positions[count] = s->back.position_count ? s->back.positions[count % s->back.position_count] : (struct position){ 0 };
         if (vertical)
             positions[count].y = p.y.part == 0.5f && !p.y.px ? p.x : p.y;
         else
             positions[count].x = p.x;
     }
-    s->positions = style_keep(positions, count * sizeof *positions);
-    s->position_count = count;
+    s->back.positions = style_keep(positions, count * sizeof *positions);
+    s->back.position_count = count;
     return count > 0;
 }
 
@@ -1750,21 +1747,11 @@ static int read_border(struct tokens *t, struct making *m, const word *styles, f
     return 1;
 }
 
-static int read_radius(struct tokens *t, struct making *m, int corner) {  // -1 for all of them
-    struct length values[8];
-    if (corner >= 0) {
-        if (!read_length(t, &m->context, NOT_NEGATIVE, &values[0]))
-            return 0;
-        values[1] = values[0];
-        read_length(t, &m->context, NOT_NEGATIVE, &values[1]);
-        m->style->radius[2 * corner] = values[0];
-        m->style->radius[2 * corner + 1] = values[1];
-        return 1;
-    }
+int read_radii(struct tokens *t, const struct context *c, struct length values[8]) {
     for (int side = 0; side < 2; side++) {
         struct length four[4];
         int count = 0;
-        while (count < 4 && read_length(t, &m->context, NOT_NEGATIVE, &four[count]))
+        while (count < 4 && read_length(t, c, NOT_NEGATIVE, &four[count]))
             count++;
         if (!count)
             return 0;
@@ -1777,9 +1764,15 @@ static int read_radius(struct tokens *t, struct making *m, int corner) {  // -1 
         if (!read_mark(t, '/'))
             break;
     }
-    if (t->at < t->end)
+    return t->at >= t->end;
+}
+
+static int read_radius(struct tokens *t, struct making *m, int corner) {
+    struct length *values = &m->style->radius[2 * corner];
+    if (!read_length(t, &m->context, NOT_NEGATIVE, &values[0]))
         return 0;
-    memcpy(m->style->radius, values, sizeof values);
+    values[1] = values[0];
+    read_length(t, &m->context, NOT_NEGATIVE, &values[1]);
     return 1;
 }
 
@@ -1821,6 +1814,14 @@ static int read_columns(struct tokens *t, struct making *m) {
     return 1;
 }
 
+int place_in_drawing(word property) {
+    static const word names[] = { W_x, W_y, W_cx, W_cy, W_r, W_rx, W_ry, 0 };
+    int i = 0;
+    while (names[i] && names[i] != property)
+        i++;
+    return names[i] ? i : -1;
+}
+
 static int read_clip(struct tokens *t, struct making *m) {
     if (t->at < t->end && t->at->kind == NAME && t->at->name == W_auto) {
         t->at++;
@@ -1830,12 +1831,15 @@ static int read_clip(struct tokens *t, struct making *m) {
     if (t->at >= t->end || t->at->kind != FUNCTION || t->at->name != W_rect)
         return 0;
     struct length sides[4];
+    int commas = 0;
     t->at++;
     for (int i = 0; i < 4; i++) {
         if (!read_length(t, &m->context, CAN_AUTO, &sides[i]))
             return 0;
-        read_mark(t, ',');
+        commas += read_mark(t, ',');
     }
+    if (commas && commas != 3)
+        return 0;
     t->at = t->end;
     memcpy(m->style->clip, sides, sizeof sides);
     m->style->has_clip = 1;
@@ -1874,7 +1878,8 @@ static int read_whole(struct tokens *t, const struct context *c, float *number) 
 static int read_property(struct making *m, word property, struct tokens *t) {
     struct style *s = m->style;
     const struct context *c = &m->context;
-    static const word appearances[] = { W_none, W_auto, W_button, W_textfield, W_checkbox, W_radio, W_searchfield, W_menulist, W_menulist_button, 0 };
+    static const word appearances[] = { W_none, W_auto, W_button, W_textfield, W_checkbox, W_radio, W_searchfield, W_menulist, W_menulist_button,
+                                        W_listbox, W_meter, W_progress_bar, W_textarea, 0 }, only_auto[] = { W_auto, 0 };
     float number;
     word w;
     struct turn turn = { .kind = W_translate };
@@ -1931,8 +1936,13 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         return t->at >= t->end || read_border(t, m, outline_styles, &s->outline_width, &s->outline_style, &s->outline_color);
     case W_column_rule:
         return read_border(t, m, line_styles, &s->column_rule_width, &s->column_rule_style, &s->column_rule_color);
-    case W_border_radius:
-        return read_radius(t, m, -1);
+    case W_border_radius: {
+        struct length radii[8];
+        if (!read_radii(t, c, radii))
+            return 0;
+        memcpy(s->radius, radii, sizeof radii);
+        return 1;
+    }
     case W_border_top_left_radius: case W_border_top_right_radius: case W_border_bottom_right_radius: case W_border_bottom_left_radius:
         return read_radius(t, m, property == W_border_top_left_radius ? 0 : property == W_border_top_right_radius ? 1
                                  : property == W_border_bottom_right_radius ? 2 : 3);
@@ -1940,6 +1950,7 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         return read_background(t, m, property == W_mask);
     case W_background_image: case W_background_position: case W_background_size: case W_background_repeat: case W_background_attachment:
     case W_background_clip: case W_background_origin: case W_background_blend_mode: case W_mask_image: case W_mask_position: case W_mask_size: case W_mask_repeat:
+    case W_mask_clip: case W_mask_origin: case W_mask_mode: case W_mask_composite:
         return read_layers(t, m, property);
     case W_background_position_x: case W_background_position_y:
         return read_position_side(t, m, property == W_background_position_y);
@@ -1980,10 +1991,9 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         return 1;
     case W_rotate:
         turn.kind = W_rotate;
-        if (!read_word(t, CHOICES(W_none), &w) && !read_angle(t, c, &turn.a))
-            return 0;
-        s->own_rotate = turn.a ? style_keep(&turn, sizeof turn) : NULL;
-        return 1;
+        if (read_word(t, CHOICES(W_none), &w))
+            return s->own_rotate = NULL, 1;
+        return read_angle(t, c, &turn.a) ? s->own_rotate = style_keep(&turn, sizeof turn), 1 : 0;
     case W_scale:
         turn.kind = W_scale;
         turn.a = 1;
@@ -2012,6 +2022,18 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         return read_position(t, c, &s->object_position);
     case W_filter:
         return read_filters(t, m, &s->filters, &s->filter_count);
+    case W_marker: case W_marker_start: case W_marker_mid: case W_marker_end: {
+        struct marks marks = s->marks ? *s->marks : (struct marks){ 0 };
+        const struct token *link = cut_link(*t);
+        if (!link && !read_word(t, CHOICES(W_none), &w))
+            return 0;
+        for (int i = 0; i < 3; i++)
+            if (property == W_marker || property == (i == 0 ? W_marker_start : i == 1 ? W_marker_mid : W_marker_end))
+                marks.address[i] = link ? link->text : NULL, marks.length[i] = link ? link->length : 0;
+        s->marks = marks.address[0] || marks.address[1] || marks.address[2] ? style_keep(&marks, sizeof marks) : NULL;
+        t->at = t->end;
+        return 1;
+    }
     case W_backdrop_filter:
         return read_filters(t, m, &s->backdrops, &s->backdrop_count);
     case W_contain:
@@ -2041,11 +2063,29 @@ static int read_property(struct making *m, word property, struct tokens *t) {
             read_length(t, c, CAN_NONE | NOT_NEGATIVE, &s->empty_height);
         }
         return 1;
+    case W_x: case W_y: case W_cx: case W_cy: case W_r: case W_rx: case W_ry: {
+        struct length places[7], new;
+        for (int i = 0; i < 7; i++)
+            places[i] = s->places ? s->places[i] : (struct length){ .kind = NONE };
+        if (!read_length(t, c, CAN_AUTO, &new))
+            return 0;
+        places[place_in_drawing(property)] = new;
+        s->places = style_keep(places, sizeof places);
+        return 1;
+    }
     case W_clip_path:
-        s->clip_path = (struct tokens){ 0 };
-        if (!(t->at < t->end && t->at->kind == NAME && t->at->name == W_none))
+        if (read_word(t, CHOICES(W_none), &w)) {
+            s->clip_path = (struct tokens){ 0 };
+        } else {
+            struct shape shape = { 0 };
+            enum filling filling;
+            const int is_good = cut_link(*t) || cut_shape(*t, c, (struct area){ 0, 0, 100, 100 }, (float[8]){ 0 }, &shape, &filling);
+            shape_free(&shape);
+            if (!is_good)
+                return 0;
             s->clip_path = *t;
-        t->at = t->end;
+            t->at = t->end;
+        }
         return 1;
     case W_clip:
         return read_clip(t, m);
@@ -2188,13 +2228,17 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         return 1;
     case W_all:
         return 1;
+    case W_caret_color:
+        return read_word(t, only_auto, &w) ? s->caret = CURRENT, 1 : read_color(t, c, &s->caret);
+    case W_accent_color:
+        return read_word(t, only_auto, &w) ? s->accent = 0, 1 : read_color(t, c, &s->accent);
     case W_scrollbar_width:
         s->no_bar[0] = s->no_bar[1] = t->at < t->end && t->at->name == W_none;
         t->at = t->end;
         return 1;
     // What this browser knows, but doesn't need: nothing moves in it, and it has its own pointer and bars.
-    case W_user_select: case W_resize: case W_touch_action: case W_caret_color:
-    case W_accent_color: case W_scrollbar_color: case W_scrollbar_gutter: case W_orphans:
+    case W_user_select: case W_resize: case W_touch_action:
+    case W_scrollbar_color: case W_scrollbar_gutter: case W_orphans:
     case W_widows: case W_break_after: case W_break_before: case W_text_rendering: case W_vector_effect: case W_zoom:
     case W_column_span: case W_perspective_origin: case W_font_smooth:
     case W_border_image: case W_writing_mode:
@@ -2215,7 +2259,7 @@ word style_name(word property) {
                 property = word_of(name + strlen(old[i]), strlen(name + strlen(old[i])));
         if (property >= WORD_COUNT)
             return 0;
-        static const word new[] = { W_mask, W_mask_image, W_mask_position, W_mask_size, W_mask_repeat, W_appearance, W_line_clamp, W_box_sizing, W_flex,
+        static const word new[] = { W_mask, W_mask_image, W_mask_position, W_mask_size, W_mask_repeat, W_mask_clip, W_mask_origin, W_mask_composite, W_appearance, W_line_clamp, W_box_sizing, W_flex,
             W_flex_direction, W_flex_wrap, W_flex_flow, W_flex_grow, W_flex_shrink, W_flex_basis, W_order, W_align_items, W_align_self, W_justify_content,
             W_align_content, W_transform, W_transform_origin, W_border_radius, W_box_shadow, W_filter, W_perspective, W_transform_style, W_backface_visibility, W_user_select, W_clip_path,
             W_background_clip,
@@ -2564,8 +2608,9 @@ static void hint_align(letters *text, const struct node *n) {
 static void hint_svg(letters *text, const struct node *n) {
     static const word known[] = { W_fill, W_stroke, W_stroke_width, W_fill_opacity, W_stroke_opacity, W_fill_rule, W_clip_rule, W_stroke_linecap,
         W_stroke_linejoin, W_stroke_miterlimit, W_stroke_dasharray, W_stroke_dashoffset, W_opacity, W_transform, W_font_size, W_font_family,
-        W_font_weight, W_font_style, W_text_anchor, W_display, W_visibility, W_color, W_clip_path, W_stop_color, W_stop_opacity, W_overflow,
-        W_letter_spacing, W_paint_order, W_filter, 0 };
+        W_font_weight, W_font_style, W_text_anchor, W_display, W_visibility, W_color, W_clip_path, W_stop_color, W_stop_opacity, W_overflow, W_mask, W_flood_color, W_flood_opacity,
+        W_marker, W_marker_start, W_marker_mid, W_marker_end,
+        W_letter_spacing, W_paint_order, W_filter, W_transform_origin, W_word_spacing, W_text_decoration, W_pointer_events, W_cursor, 0 };
     for (int i = 0; i < n->attribute_count; i++)
         for (const word *k = known; *k; k++)
             if (*k == n->attributes[i].name && !(*k == W_transform && n->name == W_svg && !n->parent) && !strpbrk(n->attributes[i].value, ";{}"))
@@ -2766,6 +2811,8 @@ static const struct body *hints_of(struct node *n) {
             hint_align(&text, n);
         if (says(n, W_dir, "rtl") || says(n, W_dir, "ltr"))
             hint(&text, "direction", node_value(n, W_dir), "");
+        else if (says(n, W_dir, "auto"))
+            hint(&text, "direction", node_is_rtl(n) ? "rtl" : "ltr", "");
     }
     struct chunk *before = text.count ? read_into(looks_of(n)) : NULL;
     const struct body *body = text.count ? css_body(pool_copy(read_pool(), text.items, text.count), text.count) : &none;
@@ -2817,6 +2864,11 @@ static void finish(struct making *m, int is_root) {
         s->floats = s->floats == W_inline_start ? W_left : W_right;
     if (leaves)
         s->floats = W_none;
+    int has_mask = 0;
+    for (int i = 0; s->mask && i < s->mask->image_count; i++)
+        has_mask |= s->mask->images[i].kind != NO_IMAGE;
+    if (!has_mask)
+        s->mask = NULL;
     // The boxes in a flex box or a grid stand for themselves, too. One with "contents" has no box, so what's in it counts.
     const word around = m->parent->display;
     s->is_flex_item = !leaves && (around == W_flex || around == W_grid || around == W_inline_flex || around == W_inline_grid
@@ -2843,8 +2895,6 @@ static void finish(struct making *m, int is_root) {
         if (s->border_style[side] == W_none || s->border_style[side] == W_hidden)
             s->border[side] = 0;
     }
-    if (s->outline_style == W_none)
-        s->outline_width = 0;
     if (s->column_rule_style == W_none || s->column_rule_style == W_hidden)
         s->column_rule_width = 0;
     s->background_color = real_color(s->background_color, s);
@@ -3192,12 +3242,12 @@ const struct unused style_unused[] = {
     { "normal", "animation-direction -webkit-animation-direction font-palette font-variant-alternates font-variant-east-asian "
                 "font-variant-position scroll-snap-stop transition-behavior" },
     { "ease", "animation-timing-function -webkit-animation-timing-function transition-timing-function -webkit-transition-timing-function" },
-    { "running", "animation-play-state -webkit-animation-play-state" }, { "replace", "animation-composition" }, { "1", "border-image-width flood-opacity" },
+    { "running", "animation-play-state -webkit-animation-play-state" }, { "replace", "animation-composition" }, { "1", "border-image-width" },
     { "0", "border-image-outset shape-image-threshold" }, { "weight style small-caps", "font-synthesis" }, { "100%", "font-stretch font-width" }, { "100%", "border-image-slice" }, { "visible", "overflow-block overflow-inline" },
-    { "stretch", "border-image-repeat" }, { "rgb(0, 0, 0)", "flood-color text-emphasis-color -webkit-text-stroke-color" }, { "slice", "box-decoration-break -webkit-box-decoration-break" },
-    { "border-box", "mask-clip mask-origin" }, { "over", "ruby-position text-emphasis-position" }, { "srgb", "color-interpolation" }, { "linearrgb", "color-interpolation-filters" },
-    { "balance", "column-fill" }, { "from-image", "image-orientation" }, { "rgb(255, 255, 255)", "lighting-color" }, { "add", "mask-composite" }, { "match-source", "mask-mode" },
-    { "luminance", "mask-type" }, { "economy", "print-color-adjust -webkit-print-color-adjust" }, { "mixed", "text-orientation" }, { "view-box", "transform-box" },
+    { "stretch", "border-image-repeat" }, { "rgb(0, 0, 0)", "text-emphasis-color -webkit-text-stroke-color" }, { "slice", "box-decoration-break -webkit-box-decoration-break" },
+    { "over", "ruby-position text-emphasis-position" }, { "srgb", "color-interpolation" }, { "linearrgb", "color-interpolation-filters" },
+    { "balance", "column-fill" }, { "from-image", "image-orientation" }, { "rgb(255, 255, 255)", "lighting-color" },
+    { "luminance", "mask-type" }, { "economy", "print-color-adjust -webkit-print-color-adjust" }, { "mixed", "text-orientation" },
     { "rgba(0, 0, 0, 0.18)", "-webkit-tap-highlight-color" }, { 0 }
 };
 
@@ -3227,7 +3277,7 @@ void style_compare(const struct style *a, const struct style *b, word group, voi
 }
 
 int style_knows(word property) {
-    static const word others[] = { W_mask, W_mask_position, W_mask_size, W_mask_repeat, W_background_position_x, W_background_position_y, 0 };
+    static const word others[] = { W_mask_position, W_mask_size, W_mask_repeat, W_mask_clip, W_mask_origin, W_mask_mode, W_mask_composite, W_background_position_x, W_background_position_y, 0 };
     const struct token nonsense = { .kind = NAME, .text = "x", .length = 1 };
     struct style style;
     if (field_of[property] || group_of[property] || same_as[property])
@@ -3264,7 +3314,7 @@ void style_prepare(void) {
     static const struct length automatic = { .kind = AUTO }, none = { .kind = NONE };
     struct style *s = &usual_style;
     *s = (struct style){
-        .color = 0xff000000, .text_fill = CURRENT, .families = families, .font_size = 16, .size_word = 4, .line_height = NOTHING, .line_factor = NOTHING, .tab_size = 8, .weight = 400,
+        .color = 0xff000000, .text_fill = CURRENT, .caret = CURRENT, .families = families, .font_size = 16, .size_word = 4, .line_height = NOTHING, .line_factor = NOTHING, .tab_size = 8, .weight = 400,
         .text_align = W_start, .text_align_last = W_auto, .text_transform = W_none, .white_space = W_collapse, .text_wrap = W_wrap,
         .word_break = W_normal, .line_break = W_auto, .hyphens = W_manual, .skip_ink = W_auto, .overflow_wrap = W_normal, .visibility = W_visible, .cursor = W_auto, .direction = W_ltr, .list_type = W_disc,
         .list_position = W_outside, .border_collapse = W_separate, .caption_side = W_top, .empty_cells = W_show, .pointer_events = W_auto,
@@ -3278,7 +3328,7 @@ void style_prepare(void) {
         .width = automatic, .height = automatic, .min_width = automatic, .min_height = automatic, .max_width = none, .max_height = none,
         .basis = automatic, .inset = { automatic, automatic, automatic, automatic }, .scroll_padding = { automatic, automatic, automatic, automatic },
         .shrink = 1, .opacity = 1, .row_gap = automatic,
-        .column_gap = automatic, .column_width = automatic, .column_rule_color = CURRENT, .column_rule_width = 3, .turn_origin = middle,
+        .column_gap = automatic, .column_width = automatic, .column_rule_color = CURRENT, .column_rule_width = 3, .turn_origin = middle, .turn_box = W_view_box,
         .object_position = middle, .outline_width = 3, .outline_style = W_none, .outline_color = CURRENT, .vertical_align = W_baseline, .line = W_none,
         .line_style = W_solid, .line_color = CURRENT, .line_size = automatic, .line_offset = automatic, .stop_color = 0xff000000, .stop_opacity = 1,
     };
@@ -3300,13 +3350,13 @@ int style_differs(const struct style *a, const struct style *b) {
     struct style x = *a;
     if (!memcmp(a, b, sizeof x))
         return 0;
-    x.color = b->color, x.text_fill = b->text_fill, x.background_color = b->background_color, x.outline_color = b->outline_color, x.line_color = b->line_color;
+    x.color = b->color, x.text_fill = b->text_fill, x.caret = b->caret, x.accent = b->accent, x.background_color = b->background_color, x.outline_color = b->outline_color, x.line_color = b->line_color;
     memcpy(x.border_color, b->border_color, sizeof x.border_color);
     x.opacity = b->opacity, x.cursor = b->cursor, x.fill = b->fill, x.stroke = b->stroke, x.shadow = b->shadow, x.text_shadow = b->text_shadow;
     x.underlines = b->underlines, x.line = b->line, x.line_more = b->line_more, x.line_style = b->line_style, x.variables = b->variables;
     x.visibility = b->visibility, x.outline_style = b->outline_style, x.outline_width = b->outline_width, x.outline_offset = b->outline_offset;
-    x.images = b->images, x.image_count = b->image_count, x.positions = b->positions, x.sizes = b->sizes, x.image_repeats = b->image_repeats;
-    x.clips = b->clips, x.origins = b->origins, x.attachments = b->attachments, x.column_rule_color = b->column_rule_color;
+    x.back.images = b->back.images, x.back.image_count = b->back.image_count, x.back.positions = b->back.positions, x.back.sizes = b->back.sizes, x.back.repeats = b->back.repeats;
+    x.back.clips = b->back.clips, x.back.origins = b->back.origins, x.back.attachments = b->back.attachments, x.column_rule_color = b->column_rule_color;
     x.stop_color = b->stop_color, x.line_size = b->line_size, x.line_offset = b->line_offset, x.filters = b->filters, x.list_image = b->list_image;
     return memcmp(&x, b, sizeof x) ? 2 : 1;
 }

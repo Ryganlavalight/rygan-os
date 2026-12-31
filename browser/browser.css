@@ -49,6 +49,7 @@ bdo[dir=ltr], bdi { unicode-bidi: isolate }
 rt { display: none }
 wbr { white-space: normal }
 
+marker { overflow: hidden }
 hr { color: gray; border: 1px inset; margin: 0.5em auto; overflow: hidden }
 fieldset { margin: 0 2px; border: 2px groove threedface; padding: 0.35em 0.75em 0.625em; min-width: min-content }
 legend { padding: 0 2px }

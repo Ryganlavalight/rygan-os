@@ -143,7 +143,7 @@ void paint_typed(const struct box *b, struct area a) {
         }
         paint_letters(t.style, t.text + r.from, r.to - r.from, r.x, r.base, real_color(t.style->text_fill, t.style));
         if (e && now.shows_cursor && !node_has(n, W_readonly) && cursor >= r.from && (r.is_last || cursor < r.next))
-            draw_box((struct area){ roundf(place_in(&t, &r, cursor)), r.base - up, 2, up + down }, b->style->color);
+            draw_box((struct area){ roundf(place_in(&t, &r, cursor)), r.base - up, 2, up + down }, real_color(b->style->caret, b->style));
     }
 }
 

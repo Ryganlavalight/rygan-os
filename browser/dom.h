@@ -82,6 +82,7 @@ enum { HOVERED = 1, CHECKED = 2, VISITED = 4, FOCUSED = 8,  // it gets the keys
        IS_FIELD = 268435456,     // it's an element that the page has made itself, and wants to be a field of a form
        IS_NOTED = 536870912,     // it's on one of the lists in slots.c
        IS_WRONG = 1073741824 };  // a script says that what's in this field isn't right
+#define WAS_USED (1u << 31)      // someone has changed this field, or tried to send it
 
 // Pages that are OLD count on what browsers did before 2000. With those that are HALF_OLD, that's only how high a line is.
 enum { MODERN, HALF_OLD, OLD };
@@ -133,6 +134,7 @@ struct node *node_next_seen(const struct node *node, const struct node *top);  /
                                                                              // <template>, and copies in drawings
 struct node *node_first(const struct node *node);                            // the first one in it that they see
 const char *node_value(const struct node *node, word name);                  // of an attribute, or NULL
+int node_is_rtl(const struct node *node);  // whether it goes from right to left, as far as the page says it with `dir`
 int node_has(const struct node *node, word name);
 const struct attribute *node_attribute(const struct node *node, word name);  // the whole thing, or NULL
 struct node *node_copy(const struct node *node, int is_deep);                // for scripts. If it's deep, with all that's in it
@@ -184,6 +186,8 @@ int edit_key(struct edit *e, uint32_t key);                                  // 
 // fields.c
 int field_is(const struct node *n);                                          // whether it's a part of a form that can be turned off
 int field_is_off(const struct node *n);
+int field_has_text(const struct node *n);                                     // that someone can type
+int field_is_needed(const struct node *n);
 int field_is_checked(const struct node *n);                                   // whether it can be wrong at all
 int field_is_wrong(struct node *n);                                          // what's in it isn't allowed, or in one of the fields of a form
 int field_is_empty(struct node *n);                                          // or nothing is chosen

@@ -45,7 +45,7 @@ enum filling { SIMPLE, EVEN_ODD, NOT_ZERO };
 struct mask { struct dots at; uint8_t *cover; };
 struct mask mask_of(const struct shape *shape, struct matrix matrix, enum filling filling, struct dots limit);  // the cover is NULL
                                  // if it's empty. Free it later
-void mask_blur(struct mask *mask, float radius);  // makes it bigger, too
+void mask_blur(struct mask *mask, float across, float down);  // makes it bigger, too
 
 // draw.c. Everything is drawn into a layer: the window, or one that's put into it later.
 // Colors are 0xAARRGGBB. In the dots of layers and pictures, the colors are already multiplied by alpha.
@@ -82,6 +82,7 @@ void layer_end_masked(float alpha, const struct mask *mask);
 struct clip { struct dots clip; struct mask *mask; };
 struct clip clip_to(struct area area, const float radii[8]);  // returns what it was before. Radii can be NULL
 struct clip clip_to_mask(struct mask mask);                   // takes the mask over
+struct clip clip_to_shape(const struct shape *shape, struct matrix matrix, enum filling filling);
 void clip_back(struct clip before);
 
 void draw_area(struct dots at, const struct mask *mask, const struct paint *paint);  // only where the mask is, if there's one

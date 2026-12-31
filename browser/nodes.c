@@ -118,6 +118,38 @@ const char *node_value(const struct node *node, word name) {
     return a ? a->value : NULL;
 }
 
+// Which way letters go: 1 from left to right, 2 from right to left, and 0 if they don't say it.
+static int way_of(const char *at, const char *end) {
+    while (at < end) {
+        const uint32_t c = read_utf8(&at, end);
+        if ((c >= 0x5be && c < 0x660) || (c >= 0x66d && c < 0x6f0) || (c >= 0x6fa && c < 0x900) || (c >= 0xfb1d && c < 0xfe00)
+            || (c >= 0xfe70 && c < 0xfeff) || (c >= 0x10800 && c < 0x11000) || (c >= 0x1e800 && c < 0x1f000))
+            return 2;
+        if (((c | 32) >= 'a' && (c | 32) <= 'z') || (c >= 0xc0 && c != 0xd7 && c != 0xf7 && !(c >= 0x2000 && c < 0x2c00) && !(c >= 0x3000 && c < 0x3005) && c < 0x1f000))
+            return 1;
+    }
+    return 0;
+}
+
+static int has_way(const struct node *n) {
+    const char *dir = n->kind == ELEMENT && n->space == HTML ? node_value(n, W_dir) : NULL;
+    return dir && (!strcasecmp(dir, "ltr") || !strcasecmp(dir, "rtl") || !strcasecmp(dir, "auto"));
+}
+
+int node_is_rtl(const struct node *n) {
+    while (n && !has_way(n) && !node_is(n, W_bdi))
+        n = n->parent;
+    if (!n || (has_way(n) && strcasecmp(node_value(n, W_dir), "auto")))
+        return n && !strcasecmp(node_value(n, W_dir), "rtl");
+    int way = 0;                 // then it goes by the first letters in it
+    for (const struct node *i = n->first; i && !way; ) {
+        const int is_aside = i->kind == ELEMENT && (has_way(i) || node_is(i, W_bdi) || node_is(i, W_script) || node_is(i, W_style) || node_is(i, W_textarea));
+        way = i->kind == TEXT ? way_of(i->text, i->text + i->length) : 0;
+        i = is_aside ? node_next_whole(i, n) : node_next(i, n);
+    }
+    return way == 2;
+}
+
 int node_has(const struct node *node, word name) {
     return attribute(node, name) != NULL;
 }

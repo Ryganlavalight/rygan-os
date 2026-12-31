@@ -149,4 +149,10 @@
     X(defined) X(modal) X(threeddarkshadow) X(threedface) X(threedhighlight) X(threedlightshadow) X(threedshadow) X(window) X(windowtext) X(_webkit_flex) X(_webkit_inline_flex) \
     X(close_quote) X(open_quote) \
     X(patterncontentunits) X(textlength) X(dominant_baseline) X(mask_type) X(clippathunits) X(maskcontentunits) X(requiredextensions) X(low) X(high) X(optimum) \
-    X(h) X(l) X(c) X(w) X(z) X(display_p3_linear) X(a98_rgb) X(prophoto_rgb) X(rec2020) X(xyz_d50) X(xyz_d65) X(contrast_color) X(activeborder) X(activecaption) X(appworkspace) X(buttonhighlight) X(buttonshadow) X(inactiveborder) X(inactivecaption) X(inactivecaptiontext) X(scrollbar) X(windowframe) X(false) X(text_decoration_skip_ink) X(line_break) X(loose)
+    X(h) X(l) X(c) X(w) X(z) X(display_p3_linear) X(a98_rgb) X(prophoto_rgb) X(rec2020) X(xyz_d50) X(xyz_d65) X(contrast_color) X(activeborder) X(activecaption) X(appworkspace) X(buttonhighlight) X(buttonshadow) X(inactiveborder) X(inactivecaption) X(inactivecaptiontext) X(scrollbar) X(windowframe) X(false) X(text_decoration_skip_ink) X(line_break) X(loose) X(listbox) X(progress_bar) X(user_valid) X(user_invalid) X(transform_box) X(fill_box) X(stroke_box) X(view_box) X(margin_box) X(no_clip) X(exclude) \
+    X(xywh) X(maskunits) X(xor) X(source_over) X(source_in) X(source_out) \
+    X(feblend) X(fecolormatrix) X(fecomponenttransfer) X(fecomposite) X(fedisplacementmap) X(fedropshadow) X(feflood) X(fefunca) X(fefuncb) X(fefuncg) \
+    X(fefuncr) X(fegaussianblur) X(feimage) X(femerge) X(femergenode) X(femorphology) X(feoffset) X(fetile) X(feturbulence) X(filterunits) X(primitiveunits) \
+    X(in2) X(result) X(stddeviation) X(mode) X(operator) X(k1) X(k2) X(k3) X(k4) X(radius) X(tablevalues) X(slope) X(intercept) X(amplitude) X(exponent) \
+    X(basefrequency) X(numoctaves) X(seed) X(xchannelselector) X(ychannelselector) X(color_interpolation_filters) X(flood_color) X(flood_opacity) \
+    X(values) X(marker_start) X(marker_mid) X(marker_end) X(markerwidth) X(markerheight) X(markerunits) X(refx) X(refy) X(orient)

@@ -19,23 +19,27 @@ static void smaller_radii(const float radii[8], const float by[4], float to[8]) 
     }
 }
 
+void fit_radii(float r[8], struct area area) {  // all corners get smaller, not only the two that don't fit
+    const float sums[] = { r[0] + r[2], r[3] + r[5], r[4] + r[6], r[7] + r[1] };
+    float less = 1;
+    for (int side = 0; side < 4; side++)
+        if (sums[side] > 0)
+            less = min2(less, (side % 2 ? area.high : area.wide) / sums[side]);
+    for (int i = 0; i < 8; i++)
+        r[i] *= less;
+}
+
 struct look look_of(const struct style *s, struct area outer, const float border[4], const float padding[4]) {
     struct look look = { .style = s, .outer = area_of(dots_of(outer)) };
     memcpy(look.border, border, sizeof look.border);
     look.inner = smaller(look.outer, border);
     look.content = smaller(smaller(outer, border), padding);
-    float *r = look.radii, less = 1;
+    float *r = look.radii;
     for (int i = 0; i < 8; i++)
         r[i] = s->radius[i].px || s->radius[i].part || s->radius[i].kind == SUM ? max2(0, length_of(s->radius[i], i % 2 ? outer.high : outer.wide)) : 0;
     if (!is_round(r))
         return look;
-    // Two corners that don't fit next to each other get smaller, and so do all others.
-    const float sums[] = { r[0] + r[2], r[3] + r[5], r[4] + r[6], r[7] + r[1] };
-    for (int side = 0; side < 4; side++)
-        if (sums[side] > 0)
-            less = min2(less, (side % 2 ? look.outer.high : look.outer.wide) / sums[side]);
-    for (int i = 0; i < 8; i++)
-        r[i] *= less;
+    fit_radii(r, look.outer);
     smaller_radii(r, border, look.inner_radii);
     return look;
 }
@@ -238,14 +242,15 @@ void paint_image(const struct image *image, struct area area, struct picture_siz
     free(tile.dots);
 }
 
-static struct area by_word(const struct look *look, word box, float radii[8]) {
-    memcpy(radii, box == W_border_box ? look->radii : look->inner_radii, 8 * sizeof *radii);
-    if (box == W_content_box) {
+struct area box_by_word(const struct look *look, word box, float radii[8]) {
+    const int is_content = box == W_content_box || box == W_fill_box, is_outer = !is_content && box != W_padding_box;
+    memcpy(radii, is_outer ? look->radii : look->inner_radii, 8 * sizeof *radii);
+    if (is_content) {
         const float padding[4] = { look->content.y - look->inner.y, look->inner.x + look->inner.wide - look->content.x - look->content.wide,
                                    look->inner.y + look->inner.high - look->content.y - look->content.high, look->content.x - look->inner.x };
         smaller_radii(look->inner_radii, padding, radii);
     }
-    return box == W_border_box ? look->outer : box == W_content_box ? look->content : look->inner;
+    return is_outer ? look->outer : is_content ? look->content : look->inner;
 }
 
 // The same box, but as big as everything that's in it, and moved along when that's scrolled.
@@ -261,15 +266,55 @@ static struct look all_inside(const struct look *look) {
     return all;
 }
 
+// One of the pictures. `usual` is the box whose corner it starts at. With `all`, it covers all of that.
+static void paint_layer(const struct layers *l, int i, const struct look *look, word usual, const struct dots *all) {
+    float radii[8];
+    const word origin = l->origin_count ? l->origins[i % l->origin_count] : usual, clip = l->clip_count ? l->clips[i % l->clip_count] : W_border_box;
+    const struct picture_size size = l->size_count ? l->sizes[i % l->size_count] : (struct picture_size){ 0, { .kind = AUTO }, { .kind = AUTO } };
+    const struct position at = l->position_count ? l->positions[i % l->position_count] : (struct position){ 0 };
+    const struct repeats repeats = l->repeat_count ? l->repeats[i % l->repeat_count] : (struct repeats){ W_repeat, W_repeat };
+    struct area from = box_by_word(look->whole ? look->whole : look, origin, radii), to = box_by_word(look, clip, radii);
+    if (l->attachment_count && l->attachments[i % l->attachment_count] == W_fixed)
+        from = area_of(paint_view);
+    if (all || clip == W_no_clip)
+        to = area_of(all ? *all : layer->clip), memset(radii, 0, sizeof radii);
+    paint_image(&l->images[i], from, size, at, repeats, to, radii);
+}
+
+struct mask mask_by_pictures(const struct node *n, const struct look *look, struct dots at) {
+    const struct layers *m = look->style->mask;
+    struct mask mask = { 0 };
+    for (int i = m->image_count - 1; i >= 0; i--) {  // the first one is on top
+        const struct image *image = &m->images[i];
+        struct layer drawn;
+        struct mask one;
+        layer_start(&drawn, at);
+        if (image->kind != FROM_ADDRESS || !svg_cut(n, image->address, image->length, W_mask, look->outer, &one)) {
+            paint_layer(m, i, look, W_border_box, NULL);
+            one = mask_of_layer(&drawn, m->attachment_count && m->attachments[i % m->attachment_count] == W_luminance);
+        }
+        free(drawn.dots);
+        layer = drawn.below;
+        const word how = m->blend_count ? m->blends[i % m->blend_count] : W_add;
+        for (size_t k = 0; mask.cover && k < (size_t)at.wide * at.high; k++) {
+            const int a = one.cover[k], b = mask.cover[k];
+            one.cover[k] = (how == W_intersect ? a * b : how == W_subtract ? a * (255 - b) : how == W_exclude ? a * (255 - b) + b * (255 - a) : 255 * a + b * (255 - a)) / 255;
+        }
+        free(mask.cover);
+        mask = one;
+    }
+    return mask;
+}
+
 static void paint_backgrounds(const struct look *still, struct dots *all) {
     const struct style *s = still->style;
-    const int last = s->image_count ? s->image_count - 1 : 0;
+    const int last = s->back.image_count ? s->back.image_count - 1 : 0;
     const struct look moving = still->reach.wide ? all_inside(still) : *still;
     float radii[8];
-    for (int i = s->image_count; i >= 0; i--) {  // the first one is on top, and the color is behind all of them
-        const int is_color = i == s->image_count, k = is_color ? last : i;
-        const word attachment = s->attachment_count ? s->attachments[k % s->attachment_count] : W_scroll;
-        const word clip = s->clip_count ? s->clips[k % s->clip_count] : W_border_box;
+    for (int i = s->back.image_count; i >= 0; i--) {  // the first one is on top, and the color is behind all of them
+        const int is_color = i == s->back.image_count, k = is_color ? last : i;
+        const word attachment = s->back.attachment_count ? s->back.attachments[k % s->back.attachment_count] : W_scroll;
+        const word clip = s->back.clip_count ? s->back.clips[k % s->back.clip_count] : W_border_box;
         const struct look *look = attachment == W_local ? &moving : still;
         const int is_inside = look == &moving && still->reach.wide;
         const struct clip before = is_inside ? clip_to(still->inner, still->inner_radii) : (struct clip){ 0 };
@@ -278,24 +323,14 @@ static void paint_backgrounds(const struct look *still, struct dots *all) {
             if (all)
                 draw_area(*all, NULL, &paint);
             else if (s->background_color >> 24)
-                draw_round(by_word(look, clip == W_text ? W_border_box : clip, radii), radii, &paint);
+                draw_round(box_by_word(look, clip, radii), radii, &paint);
             if (is_inside)
                 clip_back(before);
             continue;
         }
-        const word origin = s->origin_count ? s->origins[i % s->origin_count] : W_padding_box;
-        const int is_fixed = attachment == W_fixed;
-        const struct picture_size size = s->size_count ? s->sizes[i % s->size_count] : (struct picture_size){ 0, { .kind = AUTO }, { .kind = AUTO } };
-        const struct position at = s->position_count ? s->positions[i % s->position_count] : (struct position){ 0 };
-        const struct repeats repeats = s->repeat_count ? s->image_repeats[i % s->repeat_count] : (struct repeats){ W_repeat, W_repeat };
-        struct area from = by_word(look->whole ? look->whole : look, origin, radii), to = by_word(look, clip == W_text ? W_border_box : clip, radii);
-        if (is_fixed)
-            from = area_of(paint_view);
-        if (all)
-            to = area_of(*all), memset(radii, 0, sizeof radii);
-        const word blend = s->blend_count ? s->blends[i % s->blend_count] : W_normal;
+        const word blend = s->back.blend_count ? s->back.blends[i % s->back.blend_count] : W_normal;
         layer->blend = blend == W_normal ? 0 : blend;  // shortcut: with what's behind the box, too, if its own background is see-through
-        paint_image(&s->images[i], from, size, at, repeats, to, radii);
+        paint_layer(&s->back, i, look, W_padding_box, all);
         layer->blend = 0;
         if (is_inside)
             clip_back(before);
@@ -610,8 +645,8 @@ void paint_look(const struct look *look, const struct box *b) {
     const struct style *s = look->style;
     if (s->shadow)
         paint_shadows(look, 0);
-    if (!look->has_no_background && (s->background_color >> 24 || s->image_count)) {
-        if (s->clip_count && s->clips[0] == W_text)
+    if (!look->has_no_background && (s->background_color >> 24 || s->back.image_count)) {
+        if (s->back.clip_count && s->back.clips[0] == W_text)
             paint_through_text(look, b);
         else
             paint_backgrounds(look, NULL);
@@ -622,7 +657,8 @@ void paint_look(const struct look *look, const struct box *b) {
 }
 
 static void paint_ring(const struct look *look, float out, float width, word style, uint32_t color) {  // out: how far it reaches from the box
-    const float all[4] = { -out, -out, -out, -out };
+    const float x = max2(out, width - look->outer.wide / 2), y = max2(out, width - look->outer.high / 2);  // it never gets thinner than that
+    const float all[4] = { -y, -x, -y, -x };
     struct style as_border = *look->style;
     struct look around = { .style = &as_border, .outer = smaller(look->outer, all) };
     for (int side = 0; side < 4; side++) {
@@ -638,7 +674,7 @@ static void paint_ring(const struct look *look, float out, float width, word sty
 
 void paint_outline(const struct look *look) {
     const struct style *s = look->style;
-    if (s->outline_width <= 0 || !(s->outline_color >> 24) || s->visibility != W_visible)
+    if (outline_width_of(s) <= 0 || !(s->outline_color >> 24) || s->visibility != W_visible)
         return;
     if (s->outline_style != W_auto) {
         paint_ring(look, s->outline_offset + s->outline_width, s->outline_width, s->outline_style, s->outline_color);

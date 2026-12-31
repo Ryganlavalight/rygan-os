@@ -192,7 +192,7 @@ static void text_shadows(const struct box *b, const struct piece *p, float x, fl
         for (size_t k = 0; k < (size_t)at.wide * at.high; k++)
             mask.cover[k] = letters.dots[k] >> 24;
         free(letters.dots);
-        mask_blur(&mask, i->blur / 2);
+        mask_blur(&mask, i->blur / 2, i->blur / 2);
         mask.at.x += roundf(i->x), mask.at.y += roundf(i->y);
         const struct paint paint = plain(i->color);
         draw_area(mask.at, &mask, &paint);
@@ -237,21 +237,30 @@ float ellipsis_width(const struct box *b) {
     return text_width(b->style, DOTS, 3);
 }
 
+// A line with three dots at its end shows only what fits in front of them, but always what comes first.
+int piece_fits(const struct box *b, const struct line *line, uint32_t piece, float limit) {
+    const struct piece *all = b->lines->pieces;
+    int is_first = 1;
+    for (uint32_t i = line->first; i < piece && limit != INFINITY; i++)
+        is_first &= all[i].box->kind == INLINE_BOX || !all[i].w;
+    return is_first || all[piece].x + all[piece].w <= limit;
+}
+
 // The three dots come right after the last letter that fits.
 void paint_ellipsis(const struct box *b, const struct line *line, struct move move, float limit) {
     const float left = b->page_x + move.x;
-    float end = b->border[LEFT] + b->padding[LEFT], base = NOTHING;
+    float end = b->border[LEFT] + b->padding[LEFT];
+    if (b->style->visibility != W_visible)
+        return;
     for (uint32_t k = line->first; k < line->first + line->count; k++) {
         const struct piece *p = &b->lines->pieces[k];
         if (p->box->kind == TEXT_BOX && p->length) {
             end = max2(end, piece_letters(b, p, left + p->x, 0, left + limit, 0) - left);
-            base = max2(base, p->y + letters_up(p->box->style));
-        } else if (p->box->kind != INLINE_BOX && p->x + p->w <= limit) {
+        } else if (p->box->kind != INLINE_BOX && piece_fits(b, line, k, limit)) {
             end = max2(end, p->x + p->w);
         }
     }
-    if (base != NOTHING)
-        paint_letters(b->style, DOTS, 3, left + end, b->page_y + move.y + base, paint_text_as ? paint_text_as : real_color(b->style->text_fill, b->style));
+    paint_letters(b->style, DOTS, 3, left + end, b->page_y + move.y + line->y + line->base, paint_text_as ? paint_text_as : real_color(b->style->text_fill, b->style));
 }
 
 void paint_mark(const struct marker *m, const struct style *s, float x, float y, float size) {

@@ -58,6 +58,7 @@ function activate(node, event, type, hasChanged) {
         useButton(node);
     } else if (hasChanged) {
         if (node.isConnected) {
+            native.setUsed(node, true);
             fire(node, 'input', { bubbles: true, composed: true });
             fire(node, 'change', { bubbles: true });
         }

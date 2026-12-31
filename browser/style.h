@@ -37,6 +37,17 @@ struct image {
 struct position { struct length x, y; };
 struct picture_size { word fit; struct length wide, high; };  // W_cover, W_contain or 0
 struct repeats { word x, y; };   // W_repeat, W_no_repeat, W_space or W_round
+struct marks { const char *address[3]; size_t length[3]; };
+struct layers {                  // pictures on top of each other. A list with less than those starts again
+    const struct image *images;
+    const struct position *positions;
+    const struct picture_size *sizes;
+    const struct repeats *repeats;
+    const word *clips, *origins;
+    const word *attachments;     // for a mask: how it counts, W_alpha, W_luminance or W_match_source
+    const word *blends;          // for a mask: how it goes together with those below it, W_add and the like
+    int image_count, position_count, size_count, repeat_count, clip_count, origin_count, attachment_count, blend_count;
+};
 
 struct shadow { float x, y, blur, spread; uint32_t color; int inside; const struct shadow *next; };
 struct turn {                    // one step of a transform
@@ -45,7 +56,7 @@ struct turn {                    // one step of a transform
     float a, b, c, d;
     int is_back;                 // it turns so far in space that its back side is in front
 };
-struct filter { word kind; float amount; const struct shadow *shadow; };
+struct filter { word kind; float amount; const struct shadow *shadow; const char *address; size_t length; };  // the last two for W_url
 enum { SAFE_CONTENT = 1, SAFE_ITEMS = 4, SAFE_SELF = 16 };  // the same twice as big is for the other direction
 struct underline { word line, style; uint32_t color; float font_size; struct length size, offset; const struct fonts *fonts; const struct underline *next; };
 
@@ -81,6 +92,7 @@ struct counts { word name; int number; };
 struct style {
     // What parts inside of it get, too.
     uint32_t color, text_fill;  // the letters can have another color than everything else
+    uint32_t caret, accent;      // of the cursor in a field, and of what's on in one. The second is 0 if it's the usual one
     const struct fonts *fonts;
     const word *families;
     float font_size;
@@ -108,6 +120,7 @@ struct style {
     const struct variables *variables;
     int dark;                    // its form fields and so on are dark
     struct ink fill, stroke;
+    const struct marks *marks;   // at the start, in the middle and at the end of the lines of a drawing, or NULL
     struct length stroke_width;
     float fill_opacity, stroke_opacity, miter;
     word fill_rule, clip_rule, line_cap, line_join, text_anchor, stroke_first;
@@ -151,20 +164,18 @@ struct style {
     float column_rule_width;
     uint32_t column_rule_color;
     uint32_t background_color;
-    const struct image *images, *mask;
-    const struct position *positions, *mask_position;
-    const struct picture_size *sizes, *mask_size;
-    const struct repeats *image_repeats, *mask_repeat;
-    const word *clips, *origins, *attachments, *blends;
-    int image_count, position_count, size_count, repeat_count, clip_count, origin_count, attachment_count, blend_count;
+    struct layers back;
+    const struct layers *mask;   // NULL if there's none
     const struct shadow *shadow;
     const struct turn *turns;
     int turn_count;
     const struct turn *own_translate, *own_rotate, *own_scale;
     struct position turn_origin, object_position;
+    word turn_box;               // what the first one and percentages in turns go by
     const struct filter *filters;
     int filter_count;
     struct tokens clip_path;
+    const struct length *places;  // of a part of a drawing, if a rule says that: x, y, cx, cy, r, rx and ry. NONE means it doesn't
     struct length clip[4];
     int has_clip;
     float outline_width, outline_offset;
@@ -226,6 +237,7 @@ int length_parts(struct length length, float *px, float *part);  // for writing 
 float style_room(int is_high);  // how wide or high the part is that cqw and cqh go by, for the part that gets its style now
 extern int style_asks_for_rooms;  // whether @container or something like cqw does
 const void *style_keep(const void *data, size_t size);  // for what styles point to. What's the same is only kept once
+static inline float outline_width_of(const struct style *s) { return s->outline_style == W_none ? 0 : s->outline_width; }
 static inline uint32_t real_color(uint32_t color, const struct style *s) { return color == CURRENT ? s->color : color; }
 
 const struct style *style_plain(const struct style *around);  // of something in there that no rule is for
@@ -284,6 +296,7 @@ const struct face *face_make(const char *text, size_t length);  // a font that a
 void face_use(const struct face *face, int is_used);  // whether the page has it
 int face_is_known(const struct face *face);
 int fonts_need(const struct fonts *fonts, const char *text, size_t length, const struct face **needed, int most);  // the page's own fonts for that text
+void filters_forget(void);
 void fonts_forget(void);
 
 // value.c. All of these move `t` behind what they read, and return 0 if that's not there.
@@ -298,9 +311,14 @@ int read_math(struct tokens *t, const struct context *c, float whole, float *num
 struct tokens enter_function(struct tokens *t);       // what's in it. `t` goes on behind it
 extern struct known_number { word name; float number; } known_numbers[4];  // for a moment, these names can be used like numbers
 extern int known_count;
+float brightness_of(uint32_t color);
 int is_picture_type(const char *type, size_t length);  // like "image/png": whether RYGAN can show that
 int read_image(struct tokens *t, const struct context *c, struct image *image);
 int read_position(struct tokens *t, const struct context *c, struct position *position);
+const struct token *cut_link(struct tokens t);  // in cut.c. The address, if it's a part of a drawing, or NULL
+int cut_shape(struct tokens t, const struct context *c, struct area area, const float radii[8], struct shape *shape, enum filling *filling);  // 0 if it's none
+int place_in_drawing(word property);  // which one of those a name stands for, or -1
+int read_radii(struct tokens *t, const struct context *c, struct length radii[8]);  // "5px 10px / 20%"
 int read_word(struct tokens *t, const word *choices, word *found);
 int read_mark(struct tokens *t, char mark);
 

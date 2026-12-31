@@ -1092,6 +1092,14 @@ FUNCTION(set_wrong) {            // for :invalid in style sheets
     return JS_UNDEFINED;
 }
 
+FUNCTION(set_used) {             // for :user-invalid: whether someone has filled it in or tried to send it
+    (void)this, (void)argc;
+    struct node *n = node_of(argv[0]);
+    n->state = JS_ToBool(ctx, argv[1]) ? n->state | WAS_USED : n->state & ~WAS_USED;
+    news |= LOOKS;
+    return JS_UNDEFINED;
+}
+
 FUNCTION(is_mixed) {             // a check box that's neither on nor off. With a value, that changes it
     (void)this;
     struct node *n = node_of(argv[0]);
@@ -1142,6 +1150,6 @@ const struct functions object_functions[] = {
     FUNCTIONS("native", JS_CFUNC_DEF("attributeAt", 2, attribute_at), JS_CFUNC_DEF("own", 2, set_owner), JS_CFUNC_DEF("doctype", 2, create_doctype), JS_CFUNC_DEF("reflect", 3, reflect), JS_CFUNC_DEF("fragment", 2, make_fragment), JS_CFUNC_DEF("document", 1, create_document),
               JS_CFUNC_DEF("looks", 3, set_proto), JS_CFUNC_DEF("kind", 1, get_kind_of), JS_CFUNC_DEF("names", 0, make_names),
               JS_CFUNC_DEF("define", 1, define), JS_CFUNC_DEF("custom", 2, make_custom),
-              JS_CFUNC_DEF("setWrong", 2, set_wrong), JS_CFUNC_DEF("mixed", 1, is_mixed)),
+              JS_CFUNC_DEF("setWrong", 2, set_wrong), JS_CFUNC_DEF("setUsed", 2, set_used), JS_CFUNC_DEF("mixed", 1, is_mixed)),
     { 0 }
 };

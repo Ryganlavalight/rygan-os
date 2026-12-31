@@ -36,7 +36,7 @@ static struct matrix turned(struct matrix m, const struct turn *t, float w, floa
     return matrix_then(step, m);
 }
 
-static int turns(const struct style *s) {
+int turns(const struct style *s) {
     return s->turn_count || s->own_translate || s->own_rotate || s->own_scale;
 }
 
@@ -57,7 +57,8 @@ struct matrix turns_of(const struct style *s, struct area area) {
 int box_turns(const struct box *b, struct matrix *matrix) {
     if (!turns(b->style) || b->kind == INLINE_BOX || b->kind == TEXT_BOX)
         return 0;
-    *matrix = turns_of(b->style, (struct area){ b->page_x, b->page_y, b->w, b->h });
+    const word by = b->style->turn_box;
+    *matrix = turns_of(b->style, by == W_content_box || by == W_fill_box ? inside_page(b) : (struct area){ b->page_x, b->page_y, b->w, b->h });
     return 1;
 }
 
@@ -81,7 +82,7 @@ static struct edges moved_ink(struct edges i, float x, float y) {
 }
 
 int box_clips(const struct box *b) {
-    return b->kind != INLINE_BOX && scrolls(b);
+    return b->kind != INLINE_BOX && (cuts_off(b, 0) || cuts_off(b, 1));
 }
 
 static int can_scroll(const struct box *b) {
@@ -99,7 +100,7 @@ static int is_whole(const struct box *b) {
 }
 
 static int z_of(const struct box *b) {
-    return b->style->has_z ? b->style->z : 0;
+    return b->style->has_z && (b->style->position != W_static || b->style->is_flex_item) ? b->style->z : 0;
 }
 
 static void add_over(struct box *all, struct box *b) {  // sorted by z. With the same one, the later one is above
@@ -124,13 +125,16 @@ static void add_ink(struct edges *all, struct edges more) {
         *all = (struct edges){ min2(all->left, more.left), min2(all->top, more.top), max2(all->right, more.right), max2(all->bottom, more.bottom) };
 }
 
+// What effects need to know about a box: where it is in the window, and how big. Everything in it goes by its corner.
+static struct matrix corner_of(const struct box *b, struct move m) { return (struct matrix){ 1, 0, 0, 1, b->page_x + m.x, b->page_y + m.y }; }
+
 static struct edges ink_of(const struct style *s, float x, float y, float w, float h) {
     float left = 0, top = 0, right = 0, bottom = 0;
     for (const struct shadow *i = s->shadow; i; i = i->next) {
         const float reach = i->inside ? 0 : i->blur * 1.5f + i->spread + 1;
         left = max2(left, reach - i->x), right = max2(right, reach + i->x), top = max2(top, reach - i->y), bottom = max2(bottom, reach + i->y);
     }
-    const float line = s->outline_width ? max2(s->outline_width + s->outline_offset, 0) : 0;
+    const float line = outline_width_of(s) ? max2(s->outline_width + s->outline_offset, 0) : 0;
     return (struct edges){ x - max2(left, line), y - max2(top, line), x + w + max2(right, line), y + h + max2(bottom, line) };
 }
 
@@ -223,6 +227,8 @@ static struct inks prepare(struct box *b, struct around in) {
                                     b->page_y + b->parts[i].y + b->parts[i].h });
     if (b->is_pinned || s->position == W_sticky)  // it could be anywhere
         all = (struct edges){ -1e9f, -1e9f, 1e9f, 1e9f };
+    if (s->filter_count)
+        all = filters_reach(s, b->node, (struct area){ 0, 0, b->w, b->h }, (struct sight){ b->w, b->h }, corner_of(b, (struct move){ 0, 0 }), all);
     inks.held = b->ink = is_turned && !only_moves(matrix) ? turned_edges(all, matrix) : all;
     add_ink(&b->ink, inks.away);
     add_ink(&b->ink, inks.fixed);
@@ -367,55 +373,47 @@ static struct dots dots_around(struct edges i) {
     return (struct dots){ left, top, max2(0, min2(1e6f, ceilf(i.right)) - left), max2(0, min2(1e6f, ceilf(i.bottom)) - top) };
 }
 
-// "clip-path: circle(50%)" and the like. Returns 0 if it's something else.
-static int read_clip_path(const struct box *b, struct shape *shape) {
-    struct tokens t = b->style->clip_path;
+// Only what "clip-path" leaves of a box. Returns 0 if that's all of it.
+static int cut_by_path(const struct box *b, struct clip *before) {
+    const struct tokens path = b->style->clip_path;
     const struct context c = { b->style, b->style, 0 };
-    if (t.at >= t.end || t.at->kind != FUNCTION)
+    const struct token *link = cut_link(path);
+    const struct look look = look_at(b, moved);
+    const word box = cut_box(path);
+    const float x = b->page_x + moved.x, y = b->page_y + moved.y, *m = b->margin;
+    float radii[8];
+    struct area area = box_by_word(&look, box, radii);
+    if (box == W_border_box)
+        area = (struct area){ x, y, b->w, b->h };
+    if (box == W_margin_box)
+        area = (struct area){ x - m[LEFT], y - m[TOP], b->w + m[LEFT] + m[RIGHT], b->h + m[TOP] + m[BOTTOM] };
+    if (path.at >= path.end)
         return 0;
-    const word name = t.at->name;
-    struct tokens in = { t.at + 1, t.at + 1 + t.at->length };
-    const float left = b->page_x + moved.x, top = b->page_y + moved.y;
-    if (name == W_polygon) {
-        for (int i = 0; in.at < in.end; i++) {
-            struct tokens one = css_split(&in, ',');
-            struct length x, y;
-            if (!read_length(&one, &c, 0, &x) || !read_length(&one, &c, 0, &y))
-                continue;
-            (shape->points.count ? shape_line : shape_move)(shape, left + length_of(x, b->w), top + length_of(y, b->h));
-        }
-        return shape->points.count > 2;
+    if (link) {
+        struct mask mask;
+        return svg_cut(b->node, link->text, link->length, W_clippath, area, &mask) ? *before = clip_to_mask(mask), 1 : 0;
     }
-    if (name == W_inset) {
-        struct length sides[4];
-        int count = 0;
-        while (count < 4 && read_length(&in, &c, 0, &sides[count]))
-            count++;
-        if (!count)
-            return 0;
-        const struct length right = sides[count > 1], bottom = sides[count > 2 ? 2 : 0], l = count > 3 ? sides[3] : right;
-        const float y = length_of(sides[0], b->h), x = length_of(l, b->w);
-        const struct area area = { left + x, top + y, max2(0, b->w - x - length_of(right, b->w)), max2(0, b->h - y - length_of(bottom, b->h)) };
-        float radii[8] = { 0 };
-        struct length radius;
-        if (in.at < in.end && in.at->name == W_round && (in.at++, read_length(&in, &c, 0, &radius)))
-            for (int i = 0; i < 8; i++)
-                radii[i] = min2(length_of(radius, b->w), min2(area.wide, area.high) / 2);
-        shape_round(shape, area, radii);
-        return 1;
+    struct shape shape = { 0 };
+    enum filling filling;
+    const int is_one = cut_shape(path, &c, area, radii, &shape, &filling);
+    if (is_one)
+        *before = clip_to_shape(&shape, same_place, filling);
+    shape_free(&shape);
+    return is_one;
+}
+
+static void cut_effect(const struct box *b, struct effect *e) {
+    const struct style *s = b->style;
+    e->is_cut = cut_by_path(b, &e->clip);
+    if (is_clipped(s)) {
+        float to[4] = { [RIGHT] = b->w, [BOTTOM] = b->h };
+        for (int i = 0; i < 4; i++)
+            to[i] = s->clip[i].kind == AUTO ? to[i] : length_of(s->clip[i], 0);
+        const struct clip before = clip_to((struct area){ b->page_x + moved.x + to[LEFT], b->page_y + moved.y + to[TOP],
+                                                          max2(0, to[RIGHT] - to[LEFT]), max2(0, to[BOTTOM] - to[TOP]) }, NULL);
+        e->clip = e->is_cut ? e->clip : before;
+        e->is_cut = 1;
     }
-    if (name == W_circle || name == W_ellipse) {
-        struct length rx, ry;
-        struct position middle = { { .part = 0.5f }, { .part = 0.5f } };
-        const float usual = sqrtf((b->w * b->w + b->h * b->h) / 2);
-        const int has = read_length(&in, &c, 0, &rx), has_y = has && name == W_ellipse && read_length(&in, &c, 0, &ry);
-        if (in.at < in.end && in.at->name == W_at)
-            in.at++, read_position(&in, &c, &middle);
-        const float x = has ? length_of(rx, name == W_circle ? usual : b->w) : min2(b->w, b->h) / 2, y = has_y ? length_of(ry, b->h) : x;
-        shape_oval(shape, left + length_of(middle.x, b->w), top + length_of(middle.y, b->h), x, y);
-        return 1;
-    }
-    return 0;
 }
 
 static int start_effect(const struct box *b, struct effect *e) {
@@ -441,153 +439,31 @@ static int start_effect(const struct box *b, struct effect *e) {
         struct edges all = turned_edges((struct edges){ c.x, c.y, c.x + c.wide, c.y + c.high }, back), own = moved_ink(b->ink, moved.x, moved.y);
         if (e->is_turned)
             own = turned_edges(own, back);
-        float more = e->is_turned ? 2 : 0;
-        for (int i = 0; i < s->filter_count; i++)
-            more += s->filters[i].kind == W_blur ? s->filters[i].amount * 3 : 0;
+        const float edge = e->is_turned ? 2 : 0;
+        const float more = edge + (s->filter_count ? filters_need(s, b->node, (struct area){ 0, 0, b->w, b->h }, (struct sight){ b->w, b->h }, corner_of(b, moved)) : 0);
         all = (struct edges){ all.left - more, all.top - more, all.right + more, all.bottom + more };
-        own = (struct edges){ own.left - more, own.top - more, own.right + more, own.bottom + more };
+        own = (struct edges){ own.left - edge, own.top - edge, own.right + edge, own.bottom + edge };
         const struct dots at = dots_both(dots_around(all), dots_around(own));
         if (!at.wide || !at.high || (size_t)at.wide * at.high > (16u << 20))
             return 0;
+        if (!e->is_turned)           // what filters do gets cut, too
+            cut_effect(b, e);
         layer_start(&e->layer, at);
     }
-    struct shape shape = { 0 };
-    if (s->clip_path.at != s->clip_path.end && read_clip_path(b, &shape)) {
-        struct mask mask = mask_of(&shape, same_place, SIMPLE, layer->clip);
-        if (!mask.cover)
-            mask = (struct mask){ { layer->clip.x, layer->clip.y, 0, 0 }, calloc(1, 1) };
-        e->clip = clip_to_mask(mask);
-        e->is_cut = 1;
-    }
-    shape_free(&shape);
-    if (is_clipped(s)) {
-        float to[4] = { [RIGHT] = b->w, [BOTTOM] = b->h };
-        for (int i = 0; i < 4; i++)
-            to[i] = s->clip[i].kind == AUTO ? to[i] : length_of(s->clip[i], 0);
-        const struct clip before = clip_to((struct area){ b->page_x + moved.x + to[LEFT], b->page_y + moved.y + to[TOP],
-                                                          max2(0, to[RIGHT] - to[LEFT]), max2(0, to[BOTTOM] - to[TOP]) }, NULL);
-        e->clip = e->is_cut ? e->clip : before;
-        e->is_cut = 1;
-    }
+    if (!e->is_layer || e->is_turned)
+        cut_effect(b, e);
     return 1;
-}
-
-static void change_colors(struct layer *l, const float m[9], float more) {  // `more` is added to each color
-    for (size_t i = 0; i < (size_t)l->at.wide * l->at.high; i++) {
-        const uint32_t c = l->dots[i];
-        const float alpha = c >> 24, r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
-        if (!c)
-            continue;
-        uint32_t new = c & 0xff000000;
-        for (int k = 0; k < 3; k++)
-            new |= (uint32_t)(max2(0, min2(alpha, m[3 * k] * r + m[3 * k + 1] * g + m[3 * k + 2] * b + more * alpha)) + 0.5f) << (16 - 8 * k);
-        l->dots[i] = new;
-    }
-}
-
-static struct mask mask_of_layer(const struct layer *l) {  // how much of each dot is there
-    struct mask mask = { l->at, malloc((size_t)l->at.wide * l->at.high + 1) };
-    if (!mask.cover)
-        page_failed("There isn't enough memory for that.");
-    for (size_t i = 0; i < (size_t)l->at.wide * l->at.high; i++)
-        mask.cover[i] = l->dots[i] >> 24;
-    return mask;
-}
-
-static void blur_layer(struct layer *l, float radius) {  // each of the four parts of the colors
-    const size_t count = (size_t)l->at.wide * l->at.high;
-    uint32_t *blurred = calloc(count + 1, 4);
-    if (!blurred)
-        page_failed("There isn't enough memory for that.");
-    for (int part = 0; part < 32; part += 8) {
-        struct mask mask = { l->at, malloc(count + 1) };
-        if (!mask.cover)
-            page_failed("There isn't enough memory for that.");
-        for (size_t i = 0; i < count; i++)
-            mask.cover[i] = l->dots[i] >> part;
-        mask_blur(&mask, radius);
-        const struct dots both = dots_both(mask.at, l->at);
-        for (int y = both.y; y < both.y + both.high; y++)
-            for (int x = both.x; x < both.x + both.wide; x++)
-                blurred[(size_t)(y - l->at.y) * l->at.wide + x - l->at.x] |=
-                    (uint32_t)mask.cover[(size_t)(y - mask.at.y) * mask.at.wide + x - mask.at.x] << part;
-        free(mask.cover);
-    }
-    free(l->dots);
-    l->dots = blurred;
-}
-
-static void use_filter(struct layer *l, const struct filter *f) {
-    const float a = f->amount, c = cosf(a), n = sinf(a), r = 0.2126f, g = 0.7152f, b = 0.0722f;
-    float grey = 1 - min2(a, 1);
-    switch (f->kind) {
-    case W_blur:
-        blur_layer(l, a);
-        break;
-    case W_brightness:
-        change_colors(l, (float[9]){ a, 0, 0, 0, a, 0, 0, 0, a }, 0);
-        break;
-    case W_contrast:
-        change_colors(l, (float[9]){ a, 0, 0, 0, a, 0, 0, 0, a }, 0.5f - a / 2);
-        break;
-    case W_invert:
-        change_colors(l, (float[9]){ 1 - 2 * a, 0, 0, 0, 1 - 2 * a, 0, 0, 0, 1 - 2 * a }, a);
-        break;
-    case W_saturate:
-        grey = a;
-        __attribute__((fallthrough));
-    case W_grayscale:
-        change_colors(l, (float[9]){ r + (1 - r) * grey, g - g * grey, b - b * grey, r - r * grey, g + (1 - g) * grey, b - b * grey,
-                                     r - r * grey, g - g * grey, b + (1 - b) * grey }, 0);
-        break;
-    case W_sepia:
-        change_colors(l, (float[9]){ 0.393f + 0.607f * grey, 0.769f - 0.769f * grey, 0.189f - 0.189f * grey,
-                                     0.349f - 0.349f * grey, 0.686f + 0.314f * grey, 0.168f - 0.168f * grey,
-                                     0.272f - 0.272f * grey, 0.534f - 0.534f * grey, 0.131f + 0.869f * grey }, 0);
-        break;
-    case W_hue_rotate:
-        change_colors(l, (float[9]){ r + c * (1 - r) - n * r, g - c * g - n * g, b - c * b + n * (1 - b), r - c * r + n * 0.143f,
-                                     g + c * (1 - g) + n * 0.140f, b - c * b - n * 0.283f, r - c * r - n * (1 - r), g - c * g + n * g,
-                                     b + c * (1 - b) + n * b }, 0);
-        break;
-    case W_opacity:
-        for (size_t i = 0; i < (size_t)l->at.wide * l->at.high; i++)
-            for (int part = 0; part < 32; part += 8) {
-                const uint32_t old = l->dots[i] >> part & 255;
-                l->dots[i] += ((uint32_t)(old * min2(a, 1) + 0.5f) - old) << part;
-            }
-        break;
-    }
-}
-
-static void drop_shadow(const struct layer *l, const struct shadow *s) {
-    struct mask mask = mask_of_layer(l);
-    mask_blur(&mask, s->blur);
-    mask.at.x += roundf(s->x), mask.at.y += roundf(s->y);
-    const struct paint paint = plain(s->color);
-    draw_area(mask.at, &mask, &paint);
-    free(mask.cover);
 }
 
 static void end_effect(const struct box *b, struct effect *e) {
     const struct style *s = b->style;
-    if (e->is_cut)
+    if (e->is_cut && (!e->is_layer || e->is_turned))
         clip_back(e->clip);
     if (e->is_layer) {
-        for (int i = 0; i < s->filter_count; i++)
-            if (s->filters[i].kind != W_drop_shadow)
-                use_filter(&e->layer, &s->filters[i]);
-        struct mask mask = { 0 };
+        filter_layer(&e->layer, s->filters, s->filter_count, b->node, (struct area){ 0, 0, b->w, b->h }, (struct sight){ b->w, b->h }, corner_of(b, moved));
         if (s->mask) {               // a picture says how much of it can be seen
-            struct layer cut;
-            layer_start(&cut, e->layer.at);
             const struct look look = look_at(b, moved);
-            paint_image(s->mask, look.outer, s->mask_size ? *s->mask_size : (struct picture_size){ 0, { .kind = AUTO }, { .kind = AUTO } },
-                        s->mask_position ? *s->mask_position : (struct position){ 0 }, s->mask_repeat ? *s->mask_repeat : (struct repeats){ W_repeat, W_repeat },
-                        look.outer, NULL);
-            mask = mask_of_layer(&cut);
-            free(cut.dots);
-            layer = cut.below;
+            const struct mask mask = mask_by_pictures(b->node, &look, e->layer.at);
             for (size_t i = 0; i < (size_t)e->layer.at.wide * e->layer.at.high; i++)
                 for (int part = 0; part < 32; part += 8) {
                     const uint32_t old = e->layer.dots[i] >> part & 255;
@@ -595,15 +471,11 @@ static void end_effect(const struct box *b, struct effect *e) {
                 }
             free(mask.cover);
         }
-        struct layer *own = layer;
-        layer = own->below;
-        for (int i = 0; i < s->filter_count; i++)
-            if (s->filters[i].kind == W_drop_shadow && s->filters[i].shadow)
-                drop_shadow(own, s->filters[i].shadow);
-        layer = own;
-        own->below->blend = s->mix_blend_mode == W_normal ? 0 : s->mix_blend_mode;
+        layer->below->blend = s->mix_blend_mode == W_normal ? 0 : s->mix_blend_mode;
         layer_end(s->opacity, e->is_turned ? &e->matrix : NULL);
         layer->blend = 0;
+        if (e->is_cut && !e->is_turned)
+            clip_back(e->clip);
     }
     if (finding) {
         layer->clip = e->before.clip;
@@ -632,8 +504,7 @@ static void paint_backdrop(const struct box *b, const struct layer *from) {
             behind.dots[(size_t)y * behind.at.wide + x] = line[right < all.wide ? right : 2 * all.wide - 1 - right];
         }
     }
-    for (int i = 0; i < s->backdrop_count; i++)
-        use_filter(&behind, &s->backdrops[i]);
+    filter_layer(&behind, s->backdrops, s->backdrop_count, NULL, (struct area){ 0 }, (struct sight){ 0 }, same_place);
     const struct paint paint = { .kind = PICTURE, .alpha = 1, .dots = behind.dots, .wide = behind.at.wide, .high = behind.at.high,
                                  .from_window = { 1, 0, 0, 1, -behind.at.x, -behind.at.y } };
     const struct clip before = clip_to(look.outer, look.radii);
@@ -668,7 +539,7 @@ static void paint_around(const struct look *look, const struct box *b) {
         paint_look(look, b);
         clip_back(before);
     }
-    if (look->style->background_color >> 24 || look->style->image_count)
+    if (look->style->background_color >> 24 || look->style->back.image_count)
         paint_background(look, dots_both(gap, dots_of(look->outer)));
 }
 
@@ -705,7 +576,7 @@ static void paint_back(const struct box *b) {
         }
         struct look look = look_of(b->style, area, border, b->padding);
         look.has_no_background = b == canvas;
-        if (b->style->attachment_count && can_scroll(b)) {
+        if (b->style->back.attachment_count && can_scroll(b)) {
             float right, down;
             scroll_room(b, &right, &down);
             look.reach = (struct area){ look.inner.x - b->node->scroll_x, look.inner.y - b->node->scroll_y, look.inner.wide + max2(0, right), look.inner.high + max2(0, down) };
@@ -842,7 +713,7 @@ static void paint_piece(const struct box *b, const struct piece *p) {
     for (int i = 0; i < 8; i++)                               // the first and the last two numbers are for the corners at the left
         if (i < 2 || i > 5 ? !p->starts : !p->ends)
             look.radii[i] = look.inner_radii[i] = 0;
-    if (in->style->image_count && !(p->starts && p->ends)) {  // an icon at the end is only in the last piece
+    if (in->style->back.image_count && !(p->starts && p->ends)) {  // an icon at the end is only in the last piece
         float before = 0, wide = 0;
         for (const struct piece *i = b->lines->pieces; i < b->lines->pieces + b->lines->piece_count; i++) {
             before += i->box == in && i < p ? i->w : 0;
@@ -864,7 +735,7 @@ static float fade_of(const struct box *in, const struct box *block) {  // inline
 }
 
 static int is_visible_inline(const struct style *s) {  // or it has at least some room of its own
-    int sees = s->background_color >> 24 || s->image_count || s->shadow || s->outline_width || s->position != W_static || holds_away(s);
+    int sees = s->background_color >> 24 || s->back.image_count || s->shadow || outline_width_of(s) || s->position != W_static || holds_away(s);
     for (int side = 0; side < 4; side++)
         sees |= s->border[side] > 0 || s->padding[side].kind != FIXED || s->padding[side].px || s->padding[side].part
                 || s->margin[side].kind != FIXED || s->margin[side].px || s->margin[side].part;
@@ -888,7 +759,8 @@ static void paint_lines(struct box *b) {
     const struct lines *l = b->lines;
     const struct dots c = layer->clip;
     const float top = b->page_y + moved.y, right = b->w - b->border[RIGHT] - b->padding[RIGHT];
-    const int cuts = b->style->text_overflow == W_ellipsis && scrolls(b);
+    const struct box *own = b->is_anonymous && b->parent ? b->parent : b;  // texts beside blocks are in a box of their own
+    const int cuts = own->style->text_overflow == W_ellipsis && scrolls(own);
     for (size_t i = 0; l && i < l->count; i++) {
         const struct line *line = &l->items[i];
         const float more = b->style->font_size;
@@ -910,7 +782,7 @@ static void paint_lines(struct box *b) {
                     find(in, (struct area){ b->page_x + moved.x + p->x, top + p->y, p->w, p->h });
                 else if (in->style->visibility == W_visible)
                     paint_text(b, p, moved, whole_line(b, line, k), limit);
-            } else if (in->kind != BREAK_BOX && !in->is_over && (limit == INFINITY || p->x + p->w <= limit)) {
+            } else if (in->kind != BREAK_BOX && !in->is_over && piece_fits(b, line, k, limit)) {
                 paint_box(in);
             }
             layer->fade = before;
@@ -940,7 +812,7 @@ static void paint_part(const struct box *b, struct box *c, int phase) {
     if (phase == BLOCKS)
         paint_back(c);
     paint_inside(c, phase);
-    if (phase == LINES && !finding && c->style->outline_width) {
+    if (phase == LINES && !finding && outline_width_of(c->style)) {
         const struct look look = look_at(c, moved);
         paint_outline(&look);
     }
@@ -1043,7 +915,7 @@ static void paint_box(struct box *b) {
         for (int phase = BLOCKS; phase <= LINES; phase++)
             paint_inside(b, phase);
         paint_over(b, 0);
-        if (b->style->outline_width && !finding) {
+        if (outline_width_of(b->style) && !finding) {
             const struct look look = look_at(b, moved);
             paint_outline(&look);
         }
@@ -1068,8 +940,8 @@ static const struct box *box_of(const struct box *b, const struct node *n) {
 
 static int has_background(const struct style *s) {
     int has_image = 0;
-    for (int i = 0; i < s->image_count; i++)
-        has_image |= s->images[i].kind != NO_IMAGE;
+    for (int i = 0; i < s->back.image_count; i++)
+        has_image |= s->back.images[i].kind != NO_IMAGE;
     return s->background_color >> 24 || has_image;
 }
 

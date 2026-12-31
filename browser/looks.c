@@ -401,6 +401,8 @@ static void write_group(const struct style *s, const struct box *b, const word *
 static void write_look(const struct style *s, const struct box *b, word property, chars *to) {
     const struct field *f = style_field(property);
     const void *value = f ? (const char *)s + f->offset : NULL;
+    const int is_mask = !strncmp(word_text(property), "mask", 4);
+    const struct layers *l = is_mask ? s->mask ? s->mask : &(struct layers){ 0 } : &s->back;
     if (b && write_from_box(b, s, property, to))
         return;
     if (f) {
@@ -509,22 +511,19 @@ static void write_look(const struct style *s, const struct box *b, word property
     case W_list_style_image:
         write_image(&s->list_image, to);
         return;
-    case W_background_image: case W_mask_image: {
-        const struct image *images = property == W_background_image ? s->images : s->mask;
-        const int count = property == W_background_image ? s->image_count : s->mask != NULL;
-        for (int i = 0; i < count; i++)
-            add(to, i ? ", " : ""), write_image(&images[i], to);
-        add(to, count ? "" : "none");
+    case W_background_image: case W_mask_image:
+        for (int i = 0; i < l->image_count; i++)
+            add(to, i ? ", " : ""), write_image(&l->images[i], to);
+        add(to, l->image_count ? "" : "none");
         return;
-    }
-    case W_background_position:
-        for (int i = 0; i < s->position_count; i++)
-            add(to, i ? ", " : ""), write_length(s->positions[i].x, to), add(to, " "), write_length(s->positions[i].y, to);
-        add(to, s->position_count ? "" : "0% 0%");
+    case W_background_position: case W_mask_position:
+        for (int i = 0; i < l->position_count; i++)
+            add(to, i ? ", " : ""), write_length(l->positions[i].x, to), add(to, " "), write_length(l->positions[i].y, to);
+        add(to, l->position_count ? "" : "0% 0%");
         return;
-    case W_background_size:
-        for (int i = 0; i < s->size_count; i++) {
-            const struct picture_size *p = &s->sizes[i];
+    case W_background_size: case W_mask_size:
+        for (int i = 0; i < l->size_count; i++) {
+            const struct picture_size *p = &l->sizes[i];
             add(to, i ? ", " : "");
             if (p->fit) {
                 add(to, word_text(p->fit));
@@ -534,15 +533,15 @@ static void write_look(const struct style *s, const struct box *b, word property
             if (p->high.kind != AUTO)
                 add(to, " "), write_length(p->high, to);
         }
-        add(to, s->size_count ? "" : "auto");
+        add(to, l->size_count ? "" : "auto");
         return;
-    case W_background_repeat:
-        for (int i = 0; i < s->repeat_count; i++) {
-            const struct repeats r = s->image_repeats[i];
+    case W_background_repeat: case W_mask_repeat:
+        for (int i = 0; i < l->repeat_count; i++) {
+            const struct repeats r = l->repeats[i];
             add(to, i ? ", " : "");
             add(to, r.x == r.y ? word_text(r.x) : r.x == W_repeat && r.y == W_no_repeat ? "repeat-x" : r.x == W_no_repeat && r.y == W_repeat ? "repeat-y" : word_text(r.x));
         }
-        add(to, s->repeat_count ? "" : "repeat");
+        add(to, l->repeat_count ? "" : "repeat");
         return;
     case W_clip:
         add(to, s->has_clip ? "rect(" : "auto");
@@ -550,17 +549,17 @@ static void write_look(const struct style *s, const struct box *b, word property
             add(to, i ? ", " : ""), write_length(s->clip[i], to);
         add(to, s->has_clip ? ")" : "");
         return;
-    case W_background_attachment:
-        write_words(s->attachments, s->attachment_count, ", ", "scroll", to);
+    case W_background_attachment: case W_mask_mode:
+        write_words(l->attachments, l->attachment_count, ", ", is_mask ? "match-source" : "scroll", to);
         return;
-    case W_background_blend_mode:
-        write_words(s->blends, s->blend_count, ", ", "normal", to);
+    case W_background_blend_mode: case W_mask_composite:
+        write_words(l->blends, l->blend_count, ", ", is_mask ? "add" : "normal", to);
         return;
-    case W_background_clip:
-        write_words(s->clips, s->clip_count, ", ", "border-box", to);
+    case W_background_clip: case W_mask_clip:
+        write_words(l->clips, l->clip_count, ", ", "border-box", to);
         return;
-    case W_background_origin:
-        write_words(s->origins, s->origin_count, ", ", "padding-box", to);
+    case W_background_origin: case W_mask_origin:
+        write_words(l->origins, l->origin_count, ", ", is_mask ? "border-box" : "padding-box", to);
         return;
     case W_box_shadow: case W_text_shadow:
         write_shadows(property == W_box_shadow ? s->shadow : s->text_shadow, property == W_box_shadow, to);
@@ -601,7 +600,9 @@ static void write_look(const struct style *s, const struct box *b, word property
         const int count = property == W_filter ? s->filter_count : s->backdrop_count;
         for (int i = 0; i < count; i++) {
             add(to, i ? " " : ""), add(to, word_text(list[i].kind)), add(to, "(");
-            if (list[i].kind == W_drop_shadow)
+            if (list[i].kind == W_url)
+                add(to, "\""), add_text(to, list[i].address, list[i].length), add(to, "\"");
+            else if (list[i].kind == W_drop_shadow)
                 write_shadows(list[i].shadow, 0, to);
             else
                 add_number(to, list[i].kind == W_hue_rotate ? list[i].amount * 180 / (float)M_PI : list[i].amount, list[i].kind == W_blur ? "px" : list[i].kind == W_hue_rotate ? "deg" : "");
@@ -765,18 +766,37 @@ static void write_look(const struct style *s, const struct box *b, word property
     case W_animation_iteration_count:
         write_times(s->act.counts, s->act.counts_count, "", "1", to);
         return;
+    case W_caret_color:
+        add_color(to, s->caret ? real_color(s->caret, s) : s->color);
+        return;
+    case W_accent_color:
+        if (s->accent)
+            add_color(to, real_color(s->accent, s));
+        else
+            add(to, "auto");
+        return;
+    case W_marker_start: case W_marker_mid: case W_marker_end: {
+        const int i = property == W_marker_start ? 0 : property == W_marker_mid ? 1 : 2;
+        const int is_there = s->marks && s->marks->address[i];
+        add(to, is_there ? "url(\"" : "none");
+        if (is_there)
+            add_text(to, s->marks->address[i], s->marks->length[i]), add(to, "\")");
+        return;
+    }
     // What never happens here, or doesn't matter:
-    case W_touch_action: case W_user_select: case W_scrollbar_gutter: case W_scrollbar_width: case W_scrollbar_color: case W_caret_color: case W_accent_color:
+    case W_touch_action: case W_user_select: case W_scrollbar_gutter: case W_scrollbar_width: case W_scrollbar_color:
         add(to, "auto");
         return;
-    case W_clip_path: case W_resize: case W_quotes: case W_counter_reset: case W_counter_increment: case W_grid_template_areas: case W_mask:
+    case W_clip_path: case W_resize: case W_quotes: case W_counter_reset: case W_counter_increment: case W_grid_template_areas:
         add(to, "none");
         return;
     case W_zoom:
         add(to, "1");
         return;
     }
-    if (style_parts(property))
+    if (property == W_mask && !s->mask)
+        add(to, "none");
+    else if (style_parts(property))
         write_group(s, b, style_parts(property), to);
 }
 

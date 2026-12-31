@@ -200,6 +200,7 @@ static void close_page(void) {
     scripts_stop();
     pictures_close();
     fonts_forget();
+    filters_forget();
     for (struct file *f = now.files; f; f = f->next) {
         free(f->data);
         font_free(f->font);

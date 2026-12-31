@@ -565,6 +565,14 @@ int read_tint(struct tokens *t, const struct context *c, struct tint *tint) {
     return 0;
 }
 
+float brightness_of(uint32_t color) {  // from 0 to 1, the way that people see it
+    static const float parts[] = { 0.0722f, 0.7152f, 0.2126f };
+    float all = 0;
+    for (int i = 0; i < 3; i++)
+        all += parts[i] * light_of(SRGB, (color >> 8 * i & 255) / 255.0f);
+    return all;
+}
+
 int read_color(struct tokens *t, const struct context *c, uint32_t *color) {
     struct tint tint;
     if (t->at < t->end && t->at->kind == NAME && t->at->name == W_currentcolor) {

@@ -23,9 +23,11 @@ static int is_for_window(const struct node *n) {
     return n && (n == now.page.html || (n == now.page.body && now.page.html->style->overflow_x == W_visible));
 }
 
-int scrolls(const struct box *b) {
-    return (b->style->overflow_x != W_visible || b->style->apart & APART_PAINT) && (b->part || !is_for_window(b->node));
+int cuts_off(const struct box *b, int is_down) {  // what's outside on that side
+    return ((is_down ? b->style->overflow_y : b->style->overflow_x) != W_visible || b->style->apart & APART_PAINT) && (b->part || !is_for_window(b->node));
 }
+
+int scrolls(const struct box *b) { return cuts_off(b, 0); }
 
 int is_scroller(const struct box *b) {
     return b->style->overflow_x != W_clip && b->style->overflow_x != W_visible && scrolls(b);
@@ -1192,7 +1194,7 @@ static void settle(struct box *b, struct box *parent, struct around away, struct
     }
     // How far everything in the one around it reaches.
     if (s->position != W_fixed && !box_is_above(b)) {
-        const float right = scrolls(b) ? b->w : b->reach_right, down = scrolls(b) ? b->h : b->reach_bottom;
+        const float right = cuts_off(b, 0) ? b->w : b->reach_right, down = cuts_off(b, 1) ? b->h : b->reach_bottom;
         struct edges all = { b->page_x, b->page_y, b->page_x + right, b->page_y + down };
         struct matrix matrix;
         if (box_turns(b, &matrix))

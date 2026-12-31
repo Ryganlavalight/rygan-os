@@ -480,7 +480,7 @@ static int read_state(struct tokens *t, struct test *test, struct selector *sele
         selector->weight += 1 << 10;
         test->value = in.at < in.end ? in.at->text : NULL;
         test->length = in.at < in.end && (in.at->kind == NAME || in.at->kind == STRING) ? in.at->length : 0;
-        return test->length > 0;
+        return test->length > 0 && (name->name == W_lang || in.at + 1 == in.end);
     case W_host: case W_host_context:
         test->kind = HOST;
         selector->weight += 1 << 10;
@@ -494,6 +494,8 @@ static int read_attribute(const struct token *t, const struct token *end, struct
     struct tokens in = inside(t, end);
     if (in.at < in.end && (is_mark(in.at, in.end, '*') || is_mark(in.at + 1, in.end, '|')) && !is_mark(in.at + 2, in.end, '='))
         in.at += is_mark(in.at, in.end, '*') ? 2 : 0;
+    if (is_mark(in.at, in.end, '|') && in.at + 1 < in.end && !in.at[1].space)
+        in.at++;                 // one without a namespace, like nearly all of them
     if (in.at >= in.end || in.at->kind != NAME)
         return 0;
     test->kind = ATTRIBUTE;
@@ -1619,7 +1621,7 @@ static int can_hint(const struct node *n) {
 
 static int has_state(const struct test *t, struct node *n) {
     const int is_control = field_is(n), is_off = is_control && field_is_off(n);
-    const int can_type = (node_is(n, W_input) || node_is(n, W_textarea)) && !node_has(n, W_readonly) && !is_off;
+    const int can_type = field_has_text(n) && !node_has(n, W_readonly) && !is_off;
     switch (t->name) {
     case W_hover:
         n->state |= HOVER_MATTERS;
@@ -1657,10 +1659,10 @@ static int has_state(const struct test *t, struct node *n) {
         return can_type;
     case W_read_only:
         return !can_type;
-    case W_required:
-        return is_control && node_has(n, W_required);
-    case W_optional:
-        return is_control && !node_has(n, W_required);
+    case W_required: case W_optional:
+        return (node_is(n, W_input) || node_is(n, W_select) || node_is(n, W_textarea)) && field_is_needed(n) == (t->name == W_required);
+    case W_user_valid: case W_user_invalid:
+        return n->state & WAS_USED && field_is_checked(n) && !field_is_wrong(n) == (t->name == W_user_valid);
     case W_valid:
         return field_is_checked(n) && !field_is_wrong(n);
     case W_invalid:
@@ -1680,10 +1682,7 @@ static int has_state(const struct test *t, struct node *n) {
     case W_lang:
         return has_language(n, t);
     case W_dir:
-        for (const struct node *p = n; p; p = p->parent)
-            if (p->kind == ELEMENT && node_value(p, W_dir))
-                return same(node_value(p, W_dir), strlen(node_value(p, W_dir)), t->length == 3 && (*t->value | 32) == 'r' ? "rtl" : "ltr");
-        return (*t->value | 32) == 'l';
+        return same(t->value, t->length, node_is_rtl(n) ? "rtl" : "ltr");
     default:
         return 0;
     }

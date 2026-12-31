@@ -537,7 +537,12 @@ int read_position(struct tokens *t, const struct context *c, struct position *po
     if (!count)
         return 0;
     struct length x = { .part = 0.5f }, y = { .part = 0.5f };
-    const int swapped = items[0].side == W_top || items[0].side == W_bottom || items[1].side == W_left || items[1].side == W_right;
+    int is_across[2], is_down[2];
+    for (int i = 0; i < 2; i++)
+        is_across[i] = items[i].side == W_left || items[i].side == W_right, is_down[i] = items[i].side == W_top || items[i].side == W_bottom;
+    const int swapped = is_down[0] || is_across[1];
+    if (count > 1 && ((is_across[0] && is_across[1]) || (is_down[0] && is_down[1]) || (swapped && (!items[0].side || !items[1].side))))
+        return 0;                // "left right" and "top 10px" don't say where
     for (int i = 0; i < count && i < 2; i++) {
         struct length l = items[i].at;
         if (items[i].side == W_center)

@@ -85,8 +85,10 @@ static void leave(struct node *top) {
     if (now.hovered && node_contains(top, now.hovered))
         now.hovered = shown_parent(top);
     if (now.focused && node_contains(top, now.focused)) {
-        for (struct node *n = shown_parent(top); n; n = shown_parent(n))
+        for (struct node *n = shown_parent(top); n; n = shown_parent(n)) {
             n->state &= ~FOCUS_IN;
+            news |= n->state & FOCUS_IN_MATTERS ? LOOKS : 0;
+        }
         now.focused = NULL;
     }
     if (now.list.select && node_contains(top, now.list.select))

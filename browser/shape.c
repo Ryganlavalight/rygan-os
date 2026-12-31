@@ -468,7 +468,7 @@ static void blur_row(const uint8_t *from, uint8_t *to, int count, int step, int 
 }
 
 // Nobody can tell that a strong blur was made from a smaller picture, and it's many times faster.
-static void blur_small(struct mask *mask, float radius, int by) {
+static void blur_small(struct mask *mask, float across, float down, int by) {
     const struct dots old = mask->at;
     struct mask small = { { 0, 0, (old.wide + by - 1) / by, (old.high + by - 1) / by }, NULL };
     uint32_t *sums = calloc((size_t)small.at.wide * small.at.high, sizeof *sums);
@@ -482,7 +482,7 @@ static void blur_small(struct mask *mask, float radius, int by) {
         small.cover[i] = sums[i] / (by * by);
     free(sums);
     free(mask->cover);
-    mask_blur(&small, radius / by);
+    mask_blur(&small, across / by, down / by);
 
     const int wide = small.at.wide;
     mask->at = (struct dots){ old.x + small.at.x * by, old.y + small.at.y * by, wide * by, small.at.high * by };
@@ -503,27 +503,28 @@ static void blur_small(struct mask *mask, float radius, int by) {
 }
 
 // Three of them in both directions look almost like the real thing. The radius is that of the bell curve.
-void mask_blur(struct mask *mask, float radius) {
+void mask_blur(struct mask *mask, float across, float down) {
+    const float radius = min2(across, down), by = 3 * sqrtf(2 * (float)M_PI) / 4;
     if (radius >= 8 && mask->cover) {
-        blur_small(mask, radius, radius >= 32 ? 8 : radius >= 16 ? 4 : 2);
+        blur_small(mask, across, down, radius >= 32 ? 8 : radius >= 16 ? 4 : 2);
         return;
     }
-    const int size = (int)(radius * 3 * sqrtf(2 * (float)M_PI) / 4 + 0.5f) | 1;  // an even one would move it by half a dot
-    if (size < 2 || !mask->cover)
+    const int size = (int)(across * by + 0.5f) | 1, size_down = (int)(down * by + 0.5f) | 1;  // an even one would move it by half a dot
+    if ((size < 2 && size_down < 2) || !mask->cover)
         return;
-    const int more = size / 2 * 3 + 1, wide = mask->at.wide + 2 * more, high = mask->at.high + 2 * more;
+    const int more = size / 2 * 3 + 1, more_down = size_down / 2 * 3 + 1, wide = mask->at.wide + 2 * more, high = mask->at.high + 2 * more_down;
     uint8_t *a = calloc(wide, high), *b = calloc(wide, high);
     if (!a || !b)
         page_failed("There isn't enough memory for that.");
     for (int y = 0; y < mask->at.high; y++)
-        memcpy(a + (size_t)(y + more) * wide + more, mask->cover + (size_t)y * mask->at.wide, mask->at.wide);
+        memcpy(a + (size_t)(y + more_down) * wide + more, mask->cover + (size_t)y * mask->at.wide, mask->at.wide);
     for (int round = 0; round < 3; round++) {
         for (int y = 0; y < high; y++)
             blur_row(a + (size_t)y * wide, b + (size_t)y * wide, wide, 1, size);
         for (int x = 0; x < wide; x++)
-            blur_row(b + x, a + x, high, wide, size);
+            blur_row(b + x, a + x, high, wide, size_down);
     }
     free(b);
     free(mask->cover);
-    *mask = (struct mask){ { mask->at.x - more, mask->at.y - more, wide, high }, a };
+    *mask = (struct mask){ { mask->at.x - more, mask->at.y - more_down, wide, high }, a };
 }

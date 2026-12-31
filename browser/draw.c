@@ -264,6 +264,13 @@ struct clip clip_to_mask(struct mask mask) {
     return before;
 }
 
+struct clip clip_to_shape(const struct shape *shape, struct matrix matrix, enum filling filling) {
+    struct mask mask = mask_of(shape, matrix, filling, layer->clip);
+    if (!mask.cover)
+        mask.at = (struct dots){ layer->clip.x, layer->clip.y, 0, 0 };
+    return clip_to_mask(mask);
+}
+
 struct clip clip_to(struct area area, const float radii[8]) {
     const struct clip before = { layer->clip, layer->mask };
     const struct dots at = dots_of(area);
@@ -305,7 +312,7 @@ void draw_shadow(struct area area, const float radii[8], float blur, uint32_t co
     shape_round(&shape, (struct area){ 0, 0, small.wide, small.high }, radii);
     struct mask mask = mask_of(&shape, same_place, SIMPLE, small);
     shape_free(&shape);
-    mask_blur(&mask, blur / 2);
+    mask_blur(&mask, blur / 2, blur / 2);
     struct mask big = { all, calloc(all.wide, all.high) };
     if (!big.cover || !mask.cover)
         page_failed("There isn't enough memory for that.");
@@ -353,7 +360,7 @@ void draw_inner_shadow(struct area area, const float radii[8], struct area hole,
     shape_round(&shape, hole, hole_radii);
     struct mask mask = mask_of(&shape, same_place, EVEN_ODD, around);
     shape_free(&shape);
-    mask_blur(&mask, blur / 2);
+    mask_blur(&mask, blur / 2, blur / 2);
     const struct clip before = clip_to(area, radii);
     draw_area(mask.at, &mask, &paint);
     clip_back(before);

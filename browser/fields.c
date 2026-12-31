@@ -184,9 +184,24 @@ void field_lines(struct box *b) {
 }
 
 // Painting. As long as the page doesn't say how a field looks, it looks like in other browsers.
-#define BLUE  0xff0075ff
-#define LINE  0xff767676
-#define TRACK 0xffefefef
+struct tones { uint32_t on, mark, box, line, track, edge; };  // what's on, the mark in it, an empty box with its line, and a bar with its line
+
+static struct tones tones_of(const struct style *s, int is_off) {  // is_off: nobody can change it
+    static const struct tones all[] = {
+        { 0xff0075ff, 0xffffffff, 0xffffffff, 0xff767676, 0xffefefef, 0x80767676 }, { 0xff99c8ff, 0xff3b3b3b, 0xff3b3b3b, 0xff858585, 0xff3b3b3b, 0xff858585 },
+        { 0xffd1d1d1, 0xffededed, 0xfff8f8f8, 0xffd1d1d1, 0xfffafafa, 0x4d767676 }, { 0xff757575, 0xff3b3b3b, 0xff3b3b3b, 0xff626262, 0xff363636, 0xff626262 },
+    };
+    struct tones own = all[2 * !!is_off + !!s->dark];
+    if (!s->accent || is_off)
+        return own;
+    const uint32_t color = real_color(s->accent, s), clear = 255 - (color >> 24);
+    own.on = 0xff000000;
+    for (int i = 0; i < 24; i += 8)
+        own.on |= ((color >> i & 255) * (255 - clear) + 255 * clear) / 255 << i;
+    const struct tones *by = &all[brightness_of(own.on) > 0.3f];  // the mark has to stand out
+    own.mark = by->mark, own.track = by->track, own.edge = by->edge;
+    return own;
+}
 
 static struct area whole(struct area a) {
     const struct dots d = dots_of(a);
@@ -219,11 +234,12 @@ int paint_frame(const struct box *b, struct area a) {
     a = whole(a);
     switch (kind) {
     case BUTTON_FIELD: case COLOR_FIELD:
-        rounded(a, 2, s->background_color, s->border_color[TOP] & 0xff000000 && field_is_off(b->node) ? s->border_color[TOP] : LINE);
+        rounded(a, 2, s->background_color, s->border_color[TOP] & 0xff000000 && field_is_off(b->node) ? s->border_color[TOP] : tones_of(s, 0).line);
         return 1;
     case TEXT_FIELD: case AREA_FIELD: case CHOICE_FIELD: case LIST_FIELD: case DATE_FIELD: {  // only the dots in the corners are missing
-        const uint32_t line = field_is_off(b->node) ? 0x4d767676 : LINE;
-        draw_box((struct area){ a.x + 1, a.y + 1, a.wide - 2, a.high - 2 }, kind == CHOICE_FIELD && !field_is_off(b->node) ? 0xffffffff : s->background_color);
+        const int is_off = field_is_off(b->node);
+        const uint32_t line = is_off && !s->dark ? 0x4d767676 : tones_of(s, is_off).line;
+        draw_box((struct area){ a.x + 1, a.y + 1, a.wide - 2, a.high - 2 }, kind == CHOICE_FIELD && !is_off ? tones_of(s, 0).box : s->background_color);
         draw_box((struct area){ a.x + 1, a.y, a.wide - 2, 1 }, line);
         draw_box((struct area){ a.x + 1, a.y + a.high - 1, a.wide - 2, 1 }, line);
         draw_box((struct area){ a.x, a.y + 1, 1, a.high - 2 }, line);
@@ -235,19 +251,18 @@ int paint_frame(const struct box *b, struct area a) {
     }
 }
 
-static void paint_check(struct area a, int is_round, int is_on, int is_mixed, int is_off) {  // is_off: nobody can change it
-    const uint32_t line = is_off ? 0x4d767676 : LINE, on = is_off ? 0xffcfcfcf : BLUE, inside = is_off ? 0x4defefef : 0xffffffff;
+static void paint_check(struct area a, int is_round, int is_on, int is_mixed, struct tones t) {
     const float x = a.x, y = a.y, w = a.wide, h = a.high;
-    const struct paint white = plain(0xffffffff);
+    const struct paint mark = plain(t.mark);
     if (is_round) {
-        rounded(a, w / 2, inside, is_on ? on : line);
+        rounded(a, w / 2, is_on ? t.mark : t.box, is_on ? t.on : t.line);
         if (is_on)
-            rounded((struct area){ x + 0.2f * w, y + 0.2f * h, 0.6f * w, 0.6f * h }, 0.3f * w, on, 0);
+            rounded((struct area){ x + 0.2f * w, y + 0.2f * h, 0.6f * w, 0.6f * h }, 0.3f * w, t.on, 0);
         return;
     }
-    rounded(a, 2, is_on || is_mixed ? on : inside, is_on || is_mixed ? 0 : line);
+    rounded(a, 2, is_on || is_mixed ? t.on : t.box, is_on || is_mixed ? 0 : t.line);
     if (is_mixed)
-        rounded((struct area){ x + 0.18f * w, y + 0.42f * h, 0.64f * w, 0.16f * h }, 0.08f * h, 0xffffffff, 0);
+        rounded((struct area){ x + 0.18f * w, y + 0.42f * h, 0.64f * w, 0.16f * h }, 0.08f * h, t.mark, 0);
     if (!is_on || is_mixed)
         return;
     struct shape shape = { 0 }, thick = { 0 };
@@ -255,18 +270,18 @@ static void paint_check(struct area a, int is_round, int is_on, int is_mixed, in
     shape_line(&shape, x + 0.4f * w, y + 0.7f * h);
     shape_line(&shape, x + 0.8f * w, y + 0.2f * h);
     shape_stroke(&thick, &shape, &(struct stroke){ .width = 0.16f * w, .miter = 4, .cap = W_butt, .join = W_miter });
-    draw_shape(&thick, same_place, NOT_ZERO, &white);
+    draw_shape(&thick, same_place, NOT_ZERO, &mark);
     shape_free(&shape);
     shape_free(&thick);
 }
 
-static void paint_track(struct area a, float from, float to, uint32_t color) {  // from and to are parts of it
+static void paint_track(struct area a, float from, float to, struct tones t) {  // from and to are parts of it
     const float radii[8] = { 4, 4, 4, 4, 4, 4, 4, 4 };
     const struct clip before = clip_to(a, radii);
-    draw_box(a, TRACK);
-    draw_box((struct area){ a.x + from * a.wide, a.y, (to - from) * a.wide, a.high }, color);
+    draw_box(a, t.track);
+    draw_box((struct area){ a.x + from * a.wide, a.y, (to - from) * a.wide, a.high }, t.on);
     clip_back(before);
-    rounded(a, 4, 0, 0x80767676);
+    rounded(a, 4, 0, t.edge);
 }
 
 static float value_in(const struct node *n, word name, float usual) {
@@ -275,29 +290,29 @@ static float value_in(const struct node *n, word name, float usual) {
     return at != value ? number : usual;
 }
 
-static void paint_bar(const struct node *n, struct area a) {
+static void paint_bar(const struct node *n, struct area a, struct tones t, int is_dark) {
     const float least = n->name == W_meter ? value_in(n, W_min, 0) : 0, most = max2(least, value_in(n, W_max, 1));
     const float value = max2(least, min2(most, value_in(n, W_value, NOTHING))), part = most > least ? (value - least) / (most - least) : 0;
-    uint32_t color = BLUE;
-    a = whole((struct area){ a.x, a.y + a.high / 2 - 4, a.wide, 8 });
+    a.y += a.high / 4, a.high /= 2;
     if (n->name == W_meter) {
         const float low = max2(least, value_in(n, W_low, least)), high = max2(low, min2(most, value_in(n, W_high, most)));
         const float best = value_in(n, W_optimum, (least + most) / 2);
         const int place = value < low ? 0 : value > high ? 2 : 1, wanted = best < low ? 0 : best > high ? 2 : 1, away = abs(place - wanted);
-        color = away == 0 ? 0xff107c10 : away == 1 ? 0xffffb900 : 0xffd83b01;
+        a = whole(a);
+        t.on = away == 0 ? is_dark ? 0xff74b374 : 0xff107c10 : away == 1 ? 0xffffb900 : 0xffd83b01;
+        t.track = is_dark ? 0xff3b3b3b : 0xffefefef, t.edge = is_dark ? 0xff858585 : 0xffcbcbcb;
     } else if (!node_has(n, W_value)) {  // nobody knows how long it takes
-        paint_track(a, 0.15f, 0.35f, color);
+        paint_track(a, 0.15f, 0.35f, t);
         return;
     }
-    paint_track(a, 0, part, color);
+    paint_track(a, 0, part, t);
 }
 
-static void paint_range(const struct node *n, struct area a, int is_off) {
+static void paint_range(const struct node *n, struct area a, struct tones t) {
     const float least = value_in(n, W_min, 0), most = max2(least, value_in(n, W_max, 100)), value = max2(least, min2(most, value_in(n, W_value, (least + most) / 2)));
     const float part = most > least ? (value - least) / (most - least) : 0, x = a.x + 8 + part * (a.wide - 16), y = a.y + a.high / 2;
-    const uint32_t color = is_off ? 0xffcbcbcb : BLUE;
-    paint_track(whole((struct area){ a.x + 1, y - 4, a.wide - 2, 8 }), 0, a.wide > 2 ? (x - a.x - 1) / (a.wide - 2) : 0, color);
-    rounded((struct area){ x - 7.5f, y - 7.5f, 15, 15 }, 7.5f, color, 0);
+    paint_track(whole((struct area){ a.x + 1, y - 4, a.wide - 2, 8 }), 0, a.wide > 2 ? (x - a.x - 1) / (a.wide - 2) : 0, t);
+    rounded((struct area){ x - 7.5f, y - 7.5f, 15, 15 }, 7.5f, t.on, 0);
 }
 
 static void paint_words(const struct style *s, const char *text, size_t length, struct area a, float base) {  // on one line, as far left or right as the page says
@@ -406,6 +421,16 @@ static int is_group_empty(const struct node *n) {  // for radio buttons: one of 
     return is_needed && node_value(n, W_name) && *node_value(n, W_name);
 }
 
+int field_has_text(const struct node *n) {
+    const int kind = field_kind(n);
+    return kind == TEXT_FIELD || kind == AREA_FIELD || kind == DATE_FIELD;
+}
+
+int field_is_needed(const struct node *n) {
+    const int kind = field_kind(n);
+    return node_has(n, W_required) && kind != NO_FIELD && kind != BUTTON_FIELD && kind != IMAGE_FIELD && kind != RANGE_FIELD && kind != COLOR_FIELD;
+}
+
 int field_is_checked(const struct node *n) {
     const int kind = field_kind(n);
     const char *type = node_value(n, W_type);
@@ -499,7 +524,7 @@ static void paint_file(const struct box *b, struct area a) {
     static const char button[] = "Choose File", none[] = "No file chosen";
     const struct style *s = b->style;
     const float wide = ceilf(text_width(s, button, sizeof button - 1)) + 16, base = a.y + b->base;
-    rounded(whole((struct area){ a.x, a.y, wide, a.high }), 2, TRACK, LINE);
+    rounded(whole((struct area){ a.x, a.y, wide, a.high }), 2, s->dark ? 0xff6b6b6b : 0xffefefef, tones_of(s, 0).line);
     paint_letters(s, button, sizeof button - 1, a.x + 8, base, s->color);
     paint_letters(s, none, sizeof none - 1, a.x + wide + 4, base, s->color);
 }
@@ -521,14 +546,15 @@ void paint_field(const struct box *b, struct area a) {
         paint_choice(b, a);
     if (b->style->appearance == W_none)
         return;
+    const struct tones tones = tones_of(b->style, is_off);
     const float size = min2(a.wide, a.high);  // of a mark. It stays square, even if the page stretches its box
     if (kind == CHECK_FIELD || kind == RADIO_FIELD)
         paint_check(whole((struct area){ a.x + (a.wide - size) / 2, a.y + (a.high - size) / 2, size, size }), kind == RADIO_FIELD,
-                    n->state & CHECKED, kind == CHECK_FIELD && n->state & IS_MIXED, is_off);
+                    n->state & CHECKED, kind == CHECK_FIELD && n->state & IS_MIXED, tones);
     else if (kind == RANGE_FIELD)
-        paint_range(n, a, is_off);
+        paint_range(n, a, tones);
     else if (kind == BAR_FIELD)
-        paint_bar(n, a);
+        paint_bar(n, a, tones, b->style->dark);
     else if (kind == FILE_FIELD)
         paint_file(b, a);
     else if (kind == COLOR_FIELD) {

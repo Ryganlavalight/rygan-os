@@ -416,7 +416,7 @@ show(HTMLFormElement.prototype, {
     reset() {
         if (fire(this, 'reset', { bubbles: true, cancelable: true }))
             for (const field of ofForm(this, 'elements'))
-                if (store(field).custom)
+                if (native.setUsed(field, false), store(field).custom)
                     Promise.resolve().then(() => tellElement(field, 'formResetCallback'));
                 else if (field instanceof HTMLOutputElement)
                     field.textContent = field.defaultValue, delete store(field).usual;
@@ -450,6 +450,8 @@ function submit(form, button, isTrusted) {
 }
 function asksToSend(form, button, isTrusted) {
     const isChecked = !ofForm(form, 'noValidate') && !(button && button.formNoValidate);
+    for (const field of isChecked ? ofForm(form, 'elements') : [])
+        native.setUsed(field, true);
     return (!isChecked || HTMLFormElement.prototype.reportValidity.call(form))
         && dispatch(form, new window.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: button }), isTrusted);
 }

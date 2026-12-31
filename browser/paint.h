@@ -14,6 +14,7 @@ void paint_page(struct dots view, float x, float y);  // into this part of the w
 void paint_scrolled(struct dots view, float x, float y);  // the same without painting it, for whoever wants to know where something is
 struct node *paint_find(struct dots view, float x, float y, int at_x, int at_y);  // the part that's there in the window, or NULL
 extern LIST(struct node *) paint_all_there;  // and what's behind that, from the back to the front. The same one can be in it more than once
+int turns(const struct style *s);                                            // whether "transform" or one like it says something
 struct matrix turns_of(const struct style *s, struct area area);  // what "transform" does with something in this area
 struct edges turned_edges(struct edges edges, struct matrix matrix);
 int box_turns(const struct box *b, struct matrix *matrix);  // what "transform" does with it. Returns 0 if there's nothing like that
@@ -39,6 +40,25 @@ struct look {
     struct area reach;                          // if it can be scrolled: where all that's in it is
 };
 struct look look_of(const struct style *s, struct area outer, const float border[4], const float padding[4]);
+void fit_radii(float radii[8], struct area area);  // makes them smaller if they don't fit next to each other
+struct area box_by_word(const struct look *look, word box, float radii[8]);  // W_border_box and the like
+struct mask mask_by_pictures(const struct node *n, const struct look *look, struct dots at);  // what a "mask" leaves of a box
+
+// filters.c
+struct sight { float w, h; };                                // how big a drawing is, in its own numbers. Sizes in % go by that
+struct mask mask_of_layer(const struct layer *l, int by_light);  // how much of each dot is there, or how bright it is
+void filter_layer(struct layer *l, const struct filter *filters, int count, const struct node *n, struct area box, struct sight in, struct matrix m);
+                                                // the box is around what's in the layer, in its own numbers, and the matrix leads to the window
+float filters_need(const struct style *s, const struct node *n, struct area box, struct sight in, struct matrix m);  // from how far away dots come
+struct edges filters_reach(const struct style *s, const struct node *n, struct area box, struct sight in, struct matrix m, struct edges ink);
+
+// cut.c, for "clip-path"
+word cut_box(struct tokens t);                               // the box that it goes by
+void svg_path(struct shape *s, const char *text, size_t length);  // in svg.c
+float svg_amount(const struct node *n, word name, float whole, float usual);
+int svg_numbers(const struct node *n, word name, float *to, int most);  // returns how many there are. The others stay as they are
+struct node *svg_linked(const struct node *n, const char *link, size_t length);  // what "url(#name)" or "#name" stands for, or NULL
+int svg_cut(const struct node *n, const char *link, size_t length, word name, struct area area, struct mask *mask);  // by a W_clippath or a W_mask. 0 if there's none
 void paint_look(const struct look *look, const struct box *b);  // shadows, background and border. The box is for text that cuts out its background
 void paint_background(const struct look *look, struct dots all);  // of the whole page
 void paint_outline(const struct look *look);
@@ -51,6 +71,7 @@ void paint_image(const struct image *image, struct area area, struct picture_siz
 
 // text.c
 void paint_text(const struct box *b, const struct piece *p, struct move move, float shift, float limit);  // letters behind the limit are left out
+int piece_fits(const struct box *b, const struct line *line, uint32_t piece, float limit);
 float ellipsis_width(const struct box *b);
 void paint_ellipsis(const struct box *b, const struct line *line, struct move move, float limit);
 void paint_marker(const struct box *b, struct move move);

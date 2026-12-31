@@ -162,6 +162,7 @@ float snap(float size);                               // browsers count in 64ths
 void push_down(struct box *b, float by);              // moves everything in it, for cells and buttons
 int is_out(const struct box *b);                      // absolute or fixed
 const struct box *lines_around(const struct box *b);  // of a text or an inline box: the box with the lines that it's in
+int cuts_off(const struct box *b, int is_down);
 int scrolls(const struct box *b);                     // or cuts off what's outside
 
 // Floats, and what goes around them.
