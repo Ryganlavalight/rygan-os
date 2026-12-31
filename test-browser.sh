@@ -166,7 +166,7 @@ free() {
         click 1260 12 && sleep 0.5 && line "browse $site/home" && saw 2 "^Hello Ada$" && click 1260 12 && sleep 0.5 &&
         line "delete settings/cookies" && line "browse $site/home" && saw 2 "^Who are you$" &&
         line "$site/scripts" && saw 1 "^Visit 1 is very fine with mine=1$" && click 200 180 && saw 1 "^Clicked at true$" &&
-        click 200 280 && letters "hi" && saw 1 "^Typed hi$" && line "$site/endless" && saw 1 "^Endless page$" && sleep 11 &&
+        click 200 280 && letters "hi" && saw 1 "^Typed hi$" && press ctrl-l && line "$site/endless" && saw 1 "^Endless page$" && sleep 11 &&
         line "$site/scripts" && saw 1 "^Visit 2 is very fine with mine=1$" &&
         line "$site/busy" && sleep 3 && click 1260 12 && sleep 0.5 && app 4 && saw 3 "^Browser$" && click 1260 12 && sleep 0.5 &&
         line "mem" && sleep 1 && line "uptime" && saw 1 "running for" && free > "$log.5"

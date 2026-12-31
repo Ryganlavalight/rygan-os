@@ -3,7 +3,7 @@
 . ./test-tools.sh
 mine=$(mktemp -d)
 trap 'rm -rf "$mine" "$log" "$log".*' EXIT
-truncate -s 16M "$log.disk"
+truncate -s 32M "$log.disk"
 web=$((20000 + $$ % 10000))
 head -c 3000000 /dev/urandom > "$mine/big"
 echo "from the PC" > "$mine/note"
