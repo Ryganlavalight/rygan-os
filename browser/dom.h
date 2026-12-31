@@ -129,6 +129,7 @@ int encoding_named(const char *name, size_t length);  // -1 if there's none with
 const char *encoding_name(int encoding);
 // What a file or its website says. If nobody says anything and it isn't UTF-8, it's the usual one, or a guess if that's -1.
 int encoding_of(const uint8_t *data, size_t size, const char *type, int is_page, int usual);
+int is_utf8(const uint8_t *data, size_t size);  // without a mistake
 char *text_read(const uint8_t *data, size_t size, int encoding, size_t *length);  // as UTF-8, for free(), with a 0 at its end. NULL if there isn't enough memory
 int is_whole_letter(const uint8_t *at, size_t left, size_t *length);  // the next one of a text in UTF-8: 1, or 0 if it makes no sense, or -1 if it isn't complete
 int encoding_byte(int encoding, uint32_t letter);  // the sign for a letter, or -1 if there's none

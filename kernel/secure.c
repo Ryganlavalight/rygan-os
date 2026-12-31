@@ -120,6 +120,23 @@ static int pass_on(struct secure *s, unsigned until) {
     }
 }
 
+int secure_write(struct secure *s, const void *data, size_t length) {
+    br_ssl_engine_context *engine = &s->client.eng;
+    for (const uint8_t *from = data; length;) {
+        size_t room;
+        if (!pass_on(s, BR_SSL_SENDAPP))
+            return 0;
+        uint8_t *to = br_ssl_engine_sendapp_buf(engine, &room);
+        room = room < length ? room : length;
+        memcpy(to, from, room);
+        br_ssl_engine_sendapp_ack(engine, room);
+        from += room;
+        length -= room;
+    }
+    br_ssl_engine_flush(engine, 0);
+    return pass_on(s, BR_SSL_SENDAPP);  // once there's room for more, all of this is on its way
+}
+
 const char *secure_start(struct secure **secure, struct connection *c, const char *host, const char *text, size_t length,
                          char problem[PROBLEM_ROOM]) {
     static const char strange[] = "RYGAN and the website can't agree on how to encrypt. The number of the problem is ";
@@ -130,17 +147,7 @@ const char *secure_start(struct secure **secure, struct connection *c, const cha
     s->c = c;
     set_up(s);
     br_ssl_client_reset(&s->client, host, 0);
-    while (length && pass_on(s, BR_SSL_SENDAPP)) {
-        size_t room;
-        uint8_t *to = br_ssl_engine_sendapp_buf(engine, &room);
-        room = room < length ? room : length;
-        memcpy(to, text, room);
-        br_ssl_engine_sendapp_ack(engine, room);
-        text += room;
-        length -= room;
-    }
-    br_ssl_engine_flush(engine, 0);
-    if (!length)
+    if (secure_write(s, text, length))
         return NULL;
     if (tcp_stopped(c))
         return "Stopped.\n";

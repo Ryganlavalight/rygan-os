@@ -211,7 +211,7 @@ int is_whole_letter(const uint8_t *at, size_t left, size_t *length) {
     return 1;
 }
 
-static int is_utf8(const uint8_t *data, size_t size) {  // most texts are
+int is_utf8(const uint8_t *data, size_t size) {  // most texts are
     for (size_t i = 0, length; i < size; i += length)
         if (is_whole_letter(data + i, size - i, &length) <= 0)
             return 0;

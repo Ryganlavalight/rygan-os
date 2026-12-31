@@ -2,7 +2,7 @@
 # Boots RYGAN with a small website on this computer, and looks at it with RYGAN's browser.
 . ./test-tools.sh
 python3 -c '
-import base64, gzip, http.server, json, struct, time, zlib
+import base64, gzip, hashlib, http.server, json, struct, threading, time, zlib
 
 def part(name, data):
     return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
@@ -57,6 +57,17 @@ pages = {
             document.body.insertAdjacentHTML("beforeend", "<input autofocus>");
             document.title = `Visit ${localStorage.visits} is ${all.word} with ${all.cookie}, home is ${await home}`;
         });</script>""",
+    "/open": """<title>Open</title><script>
+        const answer = socket => new Promise(tell => { socket.onmessage = event => tell(event.data); socket.onclose = () => tell("safe"); });
+        const socket = new WebSocket(`ws://${location.host}/socket`), says = answer(socket);
+        const home = answer(new WebSocket(`ws://127.0.0.1:${location.port}/socket`));
+        socket.onopen = () => socket.send("hi there");
+        document.onkeydown = event => { if (event.ctrlKey && event.key === "k") document.title = "Quick search"; };
+        fetch("/parts").then(async answer => {
+            const reader = answer.body.getReader(), next = async () => new TextDecoder().decode((await reader.read()).value), one = await next();
+            await fetch("/go-on");
+            document.title = `Parts ${one} and ${await next()}, the socket says ${await says}, home is ${await home}`;
+        });</script>""",
     "/endless": "<title>Endless page</title><script>for (;;);</script>",
     "/busy": "<title>Busy page</title>" + "<div style=float:right>x" * 200000,
 }
@@ -64,6 +75,7 @@ pages = {
 class Site(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     has_time = False
+    goes_on = threading.Event()
     def answer(self, status, kind, data, *more):
         self.send_response(status)
         for name, value in ("Content-Type", kind), ("Content-Length", str(len(data))), *more:
@@ -91,6 +103,26 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.answer(200, "text/plain", b"<title>WRONG</title>")
         elif self.path == "/file":
             self.answer(200, "application/zip", b"PK")
+        elif self.path == "/parts":  # the second one only comes once the page has the first one
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"3\r\none\r\n")
+            if Site.goes_on.wait(20):
+                self.wfile.write(b"3\r\ntwo\r\n0\r\n\r\n")
+        elif self.path == "/go-on":
+            Site.goes_on.set()
+            self.answer(200, "text/plain", b"")
+        elif self.path == "/socket":  # says the same as the page, until that closes it
+            key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+            self.send_response(101)
+            for name, value in ("Upgrade", "websocket"), ("Connection", "Upgrade"), ("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode()):
+                self.send_header(name, value)
+            self.end_headers()
+            size = self.rfile.read(2)[1] & 127
+            mask, text = self.rfile.read(4), self.rfile.read(size)
+            self.wfile.write(bytes((0x81, size)) + bytes(letter ^ mask[i % 4] for i, letter in enumerate(text)))
+            self.close_connection = not self.rfile.read(2)
         elif self.path == "/yellow.png":
             self.answer(200, "image/png", png((255, 255, 0)))
         elif self.path == "/huge.png":
@@ -170,6 +202,7 @@ free() {
         line "$site/scripts" && saw 1 "^Visit 1 is very fine with mine=1, home is safe$" && sleep 1 && letters "hi" && saw 1 "^Typed hi$" &&
         click 200 180 && saw 1 "^Clicked at true$" && press ctrl-l && line "$site/endless" && saw 1 "^Endless page$" && sleep 11 &&
         line "$site/scripts" && saw 1 "^Visit 2 is very fine with mine=1, home is safe$" && sleep 1 && press ctrl-l &&
+        line "$site/open" && saw 1 "^Parts one and two, the socket says hi there, home is safe$" && press ctrl-k && saw 1 "^Quick search$" &&
         line "$site/busy" && sleep 3 && click 1260 12 && sleep 0.5 && app 4 && saw 3 "^Browser$" && click 1260 12 && sleep 0.5 &&
         line "mem" && sleep 1 && line "uptime" && saw 1 "running for" && free > "$log.5"
     echo quit 2> /dev/null
@@ -180,4 +213,4 @@ if ! grep -q "running for" "$log" || grep -q "WRONG" "$log" || ! cmp "$log.4" "$
     cat "$log" "$log.2"
     exit 1
 fi
-echo "RYGAN's browser shows pages with styles, pictures and menus, runs scripts, logs in to a website, and nasty pages can't break it."
+echo "RYGAN's browser shows pages with styles, pictures and menus, runs scripts, talks to servers, logs in to a website, and nasty pages can't break it."

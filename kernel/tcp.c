@@ -4,11 +4,12 @@
 #include "kernel.h"
 
 #define HEADER       20
-#define CONNECTIONS  16
+#define CONNECTIONS  32
 #define ROOM         65536                     // for what came in and nobody has read yet
 #define SEGMENT      (PACKET - 14 - 20 - HEADER)  // the most that fits in one packet
 #define IN_FLIGHT    (32 * SEGMENT)            // the most that's on its way without being confirmed
 #define PATIENCE     (TICKS_PER_SECOND / 2)    // before sending something again
+#define SILENCE      (15 * TICKS_PER_SECOND)   // before asking whether they're still there, if that's fine
 
 enum { FINISH = 1, OPEN_UP = 2, REFUSE = 4, CONFIRM = 16 };  // the flags in the header
 
@@ -29,6 +30,7 @@ struct connection {
     void *block;             // the memory that it's in, if that's ours to give back
     int asked;               // their request was passed on
     int finish;              // there is nothing more to send after the data
+    int stays;               // even if nobody says anything
     uint32_t expected;       // the number of their next byte
     int last_known;          // they said where their data ends: at this number
     uint32_t last;
@@ -174,8 +176,11 @@ void tcp_receive(uint32_t from, const uint8_t *tcp, size_t length) {
     }
 
     if (c->state == CALLING) {
-        if (!(flags & CONFIRM) || confirms != c->start)
+        if (!(flags & CONFIRM) || confirms != c->start) {  // they still remember an old connection. This makes them forget it
+            if ((flags & (CONFIRM | REFUSE)) == CONFIRM)
+                send(from, port, their_port, REFUSE, confirms, 0, 0, NULL, 0);
             return;
+        }
         if (flags & REFUSE) {
             fail(c);
         } else if (flags & OPEN_UP) {
@@ -211,6 +216,8 @@ void tcp_receive(uint32_t from, const uint8_t *tcp, size_t length) {
     }
     c->state = OPEN;
     c->window = get16(tcp + 14);
+    if (c->stays)
+        c->news_at = ticks;
     if (confirms != c->confirmed) {
         if ((int32_t)(c->next - confirms) < 0)
             c->next = confirms;
@@ -262,9 +269,14 @@ void tcp_tick(void) {
     for (struct connection *c = connections; c < connections + CONNECTIONS; c++) {
         if (!c->state || c->state == FAILED)
             continue;
-        if (ticks > c->news_at + (c->state == OPEN ? 30 : 10) * TICKS_PER_SECOND) {
+        if (ticks > c->news_at + (c->state != OPEN ? 10 : c->stays ? 60 : 30) * TICKS_PER_SECOND) {
             tell(c, REFUSE | CONFIRM, c->next, NULL, 0);
             fail(c);
+            continue;
+        }
+        if (c->stays && c->next == c->confirmed && ticks > c->news_at + SILENCE && ticks > c->retry_at) {
+            tell(c, CONFIRM, c->next - 1, NULL, 0);  // they have that one already, so all they say is that they're there
+            c->retry_at = ticks + SILENCE / 3;
             continue;
         }
         int waiting = c->next != c->confirmed || (!c->window && (c->length || c->finish));
@@ -283,7 +295,7 @@ struct connection *tcp_call(uint32_t address, uint16_t port, const volatile int 
     HOLD(network_lock);
     struct connection *c = new(address, 0, port, CALLING);
     if (c) {
-        c->port = 49152 + cycles() / 64 % 1024 * CONNECTIONS + (c - connections);  // no other connection has this one
+        c->port = 49152 + cycles() / 64 % (16384 / CONNECTIONS) * CONNECTIONS + (c - connections);  // no other connection has this one
         c->reserved = 1;
         c->stop = stop;
         push(c);
@@ -319,6 +331,11 @@ int tcp_read(struct connection *c, uint8_t *to, size_t room, size_t *size) {
     if (c->state == OPEN && before < ROOM / 2 && ROOM - c->count >= ROOM / 2)
         tell(c, CONFIRM, c->next, NULL, 0);  // they may be waiting for room
     return *size ? TCP_GOES_ON : c->state == FAILED ? TCP_FAILED : c->they_finished ? TCP_ENDED : TCP_GOES_ON;
+}
+
+void tcp_keep(struct connection *c) {
+    HOLD(network_lock);
+    c->stays = 1;
 }
 
 int tcp_stopped(struct connection *c) {

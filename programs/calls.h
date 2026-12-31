@@ -9,8 +9,8 @@ enum {  // keys that aren't characters. No typed character has these numbers
     KEY_UP = 1, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_MOVE, KEY_WHEEL_UP, KEY_WHEEL_DOWN,
     KEY_ALL = 14, KEY_COPY, KEY_CUT, KEY_PASTE, KEY_UNDO, KEY_HOME, KEY_END, KEY_DELETE, KEY_PAGE_UP, KEY_PAGE_DOWN,
     KEY_CLICK, KEY_DRAG, KEY_LINE, KEY_ESCAPE = 27, KEY_F5, KEY_LET_GO,  // KEY_LINE is Ctrl+L, for a new line to type in
-    KEY_SHIFT = 0x80  // this is added to Tab and the keys that move the cursor while Shift is down, and to 1 to 9 and x while Alt is
-};
+    KEY_SHIFT = 0x80  // this is added to Tab and the keys that move the cursor while Shift is down, and to 1 to 9 and x while Alt is.
+};                    // The browser gets these with it, too: Ctrl+Shift+C and the like, and the letters without a name here while Ctrl is down
 
 // A program sees 1 MB of memory: first its stack, then the program itself. Before and after that is nothing.
 #define PROGRAM_MEMORY      0x400000
@@ -23,7 +23,7 @@ enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, A
        ASK_NAME, ASK_DRAW, ASK_FETCH, ASK_FETCHED, ASK_COPY,  // these five are only for RYGAN's browser
        ASK_WINDOW, ASK_WRITE,
        ASK_PASTE,                                             // and so are these
-       ASK_COOKIES, ASK_COOKIE, ASK_KEPT, ASK_KEEP };
+       ASK_COOKIES, ASK_COOKIE, ASK_KEPT, ASK_KEEP, ASK_MORE, ASK_SEND };
 
 // ASK_WINDOW gives the program's window another name and another size, counted in characters. From then on, the program is an
 // app: it gets to know what the mouse does, and its window closes when it ends. ASK_WRITE writes a text at any place, with a
@@ -33,7 +33,7 @@ enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, A
 // change the size of the window at any time, and pictures with another size aren't shown. ASK_FETCH orders something from the
 // web, and ASK_FETCHED finds out whether it's there. The browser can have this many orders at a time. ASK_COPY puts text on
 // the clipboard. ASK_PASTE gets what's on there, but only once after each KEY_PASTE.
-#define FETCHES 8
+#define FETCHES 16
 #define FORM_ROOM (1 << 20)      // how many bytes one can send
 #define LINES_ROOM 16384         // and how long the lines from a script can be
 struct wanted {                  // what ASK_FETCH orders
@@ -48,7 +48,15 @@ struct wanted {                  // what ASK_FETCH orders
     uint64_t lines, lines_size;  // more lines for the start of the question, each with \r\n at its end
     uint64_t no_cookies;         // none go with it, and none come back
     uint64_t one_answer;         // the first answer counts, even if it only says where else to look
+    uint64_t in_parts;           // it's given away while it comes in, however long that takes
+    uint64_t is_socket;          // the same in both directions, until one side ends it. Websites call that a WebSocket
 };
+
+// With in_parts or is_socket, ASK_FETCHED only waits for the start of the answer. After that, ASK_MORE gets what has come since: it
+// puts that at the second number, with room for the third one, and returns how long it is, or one of the two below. Through a
+// socket, ASK_SEND sends something from there. That returns how much of it RYGAN has taken: nothing as long as it's busy with more.
+#define ALL_HERE ((uint64_t)-1)  // that was the last part
+#define BROKEN   ((uint64_t)-2)  // and here, some of it is missing
 
 // For the browser and for apps, ASK_KEY also returns what the mouse does: KEY_CLICK when the button goes down, KEY_DRAG for
 // every new place until it goes up, and KEY_WHEEL_UP or KEY_WHEEL_DOWN for every step of the wheel. The place in the window is

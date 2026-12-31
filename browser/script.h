@@ -15,6 +15,7 @@ int scripts_tick(void);          // runs what has waited long enough
 int scripts_frame(void);         // and what wants to run before the page is painted again
 void scripts_resized(void);      // the window has another size
 int scripts_are_busy(void);      // whether something has to run right now
+int scripts_have_plans(void);    // whether that will be so in a moment, because a script has put off some of its work
 int scripts_are_off(void);       // one of them never ended, so none of them runs any more
 double clock_now(void);          // in milliseconds
 void scripts_waited(void);       // for someone who had to answer something, so that doesn't count
@@ -27,7 +28,7 @@ void scripts_leave(void);        // another page comes now, so this one's script
 
 // Functions in js/end.js that the browser calls.
 #define HOOKS(X) X(error) X(make_error) X(fire) X(tick) X(frame) X(look) X(resolve) X(changed) X(custom) X(moved) X(sheet) X(input) X(details) \
-                 X(answered) X(leave) X(motion) X(slots)
+                 X(answered) X(socket) X(leave) X(motion) X(slots)
 enum hook {
 #define X(name) HOOK_##name,
     HOOKS(X)
@@ -64,9 +65,28 @@ void window_wait(void);          // a moment, while the answers for scripts come
 int same_website(const char *a, const char *b);  // with the same way there, the same name and the same port. The standard says "same origin"
 int net_next(struct wanted *w);  // the next question that has to go out. Returns its number, or 0 if there's none
 int net_waits_for(int number);   // whether someone still wants the answer
-void net_take(int number, uint8_t *data, const struct fetched *f);  // takes over what came for it, or NULL
-int net_tell(void);              // tells scripts about an answer. Returns 0 if there's none
+void net_take(int number, uint8_t *data, const struct fetched *f);  // takes over the start of it, or NULL
+int net_is_open(int number);     // whether that's here, so that the rest can come
+int net_reads(int number);       // not as long as scripts have to look at what's there first
+void net_more(int number, const uint8_t *data, size_t size);
+void net_end(int number, int is_lost);  // that was all of it, or some of it will never come
+const uint8_t *net_out(int number, size_t *size);  // what goes back through a socket, or NULL
+void net_sent(int number, size_t size);  // so much of that is on its way
+int net_tell(void);              // tells scripts what's new. Returns 0 if nothing is
 void net_forget(void);
+struct socket *net_socket(int number);  // NULL if it isn't one
+
+// sockets.c: lines between a page and a server that stay open in both directions
+struct bytes { uint8_t *items; size_t count, room; };
+void bytes_add(struct bytes *to, const uint8_t *bytes, size_t size);
+struct socket *socket_new(void);
+void socket_forget(struct socket *s);  // NULL is fine, too
+void socket_read(struct socket *s, const uint8_t *data, size_t size);  // that just came
+int socket_has_news(const struct socket *s);
+const uint8_t *socket_out(const struct socket *s, size_t *size);
+void socket_sent(struct socket *s, size_t size);
+int socket_tell(struct socket *s, int number, const char *protocol, int is_gone);  // tells scripts about the next thing. The protocol is NULL as
+                                 // long as the server hasn't agreed. Returns 0 if nothing is new, and -1 if that was the end of it
 
 // modules.c: scripts that need others
 struct module;
@@ -121,7 +141,7 @@ struct functions { const char *for_what; const JSCFunctionListEntry *items; int 
                                    sizeof (const JSCFunctionListEntry[]){ __VA_ARGS__ } / sizeof(JSCFunctionListEntry) }
 #define FUNCTION(name) static JSValue name(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 extern const struct functions script_functions[], object_functions[], live_functions[], value_functions[], place_functions[], look_functions[], window_functions[],
-                              load_functions[], event_functions[], net_functions[], slot_functions[], font_functions[];  // the last one in each is empty
+                              load_functions[], event_functions[], net_functions[], socket_functions[], slot_functions[], font_functions[];  // the last one in each is empty
 
 // objects.c: an object for each part of the page
 void objects_start(JSContext *ctx);

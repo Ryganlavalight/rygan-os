@@ -169,6 +169,8 @@ void large_give_back(void *memory) { free(let_go(memory)); }
 
 size_t large_size(const void *memory) { return large_of(memory)->size; }
 
+int heap_has(size_t size) { return is_there(size); }
+
 void *heap_take(size_t size) {
     struct free_piece **list = &free_pieces[(size + 15) / 16 <= SMALL / 16 ? (size + 15) / 16 : 0], *piece = *list;
     if (size > SMALL) {

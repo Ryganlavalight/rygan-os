@@ -92,7 +92,9 @@ const headersOf = text => {      // of an answer, where net.c has already taken 
     return headers;
 };
 
-// What someone sends or gets: { bytes, stream, type, isUsed }. A stream is only made of the bytes if a page wants one.
+// What someone sends or gets: { bytes, stream, type, isUsed, rest }. A stream is only made of the bytes if a page wants one. The rest
+// is what's still missing of an answer: { parts, size, isOver, isLost, error, wake, stop }, with the parts that nobody has read yet.
+const mostWaiting = 32 << 20;
 function bodyOf(value) {
     if (value instanceof ReadableStream) {
         if (value.locked || store(value).isTouched)
@@ -117,9 +119,9 @@ function giveBody(object, value) {
 function copyBody(body, where) {
     if (isUsed(body) || body?.stream?.locked)
         throw new TypeError(`${where} body is already used`);
-    if (!body?.stream)
+    if (!body?.stream && !body?.rest)
         return body && { ...body };
-    const [mine, other] = body.stream.tee();
+    const [mine, other] = streamFor(body).tee();
     body.stream = mine;
     return { ...body, stream: other };
 }
@@ -130,7 +132,11 @@ async function readBody(object, where) {
     if (!body?.stream) {
         if (body)
             body.isUsed = true;
-        return body?.bytes ?? new Uint8Array();
+        while (body?.rest && !body.rest.isOver)
+            await newsOf(body.rest);
+        if (body?.rest?.error)
+            throw body.rest.isLost ? new TypeError('Failed to fetch') : body.rest.error;
+        return body?.rest ? takeParts(body.rest) : body?.bytes ?? new Uint8Array();
     }
     const reader = body.stream.getReader(), parts = [];
     for (;;) {
@@ -139,17 +145,47 @@ async function readBody(object, where) {
             return joinBytes(parts);
         if (!(value instanceof Uint8Array))
             throw new TypeError('Received non-Uint8Array chunk');
-        parts.push(value);
+        parts.push(value.slice());
     }
+}
+function takeParts(rest) {
+    rest.size = 0;
+    return joinBytes(rest.parts.splice(0));
+}
+const newsOf = rest => new Promise(resolve => { rest.wake = resolve; });
+const streamOfRest = rest => new ReadableStream({
+    type: 'bytes',
+    async pull(controller) {
+        while (!rest.parts.length && !rest.isOver)
+            await newsOf(rest);
+        if (rest.parts.length)
+            controller.enqueue(takeParts(rest));
+        else if (rest.error)
+            controller.error(rest.error);
+        else
+            controller.close();
+    },
+    cancel() { rest.stop(); },
+});
+function streamFor(body) {
+    if (!body.stream) {
+        body.stream = body.rest && !body.isUsed ? streamOfRest(body.rest) : streamOf(body.isUsed ? new Uint8Array() : body.bytes);
+        store(body.stream).isTouched = !!body.isUsed;
+    }
+    return body.stream;
+}
+function endRest(rest, error = null) {
+    if (!rest.isOver)
+        assign(rest, { isOver: true, error }).wake();
+}
+function loseRest(rest) {
+    rest.isLost = true;
+    endRest(rest, new TypeError('network error'));
 }
 const bodyParts = {
     get body() {
         const { body } = store(this);
-        if (body && !body.stream) {
-            body.stream = streamOf(body.isUsed ? new Uint8Array() : body.bytes);
-            store(body.stream).isTouched = !!body.isUsed;
-        }
-        return body ? body.stream : null;
+        return body && streamFor(body);
     },
     get bodyUsed() { return isUsed(store(this).body); },
     async arrayBuffer() { return (await readBody(this, 'arrayBuffer')).slice().buffer; },
@@ -287,7 +323,7 @@ const asked = new Map();
 function askWeb({ url, method, headers, body, mode, credentials, redirect }, tell, waits = false) {
     if (/^(data|blob):/.test(url)) {
         const answer = answerFromHere(url);
-        return waits ? answer : later(() => tell(answer));
+        return waits ? answer : later(() => tell(answer, true));
     }
     const written = new Map(store(headers).list.map(line => [line[0], `${line[2]}: ${lineOf(headers, line[0])}\r\n`])), lines = [...written.values()].join('');
     const result = native.request(url.replace(/#.*/s, ''), method, lines, body?.bytes ?? null, choices.mode.indexOf(mode), choices.credentials.indexOf(credentials), choices.redirect.indexOf(redirect), waits);
@@ -299,10 +335,19 @@ function dropQuestion(number) {
     if (asked.delete(number))
         native.dropRequest(number);
 }
-function answered(number, answer) {
+// First the start of an answer comes, with a part of the rest, and then all other parts. `tell` gets the start, whether that's all, and whether
+// something is lost. It returns what gets the other parts, in the same way.
+function answered(number, answer, bytes, isAll, isLost) {
     const tell = asked.get(number);
-    asked.delete(number);
-    tell?.(answer);
+    if (isAll)
+        asked.delete(number);
+    if (answer === undefined) {
+        tell?.(bytes, isAll, isLost);
+        return;
+    }
+    const next = tell?.(answer, isAll, isLost);
+    if (!isAll && asked.has(number))
+        asked.set(number, next ?? nothing);
 }
 
 // Some addresses are the data itself, or lead to something that a script has made.
@@ -329,9 +374,12 @@ show(window, {
         return new Promise((resolve, reject) => {
             const request = new Request(...args), data = store(request), { stoppedBy } = data;
             let number = 0, isOver = false;
+            let rest = null;
             const stop = () => {
                 isOver = true;
                 dropQuestion(number);
+                if (rest)
+                    endRest(rest, stoppedBy.reason);
                 reject(stoppedBy.reason);
             };
             if (stoppedBy?.aborted) {
@@ -339,12 +387,36 @@ show(window, {
                 return;
             }
             stoppedBy?.addEventListener('abort', stop, { once: true });
-            const tell = answer => {
-                stoppedBy?.removeEventListener('abort', stop);
-                if (answer)
-                    resolve(responseOf(answer, data.method !== 'HEAD'));
-                else
+            const tell = (answer, isAll, isLost) => {
+                const end = () => stoppedBy?.removeEventListener('abort', stop);
+                if (isAll)
+                    end();
+                if (!answer) {
                     reject(new TypeError('Failed to fetch'));
+                    return undefined;
+                }
+                const response = responseOf(answer, data.method !== 'HEAD'), { body } = store(response);
+                if (body && (!isAll || isLost))
+                    body.rest = rest = { parts: [body.bytes].filter(bytes => bytes.length), size: body.bytes.length, isOver: false, error: null, wake: nothing, stop() { end(); dropQuestion(number); } };
+                if (isLost)
+                    loseRest(rest);
+                resolve(response);
+                return (bytes, isLast, isLost) => {
+                    if (rest && bytes.length) {
+                        rest.parts.push(bytes);
+                        rest.size += bytes.length;
+                    }
+                    if (rest?.size > mostWaiting) {
+                        rest.stop();
+                        loseRest(rest);
+                    } else if (isLast) {
+                        end();
+                        if (rest)
+                            (isLost ? loseRest : endRest)(rest);
+                    } else if (bytes.length) {
+                        rest?.wake();
+                    }
+                };
             };
             if (!data.body?.stream) {
                 number = askWeb(data, tell);
@@ -441,6 +513,7 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
                 data.readyState = 4;
                 fail('NetworkError', `Failed to execute 'send' on 'XMLHttpRequest': Failed to load '${data.url}'.`);
             }
+            startReading(data);
             setXHR(this, 4);
             tellProgress(this, 'load', 'loadend');
             return;
@@ -453,7 +526,7 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
         if (data.turn !== turn || !data.isSent)
             return;
         data.sentSize = made?.bytes.length;
-        data.number = askWeb(question, answer => tellXHR(this, answer));
+        data.number = askWeb(question, (answer, isAll, isLost) => tellXHR(this, answer, isAll, isLost));
         startTimeout(this);
     }
     abort() {
@@ -484,7 +557,7 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
         const data = store(this);
         if (data.kind !== '' && data.kind !== 'text')
             fail('InvalidStateError', `Failed to read the 'responseText' property from 'XMLHttpRequest': The value is only accessible if the object's 'responseType' is '' or 'text' (was '${data.kind}').`);
-        return data.readyState > 2 && data.answer ? data.made ??= makeAnswer(data) : '';
+        return data.readyState > 2 && data.answer ? readText(data) : '';
     }
     get responseXML() {
         const data = store(this);
@@ -502,33 +575,40 @@ giveHandlers(XMLHttpRequest.prototype, ['readystatechange']);
         defineProperty(place, name, { value, enumerable: true });
 });
 const typeOfAnswer = data => data.forced ?? lineOf(headersOf(data.answer[3]), 'content-type') ?? '';
-function readText(data) {
-    const bytes = data.answer[6] ?? new Uint8Array(), [, name] = /charset="?([^";]+)/i.exec(typeOfAnswer(data)) ?? [];
+const startReading = data => assign(data, { parts: data.answer[6] ? [data.answer[6]] : [], loaded: data.answer[6]?.length ?? 0, text: '', read: 0, isRead: false, decoder: null, toldAt: 0 });
+const bytesOfAnswer = data => (data.parts = [joinBytes(data.parts)])[0];
+function readText(data) {        // of what's here so far. Each part is only read once
+    const [, name] = /charset="?([^";]+)/i.exec(typeOfAnswer(data)) ?? [];
     try {
-        return new TextDecoder(name).decode(bytes);
+        data.decoder ??= new TextDecoder(name);
     } catch {
-        return new TextDecoder().decode(bytes);
+        data.decoder = new TextDecoder();
     }
+    while (data.read < data.parts.length)
+        data.text += data.decoder.decode(data.parts[data.read++], { stream: true });
+    if (data.readyState === 4 && !data.isRead) {
+        data.isRead = true;
+        data.text += data.decoder.decode();
+    }
+    return data.text;
 }
 function documentOf(data) {      // only if that's what came
     const type = typeOfAnswer(data).split(';')[0].trim().toLowerCase(), isHTML = type === 'text/html';
-    if (!data.answer[6]?.length || (isHTML ? data.kind !== 'document' : type && !/^(text|application)\/xml$|\+xml$/.test(type)))
+    if (!data.loaded || (isHTML ? data.kind !== 'document' : type && !/^(text|application)\/xml$|\+xml$/.test(type)))
         return null;
     const made = isHTML ? native.document(readText(data)) : readXML(readText(data));
     store(made).contentType = type || 'text/xml';
     return isHTML || !made.querySelector('parsererror') ? made : null;
 }
 function makeAnswer(data) {
-    if (data.kind === '' || data.kind === 'text')
-        return readText(data);
     if (data.kind === 'arraybuffer')
-        return (data.answer[6] ?? new Uint8Array()).slice().buffer;
+        return bytesOfAnswer(data).slice().buffer;
     if (data.kind === 'blob')
-        return blobOf(data.answer[6] ?? new Uint8Array(), typeOfAnswer(data));
+        return blobOf(bytesOfAnswer(data), typeOfAnswer(data));
     if (data.kind === 'document')
         return documentOf(data);
     try {
-        return JSON.parse(withoutMark(textFrom(data.answer[6] ?? new Uint8Array())));
+        return JSON.parse(withoutMark(textFrom(bytesOfAnswer(data))));
     } catch {
         return null;
     }
@@ -563,16 +643,19 @@ function endXHR(xhr, how) {      // without an answer
     data.isUploading = false;
 }
 function tellProgress(xhr, ...types) {
-    const { answer } = store(xhr), headers = headersOf(answer[3]), total = lineOf(headers, 'content-encoding') === null ? +lineOf(headers, 'content-length') : 0;
+    const { answer, loaded } = store(xhr), headers = headersOf(answer[3]), total = lineOf(headers, 'content-encoding') === null ? +lineOf(headers, 'content-length') : 0;
     for (const type of types)
-        fire(xhr, type, { lengthComputable: total > 0, loaded: answer[6]?.length ?? 0, total }, ProgressEvent);
+        fire(xhr, type, { lengthComputable: total > 0, loaded, total }, ProgressEvent);
 }
-function tellXHR(xhr, answer) {
+function tellXHR(xhr, answer, isAll, isLost) {
     const data = store(xhr), turn = data.turn, goesOn = () => data.turn === turn;  // a page can start over at any time
-    dropTimer(data.timer);
-    if (!answer) {
+    const breakOff = () => {
+        dropTimer(data.timer);
         endXHR(xhr, 'error');
-        return;
+    };
+    if (!answer || isLost) {
+        breakOff();
+        return undefined;
     }
     if (data.isUploading) {
         data.isUploading = false;
@@ -580,19 +663,39 @@ function tellXHR(xhr, answer) {
             fire(data.upload, type, { lengthComputable: true, loaded: data.sentSize, total: data.sentSize }, ProgressEvent);
     }
     data.answer = answer;
-    for (const state of answer[6]?.length ? [2, 3] : [2])
-        if (goesOn())
-            setXHR(xhr, state);
-    if (goesOn() && answer[6]?.length)
-        tellProgress(xhr, 'progress');
-    if (goesOn()) {
+    startReading(data);
+    setXHR(xhr, 2);
+    const goOn = (isLast, isMore) => {
+        const time = native.clock();
+        if (goesOn() && isMore && (isLast || time > data.toldAt + 50)) {  // that's often enough
+            data.toldAt = time;
+            setXHR(xhr, 3);
+            if (goesOn())
+                tellProgress(xhr, 'progress');
+        }
+        if (!isLast || !goesOn())
+            return;
+        dropTimer(data.timer);
         data.isSent = false;
         setXHR(xhr, 4);
-    }
-    if (goesOn())
-        tellProgress(xhr, 'load');
-    if (goesOn())
-        tellProgress(xhr, 'loadend');
+        for (const type of ['load', 'loadend'])
+            if (goesOn())
+                tellProgress(xhr, type);
+    };
+    goOn(isAll, data.loaded > 0);
+    return (bytes, isLast, isBroken) => {
+        if (!goesOn())
+            return;
+        if (isBroken || data.loaded > mostWaiting) {
+            dropQuestion(data.number);
+            breakOff();
+            return;
+        }
+        if (bytes.length)
+            data.parts.push(bytes);
+        data.loaded += bytes.length;
+        goOn(isLast, data.loaded > 0);
+    };
 }
 share({ XMLHttpRequestEventTarget, XMLHttpRequestUpload, XMLHttpRequest });
 
@@ -608,54 +711,163 @@ function sendBeacon(address, value = null) {  // shortcut: what a page sends whi
     return true;
 }
 
-// shortcut: connections that stay open. Until RYGAN has them, pages hear that there's no answer, and most of them ask again and again instead.
+// News from a server, one after the other. If the connection breaks, it asks again, and says which one was the last.
 class EventSource extends EventTarget {
     constructor(address, { withCredentials = false } = {}) {
         super();
         const url = readURL(`${address}`, readURL(document.baseURI));
         if (!url)
             fail('SyntaxError', `Failed to construct 'EventSource': Cannot open an EventSource to '${address}'. The URL is invalid.`);
-        const data = assign(store(this), { url: writeURL(url), withCredentials: !!withCredentials, readyState: 0 });
-        later(() => {
-            if (data.readyState === 2)
-                return;
-            data.readyState = 2;
-            fire(this, 'error');
-        });
+        assign(store(this), { url: writeURL(url), withCredentials: !!withCredentials, readyState: 0, number: 0, timer: 0, pause: 3000, lastId: '' });
+        askForNews(this);
     }
-    close() { store(this).readyState = 2; }
+    close() {
+        const data = store(this);
+        data.readyState = 2;
+        dropTimer(data.timer);
+        dropQuestion(data.number);
+    }
 }
 hiddenValues(EventSource.prototype, ['url', 'withCredentials', 'readyState']);
 giveHandlers(EventSource.prototype, ['open', 'message', 'error']);
+function askForNews(source) {
+    const data = store(source), headers = newHeaders('none', { Accept: 'text/event-stream', 'Cache-Control': 'no-cache' });
+    if (data.lastId)
+        store(headers).list.push(['last-event-id', data.lastId, 'Last-Event-ID']);
+    data.number = askWeb({ url: data.url, method: 'GET', headers, body: null, mode: 'cors', credentials: data.withCredentials ? 'include' : 'same-origin', redirect: 'follow' }, (answer, isAll, isLost) => {
+        if (!answer || answer[1] !== 200 || !/^text\/event-stream *(; *charset="?utf-?8"? *)?;?$/i.test(lineOf(headersOf(answer[3]), 'content-type') ?? '')) {
+            const goesOn = !answer && !isLost;  // it's only over for good if that isn't what the page wants, or if it isn't allowed
+            data.readyState = goesOn ? 0 : 2;
+            dropQuestion(data.number);
+            fire(source, 'error');
+            if (goesOn && data.readyState === 0)
+                askAgain(source);
+            return undefined;
+        }
+        const decoder = new TextDecoder(), origin = originOf(readURL(answer[4])), news = { text: '', type: '', id: data.lastId, data: [] };
+        data.readyState = 1;
+        fire(source, 'open');
+        const read = (bytes, isOver) => {  // lost or not, it asks again
+            news.text += decoder.decode(bytes, { stream: true });
+            for (let end; data.readyState === 1 && (end = /\r\n|\n|\r(?!$)/.exec(news.text));) {
+                const line = news.text.slice(0, end.index);
+                news.text = news.text.slice(end.index + end[0].length);
+                readNews(source, news, line, origin);
+            }
+            if (!isOver || data.readyState !== 1)
+                return;
+            data.readyState = 0;
+            fire(source, 'error');
+            if (data.readyState === 0)
+                askAgain(source);
+        };
+        read(answer[6], isAll);
+        return read;
+    });
+}
+function askAgain(source) {
+    const data = store(source);
+    data.timer = later(() => askForNews(source), data.pause);
+}
+function readNews(source, news, line, origin) {
+    const data = store(source), [, name, value = ''] = /^([^:]*)(?:: ?(.*))?$/s.exec(line);
+    if (name === 'data')
+        news.data.push(value);
+    else if (name === 'event')
+        news.type = value;
+    else if (name === 'id' && !value.includes('\0'))
+        news.id = value;
+    else if (name === 'retry' && /^\d+$/.test(value))
+        data.pause = +value;
+    if (line)
+        return;
+    const { type, data: lines } = news;  // an empty line means that this one is complete
+    data.lastId = news.id;
+    assign(news, { type: '', data: [] });
+    if (lines.length)
+        fire(source, type || 'message', { data: lines.join('\n'), origin, lastEventId: data.lastId }, MessageEvent);
+}
+
+// A line to a server that stays open in both directions. The rules for it are in net.c, and what's sent on it is in sockets.c.
+const sockets = new Map();
 class WebSocket extends EventTarget {
     constructor(address, protocols = []) {
         super();
         const url = readURL(`${address}`, readURL(document.baseURI)), where = "Failed to construct 'WebSocket'";
+        if (!arguments.length)
+            throw new TypeError(`${where}: 1 argument required, but only 0 present.`);
         if (!url)
             fail('SyntaxError', `${where}: The URL '${address}' is invalid.`);
         url.scheme = { 'http:': 'ws:', 'https:': 'wss:' }[url.scheme] ?? url.scheme;
         if (!/^wss?:$/.test(url.scheme) || url.hash !== null)
             fail('SyntaxError', url.hash === null ? `${where}: The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. '${url.scheme.slice(0, -1)}' is not allowed.`
                 : `${where}: The URL contains a fragment identifier ('${url.hash}'). Fragment identifiers are not allowed in WebSocket URLs.`);
-        assign(store(this), { url: writeURL(url), readyState: 0, bufferedAmount: 0, extensions: '', protocol: '' });
-        this.binaryType = 'blob';
-        later(() => {
-            store(this).readyState = 3;
-            fire(this, 'error');
-            fire(this, 'close', { code: 1006 }, window.CloseEvent);
-        });
+        if (url.scheme === 'ws:' && location.protocol === 'https:')
+            fail('SecurityError', `${where}: An insecure WebSocket connection may not be initiated from a page loaded over HTTPS.`);
+        const list = typeof protocols === 'object' && protocols?.[Symbol.iterator] ? [...protocols].map(String) : [`${protocols}`], wrong = list.find(name => !isToken(name));
+        if (wrong !== undefined)
+            fail('SyntaxError', `${where}: The subprotocol '${wrong}' is invalid.`);
+        const twice = list.find((name, i) => list.indexOf(name) < i);
+        if (twice !== undefined)
+            fail('SyntaxError', `${where}: The subprotocol '${twice}' is duplicated.`);
+        const data = assign(store(this), { url: writeURL(url), readyState: 0, extensions: '', protocol: '', kind: 'blob', lost: 0 });
+        data.number = native.socket(data.url.replace('ws', 'http'), list.join(', '));
+        sockets.set(data.number, this);
     }
-    send() {
-        if (this.readyState === 0)
+    get binaryType() { return store(this).kind; }
+    set binaryType(value) {
+        if (value === 'blob' || value === 'arraybuffer')
+            store(this).kind = value;
+    }
+    get bufferedAmount() { return native.restOfSocket(store(this).number) + store(this).lost; }
+    send(value) {
+        need(arguments.length, 1, "send' on 'WebSocket");
+        const data = store(this), isText = !(value instanceof Blob || isBuffer(value) || isView(value));
+        if (data.readyState === 0)
             fail('InvalidStateError', "Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.");
+        const bytes = isText ? native.bytes(`${value}`) : value instanceof Blob ? store(value).bytes : bytesIn(value);
+        if (data.readyState === 1)
+            native.sendSocket(data.number, bytes, isText);
+        else
+            data.lost += bytes.length;
     }
-    close() {
-        if (this.readyState < 2)
-            store(this).readyState = 2;
+    close(code = undefined, reason = '') {
+        const data = store(this), where = "Failed to execute 'close' on 'WebSocket'";
+        if (code !== undefined && (code = Math.min(Math.max(Math.trunc(code) || 0, 0), 65535)) !== 1000 && (code < 3000 || code > 4999))
+            fail('InvalidAccessError', `${where}: The close code must be either 1000, or between 3000 and 4999. ${code} is neither.`);
+        if (native.bytes(`${reason}`).length > 123)
+            fail('SyntaxError', `${where}: The close reason must not be greater than 123 UTF-8 bytes.`);
+        if (data.readyState > 1)
+            return;
+        native.closeSocket(data.number, data.readyState ? code ?? 1005 : 0, `${reason}`);
+        data.readyState = 2;
     }
 }
-hiddenValues(WebSocket.prototype, ['url', 'readyState', 'bufferedAmount', 'extensions', 'protocol']);
+hiddenValues(WebSocket.prototype, ['url', 'readyState', 'extensions', 'protocol']);
 giveHandlers(WebSocket.prototype, ['open', 'message', 'error', 'close']);
+const socketNews = {
+    open(socket, data, protocol) {
+        assign(data, { readyState: 1, protocol });
+        fire(socket, 'open');
+    },
+    message(socket, data, value) {
+        const message = typeof value === 'string' ? value : data.kind === 'blob' ? blobOf(value, '') : value.buffer;
+        fire(socket, 'message', { data: message, origin: originOf(readURL(data.url)) }, MessageEvent);
+    },
+    closing(socket, data) { data.readyState = 2; },
+    close(socket, data, code, reason, wasClean, hasFailed) {
+        data.readyState = 3;
+        sockets.delete(data.number);
+        if (hasFailed)
+            fire(socket, 'error');
+        fire(socket, 'close', { code, reason, wasClean }, window.CloseEvent);
+    },
+};
+function tellSocket(number, what, ...args) {
+    const socket = sockets.get(number), data = store(socket);
+    if (what[0] === 'c' || data.readyState === (what === 'open' ? 0 : 1))  // once it closes, nothing else counts
+        socketNews[what](socket, data, ...args);
+}
 for (const [kind, names] of [[EventSource, ['CONNECTING', 'OPEN', 'CLOSED']], [WebSocket, ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']]])
     names.forEach((name, value) => {
         for (const place of [kind, kind.prototype])

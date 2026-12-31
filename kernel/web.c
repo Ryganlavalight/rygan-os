@@ -2,7 +2,8 @@
 #include "kernel.h"
 
 #define FOLDER        "web"  // only files with names that start with web/ are on the website, never your notes
-#define FIRST_ROOM    65536  // for an answer. It gets more if that's not enough
+#define FIRST_ROOM    65536  // for an answer. It gets more if that's not enough, but not for a socket
+#define PART_ROOM     (1 << 20)  // and not more than this if the browser takes it away in parts. When it's full, the website has to wait
 #define HOST_ROOM     256    // for the name of a computer
 
 static char *add(char *to, const char *text) {
@@ -40,34 +41,56 @@ void print_line(const char *text) {
     print("\n");
 }
 
-// Some websites send an answer in pieces, with the size of each one before it. This joins those that are there: *end is where
-// the next one belongs, and *next is where it is. Returns 1 after the last one, and -1 if the sizes make no sense.
-static int join(uint8_t *data, size_t size, size_t *end, size_t *next) {
-    for (;;) {
-        size_t at = *next, piece = 0, count = 0;
-        for (; at < size && count < 8; at++, count++) {
-            uint8_t c = data[at] | 32;
-            if (c >= '0' && c <= '9')
-                piece = piece * 16 + c - '0';
-            else if (c >= 'a' && c <= 'f')
-                piece = piece * 16 + c - 'a' + 10;
-            else
-                break;
+// What comes after the start of an answer.
+struct rest {
+    int is_endless;              // it's over when the connection is
+    int in_pieces;               // some websites send it in pieces, with the size of each one before it
+    enum { SIZE, LINE, PIECE, GAP, LAST } at;  // which part of a piece comes next
+    int digits;                  // of its size, so far
+    size_t left;                 // how much of it, or of the piece, is still missing
+};
+
+// Joins those pieces. `more` new bytes are behind the end of what's there already. Returns 1 after the last piece, and -1 if the
+// sizes make no sense.
+static int join(struct fetch *f, struct rest *r, size_t more) {
+    for (const uint8_t *from = f->data + f->size, *end = from + more; from < end && r->at != LAST;) {
+        if (r->at == PIECE) {
+            const size_t size = r->left < (size_t)(end - from) ? r->left : (size_t)(end - from);
+            memcpy(f->data + f->size, from, size);
+            from += size;
+            f->size += size;
+            r->left -= size;
+            r->at = r->left ? PIECE : GAP;
+            continue;
         }
-        while (at < size && data[at] != '\n')
-            at++;
-        if (at == size)
-            return 0;
-        if (!count)
+        const char c = small(*from++);
+        const int is_number = c >= '0' && c <= '9';
+        if (r->at == SIZE && (is_number || (c >= 'a' && c <= 'f'))) {
+            if (r->left >> 40)
+                return -1;
+            r->left = r->left * 16 + (is_number ? c - '0' : c - 'a' + 10);
+            r->digits++;
+            continue;
+        }
+        if (r->at == SIZE && !r->digits)
             return -1;
-        if (!piece)
-            return 1;
-        if (size - ++at < piece + 2)
-            return 0;
-        memcpy(data + *end, data + at, piece);
-        *end += piece;
-        *next = at + piece + 2;
+        r->at = r->at == SIZE ? LINE : r->at;  // there can be something else behind it
+        if (c == '\n' && r->at == GAP)
+            r->at = SIZE, r->digits = r->left = 0;
+        else if (c == '\n')
+            r->at = r->left ? PIECE : LAST;
     }
+    return r->at == LAST;
+}
+
+// Adds `more` bytes to an answer. They're behind its end already. Returns 1 if nothing is missing now, or -1 if it makes no sense.
+static int add_more(struct fetch *f, struct rest *r, size_t more) {
+    if (r->in_pieces)
+        return join(f, r, more);
+    more = r->is_endless || more < r->left ? more : r->left;
+    f->size += more;
+    r->left -= r->is_endless ? 0 : more;
+    return !r->is_endless && !r->left;
 }
 
 // Returns what comes after the first word of an answer, like " 200 OK".
@@ -78,59 +101,94 @@ static const char *status_of(const struct fetch *f) {
     return status;
 }
 
-// Reads all of an answer. Some only have a start, and nothing comes after that. Returns what went wrong, or NULL.
+static struct rest rest_of(const struct fetch *f, int only_start) {
+    const char *text = (const char *)f->data, *kind = line_in(text, "transfer-encoding:"), *number = line_in(text, "content-length:");
+    struct rest r = { 0 };
+    if (only_start || starts(status_of(f), " 204") || starts(status_of(f), " 304"))
+        return r;
+    if (f->wanted && f->wanted->is_socket) {
+        r.is_endless = starts(status_of(f), " 101");  // anything else means that it doesn't want to
+        return r;
+    }
+    r.in_pieces = kind && starts(kind, "chunked");
+    r.is_endless = !number && !r.in_pieces;
+    for (; number && !r.in_pieces && *number >= '0' && *number <= '9' && r.left < 1ull << 40; number++)
+        r.left = r.left * 10 + *number - '0';
+    return r;
+}
+
+// Finds out whether the start of an answer is complete now. If so, it returns 1, and *more is how much of the rest is behind it already.
+static int find_body(struct fetch *f, size_t *more) {
+    const size_t size = f->size + *more;
+    for (size_t i = f->size > 3 ? f->size - 3 : 0; i + 3 < size; i++)
+        if (starts((const char *)f->data + i, "\r\n\r\n")) {
+            f->body = f->size = i + 4;
+            *more = size - f->size;
+            return 1;
+        }
+    f->size = size;
+    return 0;
+}
+
+// Reads all of an answer. Some only have a start, and nothing comes after that. If the browser wants to have it in parts, it gets each
+// one as soon as it's here, and what it sends through a socket goes out. Returns what went wrong, or NULL.
 static const char *receive(struct fetch *f, struct connection *c, struct secure *secure, int only_start) {
     static const char broke[] = "The connection broke before everything was here.\n";
-    size_t room = FIRST_ROOM, length = -1, size = 0, next = 0;
-    int in_pieces = 0;
+    const int in_parts = f->wanted && f->wanted->in_parts;
+    const size_t most = !in_parts ? SIZE_MAX : f->wanted->is_socket ? FIRST_ROOM : PART_ROOM;
+    size_t room = FIRST_ROOM, more;
+    struct rest rest = { 0 };
+    int is_quiet = 0;
     for (uint64_t news = ticks;;) {
         if (*f->stop)
             return "Stopped.\n";
-        size_t more, left = room - 1 - size;  // there is always a 0 at the end
-        int state = secure ? secure_read(secure, f->data + size, left, &more) : tcp_read(c, f->data + size, left, &more);
-        size += more;
-        if (more)
-            news = ticks;
-        if (state == TCP_FAILED || ticks > news + 30 * TICKS_PER_SECOND)
-            return size ? broke : "That computer doesn't answer.\n";
-
-        const char *text = (const char *)f->data;
-        for (size_t i = 0; !f->body && i + 3 < size; i++)
-            if (starts(text + i, "\r\n\r\n")) {
-                f->body = f->size = next = i + 4;
-                const char *kind = line_in(text, "transfer-encoding:"), *number = line_in(text, "content-length:");
-                in_pieces = kind && starts(kind, "chunked");
-                if (number && !in_pieces)
-                    for (length = 0; *number >= '0' && *number <= '9' && length < 1ull << 40; number++)
-                        length = length * 10 + *number - '0';
-                if (only_start || starts(status_of(f), " 204") || starts(status_of(f), " 304"))
-                    length = in_pieces = 0;
-            }
-        int joined = f->body && in_pieces ? join(f->data, size, &f->size, &next) : 0;
-        if (joined < 0)
+        if (f->out) {
+            const int is_sent = secure ? secure_write(secure, f->out, f->out_size) : tcp_write(c, f->out, f->out_size);
+            memory_give_back(f->out);
+            f->out = NULL;
+            if (!is_sent)
+                return broke;
+        }
+        if (is_quiet)
+            job_sleep(1);
+        HOLD(f->lock);
+        if (f->given && f->given == f->size)
+            f->given = f->size = 0;
+        const size_t left = room - 1 - f->size;  // there is always a 0 at the end
+        more = 0;
+        const int state = !left ? TCP_GOES_ON : secure ? secure_read(secure, f->data + f->size, left, &more) : tcp_read(c, f->data + f->size, left, &more);
+        is_quiet = !more;
+        news = is_quiet ? news : ticks;
+        if (!f->body && find_body(f, &more)) {
+            if (!starts((const char *)f->data, "http/"))
+                return "That isn't a website.\n";
+            if (f->wanted && !f->wanted->no_cookies)
+                cookies_take((const char *)f->data, f->address, f->wanted);
+            rest = rest_of(f, only_start);
+            if (rest.left > f->most && !in_parts)
+                return "That's too big.\n";
+        }
+        const int is_over = f->body ? add_more(f, &rest, more) : 0;
+        f->data[f->size] = 0;
+        f->is_open = in_parts && f->body;
+        if (is_over < 0)
             return "The website's answer makes no sense.\n";
-        if (f->body && !in_pieces) {
-            joined = size - f->body >= length;
-            f->size = joined ? f->body + length : size;
-        }
-        if (joined || (f->body && state == TCP_ENDED && !in_pieces && length == (size_t)-1)) {
-            f->data[f->size] = 0;
+        if (is_over || (f->body && state == TCP_ENDED && rest.is_endless))
             return NULL;
-        }
         if (state == TCP_ENDED)
             return f->body ? broke : "That isn't a website.\n";
-        if (size > f->most)
+        if (state == TCP_FAILED || (!in_parts && ticks > news + 30 * TICKS_PER_SECOND))
+            return f->size ? broke : "That computer doesn't answer.\n";
+        if (f->size > f->most)
             return "That's too big.\n";
-        if (size == room - 1) {
+        if (f->size == room - 1 && (!f->body || room < most)) {
             uint8_t *bigger = memory_take(room * 2);
             if (!bigger)
                 return "There isn't enough memory for that.\n";
-            memcpy(bigger, f->data, size);
+            memcpy(bigger, f->data, f->size);
             memory_give_back(f->data);
             f->data = bigger;
             room *= 2;
-        } else if (!more) {
-            job_sleep(1);
         }
     }
 }
@@ -224,7 +282,7 @@ static int is_in_name(char c) {  // of a line, or of a method
 
 // Whether what a script adds to a question makes sense, and doesn't change what RYGAN says itself.
 static int is_fine(const char *method, const char *lines) {
-    static const char *const own[] = { "host:", "cookie:", "connection:", "content-length:", "transfer-encoding:" };
+    static const char *const own[] = { "host:", "cookie:", "connection:", "upgrade:", "content-length:", "transfer-encoding:" };
     while (is_in_name(*method))
         method++;
     if (*method)
@@ -281,14 +339,16 @@ static const char *request(struct fetch *f, int sends_form) {
     if (port != usual_port)
         end = add(add(end, ":"), digits(number + 20, port, 10));
     // Websites want to know which browser this is. RYGAN doesn't say its name, because it would give away who you are.
-    end = add(end, "\r\nUser-Agent: Mozilla/5.0 (compatible)\r\nConnection: close");
+    const int is_socket = w && w->is_socket, wants_news = w && w->lines && line_in(lines, "accept:") && starts(line_in(lines, "accept:"), "text/event-stream");
+    end = add(add(end, "\r\nUser-Agent: Mozilla/5.0 (compatible)\r\nConnection: "), is_socket ? "Upgrade\r\nUpgrade: websocket" : "close");
     if (w) {
-        if (!line_in(lines, "accept:"))
+        if (!is_socket && !line_in(lines, "accept:"))
             end = add(end, w->is_page ? "\r\nAccept: text/html,application/xhtml+xml,*/*;q=0.8" : "\r\nAccept: */*");
         if (!line_in(lines, "accept-language:"))
             end = add(end, "\r\nAccept-Language: en-US,en;q=0.9");
-        end = add(end, "\r\nAccept-Encoding: gzip");
-        end = add_origin(end, f, sends_form && !*lines);
+        if (!is_socket && !wants_news)  // those have to be read bit by bit, so they stay as they are
+            end = add(end, "\r\nAccept-Encoding: gzip");
+        end = is_socket ? end : add_origin(end, f, sends_form && !*lines);
         end = add(end, "\r\n");
         end = w->no_cookies ? end : cookies_send(end, f->address, w, sends_form);
         end = add(end, lines) - 2;
@@ -308,12 +368,14 @@ static const char *request(struct fetch *f, int sends_form) {
         problem = secure_start(&secure, c, host, text, end - text, f->details);
     else if (!tcp_write(c, f->data, end - text))
         problem = *f->stop ? "Stopped.\n" : "That computer doesn't answer.\n";
+    if (w && w->in_parts)
+        tcp_keep(c);
     if (!problem)
         problem = receive(f, c, secure, same(method, "HEAD"));
     tcp_close(c);
     if (secure)
         memory_give_back(secure);
-    return problem ? problem : !starts((const char *)f->data, "http/") ? "That isn't a website.\n" : NULL;
+    return problem;
 }
 
 // A website with too many guests says in how many seconds it has time again. Returns 0 if it has time now, or if it takes long.
@@ -328,8 +390,6 @@ int web_fetch(struct fetch *f) {
         f->problem = request(f, sends_form);
         if (f->problem)
             return 0;
-        if (f->wanted && !f->wanted->no_cookies)
-            cookies_take((const char *)f->data, f->address, f->wanted);
         if (f->wanted && f->wanted->one_answer)
             return 1;
         int wait = moves < 5 ? seconds_to_wait(f) : 0;

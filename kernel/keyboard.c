@@ -83,9 +83,12 @@ void keyboard_interrupt(void) {
         static const char letters[][2] = {
             { 'a', KEY_ALL }, { 'c', KEY_COPY }, { 'x', KEY_CUT }, { 'v', KEY_PASTE }, { 'z', KEY_UNDO }, { 'l', KEY_LINE },
         };
+        char key = plain[code] >= 'a' && plain[code] <= 'z' && keyboard_for == FOR_DESKTOP ? plain[code] | KEY_SHIFT : 0;
         for (size_t i = 0; i < sizeof letters / sizeof *letters; i++)
-            if (plain[code] == letters[i][0])  // the desktop knows what's selected in the terminal, too
-                add(i < 2 ? FOR_DESKTOP : keyboard_for, letters[i][1]);
+            if (plain[code] == letters[i][0])
+                key = shift && keyboard_for == FOR_DESKTOP ? letters[i][1] | KEY_SHIFT : letters[i][1];
+        if (key)  // the desktop knows what's selected in the terminal, too
+            add(key == KEY_ALL || key == KEY_COPY ? FOR_DESKTOP : keyboard_for, key);
         return;
     }
     if (alt) {

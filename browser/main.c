@@ -10,7 +10,7 @@
 #define BUTTON   36          // how wide its buttons are
 #define EDGE     8           // so close to the right side of the window, you get hold of the page's bar
 #define VISITS   50          // how many pages it remembers
-#define MOST_ASKED 5         // so many answers for scripts can be on their way, so that there's always a way for files
+#define FILES 8              // so many of the orders are for files. The others are for what scripts want, because some of that takes forever
 #define STEP     100         // how far the page moves with each step of the wheel
 #define ROW      40          // and with an arrow key
 #define PATIENCE (3 * TICKS_PER_SECOND)  // so long a new page waits for its style sheets
@@ -43,8 +43,8 @@ static int is_loading, goes_to = -1;  // the visit that it goes back to
 static int is_answer;        // the next page is what a website says to a form
 static int goes_back;        // so far a script wants to go back or forward, once it's done
 static float wanted_scroll = -1;  // how far down you were there
-static struct file *orders[FETCHES];  // what RYGAN is getting for this page. The first order is always for a page
-static int asked[FETCHES];   // or that's for a script, and this is the number of its request, see net.c
+static struct file *orders[FILES];  // what RYGAN is getting for this page. The first order is always for a page
+static int asked[FETCHES];   // the numbers of the requests that the others are for, see net.c
 static int is_leaving;       // the page's scripts get to know that it's over
 static struct fetched fetched;
 static char goes_on_to[ADDRESS_ROOM];  // some pages lead to another one by themselves
@@ -141,11 +141,10 @@ static void show_page(const uint8_t *data, size_t size, const char *address, con
     is_leaving = 1;
     scripts_leave();
     is_leaving = 0;
-    for (int i = 1; i < FETCHES; i++) {  // nobody needs the files of the old page any more
+    for (int i = 1; i < FETCHES; i++)  // nobody needs the files of the old page any more
         ask(ASK_FETCH, i, 0, 0, 0);
-        orders[i] = NULL;
-        asked[i] = 0;
-    }
+    memset(orders, 0, sizeof orders);
+    memset(asked, 0, sizeof asked);
     *link = 0;
     stopped_at = 0;
     holds = NOT_DOWN;
@@ -532,38 +531,46 @@ static void take_file(int order) {
     news |= f->kind == STYLES ? STYLES_TOO : f->kind == PICTURES ? PLACES : PAINT;  // the bar at the top shows how many there are
 }
 
-static void take_answer(int order) {
-    uint8_t *data = take(order);
-    if (!data || *fetched.problem)
-        ask(ASK_FETCH, order, 0, 0, 0);
-    net_take(asked[order], data, &fetched);
-    asked[order] = 0;
+static void look_after_file(int i) {
+    if (orders[i] && ask(ASK_FETCHED, i, (uint64_t)&fetched, 0, 0))
+        take_file(i);
+    struct file *f = orders[i] ? NULL : page_wants(now.scroll_y, now.scroll_y + view().high);
+    if (!f)
+        return;
+    orders[i] = f;
+    f->state = ORDERED;
+    order(i, f->address, now.address);
+    news |= PAINT;               // the bar shows how many there are
 }
 
-static void look_after_place(int i) {
+// Passes on what comes for a script, and what a script sends through a socket.
+static void look_after_request(int i) {
     static struct wanted wanted;
-    if (asked[i] && !net_waits_for(asked[i])) {  // no script wants it any more
+    static uint8_t part[1 << 16];
+    size_t size;
+    if (asked[i] && !net_is_open(asked[i]) && ask(ASK_FETCHED, i, (uint64_t)&fetched, 0, 0)) {
+        uint8_t *start = calloc(1, fetched.size + 1);
+        ask(ASK_FETCHED, i, (uint64_t)&fetched, (uint64_t)start, 0);
+        net_take(asked[i], start, &fetched);
+    }
+    while (asked[i] && net_reads(asked[i]) && (size = ask(ASK_MORE, i, (uint64_t)part, sizeof part, 0)))
+        if (size == ALL_HERE || size == BROKEN)
+            net_end(asked[i], size == BROKEN);
+        else
+            net_more(asked[i], part, size);
+    for (const uint8_t *out; asked[i] && (out = net_out(asked[i], &size)) && (size = ask(ASK_SEND, i, (uint64_t)out, size, 0));)
+        net_sent(asked[i], size);
+    if (asked[i] && !net_waits_for(asked[i])) {  // it's over, or no script wants it any more
         ask(ASK_FETCH, i, 0, 0, 0);
         asked[i] = 0;
     }
-    if (orders[i] && ask(ASK_FETCHED, i, (uint64_t)&fetched, 0, 0))
-        take_file(i);
-    if (asked[i] && ask(ASK_FETCHED, i, (uint64_t)&fetched, 0, 0))
-        take_answer(i);
-    if (orders[i] || asked[i])
-        return;
-    struct file *f = page_wants(now.scroll_y, now.scroll_y + view().high);
-    int count = 0;
-    for (int k = 1; k < FETCHES; k++)
-        count += asked[k] != 0;
-    if (!(f && (f->kind == STYLES || f->kind == SCRIPTS)) && count < MOST_ASKED && (asked[i] = net_next(&wanted))) {
+    if (!asked[i] && (asked[i] = net_next(&wanted)))
         ask(ASK_FETCH, i, (uint64_t)&wanted, 0, 0);
-    } else if (f) {
-        orders[i] = f;
-        f->state = ORDERED;
-        order(i, f->address, now.address);
-        news |= PAINT;           // the bar shows how many there are
-    }
+}
+
+static void look_after_all(void) {
+    for (int i = 1; i < FETCHES; i++)
+        (i < FILES ? look_after_file : look_after_request)(i);
 }
 
 static void look_after_orders(void) {
@@ -571,13 +578,11 @@ static void look_after_orders(void) {
         take_page();
     if (goes_on_at && !is_loading && now_is() >= goes_on_at)
         go(goes_on_to, now.address, goes_on_soon ? visit : -1);
-    for (int i = 1; i < FETCHES; i++)
-        look_after_place(i);
+    look_after_all();
 }
 
 void window_wait(void) {
-    for (int i = 1; i < FETCHES; i++)
-        look_after_place(i);
+    look_after_all();
     ask(ASK_SLEEP, 1, 0, 0, 0);
 }
 
@@ -700,7 +705,7 @@ static void look_under_mouse(void) {
 }
 
 static int is_busy(void) {   // whether RYGAN is still getting something for this page
-    for (int i = 1; i < FETCHES; i++)
+    for (int i = 1; i < FILES; i++)
         if (orders[i])
             return 1;
     return 0;
@@ -936,6 +941,11 @@ static void press_window(uint32_t key) {
 }
 
 static void use_key(uint32_t key) {
+    const uint32_t kind = key & ~KEY_SHIFT;
+    if (key & KEY_SHIFT && kind > ' ')      // Ctrl and a letter that only pages have a use for
+        return;
+    if (kind >= KEY_ALL && kind <= KEY_UNDO)  // Ctrl+Shift+C is another key only for pages
+        key = kind;
     if (now.list.select && !is_typing) {
         act(page_key(key));
     } else if (key == KEY_ESCAPE) {
@@ -951,10 +961,10 @@ static void use_key(uint32_t key) {
         copy(key == KEY_CUT);
     } else if (key == KEY_PASTE) {
         paste();
-    } else if (key == KEY_LINE) {
+    } else if (kind == KEY_LINE) {
         is_typing = 0;
         start_typing(1);
-    } else if ((key & ~KEY_SHIFT) == '\t') {
+    } else if (kind == '\t') {
         press_tab((key & KEY_SHIFT) != 0);
     } else if (is_typing && key == '\n') {
         go_typed();
@@ -963,7 +973,7 @@ static void use_key(uint32_t key) {
     } else if (!is_typing && act(page_key(key))) {
         page_scroll_to(now.scroll_x, now.scroll_y + (now.focused ? page_bring(now.focused) : 0));
     } else {
-        press_window(key & KEY_SHIFT ? key & ~KEY_SHIFT : key);
+        press_window(kind);
     }
 }
 
@@ -974,7 +984,7 @@ static void note_use(void) {
 }
 
 static void press_key(uint32_t key) {
-    const int is_for_page = !is_typing && !now.list.select && key != KEY_F5 && key != KEY_LINE;
+    const int is_for_page = !is_typing && !now.list.select && key != KEY_F5;
     note_use();
     const int is_wanted = !is_for_page || scripts_hear("keydown", key_target(), key, 0, 0);
     const int waits = is_wanted && is_for_page && page_is_pressed(key);

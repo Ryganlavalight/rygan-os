@@ -61,13 +61,14 @@ const click = (node, init) => dispatch(node, new PointerEvent('click', { bubbles
 // Keys that aren't letters have these numbers, see programs/calls.h.
 const otherKeys = { 1: ['ArrowUp', 38], 2: ['ArrowDown', 40], 3: ['ArrowLeft', 37], 4: ['ArrowRight', 39], 8: ['Backspace', 8], 9: ['Tab', 9], 10: ['Enter', 13], 19: ['Home', 36],
     20: ['End', 35], 21: ['Delete', 46], 22: ['PageUp', 33], 23: ['PageDown', 34], 27: ['Escape', 27], 28: ['F5', 116] };
-const withControl = { 14: 'a', 15: 'c', 16: 'x', 17: 'v', 18: 'z' };
+const withControl = { 14: 'a', 15: 'c', 16: 'x', 17: 'v', 18: 'z', 26: 'l' };
 const signs = [['`~', 'Backquote', 192], ['-_', 'Minus', 189], ['=+', 'Equal', 187], ['[{', 'BracketLeft', 219], [']}', 'BracketRight', 221], ['\\|', 'Backslash', 220], [';:', 'Semicolon', 186],
     ['\'"', 'Quote', 222], [',<', 'Comma', 188], ['.>', 'Period', 190], ['/?', 'Slash', 191], ['  ', 'Space', 32], ...[...')!@#$%^&*('].map((sign, i) => [`${i}${sign}`, `Digit${i}`, 48 + i])];
 function keyInit(number) {
     const init = { bubbles: true, cancelable: true, composed: true, view: window, shiftKey: number > 127 }, plain = number & 127;
-    if (withControl[plain])
-        return { ...init, key: withControl[plain], code: `Key${withControl[plain].toUpperCase()}`, keyCode: withControl[plain].toUpperCase().charCodeAt(0), ctrlKey: true };
+    const letter = withControl[plain] ?? (number > 224 ? String.fromCharCode(plain) : null), shiftKey = number > 127 && plain < 32;
+    if (letter)
+        return { ...init, key: shiftKey ? letter.toUpperCase() : letter, code: `Key${letter.toUpperCase()}`, keyCode: letter.toUpperCase().charCodeAt(0), ctrlKey: true, shiftKey };
     if (otherKeys[plain])
         return { ...init, key: otherKeys[plain][0], code: otherKeys[plain][0], keyCode: otherKeys[plain][1] };
     const key = String.fromCharCode(plain), sign = signs.find(([both]) => both.includes(key));

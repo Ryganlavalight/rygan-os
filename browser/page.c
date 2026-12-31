@@ -99,7 +99,7 @@ void page_keep(const char *address, const uint8_t *data, size_t size, int is_the
             heap_give_back(m, sizeof *m);
             break;
         }
-    if (!is_there)
+    if (!is_there || !heap_has(size))  // something that big can't be opened, but the page goes on
         return;
     struct made *new = heap_take(sizeof *new);
     *new = (struct made){ made, heap_take(strlen(address) + 1), heap_take(size + 1), size };

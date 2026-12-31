@@ -91,6 +91,7 @@ return {
     input: (what, ...args) => inputs[what](...args),
     details: tellDetails,
     answered,
+    socket: tellSocket,
     leave,
     motion,
     slots: planTelling,

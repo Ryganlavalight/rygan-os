@@ -299,6 +299,7 @@ char *digits(char *end, uint64_t number, int base);  // writes a number just bef
 const char *secure_start(struct secure **secure, struct connection *c, const char *host, const char *text, size_t length,
                          char problem[PROBLEM_ROOM]);
 int secure_read(struct secure *secure, uint8_t *to, size_t room, size_t *size);  // like tcp_read()
+int secure_write(struct secure *secure, const void *data, size_t length);  // and like tcp_write()
 void secure_hash(const void *data, size_t size, char hex[64]);  // the SHA-256, without a 0 at the end
 void secure_noise(void);         // for interrupts: nobody can guess exactly when they come
 uint64_t secure_random(void);    // nobody can guess this number either
@@ -320,6 +321,7 @@ int tcp_write(struct connection *c, const uint8_t *data, size_t length);  // wai
 enum { TCP_GOES_ON, TCP_ENDED, TCP_FAILED };
 int tcp_read(struct connection *c, uint8_t *to, size_t room, size_t *size);  // what's there already. Returns one of these
 void tcp_close(struct connection *c);
+void tcp_keep(struct connection *c);  // nobody has to say anything for a long time. As long as the other side is there, it stays
 struct connection *tcp_request(char *header, size_t room);  // the next request to our website, or NULL. What comes after its
                                  // header is for tcp_read()
 void tcp_answer(struct connection *c, void *block, const uint8_t *data, size_t length);  // gives the block back later
@@ -355,6 +357,12 @@ struct fetch {                   // something that RYGAN gets from the web
     size_t body, size;           // where the page or the file starts in there, and where it ends
     const char *problem;         // what went wrong, or NULL
     char details[PROBLEM_ROOM];  // the problem may be in here
+    // For what the browser wants to have in parts:
+    char lock;                   // for `data`, because more comes in while someone takes it away
+    volatile int is_open;        // the start of the answer is here
+    size_t given;                // up to here, the browser has it already
+    uint8_t *volatile out;       // what it sends through a socket. This is given back once it has arrived, and then the next part can come
+    size_t out_size;
 };
 int web_fetch(struct fetch *f);  // 0 if there was a problem
 const struct fetch *web_download(const char *address);  // for commands: prints what went wrong and returns NULL then

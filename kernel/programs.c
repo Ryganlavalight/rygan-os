@@ -405,7 +405,7 @@ static void add_key(struct program *p, uint32_t key) {
 void program_key(int number, char key) {
     struct program *p = &programs[number];
     if (p->is_browser && !p->ended) {
-        p->may_paste |= key == KEY_PASTE;
+        p->may_paste |= (key & ~KEY_SHIFT) == KEY_PASTE;
         add_key(p, (uint8_t)key);
         return;
     }
@@ -509,7 +509,7 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         text_write(p->text, (uint32_t)c, c >> 32, (const char *)a, b, (uint32_t)d, d >> 32);
         break;
     default:
-        if (p->is_browser && what <= ASK_KEEP)
+        if (p->is_browser && what <= ASK_SEND)
             answer = browser_asks(p, p - programs, what, a, b, c);
         else
             program_end("It asked RYGAN for something that doesn't exist.");

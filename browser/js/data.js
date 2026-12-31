@@ -3,7 +3,9 @@
 const isView = value => ArrayBuffer.isView(value), isBuffer = value => value instanceof ArrayBuffer;
 const bytesIn = value => isBuffer(value) ? new Uint8Array(value) : isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     : (() => { throw new TypeError("The provided value is not of type '(ArrayBuffer or ArrayBufferView)'."); })();
-const joinBytes = all => {
+const joinBytes = all => {       // whoever gives them to a page makes a copy, so one part doesn't need another one here
+    if (all.length === 1)
+        return all[0];
     const whole = new Uint8Array(all.reduce((sum, bytes) => sum + bytes.length, 0));
     let at = 0;
     for (const bytes of all) {

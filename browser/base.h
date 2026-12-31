@@ -33,6 +33,7 @@ struct pool *read_pool(void);
 
 // And this is for what comes and goes one by one, like the texts that scripts write. All of it goes with the page, too.
 void *heap_take(size_t size);                     // full of zeros
+int heap_has(size_t size);                        // whether there's still room for that much
 void heap_give_back(void *memory, size_t size);   // the same size as before. NULL is fine, too
 void heap_drop(const void *memory, size_t size);  // the same, but only with the next heap_clean(), as someone may still look at it
 void heap_clean(void);

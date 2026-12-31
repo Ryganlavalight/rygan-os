@@ -570,10 +570,16 @@ static void press_alt(char key) {
 }
 
 static void press_key(char key) {
-    int app = count ? open[count - 1] : -1;
-    if (key & KEY_SHIFT && (key & 0x7f) > ' ') {
-        press_alt(key & 0x7f);
+    const int app = count ? open[count - 1] : -1, kind = key & 0x7f;
+    if (key & KEY_SHIFT && ((kind >= '1' && kind <= '9') || kind == 'x')) {
+        press_alt((char)kind);
         return;
+    }
+    if (app < APPS || !program_is_browser(app - APPS)) {  // nobody else has a use for other keys with Ctrl, with or without Shift
+        if (key & KEY_SHIFT && kind > ' ')
+            return;
+        if (kind >= KEY_ALL && kind <= KEY_UNDO)
+            key = (char)kind;
     }
     if (app >= APPS)
         program_key(app - APPS, key);
