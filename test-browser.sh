@@ -51,10 +51,11 @@ pages = {
         document.querySelector("button").onclick = event => document.title = `Clicked at ${event.offsetX > 0}`;
         document.body.oninput = event => document.title = `Typed ${event.target.value}`;
         document.cookie = "mine=1";
-        fetch("/ask", { method: "PUT", headers: { "X-Word": "very" }, body: "fine" }).then(answer => answer.json()).then(all => {
+        const home = fetch(`http://127.0.0.1:${location.port}/ask`, { mode: "no-cors" }).then(() => "open", () => "safe");
+        fetch("/ask", { method: "PUT", headers: { "X-Word": "very" }, body: "fine" }).then(answer => answer.json()).then(async all => {
             localStorage.visits = Number(localStorage.visits || 0) + 1;
             document.body.insertAdjacentHTML("beforeend", "<input autofocus>");
-            document.title = `Visit ${localStorage.visits} is ${all.word} with ${all.cookie}`;
+            document.title = `Visit ${localStorage.visits} is ${all.word} with ${all.cookie}, home is ${await home}`;
         });</script>""",
     "/endless": "<title>Endless page</title><script>for (;;);</script>",
     "/busy": "<title>Busy page</title>" + "<div style=float:right>x" * 200000,
@@ -119,7 +120,7 @@ server.serve_forever()' > "$log.1" 2> "$log.2" &
 server=$!
 trap 'kill $server; rm -f "$log" "$log".*' EXIT
 while [ ! -s "$log.1" ]; do sleep 0.1; done
-site="10.0.2.2:$(cat "$log.1")"
+site="203.0.113.2:$(cat "$log.1")"  # as if it was on the internet, so that this computer's own address stands for one at home
 
 # Whether the dot at this place on the screen has about this color: 1 or 0 for red, green and blue.
 dot() {
@@ -161,18 +162,18 @@ free() {
         line "$site/again" && saw 1 "^Second try$" &&
         line "$site/text" && saw 1 "^http://$site/text$" && line "$site/file" && saw 1 "^A file$" &&
         line "$site/blue.jpg" && saw 1 "^http://$site/blue.jpg$" && dot 640 64 001 &&
-        line "10.0.2.2:1" && saw 1 "^That didn't work$" &&
+        line "203.0.113.2:1" && saw 1 "^That didn't work$" &&
         line "$site/home" && saw 1 "^Who are you$" && line "$site/login" && saw 1 "^Log in$" && sleep 1 &&
         letters "Ada X" && press backspace && letters "B" && press tab && letters "p/w" && press tab a tab spc ret && saw 1 "^Hello Ada$" &&
         click 1260 12 && sleep 0.5 && line "browse $site/home" && saw 2 "^Hello Ada$" && click 1260 12 && sleep 0.5 &&
         line "delete settings/cookies" && line "browse $site/home" && saw 2 "^Who are you$" &&
-        line "$site/scripts" && saw 1 "^Visit 1 is very fine with mine=1$" && sleep 1 && letters "hi" && saw 1 "^Typed hi$" &&
+        line "$site/scripts" && saw 1 "^Visit 1 is very fine with mine=1, home is safe$" && sleep 1 && letters "hi" && saw 1 "^Typed hi$" &&
         click 200 180 && saw 1 "^Clicked at true$" && press ctrl-l && line "$site/endless" && saw 1 "^Endless page$" && sleep 11 &&
-        line "$site/scripts" && saw 1 "^Visit 2 is very fine with mine=1$" && sleep 1 && press ctrl-l &&
+        line "$site/scripts" && saw 1 "^Visit 2 is very fine with mine=1, home is safe$" && sleep 1 && press ctrl-l &&
         line "$site/busy" && sleep 3 && click 1260 12 && sleep 0.5 && app 4 && saw 3 "^Browser$" && click 1260 12 && sleep 0.5 &&
         line "mem" && sleep 1 && line "uptime" && saw 1 "running for" && free > "$log.5"
     echo quit 2> /dev/null
-} | vm -nic user,model=e1000
+} | vm -nic user,model=e1000,net=203.0.113.0/24
 
 if ! grep -q "running for" "$log" || grep -q "WRONG" "$log" || ! cmp "$log.4" "$log.5"; then
     echo "FAILED. The log:"

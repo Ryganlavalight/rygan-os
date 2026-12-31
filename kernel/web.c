@@ -169,15 +169,38 @@ static int is_at_home(uint32_t address) {  // and not somewhere on the internet
            || (first == 169 && second == 254);
 }
 
+// Where the pages of a website come from. Once it was the internet, that's how it stays until RYGAN restarts: a bad website could give
+// its name the address of a computer at home later. If they come from somewhere right now, "seen" says so. Otherwise, it's UNKNOWN.
+enum place { UNKNOWN, AT_HOME, OUTSIDE };
+static enum place place_of(const char *host, enum place seen) {
+    static struct { uint64_t name; enum place place; } all[1024];  // shortcut: only the last ones that are new, more if that's too few
+    static uint32_t next;
+    static char lock;
+    uint64_t name = 14695981039346656037u;
+    for (; *host; host++)
+        name = (name ^ (uint8_t)(*host >= 'A' && *host <= 'Z' ? *host + 32 : *host)) * 1099511628211u;
+    HOLD(lock);
+    for (size_t i = 0; i < sizeof all / sizeof *all; i++)
+        if (all[i].name == name) {
+            if (seen == OUTSIDE)
+                all[i].place = OUTSIDE;
+            return all[i].place;
+        }
+    if (seen) {
+        all[next].name = name;
+        all[next].place = seen;
+        next = (next + 1) % (sizeof all / sizeof *all);
+    }
+    return seen;
+}
+
 // Pages from the internet have no business with what's at home, like the settings of a router. Only you can go there.
-static int is_intruder(const struct fetch *f, const char *host, uint32_t address) {
-    const struct wanted *w = f->wanted;
+static int is_intruder(const struct wanted *w, uint32_t address) {
     char own[HOST_ROOM];
-    uint32_t from;
     if (!w || !*w->from || (w->is_page && !w->is_form) || !is_at_home(address))
         return 0;
     read_host(w->from, own);
-    return !same(own, host) && (network_find(own, &from, f->stop) || !is_at_home(from));
+    return place_of(own, UNKNOWN) != AT_HOME;
 }
 
 // Pages mustn't talk to other programs than websites, like mail servers. All browsers refuse these ports.
@@ -243,8 +266,10 @@ static const char *request(struct fetch *f, int sends_form) {
     const char *problem = network_find(host, &address, f->stop);
     if (problem)
         return problem;
-    if (is_intruder(f, host, address))
+    if (is_intruder(w, address))
         return "Pages from the internet can't do anything with the computers at your home.\n";
+    if (w && w->is_page)
+        place_of(host, is_at_home(address) ? AT_HOME : OUTSIDE);
     const size_t sent = sends_form ? w->size : 0;
     f->body = f->size = 0;
     f->data = memory_take(FIRST_ROOM + sent);  // the question is in there first, until the answer comes
