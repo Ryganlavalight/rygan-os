@@ -370,8 +370,8 @@ float layout_flex(struct box *b, float w, float h, float part_h, float least_h, 
                 t->cross = rows[0].cross - cross_margins(t->box, column);
             place_row(b, &rows[0], room, gap, top, is_back, column);
             natural_height(t->box, column ? snap(t->cross) : t->main, w, part_h);
-            b->base = b->border[TOP] + b->padding[TOP] + (column ? t->place + (t->box->base == NOTHING ? t->main : t->box->base)
-                                                                 : t->cross_place + (t->box->base == NOTHING ? t->cross : t->box->base));
+            b->last_base = b->base = b->border[TOP] + b->padding[TOP] + (column ? t->place + (t->box->base == NOTHING ? t->main : t->box->base)
+                                                                                : t->cross_place + (t->box->base == NOTHING ? t->cross : t->box->base));
         }
         return content;
     }

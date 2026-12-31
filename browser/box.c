@@ -356,7 +356,11 @@ static struct box *image_box(struct node *n, const struct style *s, struct file 
         b->natural_w = w ? w : NOTHING;
         b->natural_h = h ? h : NOTHING;
         b->ratio = ratio;
-    } else {
+    } else if (!part && node_is(n, W_canvas)) {
+        b->natural_w = number_in(n, W_width, 300);
+        b->natural_h = number_in(n, W_height, 150);
+        b->ratio = b->natural_w / b->natural_h;
+    } else if (part || (n->name != W_video && n->name != W_iframe)) {  // these have the usual size, even with "height: auto"
         b->natural_w = b->natural_h = 0;
     }
     return b;
@@ -473,8 +477,8 @@ static struct box *missing_picture(struct node *n) {
             s->width = s->height = (struct length){ .kind = AUTO };
         else
             s->overflow_x = s->overflow_y = W_hidden;
+        s->ratio = 0;
     }
-    s->ratio = 0;
     struct box *b = new_box(FLOW_BOX, n, s);
     b->has_lines = 1;
     if (alt ? !*alt : !node_value(n, W_src))

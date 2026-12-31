@@ -52,9 +52,9 @@ wbr { white-space: normal }
 hr { color: gray; border: 1px inset; margin: 0.5em auto; overflow: hidden }
 fieldset { margin: 0 2px; border: 2px groove threedface; padding: 0.35em 0.75em 0.625em; min-width: min-content }
 legend { padding: 0 2px }
-iframe { border: 2px inset; width: 300px; height: 150px }
+iframe { border: 2px inset }
 iframe[frameborder="0"], iframe[frameborder=no] { border: none }
-video, canvas { object-fit: contain; width: 300px; height: 150px }
+video { object-fit: contain }
 video:not([poster]):not([width]):not([style]) { background: black }
 audio { display: none }
 audio[controls] { display: inline-block; width: 300px; height: 54px; background: #f1f3f4; border-radius: 27px }

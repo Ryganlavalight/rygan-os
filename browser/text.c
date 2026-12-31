@@ -223,8 +223,8 @@ void paint_mark(const struct marker *m, const struct style *s, float x, float y,
         shape_oval(&shape, x + size / 2, y + size / 2, size / 2, size / 2);
         break;
     case CIRCLE:
-        shape_oval(&shape, x + size / 2, y + size / 2, size / 2, size / 2);
-        shape_oval(&shape, x + size / 2, y + size / 2, size / 2 - 1, size / 2 - 1);
+        shape_oval(&shape, x + size / 2, y + size / 2, size / 2 + 0.5f, size / 2 + 0.5f);
+        shape_oval(&shape, x + size / 2, y + size / 2, size / 2 - 0.5f, size / 2 - 0.5f);
         break;
     case SQUARE:
         draw_box((struct area){ x, y, size, size }, m->style->color);
@@ -261,6 +261,6 @@ void paint_marker(const struct box *b, struct move move) {
             draw_area(at, NULL, &paint);
     } else {
         const int part = up * 2 / 3, size = m->kind == OPENED || m->kind == CLOSED ? s->font_size * 0.66f : (part + 1) / 2;
-        paint_mark(m, s, left - part - 8 + 1, base - up + 3 * (up - part) / 2, size);
+        paint_mark(m, s, left - part - 8 + 1, base - up + floorf(3 * (up - part) / 2), size);
     }
 }

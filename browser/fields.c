@@ -54,7 +54,7 @@ static float letter_width(const struct style *s) {  // of a usual one
     return max2(w, roundf(w));
 }
 
-static int number_in(const struct node *n, word name, int usual) {
+int number_in(const struct node *n, word name, int usual) {
     const char *value = node_value(n, name);
     const int number = value ? atoi(value) : 0;
     return number > 0 ? number < 5000 ? number : 5000 : usual;

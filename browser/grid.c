@@ -684,7 +684,7 @@ float layout_grid(struct box *b, float w, float h, float least_h) {
             set_sides(c, field_w);
             const float natural = natural_height(c, item_width(b, c, field_w, NOTHING), field_w, NOTHING), chosen = chosen_height(c, c->style->height, field_h);
             const float high = chosen != NOTHING ? chosen : fills(b, c, ROWS) ? field_h - c->margin[TOP] - c->margin[BOTTOM] : natural;
-            b->base = top + g->sizes[ROWS][first->start[ROWS]].at + place_in(b, c, ROWS, field_h, high) + (c->base == NOTHING ? high : c->base);
+            b->last_base = b->base = top + g->sizes[ROWS][first->start[ROWS]].at + place_in(b, c, ROWS, field_h, high) + (c->base == NOTHING ? high : c->base);
         }
         return all_h;
     }

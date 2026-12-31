@@ -744,8 +744,12 @@ static int count_blanks(const struct lines *l, const struct piece *p) {
 static void justify(struct maker *m, struct line *line, float room, float used) {
     struct lines *l = m->l;
     int blanks = 0;
-    for (size_t i = line->first; i < l->piece_count; i++)
-        blanks += l->pieces[i].length ? count_blanks(l, &l->pieces[i]) : 0;
+    for (size_t i = line->first; i < l->piece_count; i++) {
+        const struct piece *p = &l->pieces[i];
+        blanks += p->length ? count_blanks(l, p) : 0;
+        for (uint32_t k = p->length; k && p->hangs > 0 && l->text[p->start + k - 1] == ' '; k--)
+            blanks--;            // nobody sees these
+    }
     if (!blanks || room <= used)
         return;
     const float each = (room - used) / blanks;
@@ -782,7 +786,7 @@ static float align(struct maker *m, struct line *line, float used, int is_last) 
     return way == W_center || way == W__webkit_center ? left / 2 : way == W_right || way == W__webkit_right ? left : 0;
 }
 
-// Blanks only count if something comes after them on the same line. Boxes without anything in them don't.
+// Blanks only count if something comes after them on the same line, unless they are kept. Boxes without anything in them don't count.
 static void use_blanks(struct piece *p, uint32_t end, float *x, float *blanks) {
     if (!*blanks)
         return;
@@ -811,7 +815,7 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
     l->item_room = list.room;
     line->first = l->piece_count;
     const float line_x = m->b->border[LEFT] + m->b->padding[LEFT] + m->left, line_y = m->b->border[TOP] + m->b->padding[TOP] + m->top;
-    float x = indent, blanks = 0;
+    float x = indent, blanks = 0, kept = 0;  // the ones that are kept have to stay with their letters, but can reach out of the line
     int is_solid = 0;
     struct piece *text = NULL;   // the last one, while more letters can go into it
     size_t blank_text = 0;       // the one that the last blanks belong to, if something comes after them
@@ -863,6 +867,11 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
         case NEW_LINE:
             is_solid = 1;
             give_height(level, level->box->style);
+            if (b->kind == BREAK_BOX) {  // scripts want to know where it is
+                struct piece *p = add_piece(m, b, x);
+                p->y = -letters_up(b->style);
+                b->h = p->h = letters_up(b->style) + letters_down(b->style);
+            }
             break;
         case BLANKS:
             if (bit->drops && !is_solid)
@@ -874,10 +883,17 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
                 text->y = -letters_up(b->style);
                 text->h = letters_up(b->style) + letters_down(b->style);
             }
-            blanks += w;
-            blank_text = text - l->pieces;
-            blank_end = bit->start + bit->length;
-            is_solid |= !bit->drops;
+            if (bit->drops) {
+                blanks += w;
+                blank_text = text - l->pieces;
+                blank_end = bit->start + bit->length;
+            } else {
+                text->length = bit->start + bit->length - text->start;
+                x += w;
+                kept += b->style->text_wrap == W_wrap && b->style->white_space == W_preserve ? w : 0;
+                text->w = x - text->x;
+                is_solid = 1;
+            }
             if (!level->has_height && (!bit->drops || more_comes(l, i + 1, stop)))
                 give_height(level, level->box->style);
             break;
@@ -898,6 +914,7 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
                 level->down = max2(level->down, down + shift);
             }
             x += p->w;
+            kept = 0;
             is_solid = 1;
             text = NULL;
             break;
@@ -924,7 +941,7 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
                 text->h = letters_up(b->style) + letters_down(b->style);
             }
             x += blanks + w;
-            blanks = 0;
+            blanks = kept = 0;
             text->w = x - text->x;
             if (bit->kind == TAB) {
                 text->length = 0;
@@ -959,7 +976,10 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
         else if (more > 0)
             up += more;
     }
-    const float shift_x = align(m, line, x, stop->forced);
+    const float used = stop->forced ? max2(x - kept, min2(x, m->right - m->left)) : x - kept;
+    for (size_t j = line->first; j < l->piece_count && used < x; j++)
+        l->pieces[j].hangs = max2(0, l->pieces[j].x + l->pieces[j].w - used);
+    const float shift_x = align(m, line, used, stop->forced);
     for (size_t j = line->first; j < l->piece_count; j++) {
         struct piece *p = &l->pieces[j];
         const struct group *g = p->group ? &groups.items[m->first_group + p->group - 1] : NULL;
@@ -981,7 +1001,7 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
     line->y = line_y;
     line->h = is_solid ? up + down : 0;
     line->base = up;
-    line->right = line_x + shift_x + x;
+    line->right = line_x + shift_x + used;
     line->count = l->piece_count - line->first;
     if (!is_solid) {             // there's nothing on it
         for (size_t j = line->first; j < l->piece_count; j++)

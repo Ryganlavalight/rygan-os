@@ -81,6 +81,8 @@ static void fill_shades(const struct gradient *g, float whole, uint32_t shades[S
     *first = stops[0].at;
     *last = max2(stops[count - 1].at, *first + 1e-5f);
     mix_shades(stops, count, 1, shades);
+    if (!g->repeats)
+        shades[0] = multiplied(stops[0].color);  // everything in front of the first one has its color, even if the next ones are at the same place
 }
 
 static struct paint gradient_paint(const struct gradient *g, float w, float h, uint32_t shades[SHADES]) {

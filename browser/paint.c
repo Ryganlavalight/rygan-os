@@ -789,7 +789,7 @@ static void paint_lines(struct box *b) {
                     find(in, (struct area){ b->page_x + moved.x + p->x, top + p->y, p->w, p->h });
                 else if (in->style->visibility == W_visible)
                     paint_text(b, p, moved, limit);
-            } else if (!in->is_over && (limit == INFINITY || p->x + p->w <= limit)) {
+            } else if (in->kind != BREAK_BOX && !in->is_over && (limit == INFINITY || p->x + p->w <= limit)) {
                 paint_box(in);
             }
             layer->fade = before;

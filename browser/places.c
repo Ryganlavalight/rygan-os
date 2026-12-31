@@ -169,7 +169,7 @@ FUNCTION(get_rectangles) {       // one for each line that a part goes over: lef
     (void)this;
     struct node *n = node_of(argv[0]);
     page_settle();
-    const struct box *b = n && node_top(n) == now.page.root ? n->box : NULL;
+    const struct box *b = n && node_top(n) == now.page.root && !node_is(n, W_wbr) ? n->box : NULL;
     const JSValue list = JS_NewArray(ctx);
     int32_t from = 0, to = INT32_MAX;
     uint32_t count = 0;
@@ -273,7 +273,7 @@ static float size_of(struct node *n, const struct box *b, int which) {
 static JSValue get_size(JSContext *ctx, JSValueConst this, int which) {
     THIS;
     const struct box *b = box_of(n);
-    return JS_NewInt32(ctx, b ? roundf(size_of(n, b, which)) : 0);
+    return JS_NewInt32(ctx, b && b->kind != BREAK_BOX && b->kind != CHANCE_BOX ? roundf(size_of(n, b, which)) : 0);
 }
 
 FUNCTION(get_around) {

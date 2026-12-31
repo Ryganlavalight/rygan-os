@@ -422,9 +422,8 @@ static float lay_beside(struct box *b, const struct style *around, struct flow *
             const int is_free = left <= x && right >= x + w;
             const float from = max2(left, x + b->margin[LEFT]), to = min2(right, x + w - b->margin[RIGHT]);
             const int fills = b->kind != REPLACED_BOX && b->kind != TABLE_BOX && !b->centers && b->style->width.kind == AUTO;
-            const float room = fills || b->kind == TABLE_BOX ? to - from + side_margins(b) : w;
             const float wide = is_free ? block_width(b, w, around_h) : fills ? limited_width(b, max2(to - from, across(b)), w)
-                               : b->kind == TABLE_BOX && b->style->width.kind == AUTO ? limited_width(b, fitting_width(b, to - from), w) : block_width(b, room, around_h);
+                               : b->kind == TABLE_BOX && b->style->width.kind == AUTO ? limited_width(b, fitting_width(b, to - from), w) : block_width(b, w, around_h);
             const float next = is_free || wide <= to - from + 0.02f ? NOTHING : flow_next(f, y);
             if (next != NOTHING) {
                 y = next;
@@ -846,9 +845,9 @@ static void settle(struct box *b, struct box *parent, struct around away, struct
 // What's in an inline box belongs to the lines of the block around it.
 static void settle_inline(struct box *b, struct box *block, struct around away, struct around fixed) {
     for (struct box *c = b->first; c; c = c->next) {
-        if (c->kind == TEXT_BOX || c->kind == BREAK_BOX || c->kind == CHANCE_BOX)
+        if (c->kind == TEXT_BOX || c->kind == CHANCE_BOX)
             continue;
-        if (c->kind != INLINE_BOX) {
+        if (c->kind != INLINE_BOX && c->kind != BREAK_BOX) {
             settle(c, block, away, fixed);
             continue;
         }
@@ -899,7 +898,7 @@ static void settle_lines(struct box *b, float w, float h) {
             in->w = right - in->x, in->h = bottom - in->y;
         }
         if (in->kind == INLINE_BOX || in->kind == TEXT_BOX) {
-            b->reach_right = max2(b->reach_right, p->x + p->w + (scrolls(b) ? b->padding[RIGHT] : 0));
+            b->reach_right = max2(b->reach_right, p->x + p->w - p->hangs + (scrolls(b) ? b->padding[RIGHT] : 0));
             b->reach_bottom = max2(b->reach_bottom, p->y + p->h);
         }
     }

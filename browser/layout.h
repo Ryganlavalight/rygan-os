@@ -9,6 +9,7 @@ struct piece {                   // what's on a line: some letters, a whole box,
     float x, y, w, h;            // in the box that has the lines
     uint32_t start, length;      // of the letters, in the text of these lines
     float stretch;               // how much wider its blanks are, so that the line gets full
+    float hangs;                 // how much of its end is only blanks that the line has no room for
     uint8_t starts, ends;        // whether the inline box does that here. Only then it has a left and a right side
     uint8_t hyphen;              // the word goes on in the next line
     uint8_t group;               // while the line is made

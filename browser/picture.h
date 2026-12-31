@@ -25,6 +25,7 @@ const char *field_label(const struct node *n);  // what's on a button
 struct node *chosen_option(const struct node *select);  // the first one, or NULL
 struct node *next_choice(const struct node *select, const struct node *before);  // the next line in its list. NULL for the first or last one
 size_t option_text(const struct node *option, char *to, size_t room);
+int number_in(const struct node *n, word name, int usual);  // what an attribute says, or the usual if it isn't a number above 0
 size_t option_label(const struct node *option, char *to, size_t room);  // what the list shows for it
 const char *option_value(const struct node *option, char *to, size_t room);  // what the website gets. It may be put into `to`
 float list_row(const struct style *style);  // how high a line in a list is

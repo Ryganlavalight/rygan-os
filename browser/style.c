@@ -2402,7 +2402,7 @@ static const struct body *hints_of(struct node *n) {
             hint_size(&text, n, W_width, "width");
             hint_size(&text, n, W_height, "height");
             break;
-        case W_img: case W_video: case W_iframe: case W_embed: case W_object: case W_canvas: case W_input:
+        case W_img: case W_video: case W_iframe: case W_embed: case W_object: case W_input:
             if (n->name != W_input || says(n, W_type, "image"))
                 hint_picture(&text, n);
             break;

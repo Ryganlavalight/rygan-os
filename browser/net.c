@@ -402,7 +402,7 @@ int net_tell(void) {
 
 #define UNUSED (void)ctx, (void)this, (void)argc, (void)argv
 
-static int number_in(JSContext *ctx, JSValueConst value, int most) {  // from 0 on
+static int number_from(JSContext *ctx, JSValueConst value, int most) {  // from 0 on
     int32_t number = 0;
     return !JS_ToInt32(ctx, &number, value) && number > 0 && number <= most ? number : 0;
 }
@@ -430,8 +430,8 @@ FUNCTION(request) {
     size_t length = 0, size = 0;
     const char *address = JS_ToCString(ctx, argv[0]), *method = JS_ToCString(ctx, argv[1]), *lines = JS_ToCStringLen(ctx, &length, argv[2]);
     const uint8_t *bytes = JS_IsNull(argv[3]) ? NULL : bytes_in(ctx, argv[3], &size);
-    *r = (struct request){ .number = ++last_number, .mode = number_in(ctx, argv[4], BLINDLY), .cookies = number_in(ctx, argv[5], ALL_COOKIES),
-                           .moves = number_in(ctx, argv[6], STAYS), .size = bytes ? size : 0 };
+    *r = (struct request){ .number = ++last_number, .mode = number_from(ctx, argv[4], BLINDLY), .cookies = number_from(ctx, argv[5], ALL_COOKIES),
+                           .moves = number_from(ctx, argv[6], STAYS), .size = bytes ? size : 0 };
     if (bytes && size)
         r->body = memcpy(heap_take(size), bytes, size);
     while (*last)
