@@ -135,6 +135,7 @@ struct style {
     int backdrop_count;
     struct length width, height, min_width, min_height, max_width, max_height, basis;
     struct length margin[4], padding[4], inset[4];
+    struct length scroll_margin[4], scroll_padding[4];  // how much room should be around something that the page jumps to
     float border[4];             // how wide
     word border_style[4];
     uint32_t border_color[4];

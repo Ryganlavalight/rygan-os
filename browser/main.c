@@ -206,7 +206,7 @@ static void show_part(void) {
     while (n && !n->box)
         n = shown_parent(n);
     if (n)
-        page_scroll_to(now.scroll_x, n->box->page_y);
+        page_show(n, AT_START, CLOSEST);
 }
 
 // Starts loading a page. The old one stays until the new one is here.

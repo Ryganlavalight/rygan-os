@@ -371,12 +371,42 @@ FUNCTION(find_all_at) {          // the same with everything that's behind it
     return list;
 }
 
-enum { AT_START, IN_MIDDLE, AT_END, CLOSEST };
 static float scroll_by(int way, float from, float to, float start, float end) {  // so that from..to gets between start and end
     const float before = from - start, behind = to - end;
+    if (way == IF_NEEDED)
+        way = to <= start || from >= end ? IN_MIDDLE : CLOSEST;
     if (way == CLOSEST)
         return before < 0 && behind < 0 ? max2(before, behind) : before > 0 && behind > 0 ? min2(before, behind) : 0;
     return way == AT_START ? before : way == AT_END ? behind : (before + behind) / 2;
+}
+
+static struct area without_padding(struct area a, const struct style *s) {  // where a menu that stays there would cover it
+    float by[4];
+    for (int i = 0; i < 4; i++)
+        by[i] = s->scroll_padding[i].kind == AUTO ? 0 : length_of(s->scroll_padding[i], i % 2 ? a.wide : a.high);
+    return (struct area){ a.x + by[LEFT], a.y + by[TOP], max2(0, a.wide - by[LEFT] - by[RIGHT]), max2(0, a.high - by[TOP] - by[BOTTOM]) };
+}
+
+static struct area with_margin(const struct box *b) {
+    const struct area a = turned_window(b, on_page(b));
+    const struct length *m = b->style->scroll_margin;
+    return (struct area){ a.x - m[LEFT].px, a.y - m[TOP].px, a.wide + m[LEFT].px + m[RIGHT].px, a.high + m[TOP].px + m[BOTTOM].px };
+}
+
+void page_show(struct node *n, int down, int right) {
+    const struct box *b = n->box;
+    for (const struct box *f = b ? b->frame : NULL; f; f = f->frame) {
+        if (!box_clips(f) || !f->node || f->part || !is_scroller(f))
+            continue;
+        const struct area a = with_margin(b), in = without_padding(look_inside(f), f->style);
+        scroll_part(f->node, f->node->scroll_x + scroll_by(right, a.x, a.x + a.wide, in.x, in.x + in.wide),
+                    f->node->scroll_y + scroll_by(down, a.y, a.y + a.high, in.y, in.y + in.high));
+    }
+    if (b && !b->is_pinned) {
+        const struct dots v = paint_view;
+        const struct area a = with_margin(b), in = without_padding((struct area){ v.x, v.y, v.wide, v.high }, now.page.html->style);
+        page_scroll_to(now.scroll_x + scroll_by(right, a.x, a.x + a.wide, in.x, in.x + in.wide), now.scroll_y + scroll_by(down, a.y, a.y + a.high, in.y, in.y + in.high));
+    }
 }
 
 FUNCTION(show_part) {            // scrollIntoView(): it, and how it should be from top to bottom and from left to right
@@ -386,17 +416,9 @@ FUNCTION(show_part) {            // scrollIntoView(): it, and how it should be f
     const struct box *b = box_of(n);
     if (JS_ToInt32(ctx, &down, argv[1]) || JS_ToInt32(ctx, &right, argv[2]))
         return JS_EXCEPTION;
-    for (const struct box *f = b ? b->frame : NULL; f; f = f->frame) {
-        if (!box_clips(f) || !f->node || f->part || !is_scroller(f))
-            continue;
-        const struct area a = turned_window(b, on_page(b)), in = look_inside(f);
-        scroll_part(f->node, f->node->scroll_x + scroll_by(right, a.x, a.x + a.wide, in.x, in.x + in.wide),
-                    f->node->scroll_y + scroll_by(down, a.y, a.y + a.high, in.y, in.y + in.high));
-    }
-    if (b && !b->is_pinned) {
-        const struct area a = turned_window(b, on_page(b));
-        const struct dots v = paint_view;
-        scroll_page(now.scroll_x + scroll_by(right, a.x, a.x + a.wide, v.x, v.x + v.wide), now.scroll_y + scroll_by(down, a.y, a.y + a.high, v.y, v.y + v.high));
+    if (b) {
+        window_scrolled();
+        page_show(n, down, right);
     }
     return JS_UNDEFINED;
 }

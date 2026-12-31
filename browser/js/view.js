@@ -154,7 +154,7 @@ show(Element.prototype, {
         const wants = typeof how === 'object' && how !== null ? how : { block: how === false ? 'end' : 'start', inline: 'nearest' };
         native.showPart(this, scrollWays[wants.block ?? 'start'] ?? 0, scrollWays[wants.inline ?? 'nearest'] ?? 3);
     },
-    scrollIntoViewIfNeeded(isCentered = true) { native.showPart(this, isCentered ? 1 : 3, 3); },
+    scrollIntoViewIfNeeded(isCentered = true) { native.showPart(this, isCentered ? 4 : 3, isCentered ? 4 : 3); },
     requestFullscreen() { return Promise.reject(new TypeError('Fullscreen request denied')); },
     requestPointerLock() {},
 });

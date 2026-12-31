@@ -66,6 +66,8 @@ struct scope *page_rules_in(struct node *top);  // all that count in the documen
 void page_settle(void);          // brings styles and places up to date, if news says that they aren't
 void page_rescue(void);          // cleans up after page_failed(). There's no page then
 
+enum { AT_START, IN_MIDDLE, AT_END, CLOSEST, IF_NEEDED };
+void page_show(struct node *n, int down, int right);  // scrolls everything around a part, so that it's there to see
 int page_scroll_to(float x, float y);  // the page itself. 0 if it can't go there, or is there already
 int page_scroll(struct node *on, float right, float down);  // the closest box around it that can still move. 0 if there's none
 void page_scrolled(struct node *n);  // scripts want to know that it was moved. NULL is the page itself

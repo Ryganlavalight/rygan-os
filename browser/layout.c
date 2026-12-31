@@ -234,6 +234,11 @@ static void measure(struct box *b) {
         least = wide ? min2(max2(least, wide), max2(least, wide)) : least * count + gap * (count - 1);
         most = max2(most, wide) * count + gap * (count - 1);
     }
+    if (b->legend) {
+        set_sides(b->legend, NOTHING);
+        w = content_width(b->legend, 0) + side_margins(b->legend), h = content_width(b->legend, 1) + side_margins(b->legend);
+        least = max2(least, w), most = max2(most, h);
+    }
     set_sides(b, NOTHING);
     b->least = snap_up(least) + across(b);
     b->most = snap_up(max2(least, most)) + across(b);
@@ -580,27 +585,25 @@ static float lay_inside(struct box *b, struct flow *f, float x, float y, float h
     return inside;
 }
 
-// The title of a fieldset sits on its border. Returns how much room that takes.
-static float lay_legend(struct box *b, float w) {
-    struct box *legend = b->first;
-    while (legend && !(legend->node && !legend->part && node_is(legend->node, W_legend) && !is_out(legend) && legend->style->floats == W_none))
-        legend = legend->next;
-    if (!legend || b->has_lines)
-        return 0;
+static float title_room(const struct box *b) {  // how much a title takes from what's inside
+    const struct box *l = b->legend;
+    return l ? max2(l->y + l->h + l->margin[BOTTOM] - b->border[TOP], 0) : 0;
+}
+
+// The title of a fieldset sits on its border.
+static void lay_legend(struct box *b, float w) {
+    struct box *legend = b->legend;
+    if (!legend)
+        return;
     lay_loose(legend, w, NOTHING);
-    const float high = legend->h + legend->margin[TOP] + legend->margin[BOTTOM], border = b->border[TOP];
-    const char *align = node_value(legend->node, W_align);
-    const float left = max2(w - legend->w - side_margins(legend), 0);
-    legend->x = b->border[LEFT] + b->padding[LEFT] + block_x(legend, b->style, w);
-    if (align && legend->style->margin[LEFT].kind != AUTO)
-        legend->x += same(align, strlen(align), "center") ? left / 2 : same(align, strlen(align), "right") ? left : 0;
-    legend->y = legend->margin[TOP] + max2(border - legend->h, 0) / 2;
-    b->down = max2(high - border, 0) / 2;     // the border begins here
-    // It isn't a block like the others then.
-    *(legend->before ? &legend->before->next : &b->first) = legend->next;
-    *(legend->next ? &legend->next->before : &b->last) = legend->before;
-    b->legend = legend;
-    return max2(high - border, 0);
+    const struct style *s = legend->style;
+    const float border = b->border[TOP], x = block_x(legend, b->style, w), left = max2(w - x - legend->w - legend->margin[RIGHT], 0);
+    const word align = s->text_align;  // it also stands where its text does
+    const int has_place = s->margin[LEFT].kind == AUTO || s->margin[RIGHT].kind == AUTO || left <= 0;
+    legend->x = b->border[LEFT] + b->padding[LEFT] + x + (has_place ? 0 : align == W_center || align == W__webkit_center ? left / 2
+                                                          : align == W_right || align == W_end || align == W__webkit_right ? left : 0);
+    legend->y = max2(border - legend->h, 0) / 2;
+    b->down = max2(legend->h - border, 0) / 2;     // the border begins here
 }
 
 static void move_down(struct box *b, float by) {
@@ -691,7 +694,10 @@ void layout(struct box *b, float w, float h, int h_counts, float around_w, float
         h = h == NOTHING ? NOTHING : limited_height(b, h, around_h);
         h_counts = 1;
     }
-    const float by_ratio = h == NOTHING && ratio_of(b) ? height_by_ratio(b, w) : NOTHING, sides = upright(b), inner_w = max2(w - across(b), 0);
+    const float inner_w = max2(w - across(b), 0);
+    lay_legend(b, inner_w);
+    const float title = title_room(b), down = b->down, sides = upright(b) + title;
+    const float by_ratio = h == NOTHING && ratio_of(b) ? height_by_ratio(b, w) : NOTHING;
     float inside, inner_h = h != NOTHING ? h_counts ? max2(h - sides, 0) : NOTHING : by_ratio != NOTHING ? by_ratio - sides : NOTHING;
     if (h == NOTHING && inner_h == NOTHING && b->kind != CELL_BOX)
         inner_h = unknown_height(b, around_h);
@@ -714,17 +720,13 @@ void layout(struct box *b, float w, float h, int h_counts, float around_w, float
             inside = lay_columns(b, inner_w, h == NOTHING ? limited_height(b, 1e9f, around_h) - sides : h - sides);
             break;
         }
-        const float top = b->node && !b->part && node_is(b->node, W_fieldset) && !b->legend ? lay_legend(b, inner_w) : 0, down = b->down;
         inside = lay_inside(b, &f, 0, 0, inner_h, 0, &under);
         inside = max2(inside + sum(under), flow_bottom(&f, W_both) - b->border[TOP] - b->padding[TOP]);
-        if (top) {
-            push_down(b, top);
-            b->down = down;
-            inside += top;
-        }
         floats.count = f.first;
     }
     }
+    push_down(b, title);
+    b->down = b->legend ? down : b->down;
     const float natural = b->style->apart & APART_HEIGHT ? empty_height(b) + sides : inside + sides;
     b->h = snap(h != NOTHING ? h : limited_height(b, by_ratio == NOTHING ? natural : is_scroller(b) ? by_ratio : max2(natural, by_ratio), around_h));
     b->known.inside = natural;
@@ -775,8 +777,8 @@ static float lay_columns(struct box *b, float w, float most_h) {
 struct around { float x, y, w, h; };  // what "position: absolute" goes by: the inside of the borders of a box
 
 static struct around inside_of(const struct box *b) {
-    return (struct around){ b->page_x + b->border[LEFT], b->page_y + b->border[TOP], b->w - b->border[LEFT] - b->border[RIGHT],
-                            b->h - b->border[TOP] - b->border[BOTTOM] };
+    const float top = b->border[TOP] + title_room(b);
+    return (struct around){ b->page_x + b->border[LEFT], b->page_y + top, b->w - b->border[LEFT] - b->border[RIGHT], b->h - top - b->border[BOTTOM] };
 }
 
 static float inset(const struct style *s, int side, float whole) {

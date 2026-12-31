@@ -574,8 +574,17 @@ static int has_own_flow(const struct box *b, int is_item) {
            || (b->node && !b->part && (node_is(b->node, W_button) || node_is(b->node, W_fieldset) || (b->node->parent && b->node->parent->kind == DOCUMENT)));
 }
 
+// The title of a fieldset sits on its border. It's never one of the boxes in it.
+static int is_title(const struct builder *b, const struct box *box) {
+    const struct box *around = b->block;
+    return node_is(box->node, W_legend) && !box->part && !is_loose(box) && !b->open && around->node == shown_parent(box->node) && !around->part
+           && node_is(around->node, W_fieldset) && !around->legend;
+}
+
 static void put(struct builder *b, struct box *box) {
-    if (is_loose(box) && !holds_items(b->block))
+    if (is_title(b, box))
+        b->block->legend = box, box->parent = b->block, box->own_flow = 1;
+    else if (is_loose(box) && !holds_items(b->block))
         append(b->lines ? b->inner : b->block, box);
     else if (box->on_line)
         append(line_place(b), box);

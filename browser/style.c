@@ -69,6 +69,8 @@ struct making {                  // a style while it's worked out
     int late;                    // the font is known by now
 };
 static struct style usual_style;
+static const struct node *FLEETING styled;  // the part that gets its style right now
+static word FLEETING styled_pseudo;
 static int apply(struct making *m, word property, struct tokens value);
 
 // Replaces var(--name) with its value, or with what comes after the comma if there's no such name.
@@ -182,6 +184,10 @@ static const struct field fields[] = {
     SIZE(W_margin_bottom, margin[BOTTOM], CAN_AUTO), SIZE(W_margin_left, margin[LEFT], CAN_AUTO),
     SIZE(W_padding_top, padding[TOP], NOT_NEGATIVE), SIZE(W_padding_right, padding[RIGHT], NOT_NEGATIVE),
     SIZE(W_padding_bottom, padding[BOTTOM], NOT_NEGATIVE), SIZE(W_padding_left, padding[LEFT], NOT_NEGATIVE),
+    SIZE(W_scroll_margin_top, scroll_margin[TOP], ONLY_FIXED), SIZE(W_scroll_margin_right, scroll_margin[RIGHT], ONLY_FIXED),
+    SIZE(W_scroll_margin_bottom, scroll_margin[BOTTOM], ONLY_FIXED), SIZE(W_scroll_margin_left, scroll_margin[LEFT], ONLY_FIXED),
+    SIZE(W_scroll_padding_top, scroll_padding[TOP], CAN_AUTO | NOT_NEGATIVE), SIZE(W_scroll_padding_right, scroll_padding[RIGHT], CAN_AUTO | NOT_NEGATIVE),
+    SIZE(W_scroll_padding_bottom, scroll_padding[BOTTOM], CAN_AUTO | NOT_NEGATIVE), SIZE(W_scroll_padding_left, scroll_padding[LEFT], CAN_AUTO | NOT_NEGATIVE),
     SIZE(W_top, inset[TOP], CAN_AUTO), SIZE(W_right, inset[RIGHT], CAN_AUTO), SIZE(W_bottom, inset[BOTTOM], CAN_AUTO), SIZE(W_left, inset[LEFT], CAN_AUTO),
     SIZE(W_row_gap, row_gap, CAN_NORMAL | NOT_NEGATIVE), SIZE(W_column_gap, column_gap, CAN_NORMAL | NOT_NEGATIVE),
     SIZE(W_column_width, column_width, CAN_AUTO | NOT_NEGATIVE), SIZE(W_flex_basis, basis, CAN_AUTO | CAN_CONTENT | NOT_NEGATIVE),
@@ -247,6 +253,10 @@ static const struct { word name; const word *parts; } groups[] = {
     { W_margin, CHOICES(W_margin_top, W_margin_right, W_margin_bottom, W_margin_left) },
     { W_padding, CHOICES(W_padding_top, W_padding_right, W_padding_bottom, W_padding_left) },
     { W_inset, CHOICES(W_top, W_right, W_bottom, W_left) },
+    { W_scroll_margin, CHOICES(W_scroll_margin_top, W_scroll_margin_right, W_scroll_margin_bottom, W_scroll_margin_left) },
+    { W_scroll_margin_block, CHOICES(W_scroll_margin_top, W_scroll_margin_bottom) }, { W_scroll_margin_inline, CHOICES(W_scroll_margin_left, W_scroll_margin_right) },
+    { W_scroll_padding, CHOICES(W_scroll_padding_top, W_scroll_padding_right, W_scroll_padding_bottom, W_scroll_padding_left) },
+    { W_scroll_padding_block, CHOICES(W_scroll_padding_top, W_scroll_padding_bottom) }, { W_scroll_padding_inline, CHOICES(W_scroll_padding_left, W_scroll_padding_right) },
     { W_border_width, CHOICES(W_border_top_width, W_border_right_width, W_border_bottom_width, W_border_left_width) },
     { W_border_style, CHOICES(W_border_top_style, W_border_right_style, W_border_bottom_style, W_border_left_style) },
     { W_border_color, CHOICES(W_border_top_color, W_border_right_color, W_border_bottom_color, W_border_left_color) },
@@ -309,6 +319,10 @@ static const struct { word name, same; } other_names[] = {
     { W_border_start_end_radius, W_border_top_right_radius }, { W_border_end_end_radius, W_border_bottom_right_radius },
     { W_border_end_start_radius, W_border_bottom_left_radius }, { W_grid_gap, W_gap }, { W_grid_row_gap, W_row_gap },
     { W_grid_column_gap, W_column_gap }, { W_word_wrap, W_overflow_wrap }, { W_white_space_collapse, W_white_space },
+    { W_scroll_margin_block_start, W_scroll_margin_top }, { W_scroll_margin_block_end, W_scroll_margin_bottom },
+    { W_scroll_margin_inline_start, W_scroll_margin_left }, { W_scroll_margin_inline_end, W_scroll_margin_right },
+    { W_scroll_padding_block_start, W_scroll_padding_top }, { W_scroll_padding_block_end, W_scroll_padding_bottom },
+    { W_scroll_padding_inline_start, W_scroll_padding_left }, { W_scroll_padding_inline_end, W_scroll_padding_right },
     { W_contain_intrinsic_inline_size, W_contain_intrinsic_width }, { W_contain_intrinsic_block_size, W_contain_intrinsic_height },
     { W_text_wrap_mode, W_text_wrap }, { W_text_wrap_style, W_text_wrap }, { W__webkit_text_decoration, W_text_decoration },
 };
@@ -1835,6 +1849,7 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         return read_variants(t, s, property);
     case W_margin: case W_padding: case W_inset: case W_border_width: case W_border_style: case W_border_color: case W_gap: case W_overflow:
     case W_place_content: case W_place_items: case W_place_self: case W_margin_block: case W_margin_inline: case W_padding_block: case W_padding_inline:
+    case W_scroll_margin: case W_scroll_margin_block: case W_scroll_margin_inline: case W_scroll_padding: case W_scroll_padding_block: case W_scroll_padding_inline:
     case W_inset_block: case W_inset_inline: case W_border_block_width: case W_border_inline_width: case W_border_block_style:
     case W_border_inline_style: case W_border_block_color: case W_border_inline_color:
         return read_group(t, m, groups[group_of[property] - 1].parts);
@@ -2683,7 +2698,7 @@ static void finish(struct making *m, int is_root) {
     s->is_flex_item = around == W_flex || around == W_grid || around == W_inline_flex || around == W_inline_grid
                       || (around == W_contents && m->parent->is_flex_item);
     s->was_inline = !strncmp(word_text(s->display), "inline", 6);
-    if (leaves || s->floats != W_none || is_root || s->is_flex_item)
+    if (leaves || s->floats != W_none || is_root || s->is_flex_item || (!styled_pseudo && node_is(m->node, W_legend)))
         switch (s->display) {
         case W_inline: case W_inline_block: case W_table_row: case W_table_cell: case W_table_row_group: case W_table_header_group:
         case W_table_footer_group: case W_table_column: case W_table_column_group: case W_table_caption: case W_ruby:
@@ -2732,8 +2747,6 @@ static void finish(struct making *m, int is_root) {
 
 // @container and units like cqw. Sizes come from the last layout. If they aren't right any more, everything gets another look.
 int style_asks_for_rooms;            // whether something on the page does
-static const struct node *FLEETING styled;  // the part that gets its style right now
-static word FLEETING styled_pseudo;
 
 static const struct node *room_for(const struct node *n, word pseudo, word name, int is_wide, int is_high) {
     for (n = pseudo ? n : shown_parent(n); n; n = shown_parent(n)) {
@@ -2999,15 +3012,13 @@ extern const char browser_css[], browser_css_end[];
 // Properties that don't matter here. Scripts still can write them, and see what's usual.
 const struct unused style_unused[] = {
     { "auto", "alignment-baseline color-rendering dominant-baseline font-optical-sizing forced-color-adjust hyphenate-character image-rendering line-break overflow-anchor "
-              "overscroll-behavior overscroll-behavior-block overscroll-behavior-inline overscroll-behavior-x overscroll-behavior-y scroll-behavior scroll-padding "
-              "scroll-padding-block scroll-padding-block-end scroll-padding-block-start scroll-padding-bottom scroll-padding-inline scroll-padding-inline-end "
-              "scroll-padding-inline-start scroll-padding-left scroll-padding-right scroll-padding-top shape-rendering text-decoration-skip-ink text-justify text-size-adjust "
+              "overscroll-behavior overscroll-behavior-block overscroll-behavior-inline overscroll-behavior-x overscroll-behavior-y scroll-behavior "
+              "shape-rendering text-decoration-skip-ink text-justify text-size-adjust "
               "text-underline-position font-synthesis-weight font-synthesis-style font-synthesis-small-caps page-break-after page-break-before page-break-inside "
               "-webkit-font-smoothing -webkit-locale -webkit-user-drag -webkit-text-size-adjust" },
     { "none", "border-image-source font-size-adjust marker-end marker-mid "
               "marker-start scroll-snap-align scroll-snap-type shape-outside text-combine-upright text-emphasis-style -webkit-box-reflect -webkit-text-security" },
-    { "0px", "baseline-shift scroll-margin scroll-margin-block scroll-margin-block-end scroll-margin-block-start scroll-margin-bottom scroll-margin-inline scroll-margin-inline-end "
-             "scroll-margin-inline-start scroll-margin-left scroll-margin-right scroll-margin-top shape-margin -webkit-text-stroke-width" },
+    { "0px", "baseline-shift shape-margin -webkit-text-stroke-width" },
     { "normal", "animation-direction -webkit-animation-direction font-palette font-variant-alternates font-variant-east-asian "
                 "font-variant-position scroll-snap-stop transition-behavior" },
     { "ease", "animation-timing-function -webkit-animation-timing-function transition-timing-function -webkit-transition-timing-function" },
@@ -3093,7 +3104,8 @@ void style_prepare(void) {
         .object_fit = W_fill, .break_inside = W_auto, .isolation = W_auto, .column_rule_style = W_none, .content_visibility = W_visible,
         .container_type = W_normal, .empty_width = none, .empty_height = none, .perspective = none, .transform_style = W_flat, .backface_visibility = W_visible, .mix_blend_mode = W_normal,
         .width = automatic, .height = automatic, .min_width = automatic, .min_height = automatic, .max_width = none, .max_height = none,
-        .basis = automatic, .inset = { automatic, automatic, automatic, automatic }, .shrink = 1, .opacity = 1, .row_gap = automatic,
+        .basis = automatic, .inset = { automatic, automatic, automatic, automatic }, .scroll_padding = { automatic, automatic, automatic, automatic },
+        .shrink = 1, .opacity = 1, .row_gap = automatic,
         .column_gap = automatic, .column_width = automatic, .column_rule_color = CURRENT, .column_rule_width = 3, .turn_origin = middle,
         .object_position = middle, .outline_width = 3, .outline_style = W_none, .outline_color = CURRENT, .vertical_align = W_baseline, .line = W_none,
         .line_style = W_solid, .line_color = CURRENT, .line_size = automatic, .line_offset = automatic, .stop_color = 0xff000000, .stop_opacity = 1,

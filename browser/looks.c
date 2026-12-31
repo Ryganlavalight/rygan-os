@@ -48,7 +48,7 @@ static void add_text(chars *to, const char *text, size_t length) {  // in quotes
 // Values the way browsers write them: "0" is "0px" where it's a size, and #fff is rgb(255, 255, 255).
 static int needs_unit(word property) {
     static const word others[] = { W_font_size, W_border_top_left_radius, W_border_top_right_radius, W_border_bottom_left_radius, W_border_bottom_right_radius,
-        W_border_radius, W_margin, W_padding, W_inset, W_border_width, W_gap, W_transform_origin, W_background_position, W_background_size, W_box_shadow,
+        W_border_radius, W_margin, W_padding, W_scroll_margin, W_scroll_padding, W_inset, W_border_width, W_gap, W_transform_origin, W_background_position, W_background_size, W_box_shadow,
         W_text_shadow, W_border_spacing, W_translate, W_border, W_border_top, W_border_right, W_border_bottom, W_border_left, W_outline, W_object_position,
         W_background_position_x, W_background_position_y, W_vertical_align, W_perspective, 0 };
     const struct field *f = style_field(property);
@@ -353,8 +353,12 @@ static void write_group(const struct style *s, const struct box *b, const word *
     #define SAME(a, b) (values[a].count == values[b].count && !memcmp(values[a].items, values[b].items, values[a].count))
     int shown = count;
     const word name = parts[0];
-    const int is_side = name == W_margin_top || name == W_padding_top || name == W_top || name == W_border_top_width || name == W_border_top_style
-                        || name == W_border_top_color || name == W_border_top_left_radius || name == W_overflow_x || name == W_row_gap;
+    static const word sides[] = { W_margin_top, W_margin_left, W_padding_top, W_padding_left, W_scroll_margin_top, W_scroll_margin_left, W_scroll_padding_top,
+        W_scroll_padding_left, W_top, W_left, W_border_top_width, W_border_left_width, W_border_top_style, W_border_left_style, W_border_top_color,
+        W_border_left_color, W_border_top_left_radius, W_overflow_x, W_row_gap, 0 };
+    int is_side = 0;
+    for (const word *w = sides; *w; w++)
+        is_side |= *w == name;
     if (is_side && count == 4)
         shown = !SAME(1, 3) ? 4 : !SAME(0, 2) ? 3 : !SAME(0, 1) ? 2 : 1;
     if (is_side && count == 2)

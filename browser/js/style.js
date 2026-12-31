@@ -10,7 +10,7 @@ const partsOf = name => {
 };
 // These have one value for each side, so they're kept as four, or as two. All others stay the way they were written.
 const sides = {};
-for (const name of ['margin', 'padding', 'inset', 'border-width', 'border-style', 'border-color', 'border-radius', 'gap', 'overflow'])
+for (const name of ['margin', 'padding', 'scroll-margin', 'scroll-padding', 'inset', 'border-width', 'border-style', 'border-color', 'border-radius', 'gap', 'overflow'])
     sides[name] = partsOf(name);
 const sideOf = create(null);
 for (const name in sides)
@@ -103,7 +103,7 @@ function findValue(list, name) {
         return [0, 4, 8].every(at => values.slice(at, at + 4).every(value => value === values[at])) ? { value: [values[0], values[4], values[8]].join(' '), important: all[0].important } : undefined;
     if (name === 'font-variant')
         return { value: values.filter(value => value !== 'normal').join(' ') || 'normal', important: all[0].important };
-    return { value: sides[name] || /^(margin|padding|inset|border)-(block|inline)/.test(name) ? together(values) : values.join(' '), important: all[0].important };
+    return { value: sides[name] || /^(margin|padding|scroll-margin|scroll-padding|inset|border)-(block|inline)/.test(name) ? together(values) : values.join(' '), important: all[0].important };
 }
 
 // All of these are CSSStyleDeclaration: of a part (owner), of a rule (rule), or what a part looks like in the end (node).

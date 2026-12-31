@@ -42,7 +42,11 @@
     X(column_rule_color) X(column_rule_style) X(column_rule_width) X(column_span) X(column_width) X(columns) X(contain) \
     X(contain_intrinsic_size) X(contain_intrinsic_width) X(contain_intrinsic_height) X(contain_intrinsic_inline_size) \
     X(contain_intrinsic_block_size) X(background_blend_mode) X(darken) X(lighten) X(color_dodge) X(color_burn) X(hard_light) X(soft_light) \
-    X(difference) X(exclusion) X(saturation) X(luminosity) X(backface_visibility) X(bordercolor) X(transform_style) X(flat) X(preserve_3d) X(container_name) X(container_type) X(content_visibility) X(counter_increment) X(counter_reset) X(counter_set) X(cursor) X(direction) \
+    X(difference) X(exclusion) X(saturation) X(luminosity) X(backface_visibility) X(scroll_margin) X(scroll_margin_top) X(scroll_margin_right) X(scroll_margin_bottom) X(scroll_margin_left) X(scroll_margin_block) X(scroll_margin_inline) X(scroll_padding) \
+    X(scroll_padding_top) X(scroll_padding_right) X(scroll_padding_bottom) X(scroll_padding_left) X(scroll_padding_block) X(scroll_padding_inline) \
+    X(scroll_margin_block_start) X(scroll_margin_block_end) X(scroll_margin_inline_start) X(scroll_margin_inline_end) X(scroll_padding_block_start) \
+    X(scroll_padding_block_end) X(scroll_padding_inline_start) X(scroll_padding_inline_end) \
+    X(bordercolor) X(transform_style) X(flat) X(preserve_3d) X(container_name) X(container_type) X(content_visibility) X(counter_increment) X(counter_reset) X(counter_set) X(cursor) X(direction) \
     X(display) X(empty_cells) X(fill) X(fill_opacity) X(fill_rule) X(flex) X(flex_basis) X(flex_direction) X(flex_flow) \
     X(flex_grow) X(flex_shrink) X(flex_wrap) X(float) X(font_family) X(font_size) X(font_stretch) X(font_style) X(font_variant) \
     X(font_weight) X(gap) X(grid) X(grid_area) X(grid_auto_columns) X(grid_auto_flow) X(grid_auto_rows) X(grid_column) \
