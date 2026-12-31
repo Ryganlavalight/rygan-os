@@ -113,7 +113,7 @@ static int replace_variables(const struct variables *v, struct tokens t, token_l
 static struct tokens keep_tokens(token_list *list) {
     struct tokens tokens = { list->items, list->items + list->count };
     css_match(&tokens);
-    const struct token *kept = style_keep(list->items, list->count * sizeof *kept);
+    const struct token *kept = style_keep(list->count ? (const void *)list->items : "", list->count * sizeof *kept);
     tokens = (struct tokens){ kept, kept + list->count };
     free(list->items);
     return tokens;
