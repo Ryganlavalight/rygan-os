@@ -5,6 +5,22 @@
 struct page_state now;
 int news;
 
+// Links on pages that aren't written in UTF-8 have other numbers for their letters behind the question mark.
+int page_follow(char address[ADDRESS_ROOM], const char *link) {
+    char copy[ADDRESS_ROOM];
+    const char *at = strchr(link, '?'), *end = link + strlen(link);
+    size_t length = at ? at - link : 0;
+    if (now.encoding < NO_TEXT || !at || length >= sizeof copy - 20)  // UTF-16 also uses the numbers of UTF-8
+        return follow_link(address, link);
+    for (memcpy(copy, link, length); at < end && length < sizeof copy - 20;) {
+        const uint32_t letter = read_utf8(&at, end);
+        const int byte = encoding_byte(now.encoding, letter);
+        length += sprintf(copy + length, letter < 0x80 ? "%c" : byte < 0 ? "%%26%%23%d%%3B" : "%%%02X", letter < 0x80 || byte < 0 ? (int)letter : byte);
+    }
+    copy[length] = 0;
+    return follow_link(address, copy);
+}
+
 // Makes the address of something on the page whole. What's in a style sheet goes by the address of that.
 static const char *whole_address(const char *link, size_t *length, char address[ADDRESS_ROOM]) {
     char copy[ADDRESS_ROOM];
@@ -13,7 +29,7 @@ static const char *whole_address(const char *link, size_t *length, char address[
     memcpy(copy, link, *length);
     copy[*length] = 0;
     memcpy(address, now.base, ADDRESS_ROOM);
-    if (!follow_link(address, copy))
+    if (!page_follow(address, copy))
         return link;
     *length = strlen(address);
     return address;
@@ -399,13 +415,14 @@ void page_settle(void) {
     page_scroll_to(now.scroll_x, now.scroll_y + (middle && middle->box ? middle->box->page_y - before : 0));
 }
 
-void page_open(const uint8_t *data, size_t size, const char *address) {
+void page_open(const uint8_t *data, size_t size, const char *address, const char *type) {
     close_page();
     words_start();
     memcpy(now.address, address, strlen(address) + 1);
     memcpy(now.base, address, strlen(address) + 1);
     size_t length;
-    char *text = html_clean(data, size, &length);
+    now.encoding = encoding_of(data, size, type, 1, -1);
+    char *text = html_clean(data, size, now.encoding, &length);
     news = STYLES_TOO | PLACES | TITLE;
     scripts_read(text, length);
 }

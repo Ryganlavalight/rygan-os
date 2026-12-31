@@ -8,6 +8,8 @@ class Node extends EventTarget {
     isEqualNode(other) {
         if (!other || this.nodeType !== other.nodeType || this.nodeName !== other.nodeName || this.nodeValue !== other.nodeValue)
             return false;
+        if (this.nodeType === 10 && (this.publicId !== other.publicId || this.systemId !== other.systemId))
+            return false;
         if (this.nodeType === 1) {
             const names = this.getAttributeNames();
             if (this.namespaceURI !== other.namespaceURI || names.length !== other.getAttributeNames().length)
@@ -31,18 +33,43 @@ class Node extends EventTarget {
                 node.normalize();
                 continue;
             }
+            if (!node.data) {
+                node.remove();
+                continue;
+            }
             for (; next && next.nodeType === 3; next = node.nextSibling) {
                 node.data += next.data;
                 next.remove();
             }
-            if (!node.data)
-                node.remove();
         }
     }
-    lookupPrefix() { return null; }
-    lookupNamespaceURI(prefix) { return prefix ? null : this.namespaceURI ?? null; }
+    lookupPrefix(space) {
+        for (let node = spaceStart(this); node && space; node = node.parentElement) {
+            if (node.namespaceURI === `${space}` && node.prefix)
+                return node.prefix;
+            const name = node.getAttributeNames().find(one => one.startsWith('xmlns:') && getAttribute(node, one) === `${space}`);
+            if (name)
+                return name.slice(6);
+        }
+        return null;
+    }
+    lookupNamespaceURI(prefix) {
+        prefix = prefix ? `${prefix}` : null;
+        if (spaceStart(this) && (prefix === 'xml' || prefix === 'xmlns'))
+            return attributeSpaces[prefix];
+        for (let node = spaceStart(this); node; node = node.parentElement) {
+            if (node.namespaceURI !== null && node.prefix === prefix)
+                return node.namespaceURI;
+            const known = getAttribute(node, prefix ? `xmlns:${prefix}` : 'xmlns');
+            if (known !== null)
+                return known || null;
+        }
+        return null;
+    }
     isDefaultNamespace(space) { return (space || null) === this.lookupNamespaceURI(null); }
 }
+const attributeSpaces = { xlink: 'http://www.w3.org/1999/xlink', xml: 'http://www.w3.org/XML/1998/namespace', xmlns: 'http://www.w3.org/2000/xmlns/' };
+const spaceStart = node => node.nodeType === 1 ? node : node.nodeType === 9 ? node.documentElement : node.nodeType === 2 ? node.ownerElement : node.parentElement;
 const nodeConstants = { ELEMENT_NODE: 1, ATTRIBUTE_NODE: 2, TEXT_NODE: 3, CDATA_SECTION_NODE: 4, ENTITY_REFERENCE_NODE: 5, ENTITY_NODE: 6, PROCESSING_INSTRUCTION_NODE: 7,
     COMMENT_NODE: 8, DOCUMENT_NODE: 9, DOCUMENT_TYPE_NODE: 10, DOCUMENT_FRAGMENT_NODE: 11, NOTATION_NODE: 12, DOCUMENT_POSITION_DISCONNECTED: 1,
     DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_CONTAINS: 8, DOCUMENT_POSITION_CONTAINED_BY: 16,
@@ -58,21 +85,29 @@ const uncurry = f => (self, ...rest) => Reflect.apply(f, self, rest);
 const getterOf = (made, name) => uncurry(Object.getOwnPropertyDescriptor(made.prototype, name).get);
 const parentOf = getterOf(Node, 'parentNode');
 
+const placeIn = (text, offset) => offset >>> 0 > text.length ? fail('IndexSizeError', `The offset ${offset >>> 0} is greater than the node's length (${text.length}).`) : offset >>> 0;
 class CharacterData extends Node {
     get length() { return this.data.length; }
     substringData(offset, count) {
-        if (offset > this.length)
-            fail('IndexSizeError', 'The offset is larger than the length of the text.');
-        return this.data.substr(offset, count);
+        need(arguments.length, 2, 'substringData');
+        return this.data.substr(placeIn(this, offset), count >>> 0);
     }
-    appendData(text) { this.data += text; }
-    insertData(offset, text) { this.replaceData(offset, 0, text); }
-    deleteData(offset, count) { this.replaceData(offset, count, ''); }
+    appendData(text) {
+        need(arguments.length, 1, 'appendData');
+        this.data += text;
+    }
+    insertData(offset, text) {
+        need(arguments.length, 2, 'insertData');
+        this.replaceData(offset, 0, text);
+    }
+    deleteData(offset, count) {
+        need(arguments.length, 2, 'deleteData');
+        this.replaceData(offset, count, '');
+    }
     replaceData(offset, count, text) {
-        const data = this.data;
-        if (offset > data.length)
-            fail('IndexSizeError', 'The offset is larger than the length of the text.');
-        this.data = data.slice(0, offset) + text + data.slice(offset + count);
+        need(arguments.length, 3, 'replaceData');
+        const { data } = this, at = placeIn(this, offset);
+        this.data = data.slice(0, at) + text + data.slice(at + (count >>> 0));
     }
 }
 class Text extends CharacterData {
@@ -86,7 +121,8 @@ class Text extends CharacterData {
         return text;
     }
     splitText(offset) {
-        const rest = document.createTextNode(this.substringData(offset, this.length));
+        offset = placeIn(this, offset);
+        const rest = this.ownerDocument.createTextNode(this.data.slice(offset));
         if (parentOf(this))
             this.after(rest);
         this.data = this.data.slice(0, offset);
@@ -98,8 +134,7 @@ class Comment extends CharacterData {
 }
 class DocumentType extends Node {
     get name() { return this.nodeName; }
-    get publicId() { return ''; }
-    get systemId() { return ''; }
+    get systemId() { return store(this).systemId ?? ''; }
 }
 class DocumentFragment extends Node {
     constructor() { return document.createDocumentFragment(); }
@@ -108,16 +143,19 @@ class DocumentFragment extends Node {
 // Attributes as objects. Almost nobody needs them, so they're only made when someone does.
 class Attr extends Node {
     get name() { return store(this).name; }
-    get localName() { return this.name.replace(/^.*:/, ''); }
+    get localName() { return this.namespaceURI === null ? this.name : this.name.replace(/^.*:/, ''); }
     get nodeName() { return this.name; }
     get nodeType() { return 2; }
-    get prefix() { return this.name.includes(':') ? this.name.replace(/:.*/, '') : null; }
-    get namespaceURI() { return this.name.startsWith('xlink:') ? 'http://www.w3.org/1999/xlink' : null; }
+    get prefix() { return this.namespaceURI !== null && this.name.includes(':') ? this.name.replace(/:.*/, '') : null; }
+    get namespaceURI() {
+        const { space, owner, name } = store(this);
+        return space !== undefined ? space : owner && owner.namespaceURI !== 'http://www.w3.org/1999/xhtml' ? attributeSpaces[name.replace(/:.*/, '')] ?? null : null;
+    }
     get ownerElement() {
         const { owner, name } = store(this);
         return owner && hasAttribute(owner, name) ? owner : null;
     }
-    get ownerDocument() { return document; }
+    get ownerDocument() { return this.ownerElement?.ownerDocument ?? document; }
     get specified() { return true; }
     get value() { return this.ownerElement ? store(this).value = getAttribute(this.ownerElement, this.name) : store(this).value ?? ''; }
     set value(value) {
@@ -145,7 +183,7 @@ class NamedNodeMap {
     get length() { return native.attributeAt(store(this).owner, -1); }
     item(index) { return this[index >>> 0] ?? null; }
     getNamedItem(name) { return store(this).owner.getAttributeNode(name); }
-    getNamedItemNS(space, name) { return this.getNamedItem(name); }
+    getNamedItemNS(space, name) { return store(this).owner.getAttributeNodeNS(space, name); }
     setNamedItem(attribute) { return store(this).owner.setAttributeNode(attribute); }
     setNamedItemNS(attribute) { return this.setNamedItem(attribute); }
     removeNamedItem(name) {
@@ -153,6 +191,9 @@ class NamedNodeMap {
         if (!attribute)
             fail('NotFoundError', `No item with name '${name}' was found.`);
         return store(this).owner.removeAttributeNode(attribute);
+    }
+    removeNamedItemNS(space, name) {
+        return store(this).owner.removeAttributeNode(this.getNamedItemNS(space, name) ?? fail('NotFoundError', `No item with name '${space}::${name}' was found.`));
     }
 }
 defineProperty(NamedNodeMap.prototype, Symbol.iterator, { value: Array.prototype.values, writable: true, configurable: true });
@@ -178,7 +219,7 @@ const attributeWays = {
 };
 
 class Element extends Node {
-    get prefix() { return this.namespaceURI === null && this.nodeName.includes(':') ? this.nodeName.split(':')[0] : null; }
+    get prefix() { return this.namespaceURI !== 'http://www.w3.org/1999/xhtml' && this.nodeName.includes(':') ? this.nodeName.split(':')[0] : null; }
     get attributes() {
         const known = store(this);
         if (!known.attributeMap) {
@@ -193,7 +234,7 @@ class Element extends Node {
         const small = `${name}`.toLowerCase();
         return hasAttribute(this, name) ? attributeOf(this, this.getAttributeNames().find(one => one.toLowerCase() === small)) : null;
     }
-    getAttributeNodeNS(space, name) { return this.getAttributeNode(name); }
+    getAttributeNodeNS(space, name) { return [...this.attributes].find(one => one.localName === `${name}` && one.namespaceURI === (space || null)) ?? null; }
     setAttributeNode(attribute) {
         const before = this.getAttributeNode(attribute.name), value = attribute.value;
         if (attribute.ownerElement && attribute.ownerElement !== this)
@@ -213,7 +254,6 @@ class Element extends Node {
         delete store(this).attributes[attribute.name];
         return attribute;
     }
-    getElementsByTagNameNS(space, name) { return this.getElementsByTagName(name); }
     get childElementCount() { return this.children.length; }
     insertAdjacentElement(place, element) { return insertAt(this, place, element); }
     insertAdjacentText(place, text) { insertAt(this, place, document.createTextNode(text)); }
@@ -272,7 +312,7 @@ share({ NodeList, HTMLCollection, RadioNodeList, HTMLFormControlsCollection, HTM
 {
     const nodes = NodeList.prototype, parts = HTMLCollection.prototype, options = HTMLOptionsCollection.prototype;  // in the order of script.h
     native.lists(nodes, parts, parts, parts, nodes, HTMLFormControlsCollection.prototype, options, parts, parts, parts, parts, parts, nodes,
-                 DOMTokenList.prototype, DOMStringMap.prototype, RadioNodeList.prototype);
+                 DOMTokenList.prototype, DOMStringMap.prototype, RadioNodeList.prototype, parts, parts);
 }
 
 // All kinds of HTML tags with the properties that only say what an attribute does. "link" makes an address whole.

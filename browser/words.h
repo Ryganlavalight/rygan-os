@@ -14,7 +14,7 @@
     X(symbol) X(table) X(tbody) X(td) X(template) X(text) X(textarea) X(tfoot) X(th) X(thead) X(time) X(title) X(tr) X(track) \
     X(tspan) X(tt) X(u) X(ul) X(use) X(var) X(video) X(wbr) X(xmp) \
     /* attributes */ \
-    X(MOVED) X(STATES) X(action) X(async) X(autofocus) X(defer) X(language) X(nomodule) X(sandbox) X(enctype) X(formaction) X(formenctype) X(formmethod) X(tabindex) X(align) X(alink) X(alt) X(background) X(bgcolor) X(border) X(cellpadding) X(cellspacing) X(charset) X(checked) \
+    X(MOVED) X(STATES) X(SPACE) X(action) X(async) X(autofocus) X(defer) X(language) X(nomodule) X(sandbox) X(enctype) X(formaction) X(formenctype) X(formmethod) X(tabindex) X(align) X(alink) X(alt) X(background) X(bgcolor) X(border) X(cellpadding) X(cellspacing) X(charset) X(checked) \
     X(class) X(clear) X(color) X(cols) X(colspan) X(content) X(controls) X(cx) X(cy) X(d) X(data_src) X(data_srcset) \
     X(definitionurl) X(disabled) X(dx) X(dy) X(encoding) X(face) X(for) X(fx) X(fy) X(gradienttransform) X(gradientunits) \
     X(height) X(hidden) X(href) X(hspace) X(http_equiv) X(id) X(lang) X(loading) X(maxlength) X(media) X(method) X(multiple) X(name) \

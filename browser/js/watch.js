@@ -16,10 +16,14 @@ class MutationObserver {
     observe(node, options = {}) {
         if (!nodeKind(node))
             throw new TypeError("Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'.");
-        const { childList, subtree, attributeOldValue, attributeFilter, characterDataOldValue } = options;
-        const attributes = options.attributes ?? !!(attributeOldValue || attributeFilter), characterData = options.characterData ?? !!characterDataOldValue;
+        const { childList, subtree, attributeOldValue, attributeFilter, characterDataOldValue } = options, refuse = why => { throw new TypeError(`Failed to execute 'observe' on 'MutationObserver': ${why}`); };
+        const attributes = options.attributes ?? (attributeOldValue !== undefined || attributeFilter !== undefined), characterData = options.characterData ?? characterDataOldValue !== undefined;
         if (!childList && !attributes && !characterData)
-            throw new TypeError("Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.");
+            refuse("The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.");
+        if (!attributes && (attributeOldValue || attributeFilter))
+            refuse(`The options object may only set '${attributeOldValue ? 'attributeOldValue' : 'attributeFilter'}' ${attributeOldValue ? 'to true ' : ''}when 'attributes' is true or not present.`);
+        if (!characterData && characterDataOldValue)
+            refuse("The options object may only set 'characterDataOldValue' to true when 'characterData' is true or not present.");
         const wants = { observer: this, childList: !!childList, attributes, characterData, subtree: !!subtree, attributeOldValue, characterDataOldValue,
                         attributeFilter: attributeFilter ? [...attributeFilter] : null };
         const known = store(node), before = (known.watchers ??= []).findIndex(one => one.observer === this);

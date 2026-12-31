@@ -26,7 +26,7 @@ const char *engine_script(JSContext *ctx);                   // the address of t
 // Things that belong to an object, but that pages can't see. `which` is a number below HIDDEN.
 enum { HIDDEN = 32 };
 JSValue engine_remembered(JSContext *ctx, JSValueConst object, int which);  // undefined if there's nothing
-void engine_remember(JSContext *ctx, JSValueConst object, int which, JSValueConst value);  // only once for each
+void engine_remember(JSContext *ctx, JSValueConst object, int which, JSValueConst value);
 
 // For objects whose properties come from the page, like the numbers and the names in a list.
 int engine_index(JSAtom name);                               // -1 if it's no number

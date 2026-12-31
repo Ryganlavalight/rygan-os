@@ -156,21 +156,6 @@ const uint8_t *bytes_in(JSContext *ctx, JSValueConst value, size_t *size) {
     return bytes ? bytes + offset : NULL;
 }
 
-// Reads the next character of a UTF-8 text. Whatever makes no sense is \ufffd, and as long as browsers say.
-static int is_whole_letter(const uint8_t *at, size_t left, size_t *length) {
-    const uint8_t c = *at;
-    const int more = c < 0x80 ? 0 : c >= 0xc2 && c <= 0xdf ? 1 : (c & 0xf0) == 0xe0 ? 2 : c >= 0xf0 && c <= 0xf4 ? 3 : -1;
-    *length = 1;
-    if (more < 0)
-        return 0;
-    for (int i = 1; i <= more; i++, ++*length) {
-        const uint8_t least = i > 1 ? 0x80 : c == 0xe0 ? 0xa0 : c == 0xf0 ? 0x90 : 0x80, most = i > 1 ? 0xbf : c == 0xed ? 0x9f : c == 0xf4 ? 0x8f : 0xbf;
-        if (i >= (int)left || at[i] < least || at[i] > most)
-            return i >= (int)left ? -1 : 0;  // -1: it could go on in the next bytes
-    }
-    return 1;
-}
-
 static JSValue text_of(JSContext *ctx, const uint8_t *bytes, size_t size, int is_strict, size_t *left) {  // left: at the end, if that isn't a whole letter
     chars text = { 0 };
     size_t wrong = 0, length;
@@ -221,6 +206,38 @@ FUNCTION(read_bytes) {           // UTF-8, whether mistakes matter, and whether 
     JS_DefinePropertyValueUint32(ctx, both, 0, text, JS_PROP_C_W_E);
     JS_DefinePropertyValueUint32(ctx, both, 1, JS_NewInt64(ctx, left), JS_PROP_C_W_E);
     return both;
+}
+
+// Names of encodings: the official one for any other. Without a name, that's how the page is written.
+FUNCTION(name_encoding) {
+    UNUSED;
+    size_t length;
+    const char *name = JS_IsUndefined(argv[0]) ? NULL : JS_ToCStringLen(ctx, &length, argv[0]);
+    const int found = name ? encoding_named(name, length) : JS_IsUndefined(argv[0]) ? now.encoding : -1;
+    JS_FreeCString(ctx, name);
+    return found < 0 ? JS_UNDEFINED : JS_NewString(ctx, encoding_name(found));
+}
+
+FUNCTION(decode) {               // bytes, and the name of their encoding
+    UNUSED;
+    size_t size = 0, length;
+    const uint8_t *bytes = bytes_in(ctx, argv[0], &size);
+    const char *name = JS_ToCStringLen(ctx, &length, argv[1]);
+    const int encoding = name ? encoding_named(name, length) : -1;
+    char *text = encoding >= 0 ? text_read(bytes ? bytes : (const uint8_t *)"", size, encoding, &length) : NULL;
+    JS_FreeCString(ctx, name);
+    const JSValue result = text ? new_text(ctx, text, length) : JS_ThrowOutOfMemory(ctx);
+    free(text);
+    return result;
+}
+
+FUNCTION(encode) {               // one letter, as a number in the page's encoding. Less than 0 if it has no such letter
+    UNUSED;
+    size_t length;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]), *at = text;
+    const int byte = text ? encoding_byte(now.encoding, read_utf8(&at, text + length)) : -1;
+    JS_FreeCString(ctx, text);
+    return JS_NewInt32(ctx, byte);
 }
 
 FUNCTION(read_percent) {         // %41 is an A. Returns a text, or bytes if someone wants that
@@ -324,7 +341,7 @@ const struct functions window_functions[] = {
     FUNCTIONS("native", JS_CFUNC_DEF("address", 0, get_address), JS_CFUNC_DEF("from", 0, get_from), JS_CFUNC_DEF("go", 2, go_to), JS_CFUNC_DEF("back", 1, go_back),
               JS_CFUNC_DEF("visit", 3, set_visit), JS_CFUNC_DEF("visits", 0, count_visits), JS_CFUNC_DEF("visitState", 0, get_visit_state),
               JS_CFUNC_DEF("showAnchor", 1, show_anchor), JS_CFUNC_DEF("restores", 1, set_restores), JS_CFUNC_DEF("send", 2, send_form),
-              JS_CFUNC_DEF("ask", 3, ask_someone), JS_CFUNC_DEF("bytes", 1, get_bytes), JS_CFUNC_DEF("fromBytes", 3, read_bytes),
+              JS_CFUNC_DEF("ask", 3, ask_someone), JS_CFUNC_DEF("bytes", 1, get_bytes), JS_CFUNC_DEF("fromBytes", 3, read_bytes), JS_CFUNC_DEF("encoding", 1, name_encoding), JS_CFUNC_DEF("decode", 2, decode), JS_CFUNC_DEF("encode", 1, encode),
               JS_CFUNC_DEF("unescape", 2, read_percent), JS_CFUNC_DEF("selected", 0, get_selected), JS_CFUNC_DEF("copy", 1, copy_text),
               JS_CFUNC_DEF("keepFile", 1, keep_file), JS_CFUNC_DEF("cookies", 0, get_cookies), JS_CFUNC_DEF("setCookie", 1, set_cookie),
               JS_CFUNC_DEF("kept", 1, get_kept), JS_CFUNC_DEF("keep", 2, keep)),

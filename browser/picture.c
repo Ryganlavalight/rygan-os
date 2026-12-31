@@ -231,7 +231,7 @@ static struct picture *open_picture(struct file *f) {
     size_t length;
     const char *start = memmem(f->data, f->size, "<svg", 4);
     if (start) {  // it's a drawing, and it's written like a part of a page
-        char *text = html_clean(f->data, f->size, &length);
+        char *text = html_clean(f->data, f->size, encoding_of(f->data, f->size, "", 0, UTF8), &length);
         const struct page drawing = html_read(text, length, 0);
         for (struct node *n = drawing.root; n && !p->svg; n = node_next(n, NULL))
             p->svg = n->kind == ELEMENT && n->space == SVG && n->name == W_svg ? n : NULL;

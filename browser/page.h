@@ -21,6 +21,7 @@ struct page_state {
     struct page page;
     char address[ADDRESS_ROOM];  // of the page
     char base[ADDRESS_ROOM];     // what its links go by
+    int encoding;                // how it was written, see encodings.c
     struct file *files, **last;
     struct file *by_address[256];
     struct node *hovered;        // the smallest part that the mouse is on, or NULL
@@ -50,7 +51,8 @@ enum {
 };
 extern int news;
 
-void page_open(const uint8_t *data, size_t size, const char *address);
+int page_follow(char address[ADDRESS_ROOM], const char *link);  // like follow_link(), for what's written on the page
+void page_open(const uint8_t *data, size_t size, const char *address, const char *type);  // what its website calls it, like "text/html; charset=utf-8"
 struct file *page_file(const char *link, size_t length, int kind);  // one that's needed. NULL if it can't be an address
 struct file *page_known(const char *link, size_t length, int kind);  // the same, but only if it doesn't have to be downloaded for that
 int fonts_arrived(const struct file *file);  // in faces.c: whether it's here or missing, someone waits for it. Returns what's not up to date now

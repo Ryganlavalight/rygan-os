@@ -5,6 +5,7 @@
 
 static LIST(char) data;
 static char boundary[60];        // between the parts, or nothing if it's written like in an address
+static int encoding;             // most websites want UTF-8
 
 static void add(const char *text, size_t length) {
     for (size_t i = 0; i < length; i++)
@@ -15,13 +16,24 @@ static void add_text(const char *text) { add(text, strlen(text)); }
 
 // Every line break is sent as two characters. In an address, a space is a +, and most other characters are numbers.
 static void add_value(const char *text, size_t length) {
-    for (size_t i = 0; i < length; i++) {
-        const char c = text[i];
-        char code[4];
+    for (const char *at = text, *end = text + length; at < end;) {
+        char c = *at, code[20];
+        if ((uint8_t)c >= 0x80 && encoding != UTF8) {
+            const uint32_t letter = read_utf8(&at, end);
+            const int byte = encoding_byte(encoding, letter);
+            if (byte < 0) {          // there's no such letter, so its number has to do
+                snprintf(code, sizeof code, "&#%u;", (unsigned)letter);
+                add_value(code, strlen(code));
+                continue;
+            }
+            c = byte;
+        } else {
+            at++;
+        }
         if (c == '\n' || c == '\r') {
-            i += c == '\r' && i + 1 < length && text[i + 1] == '\n';
+            at += c == '\r' && at < end && *at == '\n';
             add_text(*boundary ? "\r\n" : "%0D%0A");
-        } else if (*boundary || is_letter(c) || is_digit(c) || strchr("*-._", c)) {
+        } else if (*boundary || is_letter(c) || is_digit(c) || (c && strchr("*-._", c))) {
             add(&c, 1);
         } else if (c == ' ') {
             add_text("+");
@@ -30,6 +42,15 @@ static void add_value(const char *text, size_t length) {
             add_text(code);
         }
     }
+}
+
+static void choose_encoding(const struct node *form) {
+    const char *at = node_value(form, word_of("accept-charset", 14));
+    for (encoding = -1; at && *at && encoding < 0; at += strcspn(at, " ,\n\t"), at += strspn(at, " ,\n\t"))
+        encoding = encoding_named(at, strcspn(at, " ,\n\t"));
+    encoding = encoding < 0 ? now.encoding : encoding;
+    if (encoding == UTF16 || encoding == UTF16_BIG || encoding == NO_TEXT)
+        encoding = UTF8;
 }
 
 static void add_field(const char *name, const char *value, size_t length, int is_file) {
@@ -125,7 +146,7 @@ static void add_fields(const struct node *form, struct node *button, float x, fl
         else if (kind == BUTTON_FIELD)
             value = field_label(n);
         else if (!strcmp(name, "_charset_"))
-            value = "UTF-8";
+            value = encoding_name(encoding);
         add_field(name, value, strlen(value), kind == FILE_FIELD);
     }
 }
@@ -147,6 +168,7 @@ int form_send(struct node *form, struct node *button, float x, float y) {
         return 0;
     data.count = 0;
     *boundary = 0;
+    choose_encoding(form);
     if (in_parts)
         snprintf(boundary, sizeof boundary, "---------------------------%020llu", (unsigned long long)page_time * 7919);
     add_fields(form, button, x, y);

@@ -48,7 +48,7 @@ static int check(const char *name) {
     FILE *page = fopen(name, "rb"), *list = fopen(places, "r");
     if (!page || !list)
         page_failed(name);
-    page_open((uint8_t *)text, fread(text, 1, sizeof text, page), "http://test/");
+    page_open((uint8_t *)text, fread(text, 1, sizeof text, page), "http://test/", "");
     fclose(page);
     while (scripts_go_on())
         ;

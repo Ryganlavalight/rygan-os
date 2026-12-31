@@ -145,7 +145,12 @@ static JSValue get_relative(JSContext *ctx, JSValueConst this, int which) {
     case OWNER:
         for (to = n->kind == DOCUMENT ? NULL : n; to && to->parent;)
             to = to->parent;
-        to = to && to->kind != DOCUMENT ? now.page.root : to;
+        if (to && to->kind != DOCUMENT) {
+            const JSValue made_by = to->object ? engine_remembered(ctx, value_of(to->object), LIST_KINDS + OWNER) : JS_UNDEFINED;
+            if (!JS_IsUndefined(made_by))
+                return made_by;
+            to = now.page.root;
+        }
         break;
     case CONTENT:
         to = n->first && n->first->kind == FRAGMENT ? n->first : NULL;
@@ -174,11 +179,16 @@ static JSValue get_name(JSContext *ctx, JSValueConst this, int is_local) {
     return JS_NewStringLen(ctx, big, length);
 }
 
-static JSValue get_space(JSContext *ctx, JSValueConst this) {
+const char *space_of(const struct node *n) {
     static const char *const names[] = { [HTML] = "http://www.w3.org/1999/xhtml", [SVG] = "http://www.w3.org/2000/svg",
                                          [MATH] = "http://www.w3.org/1998/Math/MathML" };
+    return n->kind != ELEMENT ? NULL : n->space == OTHER ? node_value(n, W_SPACE) : names[n->space];
+}
+
+static JSValue get_space(JSContext *ctx, JSValueConst this) {
     THIS;
-    return n->kind == ELEMENT && n->space != OTHER ? JS_NewString(ctx, names[n->space]) : JS_NULL;
+    const char *name = space_of(n);
+    return name ? JS_NewString(ctx, name) : JS_NULL;
 }
 
 static JSValue is_connected(JSContext *ctx, JSValueConst this) {
@@ -279,12 +289,14 @@ static int can_put(JSContext *ctx, const struct node *parent, const struct node 
         problem = "This node type does not support this method.";
     else if (node_contains(node, parent))
         problem = "The new child element contains the parent.";
-    else if (node->kind == DOCUMENT || (parent->kind == DOCUMENT && node->kind == TEXT))
+    if (!problem && before && before->parent != parent) {
+        script_error(ctx, "NotFoundError", "The node before which the new node is to be inserted is not a child of this node.");
+        return 0;
+    }
+    if (!problem && (node->kind == DOCUMENT || (parent->kind == DOCUMENT ? node->kind == TEXT : node->kind == DOCTYPE)))
         problem = "Nodes of this type may not be inserted here.";
     if (problem)
         script_error(ctx, "HierarchyRequestError", problem);
-    else if (before && before->parent != parent)
-        script_error(ctx, "NotFoundError", problem = "The node before which the new node is to be inserted is not a child of this node.");
     return !problem;
 }
 
@@ -306,8 +318,10 @@ static JSValue append_child(JSContext *ctx, JSValueConst this, int argc, JSValue
 
 static JSValue insert_before(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
     THIS;
-    struct node *node = node_argument(ctx, argc, argv, 0), *before = argc > 1 ? node_of(argv[1]) : NULL;
-    if (!node || (argc > 1 && !before && !JS_IsNull(argv[1]) && !JS_IsUndefined(argv[1]) && !node_argument(ctx, argc, argv, 1)))
+    if (argc < 2)
+        return JS_ThrowTypeError(ctx, "Failed to execute 'insertBefore' on 'Node': 2 arguments required, but only %d present.", argc);
+    struct node *node = node_argument(ctx, argc, argv, 0), *before = node_of(argv[1]);
+    if (!node || (!before && !JS_IsNull(argv[1]) && !JS_IsUndefined(argv[1]) && !node_argument(ctx, argc, argv, 1)))
         return JS_EXCEPTION;
     if (!can_put(ctx, n, node, before))
         return JS_EXCEPTION;
@@ -411,12 +425,21 @@ static int is_in_template(const struct node *n) {
     return n != NULL;
 }
 
+// Parts that another document made belong to it, even before they're in it.
+static JSValue made_by(JSContext *ctx, JSValueConst document, JSValue made) {
+    const struct node *n = node_of(document);
+    if (n && n != now.page.root && !JS_IsException(made))
+        engine_remember(ctx, made, LIST_KINDS + OWNER, document);
+    return made;
+}
+
 static JSValue clone(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
     THIS;
     if (n->state & IS_SHADOW)
         return script_error(ctx, "NotSupportedError", "Failed to execute 'cloneNode' on 'Node': ShadowRoot nodes are not clonable.");
     struct node *copy = node_copy(n, argc > 0 && JS_ToBool(ctx, argv[0]));
-    const JSValue value = object_of(ctx, copy);
+    const JSValue owner = get_relative(ctx, this, OWNER), value = made_by(ctx, owner, object_of(ctx, copy));
+    JS_FreeValue(ctx, owner);
     if (!is_in_template(n))      // those only come alive once they're on the page
         change_give_classes(copy);
     return value;
@@ -431,15 +454,37 @@ static word name_argument(JSContext *ctx, JSValueConst value) {
     return name;
 }
 
+// Attributes with a namespace have a prefix, like "xlink:href". So that's how to find them.
+static word name_in_space(JSContext *ctx, const struct node *n, JSValueConst space, JSValueConst value) {
+    static const char *const spaces[][2] = { { "http://www.w3.org/1999/xlink", "xlink" }, { "http://www.w3.org/XML/1998/namespace", "xml" }, { "http://www.w3.org/2000/xmlns/", "xmlns" } };
+    const char *from = JS_IsNull(space) || JS_IsUndefined(space) ? NULL : JS_ToCString(ctx, space), *name = JS_ToCString(ctx, value);
+    word found = W_NONE;
+    for (int i = 0; name && from && *from && i < n->attribute_count && !found; i++) {
+        const char *text = word_text(n->attributes[i].name), *colon = strchr(text, ':');
+        int is_known = 0, fits = 0;
+        for (int s = 0; colon && s < 3; s++) {
+            const int is_prefix = !strncmp(text, spaces[s][1], colon - text) && !spaces[s][1][colon - text];
+            is_known |= is_prefix;
+            fits |= is_prefix && !strcmp(from, spaces[s][0]);
+        }
+        if (colon && (fits || !is_known) && !strcasecmp(colon + 1, name))
+            found = n->attributes[i].name;
+    }
+    found = !found && name ? word_small(name, strlen(name)) : found;
+    JS_FreeCString(ctx, from);
+    JS_FreeCString(ctx, name);
+    return found;
+}
+
 static JSValue get_attribute(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv, int which) {
     THIS;
-    const struct attribute *a = argc > which ? node_attribute(n, name_argument(ctx, argv[which])) : NULL;
+    const struct attribute *a = argc > which ? node_attribute(n, which ? name_in_space(ctx, n, argv[0], argv[1]) : name_argument(ctx, argv[0])) : NULL;
     return a ? new_text(ctx, a->value, a->length) : JS_NULL;
 }
 
 static JSValue has_attribute(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv, int which) {
     THIS;
-    return JS_NewBool(ctx, argc > which && node_attribute(n, name_argument(ctx, argv[which])));
+    return JS_NewBool(ctx, argc > which && node_attribute(n, which ? name_in_space(ctx, n, argv[0], argv[1]) : name_argument(ctx, argv[0])));
 }
 
 static int is_good_name(const char *name, size_t length) {
@@ -468,7 +513,7 @@ static JSValue set_attribute(JSContext *ctx, JSValueConst this, int argc, JSValu
 static JSValue remove_attribute(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv, int which) {
     THIS;
     if (argc > which)
-        change_attribute(n, name_argument(ctx, argv[which]), NULL, 0);
+        change_attribute(n, which ? name_in_space(ctx, n, argv[0], argv[1]) : name_argument(ctx, argv[0]), NULL, 0);
     return JS_UNDEFINED;
 }
 
@@ -593,23 +638,47 @@ static JSValue reflect(JSContext *ctx, JSValueConst this, int argc, JSValueConst
 }
 
 // Making new parts.
+FUNCTION(set_owner) {            // native.own(part, document)
+    (void)this, (void)argc;
+    engine_remember(ctx, argv[0], LIST_KINDS + OWNER, argv[1]);
+    return JS_UNDEFINED;
+}
+
+static int is_tag_name(const char *name, size_t length) {  // after a letter, hardly anything is wrong
+    const int is_free = length && is_letter(*name);
+    if (!is_free && !(length && (*name == ':' || *name == '_' || *name < 0)))
+        return 0;
+    for (size_t i = 0; i < length; i++)
+        if (is_free ? is_blank(name[i]) || !name[i] || name[i] == '/' || name[i] == '>' : name[i] >= 0 && !is_letter(name[i]) && !is_digit(name[i]) && !strchr("-.:_", name[i]))
+            return 0;
+    return 1;
+}
+
+static int fits_space(const char *name, const char *colon, const char *space) {  // whether a name can have that namespace
+    const int is_plain = !strcmp(name, "xmlns") || !strncmp(name, "xmlns:", 6), is_theirs = space && !strcmp(space, "http://www.w3.org/2000/xmlns/");
+    return (!colon || (space && *space)) && is_plain == is_theirs && (strncmp(name, "xml:", 4) || !strcmp(space, "http://www.w3.org/XML/1998/namespace"));
+}
+
 static JSValue create_element(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv, int has_space) {
-    (void)this;
     static const char *const spaces[] = { [SVG] = "http://www.w3.org/2000/svg", [MATH] = "http://www.w3.org/1998/Math/MathML" };
     if (argc <= has_space)
         return JS_ThrowTypeError(ctx, "%d arguments required, but only %d present.", has_space + 1, argc);
     size_t length;
-    const char *name = JS_ToCStringLen(ctx, &length, argv[has_space]), *space = has_space ? JS_ToCString(ctx, argv[0]) : NULL;
+    const char *name = JS_ToCStringLen(ctx, &length, argv[has_space]), *space = has_space && !JS_IsNull(argv[0]) && !JS_IsUndefined(argv[0]) ? JS_ToCString(ctx, argv[0]) : NULL;
     const char *colon = name && has_space ? memchr(name, ':', length) : NULL;  // like "svg:path"
     struct node *n = NULL;
     int language = !has_space || (space && !strcmp(space, "http://www.w3.org/1999/xhtml")) ? HTML : OTHER;
     for (int i = SVG; space && i <= MATH; i++)
         language = strcmp(space, spaces[i]) ? language : i;
     const char *start = colon && language != OTHER ? colon + 1 : name;
-    if (name && length && (is_letter(*start) || *start == '_' || *start < 0) && strcspn(start, " \n\t\r\f/><") == length - (start - name)) {
+    if (name && has_space && is_tag_name(name, length) && !fits_space(name, colon, space)) {
+        script_error(ctx, "NamespaceError", "This name can't have that namespace.");
+    } else if (name && is_tag_name(name, length) && is_tag_name(start, length - (start - name))) {
         n = node_make(ELEMENT);
         n->name = word_small(start, length - (start - name));
         n->space = language;
+        if (language == OTHER && space && *space)
+            node_set(n, W_SPACE, space, strlen(space));
         if (node_is(n, W_template))
             node_put(n, NULL, node_make(FRAGMENT));
         const JSValue is = argc > has_space + 1 && JS_IsObject(argv[has_space + 1]) ? JS_GetPropertyStr(ctx, argv[has_space + 1], "is") : JS_UNDEFINED;
@@ -625,13 +694,12 @@ static JSValue create_element(JSContext *ctx, JSValueConst this, int argc, JSVal
     JS_FreeCString(ctx, space);
     if (!n)
         return JS_EXCEPTION;
-    const JSValue value = object_of(ctx, n);
+    const JSValue value = made_by(ctx, this, object_of(ctx, n));
     change_give_classes(n);
     return value;
 }
 
 static JSValue create_text(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv, int kind) {
-    (void)this;
     size_t length = 0;
     const char *text = argc ? JS_ToCStringLen(ctx, &length, argv[0]) : "";
     if (!text)
@@ -640,12 +708,30 @@ static JSValue create_text(JSContext *ctx, JSValueConst this, int argc, JSValueC
     node_write(n, text, length);
     if (argc)
         JS_FreeCString(ctx, text);
-    return object_of(ctx, n);
+    return made_by(ctx, this, object_of(ctx, n));
 }
 
 static JSValue create_fragment(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
-    (void)this, (void)argc, (void)argv;
-    return object_of(ctx, node_make(FRAGMENT));
+    (void)argc, (void)argv;
+    return made_by(ctx, this, object_of(ctx, node_make(FRAGMENT)));
+}
+
+FUNCTION(create_doctype) {       // native.doctype(name, publicId)
+    (void)this, (void)argc;
+    size_t length, public_length;
+    const char *name = JS_ToCStringLen(ctx, &length, argv[0]), *public = JS_ToCStringLen(ctx, &public_length, argv[1]);
+    struct node *n = node_make(DOCTYPE);
+    n->name = name && length ? word_of(name, length) : W_NONE;
+    if (public)
+        node_write(n, public, public_length);
+    JS_FreeCString(ctx, name);
+    JS_FreeCString(ctx, public);
+    return object_of(ctx, n);
+}
+
+static JSValue get_public(JSContext *ctx, JSValueConst this) {
+    THIS;
+    return JS_NewString(ctx, n->kind == DOCTYPE && n->text ? n->text : "");
 }
 
 static JSValue create_document(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {  // from a text, without running its scripts
@@ -828,7 +914,7 @@ static JSValue get_part(JSContext *ctx, JSValueConst this, int name) {  // of a 
     THIS;
     struct page page = { .root = n };
     page_find_parts(&page);
-    struct node *found = name == W_html ? page.html : name == W_body ? page.body : NULL;
+    struct node *found = name == W_html ? page.html ? page.html : element_from(node_first(n), 0) : name == W_body ? page.body : NULL;
     for (struct node *c = name == W_head && page.html ? page.html->first : NULL; c && !found; c = c->after)
         found = node_is(c, W_head) ? c : NULL;
     for (struct node *c = name == W_NONE ? n->first : NULL; c && !found; c = c->after)
@@ -836,13 +922,23 @@ static JSValue get_part(JSContext *ctx, JSValueConst this, int name) {  // of a 
     return object_of(ctx, found);
 }
 
-static struct node *find_part_named(struct node *top, word name, int by_id) {
+// What document.login and window.login are: a part, or all with that name if there's more than one.
+static JSValue find_part_named(JSContext *ctx, struct node *top, word name, int in_window) {
+    struct node *found = NULL;
     for (struct node *n = top; n; n = node_next_seen(n, top)) {
-        const int has_window = node_is(n, W_img) || node_is(n, W_form) || node_is(n, W_embed) || node_is(n, W_object) || node_is(n, W_iframe);
-        if (n->kind == ELEMENT && ((by_id && n->id == name) || (has_window && has_name(n, name))))
-            return n;
+        if (!is_named_like(n, name, in_window))
+            continue;
+        if (found)
+            return list_named(ctx, top, name, in_window);
+        found = n;
     }
-    return NULL;
+    const JSValue value = found ? object_of(ctx, found) : JS_UNDEFINED, window = found && node_is(found, W_iframe) ? JS_GetPropertyStr(ctx, value, "contentWindow") : JS_UNDEFINED;
+    if (!JS_IsObject(window) || !found || (in_window && found->id == name)) {
+        JS_FreeValue(ctx, window);
+        return value;
+    }
+    JS_FreeValue(ctx, value);
+    return window;
 }
 
 // form.login, select[2] and document.login get you the part with that name.
@@ -853,8 +949,7 @@ static int find_named(JSContext *ctx, JSPropertyDescriptor *to, JSValueConst obj
         return 0;
     if (n->kind != DOCUMENT)     // a field with the name "action" comes before the action of the form
         return engine_found(ctx, to, list_field(ctx, object, name));
-    struct node *found = find_part_named(n, w, 0);
-    return found ? engine_found(ctx, to, object_of(ctx, found)) : 0;
+    return engine_found(ctx, to, find_part_named(ctx, n, w, 0));
 }
 
 static int names_of(JSContext *ctx, JSPropertyEnum **names, uint32_t *count, JSValueConst object) {
@@ -885,8 +980,7 @@ static JSClassID window_class;
 static int find_in_window(JSContext *ctx, JSPropertyDescriptor *to, JSValueConst object, JSAtom name) {
     (void)object;
     const word w = engine_index(name) < 0 ? engine_word(ctx, name) : W_NONE;
-    struct node *n = w ? find_part_named(now.page.root, w, 1) : NULL;
-    return n ? engine_found(ctx, to, object_of(ctx, n)) : 0;
+    return w ? engine_found(ctx, to, find_part_named(ctx, now.page.root, w, 1)) : 0;
 }
 
 static JSValue set_body(JSContext *ctx, JSValueConst this, JSValueConst value, int unused) {
@@ -1003,6 +1097,7 @@ const struct functions object_functions[] = {
     FUNCTIONS("Element CharacterData", JS_CGETSET_MAGIC_DEF("previousElementSibling", get_relative, NULL, BEFORE_ELEMENT),
               JS_CGETSET_MAGIC_DEF("nextElementSibling", get_relative, NULL, AFTER_ELEMENT)),
     FUNCTIONS("Document DocumentFragment", JS_CFUNC_DEF("getElementById", 1, get_by_id)),
+    FUNCTIONS("DocumentType", JS_CGETSET_DEF("publicId", get_public, NULL)),
     FUNCTIONS("Element", JS_CGETSET_MAGIC_DEF("tagName", get_name, NULL, 0), JS_CGETSET_MAGIC_DEF("localName", get_name, NULL, 1),
               JS_CGETSET_DEF("namespaceURI", get_space, NULL), JS_CFUNC_MAGIC_DEF("getAttribute", 1, get_attribute, 0),
               JS_CFUNC_MAGIC_DEF("setAttribute", 2, set_attribute, 0), JS_CFUNC_MAGIC_DEF("hasAttribute", 1, has_attribute, 0),
@@ -1019,7 +1114,7 @@ const struct functions object_functions[] = {
               JS_CFUNC_MAGIC_DEF("createElement", 1, create_element, 0), JS_CFUNC_MAGIC_DEF("createElementNS", 2, create_element, 1),
               JS_CFUNC_MAGIC_DEF("createTextNode", 1, create_text, TEXT), JS_CFUNC_MAGIC_DEF("createComment", 1, create_text, REMARK),
               JS_CFUNC_DEF("createDocumentFragment", 0, create_fragment)),
-    FUNCTIONS("native", JS_CFUNC_DEF("attributeAt", 2, attribute_at), JS_CFUNC_DEF("reflect", 3, reflect), JS_CFUNC_DEF("fragment", 2, make_fragment), JS_CFUNC_DEF("document", 1, create_document),
+    FUNCTIONS("native", JS_CFUNC_DEF("attributeAt", 2, attribute_at), JS_CFUNC_DEF("own", 2, set_owner), JS_CFUNC_DEF("doctype", 2, create_doctype), JS_CFUNC_DEF("reflect", 3, reflect), JS_CFUNC_DEF("fragment", 2, make_fragment), JS_CFUNC_DEF("document", 1, create_document),
               JS_CFUNC_DEF("looks", 3, set_proto), JS_CFUNC_DEF("kind", 1, get_kind_of), JS_CFUNC_DEF("names", 0, make_names),
               JS_CFUNC_DEF("define", 1, define), JS_CFUNC_DEF("custom", 2, make_custom),
               JS_CFUNC_DEF("setWrong", 2, set_wrong)),

@@ -278,12 +278,7 @@ static void run(struct run r) {
             module_run(r.module);
         end_script();
     } else if (r.file && can_run(r.file)) {
-        size_t length;                       // it can be written with other characters than UTF-8
-        struct chunk *chunk = chunk_new(r.file->size), *before = read_into(chunk);
-        const char *text = html_clean(r.file->data, r.file->size, &length);
-        read_into(before);
-        run_text(&r, text, length, r.file->address);
-        chunk_leave(chunk);
+        run_text(&r, (const char *)r.file->data, r.file->size, r.file->address);
     } else if (!r.file) {
         const size_t length = node_text_length(r.node);
         char *text = heap_take(length + 1);
@@ -387,9 +382,17 @@ void scripts_leave(void) {
 int scripts_are_reading(void) { return reader != NULL; }
 
 static void look_at_new(void) {  // everything that has been read since the last time
+    changes_tell_new();
     change_give_classes(now.page.root);
     loads_look(now.page.root);
     slots_look_everywhere();
+}
+
+static struct node *read_more(void) {  // up to the next script
+    changes_listen(1);
+    struct node *script = html_go_on(reader);
+    changes_listen(0);
+    return script;
 }
 
 // document.write(). What a script writes is there right away. Once the page is complete, that makes a new one.
@@ -403,7 +406,7 @@ void script_write(const char *text, size_t length) {
     }
     html_write(reader, text, length);
     while (!blocker.node) {
-        struct node *script = html_go_on(reader);
+        struct node *script = read_more();
         now.page = *html_page(reader);
         news |= STYLES_TOO | PLACES | TITLE;
         look_at_new();
@@ -440,7 +443,7 @@ static int has_handlers(void) {  // things like onclick, which need the engine e
 }
 
 static void read_on(void) {
-    struct node *script = html_go_on(reader);
+    struct node *script = read_more();
     const char *base = now.page.base;
     now.page = *html_page(reader);
     if (now.page.base && now.page.base != base)

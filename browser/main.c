@@ -137,7 +137,7 @@ static void set_target(void) {   // what :target means in the page's styles
     news |= css_asks_for_target ? LOOKS : 0;
 }
 
-static void show_page(const uint8_t *data, size_t size, const char *address) {
+static void show_page(const uint8_t *data, size_t size, const char *address, const char *type) {
     is_leaving = 1;
     scripts_leave();
     is_leaving = 0;
@@ -154,7 +154,7 @@ static void show_page(const uint8_t *data, size_t size, const char *address) {
     is_new = 1;
     goes_on_at = 0;
     opened_at = now_is();
-    page_open(data, size, address);
+    page_open(data, size, address, type);
     set_target();
 }
 
@@ -171,7 +171,7 @@ static void show_text(const char *format, const char *a, const char *b) {
     const int length = snprintf(text, sizeof text, format, clean[0], clean[1]);
     char address[ADDRESS_ROOM];
     snprintf(address, sizeof address, "%.*s", (int)strcspn(visits[visit].address, "#"), visits[visit].address);
-    show_page((const uint8_t *)text, length, address);
+    show_page((const uint8_t *)text, length, address, "charset=utf-8");
 }
 
 // From now on, nobody types an address or waits for another page any more.
@@ -262,7 +262,7 @@ static void go_to_visit(int to) {
     *part = 0;
     if (!to) {
         open_page = visits[0].page;
-        show_page(start_page, start_page_end - start_page, "");
+        show_page(start_page, start_page_end - start_page, "", "charset=utf-8");
         return;
     }
     set_address(visits[to].address);
@@ -358,7 +358,7 @@ static void show_other_part(void) {  // or the start of the page
 static void follow(const char *to) {
     char address[ADDRESS_ROOM];
     memcpy(address, now.base, sizeof address);
-    if (!follow_link(address, to))
+    if (!page_follow(address, to))
         return;
     const int is_same = strchr(to, '#') && !strcmp(address, now.address);
     add_part(address, to);
@@ -484,17 +484,17 @@ static void take_page(void) {
     if (!size) {
         show_text("<title>%s</title>" LOOK "<h1>There's nothing on this page</h1><p>The website only says: %s", status, status);
     } else if (starts(type, "text/html") || starts(type, "application/xhtml") || !*type) {
-        show_page(data + fetched.body, size, fetched.address);
+        show_page(data + fetched.body, size, fetched.address, type);
     } else if (starts(type, "image/")) {
         show_text("<title>%s</title><body style='margin:0;background:#111'><img alt=\"RYGAN can't show this kind of picture\" src=\"%s\" "
                   "style='display:block;margin:auto;max-width:100%%;color:#eee'>", fetched.address, fetched.address);
     } else if (starts(type, "text/") || starts(type, "application/json") || starts(type, "application/xml")) {
-        show_page((const uint8_t *)"<body>", 6, fetched.address);
+        show_page((const uint8_t *)"<body>", 6, fetched.address, type);
         while (scripts_go_on())
             ;
         struct node *pre = node_new(ELEMENT), *text = node_new(TEXT);
         pre->name = W_pre;
-        text->text = html_clean(data + fetched.body, size, &text->length);
+        text->text = html_clean(data + fetched.body, size, encoding_of(data + fetched.body, size, type, 0, -1), &text->length);
         node_put(pre, NULL, text);
         node_put(now.page.body, NULL, pre);
         news |= STYLES_TOO | PLACES;
@@ -522,6 +522,11 @@ static void take_file(int order) {
         }
         fetched.size -= fetched.body;
         memmove(data, data + fetched.body, fetched.size + 1);
+        if (f->kind == SCRIPTS || f->kind == STYLES) {
+            uint8_t *text = (uint8_t *)text_read(data, fetched.size, encoding_of(data, fetched.size, type, 0, now.encoding), &fetched.size);
+            free(data);
+            data = text;
+        }
     }
     page_take(f, data, fetched.size);
     news |= f->kind == STYLES ? STYLES_TOO : f->kind == PICTURES ? PLACES : PAINT;  // the bar at the top shows how many there are
@@ -1144,7 +1149,7 @@ int main(int count, char **words) {
         drop_page_data();
         show_text("<title>That didn't work</title>" LOOK "<h1>This page is too much for RYGAN's browser</h1><p>%s", problem, "");
     } else {
-        show_page(start_page, start_page_end - start_page, "");
+        show_page(start_page, start_page_end - start_page, "", "charset=utf-8");
         for (int i = 1; i < count; i++) {
             edit_put(&typed, " ", i > 1);
             edit_put(&typed, words[i], strlen(words[i]));

@@ -259,7 +259,7 @@ static struct node *copy_one(const struct node *node) {
     if (node->text)
         node_write(copy, node->text, node->kind == DOCTYPE ? strlen(node->text) : node->length);
     for (int i = 0; i < node->attribute_count; i++)
-        if (!is_hidden_attribute(node->attributes[i].name))
+        if (!is_hidden_attribute(node->attributes[i].name) || node->attributes[i].name == W_SPACE)
             node_set(copy, node->attributes[i].name, node->attributes[i].value, node->attributes[i].length);
     return copy;
 }

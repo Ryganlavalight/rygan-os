@@ -1,8 +1,5 @@
 
 // Bytes, texts and files, and copies of all kinds of values.
-const encodings_of = { 'utf-8': 'utf-8 utf8 unicode-1-1-utf-8 unicode11utf8 unicode20utf8 x-unicode20utf8', 'utf-16le': 'utf-16le utf-16 ucs-2 unicode iso-10646-ucs-2 unicodefeff csunicode',
-    'utf-16be': 'utf-16be unicodefffe', 'windows-1252': 'windows-1252 latin1 iso-8859-1 iso8859-1 iso88591 iso_8859-1 l1 ascii us-ascii cp1252 cp819 x-cp1252 ansi_x3.4-1968' };
-const middleOfLatin = '\u20ac\x81\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\x8d\u017d\x8f\x90\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\x9d\u017e\u0178';
 const isView = value => ArrayBuffer.isView(value), isBuffer = value => value instanceof ArrayBuffer;
 const bytesIn = value => isBuffer(value) ? new Uint8Array(value) : isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     : (() => { throw new TypeError("The provided value is not of type '(ArrayBuffer or ArrayBufferView)'."); })();
@@ -34,8 +31,8 @@ class TextEncoder {
 }
 class TextDecoder {
     constructor(label = 'utf-8', { fatal = false, ignoreBOM = false } = {}) {
-        const name = `${label}`.trim().toLowerCase(), encoding = keys(encodings_of).find(one => encodings_of[one].split(' ').includes(name));
-        if (!encoding)
+        const encoding = native.encoding(`${label}`)?.toLowerCase();
+        if (!encoding || encoding === 'replacement')
             throw new RangeError(`Failed to construct 'TextDecoder': The encoding label provided ('${label}') is invalid.`);
         assign(store(this), { encoding, fatal: !!fatal, ignoreBOM: !!ignoreBOM, rest: null, isGoing: false });
     }
@@ -49,8 +46,10 @@ class TextDecoder {
             bytes = joinBytes([data.rest, bytes]);
         if (encoding === 'utf-8') {
             [text, left] = native.fromBytes(bytes, fatal, !!stream);
-        } else if (encoding === 'windows-1252') {
-            text = Array.from(bytes, byte => byte >= 128 && byte < 160 ? middleOfLatin[byte - 128] : String.fromCharCode(byte)).join('');
+        } else if (!encoding.startsWith('utf-16')) {
+            text = native.decode(bytes, encoding);
+            if (fatal && text.includes('\ufffd'))
+                text = undefined;
         } else {
             const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), codes = [];
             for (let i = 0; i + 1 < bytes.length; i += 2)

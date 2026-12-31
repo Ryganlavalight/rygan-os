@@ -2,16 +2,19 @@
 // Addresses, the way browsers read them: https://name:password@host:port/path?query#hash
 const usualPorts = { 'http:': '80', 'https:': '443', 'ws:': '80', 'wss:': '443', 'ftp:': '21', 'file:': '' };
 const isSpecial = scheme => hasOwn(usualPorts, scheme);
-const encoder = text => native.bytes(text);                     // as UTF-8
 const percent = byte => (byte < 16 ? '%0' : '%') + byte.toString(16).toUpperCase();
-function encode(text, signs) {  // those signs, and all that aren't usual letters, get numbers
+function encode(text, signs, isOnPage) {  // those signs, and all that aren't usual letters, get numbers. A page can have its own numbers for some
     let done = '';
-    for (const c of text)
+    for (const c of text) {
+        const byte = c > '\x7f' && isOnPage ? native.encode(c) : 0;
         if (c > ' ' && c < '\x7f' && !signs.includes(c))
             done += c;
+        else if (byte)
+            done += byte > 0 ? percent(byte) : `%26%23${c.codePointAt(0)}%3B`;
         else
-            for (const byte of encoder(c))
-                done += percent(byte);
+            for (const one of native.bytes(c))
+                done += percent(one);
+    }
     return done;
 }
 const inHash = '"<>`', inQuery = '"#<>', inPath = '"#<>?^`{}', inName = '"#<>?^`{}/:;=@[\\]|';
@@ -128,7 +131,7 @@ function readPath(text, scheme, before = []) {
 }
 
 // Returns null if the text is no address. `base` is one that has been read already.
-function readURL(text, base = null) {
+function readURL(text, base = null, isOnPage = false) {
     text = text.replace(/^[\0-\x20]+|[\0-\x20]+$/g, '').replace(/[\t\n\r]/g, '');
     const hashAt = text.indexOf('#'), hash = hashAt < 0 ? null : encode(text.slice(hashAt + 1), inHash);
     if (hashAt >= 0)
@@ -139,7 +142,7 @@ function readURL(text, base = null) {
         return null;
     const special = isSpecial(url.scheme);
     if (queryAt >= 0 && queryAt > (found ? found[0].length - 1 : -1)) {
-        url.query = encode(text.slice(queryAt + 1), special ? inQuery + "'" : inQuery);
+        url.query = encode(text.slice(queryAt + 1), special ? inQuery + "'" : inQuery, isOnPage && special);
         text = text.slice(0, queryAt);
     }
     let rest = found ? text.slice(found[0].length) : text;
@@ -198,7 +201,7 @@ function readURL(text, base = null) {
 const encodeOpaque = (text, url) => {
     let done = '';
     for (const c of text)
-        done += c >= ' ' && c < '\x7f' ? c : [...encoder(c)].map(percent).join('');
+        done += c >= ' ' && c < '\x7f' ? c : [...native.bytes(c)].map(percent).join('');
     return url.query === null && url.hash === null ? done.replace(/ +$/, '') : done.replace(/ $/, '%20');
 };
 
@@ -327,7 +330,7 @@ const formPart = text => {
         if (/[a-zA-Z0-9*\-._]/.test(c))
             done += c;
         else
-            done += c === ' ' ? '+' : [...encoder(c)].map(percent).join('');
+            done += c === ' ' ? '+' : [...native.bytes(c)].map(percent).join('');
     return done;
 };
 const writeForm = list => list.map(([name, value]) => `${formPart(name)}=${formPart(value)}`).join('&');
@@ -388,7 +391,7 @@ defineProperty(window, 'webkitURL', { value: URL, writable: true, configurable: 
 
 // Attributes that are links. What a script gets is a whole address.
 const linkOf = (element, name) => {
-    const text = getAttribute(element, name), url = text === null ? null : readURL(text, readURL(document.baseURI));
+    const text = getAttribute(element, name), url = text === null ? null : readURL(text, readURL(document.baseURI), !native.encoding().startsWith('UTF'));
     return url ? writeURL(url) : text ?? '';
 };
 for (const [proto, names] of withLinks)
@@ -398,7 +401,7 @@ for (const [proto, names] of withLinks)
     }
 
 // Links have the same parts.
-const urlOfLink = link => hasAttribute(link, 'href') ? readURL(getAttribute(link, 'href'), readURL(document.baseURI)) : null;
+const urlOfLink = link => hasAttribute(link, 'href') ? readURL(getAttribute(link, 'href'), readURL(document.baseURI), !native.encoding().startsWith('UTF')) : null;
 for (const kind of [html.HTMLAnchorElement, html.HTMLAreaElement])
     show(kind.prototype, addressParts(urlOfLink, (link, url) => setAttribute(link, 'href', writeURL(url))),
          { get origin() { const url = urlOfLink(this); return url ? originOf(url) : ''; }, toString() { return this.href; } });

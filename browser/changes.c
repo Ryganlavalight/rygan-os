@@ -3,7 +3,7 @@
 #include "script.h"
 
 int is_watched;
-static LIST(struct node *) new_scripts;
+static LIST(struct node *) new_scripts, came;
 
 // Elements that a page has made itself, like <my-menu>. Each of them wants to know when it comes, goes or changes, once that's
 // complete. js/watch.js does the rest.
@@ -11,7 +11,7 @@ static LIST(word) own_names;     // of all kinds of them
 struct reaction { struct node *node; const char *function; };  // NULL if it has no class yet, because the page was too late
 static LIST(struct reaction) reactions;
 
-void changes_forget(void) { new_scripts.count = own_names.count = reactions.count = is_watched = 0; }
+void changes_forget(void) { new_scripts.count = came.count = own_names.count = reactions.count = is_watched = 0; }
 void change_define(word name) { ADD(&own_names) = name; }
 
 static int needs_class(const struct node *n) {
@@ -118,6 +118,19 @@ static JSValue objects_from(struct node *from, const struct node *until) {  // a
 static void tell(const char *kind, struct node *node, JSValue a, JSValue b, struct node *before, struct node *after) {
     if (is_watched)
         script_tell(HOOK_changed, 6, (JSValue[]){ JS_NewString(scripts, kind), object_of(scripts, node), a, b, object_of(scripts, before), object_of(scripts, after) });
+}
+
+// What the page itself brings while it's read, not a script.
+static void note_new(struct node *n) { ADD(&came) = n; }
+void changes_listen(int is_reading) { html_came = is_reading && is_watched ? note_new : NULL; }
+
+void changes_tell_new(void) {
+    for (size_t i = 0; i < came.count; i++) {
+        struct node *n = came.items[i], *before = n->before && n->before->kind != FRAGMENT ? n->before : NULL;
+        if (n->parent && n->parent->kind != FRAGMENT)
+            tell("childList", n->parent, list_fixed(scripts, &n, 1), JS_UNDEFINED, before, NULL);
+    }
+    came.count = 0;
 }
 
 static void run_new_scripts(void) {

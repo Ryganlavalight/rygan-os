@@ -163,7 +163,16 @@ const walkerFor = (kind, root, shows, filter) => {
 
 // A range has a node and a place in it for its start and for its end.
 // shortcut: these don't move along when a script changes the page around them, only make them do that if a page needs it
-const lengthOf = node => nodeKind(node) === 3 || nodeKind(node) === 8 ? node.data.length : node.childNodes.length;
+const lengthOf = node => nodeKind(node) === 3 || nodeKind(node) === 8 ? node.data.length : nodeKind(node) === 10 ? 0 : node.childNodes.length;
+const isTogether = (a, b) => a.getRootNode() === b.getRootNode();
+const checkPlace = (node, offset) => {   // like in other browsers
+    if (!nodeKind(node))
+        throw new TypeError("parameter 1 is not of type 'Node'.");
+    if (nodeKind(node) === 10)
+        fail('InvalidNodeTypeError', "The node provided is of type '#doctype'.");
+    return offset >>> 0 > lengthOf(node) ? fail('IndexSizeError', `There is no child at offset ${offset >>> 0}.`) : offset >>> 0;
+};
+const parentFor = node => parentOf(node) ?? fail('InvalidNodeTypeError', 'the given Node has no parent.');
 const comparePlaces = (a, i, b, j) => {  // -1, 0 or 1
     if (a === b)
         return Math.sign(i - j);
@@ -205,24 +214,36 @@ class Range extends AbstractRange {
     }
     setStart(node, offset) { putEdge(this, 'start', node, offset); }
     setEnd(node, offset) { putEdge(this, 'end', node, offset); }
-    setStartBefore(node) { this.setStart(parentOf(node), listIndex(parentOf(node).childNodes, node)); }
-    setStartAfter(node) { this.setStart(parentOf(node), listIndex(parentOf(node).childNodes, node) + 1); }
-    setEndBefore(node) { this.setEnd(parentOf(node), listIndex(parentOf(node).childNodes, node)); }
-    setEndAfter(node) { this.setEnd(parentOf(node), listIndex(parentOf(node).childNodes, node) + 1); }
+    setStartBefore(node) { this.setStart(parentFor(node), listIndex(parentOf(node).childNodes, node)); }
+    setStartAfter(node) { this.setStart(parentFor(node), listIndex(parentOf(node).childNodes, node) + 1); }
+    setEndBefore(node) { this.setEnd(parentFor(node), listIndex(parentOf(node).childNodes, node)); }
+    setEndAfter(node) { this.setEnd(parentFor(node), listIndex(parentOf(node).childNodes, node) + 1); }
     collapse(toStart = false) { const data = store(this); if (toStart) data.end = data.start; else data.start = data.end; }
     selectNode(node) {
         this.setStartBefore(node);
         this.setEndAfter(node);
     }
-    selectNodeContents(node) { assign(store(this), { start: [node, 0], end: [node, lengthOf(node)] }); }
+    selectNodeContents(node) {
+        checkPlace(node, 0);
+        assign(store(this), { start: [node, 0], end: [node, lengthOf(node)] });
+    }
     compareBoundaryPoints(how, other) {
-        const [mine, theirs] = [['start', 'start'], ['end', 'start'], ['end', 'end'], ['start', 'end']][how] ?? fail('NotSupportedError', 'The comparison method is not one of the four.');
+        const [mine, theirs] = [['start', 'start'], ['end', 'start'], ['end', 'end'], ['start', 'end']][how & 65535] ?? fail('NotSupportedError', 'The comparison method is not one of the four.');
+        if (!isTogether(this.startContainer, other.startContainer))
+            fail('WrongDocumentError', 'The two Ranges are not in the same tree.');
         return comparePlaces(...store(this)[mine], ...store(other)[theirs]);
     }
-    comparePoint(node, offset) { return comparePlaces(node, offset, ...store(this).start) < 0 ? -1 : comparePlaces(node, offset, ...store(this).end) > 0 ? 1 : 0; }
-    isPointInRange(node, offset) { return node.getRootNode() === this.startContainer.getRootNode() && this.comparePoint(node, offset) === 0; }
+    comparePoint(node, offset) {
+        if (nodeKind(node) && !isTogether(node, this.startContainer))
+            fail('WrongDocumentError', 'The node provided and the Range are not in the same tree.');
+        offset = checkPlace(node, offset);
+        return comparePlaces(node, offset, ...store(this).start) < 0 ? -1 : comparePlaces(node, offset, ...store(this).end) > 0 ? 1 : 0;
+    }
+    isPointInRange(node, offset) { return (!nodeKind(node) || isTogether(node, this.startContainer)) && this.comparePoint(node, offset) === 0; }
     intersectsNode(node) {
         const parent = parentOf(node);
+        if (!isTogether(node, this.startContainer))
+            return false;
         if (!parent)
             return true;
         const at = listIndex(parent.childNodes, node);
@@ -249,21 +270,22 @@ class Range extends AbstractRange {
     extractContents() { return takeContents(this, 'extract'); }
     cloneContents() { return takeContents(this, 'clone'); }
     insertNode(node) {
-        let { startContainer: parent, startOffset: at } = this, before;
-        if (isText(parent)) {
-            before = at < parent.data.length ? parent.splitText(at) : parent.nextSibling;
-            parent = parentOf(parent);
-        } else {
-            before = parent.childNodes[at] ?? null;
-        }
-        const count = nodeKind(node) === 11 ? node.childNodes.length : 1, isEmpty = this.collapsed;
+        const { startContainer: start, startOffset: at, collapsed: isEmpty } = this, parent = isText(start) ? parentOf(start) : start;
+        if (nodeKind(start) === 8 || !parent || start === node || node.contains(parent))
+            fail('HierarchyRequestError', 'The node cannot be inserted here.');
+        let before = isText(start) ? start.splitText(at) : start.childNodes[at] ?? null;
         if (before === node)
             before = node.nextSibling;
         parent.insertBefore(node, before);
         if (isEmpty)
-            this.setEnd(parent, (before ? listIndex(parent.childNodes, before) : parent.childNodes.length - count) + (before ? 0 : count));
+            this.setEnd(parent, before ? listIndex(parent.childNodes, before) : parent.childNodes.length);
     }
     surroundContents(node) {
+        const { startContainer: start, endContainer: end } = this;
+        if ((isText(start) ? parentOf(start) : start) !== (isText(end) ? parentOf(end) : end))
+            fail('InvalidStateError', 'The Range has partially selected a non-Text node.');
+        if ([9, 10, 11].includes(nodeKind(node)))
+            fail('InvalidNodeTypeError', `The node provided is of type '${node.nodeName}'.`);
         const inside = this.extractContents();
         node.replaceChildren();
         this.insertNode(node);
@@ -304,12 +326,8 @@ class Range extends AbstractRange {
         defineProperty(place, name, { value, enumerable: true });
 });
 function putEdge(range, edge, node, offset) {
-    if (!nodeKind(node))
-        throw new TypeError("parameter 1 is not of type 'Node'.");
-    if (offset > lengthOf(node) || offset < 0)
-        fail('IndexSizeError', `There is no child at offset ${offset}.`);
     const data = store(range);
-    data[edge] = [node, offset >>> 0];
+    data[edge] = [node, checkPlace(node, offset)];
     if (data.start[0].getRootNode() !== data.end[0].getRootNode() || comparePlaces(...data.start, ...data.end) > 0)
         data[edge === 'start' ? 'end' : 'start'] = data[edge];
 }
@@ -371,21 +389,34 @@ class Selection {
     get type() { return !store(this).range ? 'None' : this.isCollapsed ? 'Caret' : 'Range'; }
     get direction() { return this.isCollapsed ? 'none' : store(this).isBack ? 'backward' : 'forward'; }
     getRangeAt(index) { return index === 0 && store(this).range || fail('IndexSizeError', `${index} is not a valid index.`); }
-    addRange(range) { if (!store(this).range) markRange(range); }
-    removeRange(range) { if (store(this).range === range) markRange(null); }
+    addRange(range) { if (!store(this).range && isTogether(range.startContainer, document)) markRange(range); }
+    removeRange(range) { if (store(this).range === range) markRange(null); else fail('NotFoundError', 'The given range is not in the selection.'); }
     removeAllRanges() { markRange(null); }
     empty() { markRange(null); }
     collapse(node, offset = 0) {
         const range = node ? new Range() : null;
+        if (node && (checkPlace(node, offset), !isTogether(node, document)))
+            return;
         range?.setStart(node, offset);
         range?.collapse(true);
         markRange(range);
     }
     setPosition(node, offset) { this.collapse(node, offset); }
-    collapseToStart() { this.collapse(this.getRangeAt(0).startContainer, this.getRangeAt(0).startOffset); }
-    collapseToEnd() { this.collapse(this.getRangeAt(0).endContainer, this.getRangeAt(0).endOffset); }
-    extend(node, offset = 0) { this.setBaseAndExtent(this.anchorNode, this.anchorOffset, node, offset); }
+    collapseToStart() { this.collapse(markedRange().startContainer, markedRange().startOffset); }
+    collapseToEnd() { this.collapse(markedRange().endContainer, markedRange().endOffset); }
+    extend(node, offset = 0) {
+        checkPlace(node, offset);
+        if (!isTogether(node, document))
+            return;
+        markedRange();
+        this.setBaseAndExtent(this.anchorNode, this.anchorOffset, node, offset);
+    }
     setBaseAndExtent(from, start, to, end) {
+        if (!from || !to)
+            return this.removeAllRanges();
+        start = checkPlace(from, start), end = checkPlace(to, end);
+        if (!isTogether(from, document) || !isTogether(to, document))
+            return;
         const range = new Range(), isBack = comparePlaces(from, start, to, end) > 0;
         range.setStart(...isBack ? [to, end] : [from, start]);
         range.setEnd(...isBack ? [from, start] : [to, end]);
@@ -405,6 +436,7 @@ class Selection {
     toString() { return store(this).range && !this.isCollapsed ? store(this).range.toString() : native.selected(); }
 }
 const selection = create(Selection.prototype);
+const markedRange = () => store(selection).range ?? fail('InvalidStateError', 'There is no selection.');
 let isTelling = false;
 function markRange(range, isBack = false) {
     assign(store(selection), { range, isBack });
@@ -439,9 +471,7 @@ show(Document.prototype, {
 const entityTexts = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 const plainXML = text => text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (all, hex, number, name) => name ? entityTexts[name] ?? all : String.fromCodePoint(parseInt(hex ?? number, hex ? 16 : 10)));
 function readXML(text) {
-    const made = native.document(''), spaces = [{}];
-    made.replaceChildren();
-    Object.setPrototypeOf(made, XMLDocument.prototype);
+    const made = plainDocument(XMLDocument.prototype, 'application/xml'), spaces = [{}];
     let parent = made;
     for (const [all, comment, data, tag, attributes, isClosed, end, plain] of text.matchAll(/<!--([^]*?)-->|<!\[CDATA\[([^]*?)\]\]>|<\?[^]*?\?>|<!DOCTYPE[^>[]*(?:\[[^\]]*\])?[^>]*>|<([^\s/>!?]+)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>|<\/([^\s>]+)\s*>|([^<]+)/gi)) {
         if (comment !== undefined) {

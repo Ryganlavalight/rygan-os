@@ -444,11 +444,19 @@ static struct spot spot_in(struct reader *r, struct node *target) {
     return (struct spot){ target, NULL };
 }
 
+void (*html_came)(struct node *node);
+
+static void put_at(struct spot spot, struct node *node) {
+    node_put(spot.parent, spot.before, node);
+    if (html_came)
+        html_came(node);
+}
+
 static void put_new(struct reader *r, struct node *node, struct node *target) {
     struct spot spot = spot_in(r, target);
     if (r->depth >= DEEPEST && spot.parent->parent && node->kind == ELEMENT)
         spot = (struct spot){ spot.parent->parent, NULL };
-    node_put(spot.parent, spot.before, node);
+    put_at(spot, node);
 }
 
 static struct attribute *copy_list(const struct attribute *list, int count) {
@@ -527,14 +535,14 @@ static void add_text(struct reader *r, char *text, size_t length) {
     struct node *n = node_new(TEXT);
     n->text = text;
     n->length = length;
-    node_put(spot.parent, spot.before, n);
+    put_at(spot, n);
 }
 
 static void add_note(const struct token *t, struct spot spot) {
     struct node *n = node_new(REMARK);
     n->text = pool_copy(read_pool(), t->text, t->length);
     n->length = t->length;
-    node_put(spot.parent, spot.before, n);
+    put_at(spot, n);
 }
 
 static void read_raw(struct reader *r, const struct token *t, int codes) {
@@ -1897,48 +1905,16 @@ struct node *html_read_part(struct node *context, const char *text, size_t lengt
     return result;
 }
 
-// Whether all of it is UTF-8. Most pages are.
-static int is_utf8(const uint8_t *data, size_t size) {
-    for (size_t i = 0; i < size;) {
-        const int more = data[i] < 0x80 ? 0 : data[i] >= 0xc2 && data[i] < 0xe0 ? 1 : (data[i] & 0xf0) == 0xe0 ? 2
-                         : data[i] >= 0xf0 && data[i] < 0xf5 ? 3 : -1;
-        if (more < 0)
-            return 0;
-        if (i + more >= size)
-            return 1;  // the end is missing, and that's all
-        for (int j = 1; j <= more; j++)
-            if ((data[i + j] & 0xc0) != 0x80)
-                return 0;
-        i += more + 1;
-    }
-    return 1;
-}
-
-char *html_clean(const uint8_t *data, size_t size, size_t *length) {
-    static const uint16_t windows[32] = {  // what Windows had from 128 on. The others are the same as in Unicode
-        0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f,
-        0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178,
-    };
-    if (size >= 3 && data[0] == 0xef && data[1] == 0xbb && data[2] == 0xbf)
-        data += 3, size -= 3;
-    const int utf8 = is_utf8(data, size);
-    size_t old = 0;
-    for (size_t i = 0; i < size; i++)
-        old += data[i] >= 0x80;
-    char *text = pool_take(read_pool(), size + old * 2 + 1), *to = text;
-    for (size_t i = 0; i < size; i++) {
-        const uint8_t c = data[i];
-        if (c == '\r') {
+char *html_clean(const uint8_t *data, size_t size, int encoding, size_t *length) {
+    char *plain = text_read(data, size, encoding, &size), *text = pool_take(read_pool(), size + 1), *to = text;
+    for (size_t i = 0; plain && i < size; i++)
+        if (plain[i] == '\r') {
             *to++ = '\n';
-            i += i + 1 < size && data[i + 1] == '\n';
-        } else if (!c) {
-            continue;
-        } else if (c < 0x80 || utf8) {
-            *to++ = c;
-        } else {
-            to += write_utf8(to, c < 0xa0 ? windows[c - 0x80] : c);
+            i += i + 1 < size && plain[i + 1] == '\n';
+        } else if (plain[i]) {
+            *to++ = plain[i];
         }
-    }
+    free(plain);
     *length = to - text;
     return text;
 }

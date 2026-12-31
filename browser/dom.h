@@ -50,9 +50,9 @@ struct node {
     struct chunk *looks;         // the one for hints and own_style, once a script has changed them. NULL if they're where the part is
     void *object;                // what scripts see of it, or NULL as long as none did, see objects.c
 };
-// Two attributes are only for styles, and nobody else sees them: MOVED is what a part's animations lead to, and STATES what
-// it says about itself, for :state(). The attributes of pages always have small letters.
-static inline int is_hidden_attribute(word name) { return name == W_MOVED || name == W_STATES; }
+// Three attributes stay inside of the browser: MOVED is what a part's animations lead to, STATES what it says about itself, for
+// :state(), and SPACE the namespace of a part in an unknown language. The attributes of pages always have small letters.
+static inline int is_hidden_attribute(word name) { return name == W_MOVED || name == W_STATES || name == W_SPACE; }
 enum { HOVERED = 1, CHECKED = 2, VISITED = 4, FOCUSED = 8,  // it gets the keys
        FOCUS_SEEN = 16,          // and has a line around it that shows that
        FOCUS_IN = 32,            // it, or something in it
@@ -100,12 +100,23 @@ struct node *html_read_part(struct node *context, const char *text, size_t lengt
 // The same step by step, because scripts run as soon as they're complete, and only see what's in front of them.
 struct reader *html_start(struct node *root, char *text, size_t length, int scripts);  // the root is an empty DOCUMENT, or NULL for a new one
 struct node *html_go_on(struct reader *r);           // reads up to the end of the next script, and returns that. NULL if there's no more
+extern void (*html_came)(struct node *node);         // someone who wants to know about each new part of the page, or NULL
 const struct page *html_page(struct reader *r);      // as far as it's there
 void html_write(struct reader *r, const char *text, size_t length);  // what a script writes comes next
 struct node *html_read_whole(const char *text, size_t length);  // another page, for a script that looks something up in there. Returns a DOCUMENT
 struct input *html_stop(struct reader *r, struct input *stop);  // where the script writes: NULL before each one, and later what it was before
 struct node *html_look_ahead(struct reader *r);      // the next <script> or <link> that isn't on the page yet, or NULL
-char *html_clean(const uint8_t *data, size_t size, size_t *length);  // any page as UTF-8, with room for a 0 at its end
+char *html_clean(const uint8_t *data, size_t size, int encoding, size_t *length);  // any page as UTF-8, with room for a 0 at its end
+
+// encodings.c. How texts were written that aren't UTF-8.
+enum { UTF8, UTF16, UTF16_BIG, NO_TEXT, OWN_SIGNS, WINDOWS };  // the first ones of all that it knows
+int encoding_named(const char *name, size_t length);  // -1 if there's none with that name
+const char *encoding_name(int encoding);
+// What a file or its website says. If nobody says anything and it isn't UTF-8, it's the usual one, or a guess if that's -1.
+int encoding_of(const uint8_t *data, size_t size, const char *type, int is_page, int usual);
+char *text_read(const uint8_t *data, size_t size, int encoding, size_t *length);  // as UTF-8, for free(), with a 0 at its end. NULL if there isn't enough memory
+int is_whole_letter(const uint8_t *at, size_t left, size_t *length);  // the next one of a text in UTF-8: 1, or 0 if it makes no sense, or -1 if it isn't complete
+int encoding_byte(int encoding, uint32_t letter);  // the sign for a letter, or -1 if there's none
 
 // nodes.c
 extern uint32_t page_version;    // another number whenever something in a tree has changed

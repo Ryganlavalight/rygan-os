@@ -1,8 +1,8 @@
 
 // The document, and what belongs to its window.
 class Document extends Node {
-    constructor() { return native.document('<!doctype html><html><head></head><body></body></html>'); }
-    get title() { return (this.querySelector('title')?.textContent ?? '').trim().replace(/[ \t\n\r\f]+/g, ' '); }
+    constructor() { return plainDocument(new.target.prototype, 'application/xml'); }
+    get title() { return (this.querySelector('title')?.textContent ?? '').replace(/[ \t\n\r\f]+/g, ' ').replace(/^ | $/g, ''); }
     set title(text) {
         const title = this.querySelector('title') ?? this.head?.appendChild(this.createElement('title'));
         if (title)
@@ -12,9 +12,9 @@ class Document extends Node {
     get documentURI() { return this.URL; }
     get baseURI() { return native.base(); }
     get compatMode() { return native.age() === 2 ? 'BackCompat' : 'CSS1Compat'; }
-    get characterSet() { return 'UTF-8'; }
-    get charset() { return 'UTF-8'; }
-    get inputEncoding() { return 'UTF-8'; }
+    get characterSet() { return this === document ? native.encoding() : 'UTF-8'; }
+    get charset() { return this.characterSet; }
+    get inputEncoding() { return this.characterSet; }
     get contentType() { return store(this).contentType ?? 'text/html'; }
     get defaultView() { return this === document ? window : null; }
     get readyState() { return this === document ? native.state() : 'complete'; }
@@ -39,27 +39,62 @@ class Document extends Node {
     get plugins() { return this.embeds; }
     get scrollingElement() { return native.age() === 2 ? this.body : this.documentElement; }
     get activeElement() { return this === document ? native.seenFrom(native.focused(), this) ?? this.body ?? this.documentElement : this.body; }
-    get implementation() { return implementation; }
+    get implementation() {
+        const known = store(this);
+        if (!known.implementation)
+            store(known.implementation = create(DOMImplementation.prototype)).owner = this;
+        return known.implementation;
+    }
     get fullscreenElement() { return null; }
     get fullscreenEnabled() { return false; }
     get pointerLockElement() { return null; }
     get pictureInPictureElement() { return null; }
     hasFocus() { return true; }
-    getElementsByTagNameNS(space, name) { return this.getElementsByTagName(name); }
     importNode(node, deep = false) {
+        if (nodeKind(node) === 9 || native.host(node))
+            fail('NotSupportedError', "Failed to execute 'importNode' on 'Document': The node provided is a document or a shadow root, which may not be imported.");
         const copy = node.cloneNode(deep);
+        if (nodeKind(copy) && copy.ownerDocument !== this)
+            native.own(copy, this);
         if (definitions.size)    // in a <template>, they were only names
             customElements.upgrade(copy);
         return copy;
     }
     adoptNode(node) {
-        node.remove?.();
+        if (nodeKind(node) === 9)
+            fail('NotSupportedError', "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted.");
+        if (native.host(node))
+            fail('HierarchyRequestError', "Failed to execute 'adoptNode' on 'Document': The node provided is a shadow root, which may not be adopted.");
+        if (node instanceof Attr)
+            node.ownerElement?.removeAttributeNode(node);
+        else if (nodeKind(node) === 11)
+            native.own(node, this);
+        else
+            node.remove(), native.own(node, this);
         return node;
     }
-    createAttribute(name) { return attributeOf(null, `${name}`.toLowerCase(), ''); }
-    createAttributeNS(space, name) { return attributeOf(null, `${name}`, ''); }
-    createCDATASection(text) { return this.createTextNode(text); }
-    createProcessingInstruction(target, text) { return this.createComment(`?${target} ${text}`); }
+    createAttribute(name) {
+        need(arguments.length, 1, 'createAttribute');
+        return attributeOf(null, goodAttribute(store(this).contentType ? `${name}` : `${name}`.toLowerCase()), '');
+    }
+    createAttributeNS(space, name) {
+        need(arguments.length, 2, 'createAttributeNS');
+        const made = attributeOf(null, goodAttribute(`${name}`), ''), prefix = made.name.includes(':') ? made.name.split(':')[0] : made.name === 'xmlns' ? 'xmlns' : '';
+        space = space ? `${space}` : null;
+        if ((made.name.includes(':') && !space) || (prefix === 'xml' && space !== attributeSpaces.xml) || (prefix === 'xmlns') !== (space === attributeSpaces.xmlns))
+            fail('NamespaceError', `The namespace URI provided ('${space ?? ''}') is not valid for the qualified name provided ('${name}').`);
+        store(made).space = space;
+        return made;
+    }
+    createCDATASection(text) {
+        return this.contentType === 'text/html' ? fail('NotSupportedError', 'This operation is not supported for HTML documents.')
+            : `${text}`.includes(']]>') ? fail('InvalidCharacterError', "String cannot contain ']]>' since that is the end delimiter of a CData section.") : this.createTextNode(text);
+    }
+    createProcessingInstruction(target, text) {
+        if (!/^[a-z:_\u0080-\uffff][-a-z0-9.:_\u0080-\uffff]*$/i.test(target) || `${text}`.includes('?>'))
+            fail('InvalidCharacterError', 'The target or the data of this processing instruction is not valid.');
+        return this.createComment(`?${target} ${text}`);
+    }
     createEvent(kind) {
         const name = { events: 'Event', htmlevents: 'Event', event: 'Event', mouseevents: 'MouseEvent', uievents: 'UIEvent', keyevents: 'KeyboardEvent',
             keyboardevent: 'KeyboardEvent', customevent: 'CustomEvent', mouseevent: 'MouseEvent', uievent: 'UIEvent', focusevent: 'FocusEvent',
@@ -78,26 +113,48 @@ class Document extends Node {
     exitFullscreen() { return Promise.reject(new TypeError('Not in fullscreen mode')); }
     exitPointerLock() {}
 }
+const goodAttribute = name => /^[^\0\t\n\f\r /=>]+$/.test(name) ? name : fail('InvalidCharacterError', `'${name}' is not a valid attribute name.`);
+// One with nothing in it, where names are what they are.
+function plainDocument(proto, contentType) {
+    const made = Object.setPrototypeOf(native.document(''), proto);
+    made.replaceChildren();
+    store(made).contentType = contentType;
+    defineProperty(made, 'createElement', { value: name => made.createElementNS(made.contentType === 'application/xhtml+xml' ? 'http://www.w3.org/1999/xhtml' : null, name), writable: true, configurable: true });
+    return made;
+}
 class HTMLDocument extends Document {}
 class XMLDocument extends Document {}
 const eventClasses = { Event, CustomEvent, UIEvent, MouseEvent, KeyboardEvent, FocusEvent, MessageEvent, CompositionEvent, DragEvent, BeforeUnloadEvent,
     StorageEvent: window.StorageEvent, HashChangeEvent: window.HashChangeEvent };
 class DOMImplementation {
+    constructor() { illegal(); }
     hasFeature() { return true; }
     createHTMLDocument(title) {
         const made = native.document('<!doctype html><html><head></head><body></body></html>');
         if (title !== undefined)
-            made.head.appendChild(made.createElement('title')).textContent = title;
+            made.head.appendChild(made.createElement('title')).append(`${title}`);
         return made;
     }
-    createDocument(space, name) {
-        const made = native.document('');
-        made.replaceChildren(...name ? [made.createElementNS(space, name)] : []);
+    createDocument(space, name, doctype = null) {
+        need(arguments.length, 2, 'createDocument');
+        const kinds = { 'http://www.w3.org/1999/xhtml': 'application/xhtml+xml', 'http://www.w3.org/2000/svg': 'image/svg+xml' };
+        const made = plainDocument(XMLDocument.prototype, kinds[space] ?? 'application/xml'), root = name === null || name === '' ? null : made.createElementNS(space, name);
+        if (doctype)
+            made.appendChild(doctype);
+        if (root)
+            made.appendChild(root);
         return made;
     }
-    createDocumentType(name) { return native.document(`<!doctype ${name}>`).doctype; }
+    createDocumentType(name, publicId, systemId) {
+        need(arguments.length, 3, 'createDocumentType');
+        if (/[\0\t\n\f\r >]/.test(name))
+            fail('InvalidCharacterError', `'${name}' is not a valid name.`);
+        const made = native.doctype(name, publicId);
+        store(made).systemId = `${systemId}`;
+        native.own(made, store(this).owner);
+        return made;
+    }
 }
-const implementation = create(DOMImplementation.prototype);
 share({ Document, HTMLDocument, XMLDocument, DOMImplementation });
 giveHandlers(Document.prototype, [...handlerNames, 'readystatechange']);
 for (const [kind, made] of [['document', HTMLDocument], ['text', Text], ['comment', Comment], ['doctype', DocumentType], ['fragment', DocumentFragment]])

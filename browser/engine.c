@@ -203,7 +203,11 @@ JSValue engine_remembered(JSContext *ctx, JSValueConst object, int which) {
 void engine_remember(JSContext *ctx, JSValueConst object, int which, JSValueConst value) {
     if (!hidden[which])
         hidden[which] = js_symbol_to_atom(ctx, JS_NewSymbolFromAtom(ctx, JS_ATOM_empty_string, JS_ATOM_TYPE_PRIVATE));
-    JSProperty *place = add_property(ctx, JS_VALUE_GET_OBJ(object), hidden[which], JS_PROP_C_W_E);
+    JSProperty *place;
+    if (find_own_property(&place, JS_VALUE_GET_OBJ(object), hidden[which]))
+        JS_FreeValue(ctx, place->u.value);
+    else
+        place = add_property(ctx, JS_VALUE_GET_OBJ(object), hidden[which], JS_PROP_C_W_E);
     if (place)
         place->u.value = JS_DupValue(ctx, value);
 }

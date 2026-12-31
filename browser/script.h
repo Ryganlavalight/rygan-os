@@ -133,15 +133,20 @@ JSValue new_text(JSContext *ctx, const char *text, size_t length);
 
 // live.c: lists that change with the page
 enum { LIST_NODES, LIST_PARTS, LIST_TAGS, LIST_CLASSES, LIST_NAMES, LIST_FIELDS, LIST_OPTIONS, LIST_CHOSEN, LIST_ROWS, LIST_CELLS, LIST_BODIES,
-       LIST_LINKS, LIST_FIXED, LIST_WORDS, LIST_DATA, LIST_RADIOS, LIST_KINDS };
+       LIST_LINKS, LIST_FIXED, LIST_WORDS, LIST_DATA, LIST_RADIOS, LIST_SPACED, LIST_NAMED, LIST_KINDS };
 void lists_start(JSContext *ctx);
 JSValue list_fixed(JSContext *ctx, struct node **nodes, size_t count);  // one that never changes
 int list_fields(JSContext *ctx, JSValueConst owner);  // how many a form or a <select> has
 JSValue list_field(JSContext *ctx, JSValueConst owner, JSAtom name);  // of a form or a <select>, by its number or its name. undefined if there's none
+const char *space_of(const struct node *n);  // its namespace, or NULL
+int is_named_like(const struct node *n, word name, int in_window);  // whether window.login or document.login can be this part
+JSValue list_named(JSContext *ctx, struct node *top, word name, int in_window);  // all of those
 int has_name(const struct node *n, word name);               // or its id is that
 
 // changes.c: everything that scripts do to a page goes through here
 extern int is_watched;           // someone wants to know about every change
+void changes_listen(int is_reading);  // while the page is read, for those who watch
+void changes_tell_new(void);         // and now tells them what came
 void change_put(struct node *parent, struct node *before, struct node *node);  // a FRAGMENT puts everything that's in it there
 void change_take_out(struct node *node);
 void change_place(struct node *old, struct node *new);       // puts one where the other one is, and takes that out

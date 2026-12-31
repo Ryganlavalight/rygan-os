@@ -38,6 +38,15 @@ int has_name(const struct node *n, word name) {
     return name && (n->id == name || (value && word_known(value, strlen(value)) == name));
 }
 
+int is_named_like(const struct node *n, word name, int in_window) {
+    const char *value = n->kind == ELEMENT ? node_value(n, W_name) : NULL;
+    const int has_id = n->kind == ELEMENT && n->id == name, fits = value && word_known(value, strlen(value)) == name;
+    if (has_id && in_window)
+        return 1;
+    return (node_is(n, W_img) && (fits || (has_id && value && *value))) || (node_is(n, W_object) && (fits || has_id))
+           || (fits && (node_is(n, W_form) || node_is(n, W_embed) || node_is(n, W_iframe)));
+}
+
 static int belongs(const struct list *l, const struct node *n, const struct node *top) {
     if (l->kind == LIST_NODES)
         return 1;
@@ -47,7 +56,14 @@ static int belongs(const struct list *l, const struct node *n, const struct node
     const char *value;
     switch (l->kind) {
     case LIST_TAGS:
-        return n->name == name || !name;
+        return !name || n->name == (n->space == OTHER && l->name_count > 1 ? l->names[1] : name);
+    case LIST_SPACED: {          // names: in small letters and as it was written (none for all), the namespace, and if any will do
+        const char *colon = n->space == OTHER ? strchr(word_text(n->name), ':') : NULL, *space = space_of(n), *wanted = l->names[2] ? word_text(l->names[2]) : "";
+        const word own = colon ? word_known(colon + 1, strlen(colon + 1)) : n->name;
+        return (!name || own == l->names[n->space == OTHER]) && (l->names[3] || !strcmp(space ? space : "", wanted));
+    }
+    case LIST_NAMED:
+        return is_named_like(n, name, l->names[1]);
     case LIST_CLASSES:
         return is_named(n, l);
     case LIST_NAMES:
@@ -183,8 +199,9 @@ static JSValue find_list(JSContext *ctx, JSValueConst this, int argc, JSValueCon
     const JSValue value = text && node_this(ctx, this) ? make_list(ctx, kind, this) : JS_EXCEPTION;
     struct list *l = JS_IsException(value) ? NULL : JS_GetOpaque(value, list_class);
     if (l && kind != LIST_CLASSES && !(length == 1 && *text == '*')) {
-        l->names = heap_take(sizeof *l->names);
+        l->names = heap_take(2 * sizeof *l->names);
         l->names[l->name_count++] = kind == LIST_TAGS ? word_small(text, length) : word_of(text, length);
+        l->names[l->name_count++] = word_of(text, length);
     }
     int count = 0;
     for (size_t i = 0; l && kind == LIST_CLASSES && i < length; i++)
@@ -199,6 +216,37 @@ static JSValue find_list(JSContext *ctx, JSValueConst this, int argc, JSValueCon
             l->names[l->name_count++] = word_of(text + start, i - start);
     }
     JS_FreeCString(ctx, text);
+    return value;
+}
+
+static JSValue find_spaced(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {  // getElementsByTagNameNS()
+    (void)argc;
+    size_t length, space_length = 0;
+    const char *space = JS_IsNull(argv[0]) ? NULL : JS_ToCStringLen(ctx, &space_length, argv[0]), *name = JS_ToCStringLen(ctx, &length, argv[1]);
+    const JSValue value = name && node_this(ctx, this) ? make_list(ctx, LIST_SPACED, this) : JS_EXCEPTION;
+    struct list *l = JS_IsException(value) ? NULL : JS_GetOpaque(value, list_class);
+    if (l) {
+        const int is_all = length == 1 && *name == '*';
+        l->names = heap_take((l->name_count = 4) * sizeof *l->names);
+        l->names[0] = is_all ? W_NONE : word_small(name, length);
+        l->names[1] = is_all ? W_NONE : word_of(name, length);
+        l->names[2] = space_length ? word_of(space, space_length) : W_NONE;
+        l->names[3] = space_length == 1 && *space == '*';
+    }
+    JS_FreeCString(ctx, space);
+    JS_FreeCString(ctx, name);
+    return value;
+}
+
+JSValue list_named(JSContext *ctx, struct node *top, word name, int in_window) {
+    const JSValue owner = object_of(ctx, top), value = make_list(ctx, LIST_NAMED, owner);
+    struct list *l = JS_IsException(value) ? NULL : JS_GetOpaque(value, list_class);
+    if (l) {
+        l->names = heap_take((l->name_count = 2) * sizeof *l->names);
+        l->names[0] = name;
+        l->names[1] = in_window;
+    }
+    JS_FreeValue(ctx, owner);
     return value;
 }
 
@@ -257,6 +305,14 @@ static word read_word_argument(JSContext *ctx, JSValueConst value) {  // W_NONE 
     return w;
 }
 
+static int is_empty_text(JSContext *ctx, JSValueConst value) {  // and an exception, before anything else is checked
+    size_t length = 1;
+    JS_FreeCString(ctx, JS_ToCStringLen(ctx, &length, value));
+    if (!length)
+        script_error(ctx, "SyntaxError", "The token provided must not be empty.");
+    return !length;
+}
+
 static int place_of_word(const struct words *w, word name) {
     for (int i = 0; i < w->count; i++)
         if (w->items[i] == name)
@@ -277,16 +333,15 @@ static int put_word(struct words *w, word name, int is_wanted) {  // whether tha
 
 static JSValue add_words(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv, int is_wanted) {
     struct words w;
-    int is_new = 0;
     if (!get_words(ctx, this, &w))
         return JS_EXCEPTION;
     for (int i = 0; i < argc; i++) {
         const word name = read_word_argument(ctx, argv[i]);
         if (!name)
             return JS_EXCEPTION;
-        is_new |= put_word(&w, name, is_wanted);
+        put_word(&w, name, is_wanted);
     }
-    if (is_new)
+    if (w.count || node_has(w.node, w.attribute))  // those who watch the page hear about it even if it's the same as before
         set_words(&w);
     return JS_UNDEFINED;
 }
@@ -317,14 +372,18 @@ static JSValue has_word(JSContext *ctx, JSValueConst this, int argc, JSValueCons
 static JSValue replace_word(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
     (void)argc;
     struct words w;
-    const word old = get_words(ctx, this, &w) ? read_word_argument(ctx, argv[0]) : W_NONE, new = old ? read_word_argument(ctx, argv[1]) : W_NONE;
+    const int is_empty = !get_words(ctx, this, &w) || is_empty_text(ctx, argv[0]) || is_empty_text(ctx, argv[1]);
+    const word old = is_empty ? W_NONE : read_word_argument(ctx, argv[0]), new = old ? read_word_argument(ctx, argv[1]) : W_NONE;
     if (!new)
         return JS_EXCEPTION;
-    const int at = place_of_word(&w, old);
+    const int at = place_of_word(&w, old), other = place_of_word(&w, new);
     if (at < 0)
         return JS_FALSE;
-    put_word(&w, new, 0);
-    w.items[at < w.count ? at : w.count++] = new;
+    w.items[other >= 0 && other < at ? other : at] = new;  // the first of the two places
+    if (other >= 0 && other != at) {
+        const int last = other > at ? other : at;
+        memmove(&w.items[last], &w.items[last + 1], (--w.count - last) * sizeof *w.items);
+    }
     set_words(&w);
     return JS_TRUE;
 }
@@ -606,7 +665,7 @@ const struct functions live_functions[] = {
               JS_CFUNC_DEF("replace", 2, replace_word), JS_CGETSET_DEF("value", get_word_text, set_word_text)),
     FUNCTIONS("Node", JS_CGETSET_MAGIC_DEF("childNodes", get_list, NULL, LIST_NODES)),
     FUNCTIONS("Element Document DocumentFragment", JS_CGETSET_MAGIC_DEF("children", get_list, NULL, LIST_PARTS)),
-    FUNCTIONS("Element Document", JS_CFUNC_MAGIC_DEF("getElementsByTagName", 1, find_list, LIST_TAGS),
+    FUNCTIONS("Element Document", JS_CFUNC_DEF("getElementsByTagNameNS", 2, find_spaced), JS_CFUNC_MAGIC_DEF("getElementsByTagName", 1, find_list, LIST_TAGS),
               JS_CFUNC_MAGIC_DEF("getElementsByClassName", 1, find_list, LIST_CLASSES)),
     FUNCTIONS("Element", JS_CGETSET_MAGIC_DEF("classList", get_word_list, set_word_list, W_class), JS_CGETSET_MAGIC_DEF("part", get_word_list, set_word_list, W_part)),
     FUNCTIONS("HTMLElement SVGElement MathMLElement", JS_CGETSET_DEF("dataset", get_data, NULL)),

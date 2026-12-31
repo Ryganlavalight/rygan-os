@@ -727,7 +727,8 @@ static void paint_content(const struct box *b) {
     const struct look look = look_at(b, moved);
     struct area area = look.content;
     if (b->marker) {
-        paint_mark(b->marker, b->parent->style, area.x, area.y, area.wide);
+        if (!finding)
+            paint_mark(b->marker, b->parent->style, area.x, area.y, area.wide);
         return;
     }
     if (finding) {
