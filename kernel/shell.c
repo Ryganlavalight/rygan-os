@@ -480,7 +480,7 @@ static const struct command {
     { "keys", "", "", keys, "shows all key shortcuts" },
     { "help", "man", "c", help, "explains the commands, like: help copy, or all: help all" },
     { .name = "RYGAN" },
-    { "build", "make", "", build, "builds RYGAN itself from its code, which you can change, like: build all" },
+    { "build", "make", "", build, "builds RYGAN itself from its code, like: build all, or: build cd" },
     { "about", "uname neofetch", "", about, "shows RYGAN's version and what it runs on" },
     { "mem", "free", "", mem, "shows how much memory there is and how much is free" },
     { "disk", "df", "", disk, "shows how big the disk is and how much is free" },

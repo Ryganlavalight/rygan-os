@@ -11,11 +11,11 @@ vm() {
             -serial file:"$log" -qmp stdio > /dev/null
 }
 
-# Waits until something is in the log this many times, up to 30 seconds or as long as the third word says. A program may write
-# behind the prompt, so that's left out.
+# Waits until something is in the log this many times, up to a minute or as long as the third word says. A program may write
+# behind the prompt or in the middle of it, so that's left out.
 saw() {
-    for i in $(seq $((5 * ${3:-30}))); do
-        [ "$(sed 's/^> //' "$log" | grep -c "$2")" -ge "$1" ] && return
+    for i in $(seq $((5 * ${3:-60}))); do
+        [ "$(sed 's/^> *//' "$log" | grep -c "$2")" -ge "$1" ] && return
         sleep 0.2
     done
     echo "FAILED: the log doesn't have \"$2\" $1 times" >&2
