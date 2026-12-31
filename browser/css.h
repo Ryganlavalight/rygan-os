@@ -88,6 +88,16 @@ int css_media(struct tokens query);                          // whether it's tru
 int css_supports(struct tokens condition);                   // or for this browser
 struct selector **css_selectors(struct tokens tokens, int *count);  // NULL if they don't make sense
 
+// The question of a @container: is a part around this one so wide?
+struct asks {
+    word name;                                               // which one, or 0 for the closest
+    struct tokens tokens;
+    int is_wide, is_high;                                    // it's about its width, or its height
+    const struct asks *around;                               // of the one around it. All of them have to be true
+};
+struct room { float wide, high, font_size; const struct style *style; };
+int css_is_true(const struct asks *asks, const struct room *room);  // for a part with this size
+int css_fits(const struct asks *asks, const struct node *node, word pseudo);  // in style.c: whether all of them are, for what's around this one
 struct match { const struct body *body; uint64_t order; };  // below 1 << 61, it's one of the browser's own rules
 size_t css_find(struct node *node, word pseudo, struct match **matches);  // all rules for it, from the weakest to the strongest
 int css_matches(const struct selector *selector, struct node *node);
@@ -99,4 +109,6 @@ void css_leave(const struct node *node);
 const char *css_address(const char *link, size_t *length);  // in page.c: the whole address of something that a style sheet needs
 extern int css_links_stay;                // in page.c, too: 1 if they stay the way they are written
 extern int page_age;                      // in style.c, too
+extern float root_font_size;
+int style_says(const struct style *style, struct tokens value);  // whether it has this name with this value, like --look: big
 int css_can(struct tokens declaration);   // in style.c: whether the browser understands this

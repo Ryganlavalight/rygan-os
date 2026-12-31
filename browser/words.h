@@ -40,7 +40,9 @@
     X(border_top_width) X(border_width) X(bottom) X(box_shadow) X(box_sizing) X(break_after) X(break_before) X(break_inside) \
     X(caption_side) X(clip) X(clip_path) X(clip_rule) X(color_scheme) X(column_count) X(column_gap) X(column_rule) \
     X(column_rule_color) X(column_rule_style) X(column_rule_width) X(column_span) X(column_width) X(columns) X(contain) \
-    X(contain_intrinsic_size) X(content_visibility) X(counter_increment) X(counter_reset) X(counter_set) X(cursor) X(direction) \
+    X(contain_intrinsic_size) X(contain_intrinsic_width) X(contain_intrinsic_height) X(contain_intrinsic_inline_size) \
+    X(contain_intrinsic_block_size) X(background_blend_mode) X(darken) X(lighten) X(color_dodge) X(color_burn) X(hard_light) X(soft_light) \
+    X(difference) X(exclusion) X(saturation) X(luminosity) X(backface_visibility) X(transform_style) X(flat) X(preserve_3d) X(container_name) X(container_type) X(content_visibility) X(counter_increment) X(counter_reset) X(counter_set) X(cursor) X(direction) \
     X(display) X(empty_cells) X(fill) X(fill_opacity) X(fill_rule) X(flex) X(flex_basis) X(flex_direction) X(flex_flow) \
     X(flex_grow) X(flex_shrink) X(flex_wrap) X(float) X(font_family) X(font_size) X(font_stretch) X(font_style) X(font_variant) \
     X(font_weight) X(gap) X(grid) X(grid_area) X(grid_auto_columns) X(grid_auto_flow) X(grid_auto_rows) X(grid_column) \
@@ -97,7 +99,7 @@
     X(sign) X(sin) X(cos) X(sqrt) X(skew) X(skewx) X(skewy) X(translate3d) X(translatex) X(translatey) X(translatez) X(url) \
     X(_webkit_gradient) X(_webkit_image_set) X(_webkit_linear_gradient) X(_moz_linear_gradient) \
     /* rules, and what selectors and questions about the window ask for */ \
-    X(container) X(document) X(font_face) X(import) X(keyframes) X(_webkit_keyframes) X(layer) X(namespace) X(page) X(property) \
+    X(container) X(scroll_state) X(strict) X(document) X(font_face) X(import) X(keyframes) X(_webkit_keyframes) X(layer) X(namespace) X(page) X(property) \
     X(scope) X(starting_style) X(supports) X(active) X(after) X(any_link) X(autofill) X(before) X(empty) X(enabled) X(first_child) \
     X(first_letter) X(first_line) X(first_of_type) X(focus) X(focus_visible) X(focus_within) X(has) X(host) X(hover) X(in_range) \
     X(indeterminate) X(invalid) X(is) X(last_child) X(last_of_type) X(_webkit_any) X(_webkit_any_link) X(not) X(nth_child) \
@@ -130,7 +132,7 @@
     X(_webkit_sticky) X(_webkit_text_decoration) X(_webkit_match_parent) X(_webkit_auto) X(_moz_fit_content) X(_webkit_min_content) \
     X(_webkit_max_content) X(_webkit_fit_content) X(_moz_min_content) X(_moz_max_content) X(_ms_flexbox) X(_ms_grid) \
     /* measures */ \
-    X(ex) X(ch) X(vw) X(vh) X(vmin) X(vmax) X(vi) X(vb) X(svw) X(svh) X(lvw) X(lvh) X(dvw) X(dvh) X(cqw) X(cqh) X(cqi) X(cqb) \
+    X(ex) X(ch) X(vw) X(vh) X(vmin) X(vmax) X(vi) X(vb) X(svw) X(svh) X(lvw) X(lvh) X(dvw) X(dvh) X(cqw) X(cqh) X(cqi) X(cqb) X(cqmin) X(cqmax) \
     X(cm) X(mm) X(pt) X(pc) X(deg) X(rad) X(turn) X(grad) X(dpi) X(dpcm) X(dppx) X(fr) X(lh) X(rlh) X(cap) X(ic) \
     /* and some more */ \
     X(ellipsis) X(show) X(avoid_page) X(inline_axis) X(block_axis) X(keep_all) X(message_box) X(small_caption) \

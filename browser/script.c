@@ -549,6 +549,7 @@ int scripts_frame(void) {
 void scripts_resized(void) { is_resized = 1; }
 
 void scripts_waited(void) { started = clock_now(); }
+int scripts_are_off(void) { return is_off; }
 int scripts_are_busy(void) { return scripts && !is_off && clock_now() - opened >= next_tick; }
 
 // What prelude.js needs to know, or can't do itself.

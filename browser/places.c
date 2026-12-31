@@ -218,13 +218,17 @@ static int is_window(const struct node *n) {
 enum { OFFSET_W, OFFSET_H, OFFSET_X, OFFSET_Y, CLIENT_W, CLIENT_H, CLIENT_X, CLIENT_Y, SCROLL_W, SCROLL_H };
 
 static struct node *around_of(const struct node *n) {  // offsetParent
-    if (!n->box || n == now.page.body || n == now.page.html || n->box->style->position == W_fixed)
+    if (!n->box || n == now.page.body || n == now.page.html)
         return NULL;
-    for (struct node *p = shown_parent(n); p; p = shown_parent(p))
-        if ((p == now.page.body || (p->style && (p->style->position != W_static || p->style->turn_count))
-             || (n->box->style->position == W_static && (node_is(p, W_td) || node_is(p, W_th) || node_is(p, W_table))))
+    const word own = n->box->style->position;
+    for (struct node *p = shown_parent(n); p; p = shown_parent(p)) {
+        const struct style *s = p->style;
+        const int holds = s && s->display != W_inline && holds_away(s);
+        if ((holds || (own != W_fixed && (p == now.page.body || (s && s->position != W_static)))
+             || (own == W_static && (node_is(p, W_td) || node_is(p, W_th) || node_is(p, W_table))))
             && node_contains(node_root(p), n))  // or it's in an inside that the part doesn't know
             return p->kind == ELEMENT ? p : NULL;
+    }
     return NULL;
 }
 
@@ -383,7 +387,7 @@ FUNCTION(show_part) {            // scrollIntoView(): it, and how it should be f
     if (JS_ToInt32(ctx, &down, argv[1]) || JS_ToInt32(ctx, &right, argv[2]))
         return JS_EXCEPTION;
     for (const struct box *f = b ? b->frame : NULL; f; f = f->frame) {
-        if (!box_clips(f) || !f->node || f->part || f->style->overflow_y == W_clip)
+        if (!box_clips(f) || !f->node || f->part || !is_scroller(f))
             continue;
         const struct area a = turned_window(b, on_page(b)), in = look_inside(f);
         scroll_part(f->node, f->node->scroll_x + scroll_by(right, a.x, a.x + a.wide, in.x, in.x + in.wide),

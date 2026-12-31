@@ -390,7 +390,7 @@ enum { LEAST, MINIMUM, MOST };
 static float contribution(const struct grid_item *t, int side, int which) {
     struct box *c = t->box;
     const struct style *s = c->style;
-    const int clips = scrolls(c) && s->overflow_x != W_clip;
+    const int clips = is_scroller(c);
     if (side == COLUMNS) {
         set_sides(c, NOTHING);
         const float margins = c->margin[LEFT] + c->margin[RIGHT] + t->more;

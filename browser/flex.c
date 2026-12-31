@@ -99,7 +99,7 @@ static float natural_size(const struct box *b, struct item *i, float w, float h,
 static void set_base(const struct box *b, struct item *i, float w, float h, int single) {
     struct box *c = i->box;
     const struct style *s = c->style;
-    const int column = is_upright(b), clips = scrolls(c) && s->overflow_x != W_clip;
+    const int column = is_upright(b), clips = is_scroller(c);
     const struct length size = s->basis.kind == AUTO ? column ? s->height : s->width : s->basis;
     float inside = NOTHING, chosen, w_, h_;
     i->is_done = 0;

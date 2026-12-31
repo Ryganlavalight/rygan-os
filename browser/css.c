@@ -9,6 +9,7 @@ word css_target;
 int css_asks_for_target;
 
 struct rule {
+    const struct asks *asks;     // NULL if it always counts
     const struct selector *selector;
     const struct body *body;
     int layer;                   // which one of its sheet, or -1
@@ -662,6 +663,9 @@ struct selector **css_selectors(struct tokens tokens, int *count) {
 }
 
 // Questions about the window, like (min-width: 600px).
+static const struct room *asked;     // the part that a @container is about, or NULL for questions about the window
+static int asks_nonsense;            // for something that no part has. Then none of its rules count
+
 static float pixels(const struct token *t) {
     if (t->kind == NUMBER)
         return t->number;
@@ -669,7 +673,7 @@ static float pixels(const struct token *t) {
         return NOTHING;
     switch (t->name) {
     case W_em: case W_rem:
-        return t->number * 16;
+        return t->number * (!asked ? 16 : t->name == W_em ? asked->font_size : root_font_size);
     case W_ex: case W_ch:
         return t->number * 8;
     case W_cm:
@@ -715,6 +719,9 @@ static float value_in(struct tokens t) {
 }
 
 static float feature(word name) {
+    if (asked)
+        return name == W_width || name == W_inline_size ? asked->wide : name == W_height || name == W_block_size ? asked->high
+               : name == W_aspect_ratio ? asked->wide / max2(asked->high, 0.01f) : NOTHING;
     switch (name) {
     case W_width: case W_device_width:
         return screen.wide;
@@ -734,6 +741,8 @@ static float feature(word name) {
 }
 
 static int is_feature(word name, word value) {
+    if (asked)
+        return name == W_orientation && value == (asked->wide > asked->high ? W_landscape : W_portrait);
     switch (name) {
     case W_orientation:
         return value == (screen.wide >= screen.high ? W_landscape : W_portrait);
@@ -768,7 +777,7 @@ static int is_feature(word name, word value) {
 
 static int is_true_alone(word name) {
     const float number = feature(name);
-    return number != NOTHING ? number != 0
+    return number != NOTHING ? number != 0 : asked ? name == W_orientation
            : name == W_hover || name == W_any_hover || name == W_pointer || name == W_any_pointer || name == W_prefers_reduced_motion
              || name == W_update || name == W_prefers_color_scheme || name == W_overflow_block || name == W_overflow_inline;
 }
@@ -796,6 +805,7 @@ static int media_feature(struct tokens t) {
         if (first->name == W__webkit_max_device_pixel_ratio)
             return value_in(value) >= 1;
         const float is = feature(least || most ? word_of(name + 4, strlen(name) - 4) : first->name), number = value_in(value);
+        asks_nonsense |= is == NOTHING && first->name != W_orientation;
         if (is == NOTHING)
             return value.at < value.end && value.at->kind == NAME && is_feature(first->name, value.at->name);
         return number != NOTHING && (least ? is >= number : most ? is <= number : is == number);
@@ -846,8 +856,11 @@ static int condition(struct tokens t, question *ask) {  // with and, or and not
         } else if (t.at->kind == FUNCTION && t.at->name == W_selector) {
             int count;
             is = css_selectors(inside(t.at, t.end), &count) != NULL;
+        } else if (t.at->kind == FUNCTION && t.at->name == W_style && asked) {
+            is = style_says(asked->style, inside(t.at, t.end));
         } else {
             is = 0;
+            asks_nonsense |= t.at->kind != FUNCTION || t.at->name != W_scroll_state;
         }
         is ^= no;
         no = 0;
@@ -867,6 +880,33 @@ int css_media(struct tokens t) {
             return 1;
     }
     return 0;
+}
+
+int css_is_true(const struct asks *a, const struct room *room) {
+    asked = room;
+    asks_nonsense = 0;
+    const int is = condition(a->tokens, media_feature);
+    asked = NULL;
+    return is && !asks_nonsense;
+}
+
+static const struct asks *read_asks(struct tokens t, const struct asks *around) {
+    static const word wide[] = { W_width, W_inline_size, W_min_width, W_max_width, W_min_inline_size, W_max_inline_size, 0 };
+    static const word high[] = { W_height, W_block_size, W_min_height, W_max_height, W_min_block_size, W_max_block_size, W_aspect_ratio, W_min_aspect_ratio,
+                                 W_max_aspect_ratio, W_orientation, 0 };
+    struct asks *a = pool_take(read_pool(), sizeof *a);
+    a->around = around;
+    if (t.at < t.end && t.at->kind == NAME && t.at->name != W_not) {
+        a->name = word_of(t.at->text, t.at->length);  // these can have big letters
+        t.at++;
+    }
+    a->tokens = t;
+    for (const struct token *i = t.at; i < t.end; i++)
+        for (int k = 0; k < 10 && i->kind == NAME; k++) {
+            a->is_wide |= k < 6 && wide[k] == i->name;
+            a->is_high |= high[k] == i->name;
+        }
+    return a;
 }
 
 // Inside of another layer, their names have a dot.
@@ -898,6 +938,7 @@ static int layer_of(word outer, const struct token *name, const struct token *en
 }
 
 struct place {                   // what's around a rule
+    const struct asks *asks;
     int layer;                   // or -1
     word layer_name;
     struct selector **parents;
@@ -909,7 +950,7 @@ static void add_rule(struct selector *selector, const struct body *body, const s
         if (selector->compounds->tests[i].kind == NEVER)
             return;
     struct rule *rule = pool_take(read_pool(), sizeof *rule);
-    *rule = (struct rule){ selector, body, place->layer, NULL };
+    *rule = (struct rule){ place->asks, selector, body, place->layer, NULL };
     *reads->last = rule;
     reads->last = &rule->next;
 }
@@ -948,6 +989,14 @@ static struct body *keep_body(declarations *list) {
     }
     list->count = 0;
     return body;
+}
+
+static void add_declarations(declarations *list, const struct place *place) {  // those that a rule has up to here
+    if (!list || !list->count)
+        return;
+    const struct body *body = keep_body(list);
+    for (int i = 0; i < place->parent_count; i++)
+        add_rule(place->parents[i], body, place);
 }
 
 const struct body *css_body(const char *text, size_t length) {
@@ -1120,10 +1169,16 @@ static void at_rule(word name, struct tokens prelude, struct tokens body, int ha
         if (condition(prelude, supports))
             read_rules(body, place, list);
         break;
+    case W_container:
+        inner.asks = read_asks(prelude, place->asks);
+        read_rules(body, &inner, list);
+        add_declarations(list, &inner);
+        break;
     case W_layer:
         if (has_body) {
             inner.layer = layer_of(place->layer_name, prelude.at, prelude.end, &inner.layer_name);
             read_rules(body, &inner, list);
+            add_declarations(list, &inner);
         }
         while (!has_body && prelude.at < prelude.end) {
             const struct tokens one = css_split(&prelude, ',');
@@ -1164,6 +1219,7 @@ static void read_rules(struct tokens t, const struct place *place, void *list) {
         const struct tokens prelude = { start, at }, in = has_body ? inside(at, t.end) : (struct tokens){ at, at };
         t.at = at < t.end ? after(at, t.end) : t.end;
         if (start->kind == AT) {
+            add_declarations(body, place);
             at_rule(start->name, (struct tokens){ start + 1, at }, in, has_body, place, list);
             continue;
         }
@@ -1181,19 +1237,17 @@ static void read_rules(struct tokens t, const struct place *place, void *list) {
                 ADD(body) = *d;
             continue;
         }
+        add_declarations(body, place);
         struct place inner = *place;
         const struct reading how = { .parents = place->parents, .parent_count = place->parent_count };
         inner.parents = read_selectors(prelude, &inner.parent_count, &how);
         if (!inner.parents)
             continue;
         declarations own = { 0 };
-        read_rules(in, &inner, &own);
-        const struct body *kept = keep_body(&own);
-        for (int i = 0; kept->count && i < inner.parent_count; i++)
-            add_rule(inner.parents[i], kept, place);
+        read_rules(in, &inner, &own);  // declarations in @media that's inside of a rule belong to that rule
+        add_declarations(&own, &inner);
         free(own.items);
     }
-    // Declarations in @media that's inside of a rule belong to that rule.
     depth--;
 }
 
@@ -1762,7 +1816,7 @@ static void look_in(const struct entry *e, struct node *n, struct node *other, w
         int possible = 1;
         for (int i = 0; i < 4 && s->around[i]; i++)
             possible &= around[s->around[i] >> 12 & 4095] != 0;
-        if (possible && (other ? matches_across(s, n, other) : css_matches(s, n)))
+        if (possible && (other ? matches_across(s, n, other) : css_matches(s, n)) && (!e->rule->asks || css_fits(e->rule->asks, n, pseudo)))
             ADD(&found) = (struct match){ e->rule->body, rank << 61 | e->order };
     }
 }

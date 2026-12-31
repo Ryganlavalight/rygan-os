@@ -233,6 +233,12 @@ static void write_times(const float *times, int count, const char *unit, const c
         add(to, usual);
 }
 
+static void write_words(const word *words, int count, const char *between, const char *usual, chars *to) {
+    for (int i = 0; i < count; i++)
+        add(to, i ? between : ""), add(to, word_text(words[i]));
+    add(to, count ? "" : usual);
+}
+
 static void write_length(struct length l, chars *to) {
     static const char *const names[] = { [AUTO] = "auto", [NONE] = "none", [MIN_CONTENT] = "min-content", [MAX_CONTENT] = "max-content", [FIT_CONTENT] = "fit-content", [STRETCH] = "stretch" };
     float px, part;
@@ -507,13 +513,17 @@ static void write_look(const struct style *s, const struct box *b, word property
         add(to, s->repeat_count ? "" : "repeat");
         return;
     case W_background_attachment:
-        add(to, s->attachment_count ? word_text(s->attachments[0]) : "scroll");
+        write_words(s->attachments, s->attachment_count, ", ", "scroll", to);
         return;
-    case W_background_clip: case W_background_origin: {
-        const int is_clip = property == W_background_clip;
-        add(to, (is_clip ? s->clip_count : s->origin_count) ? word_text(is_clip ? s->clips[0] : s->origins[0]) : is_clip ? "border-box" : "padding-box");
+    case W_background_blend_mode:
+        write_words(s->blends, s->blend_count, ", ", "normal", to);
         return;
-    }
+    case W_background_clip:
+        write_words(s->clips, s->clip_count, ", ", "border-box", to);
+        return;
+    case W_background_origin:
+        write_words(s->origins, s->origin_count, ", ", "padding-box", to);
+        return;
     case W_box_shadow: case W_text_shadow:
         write_shadows(property == W_box_shadow ? s->shadow : s->text_shadow, property == W_box_shadow, to);
         return;
@@ -548,10 +558,47 @@ static void write_look(const struct style *s, const struct box *b, word property
     case W_object_position:
         write_position(s->object_position, 0, 0, 0, to);
         return;
-    case W_filter:
-        add(to, s->filter_count ? word_text(s->filters[0].kind) : "none");
-        if (s->filter_count && !s->filters[0].shadow)
-            add(to, "("), add_number(to, s->filters[0].amount, s->filters[0].kind == W_blur ? "px)" : ")");
+    case W_filter: case W_backdrop_filter: {
+        const struct filter *list = property == W_filter ? s->filters : s->backdrops;
+        const int count = property == W_filter ? s->filter_count : s->backdrop_count;
+        for (int i = 0; i < count; i++) {
+            add(to, i ? " " : ""), add(to, word_text(list[i].kind)), add(to, "(");
+            if (list[i].kind == W_drop_shadow)
+                write_shadows(list[i].shadow, 0, to);
+            else
+                add_number(to, list[i].kind == W_hue_rotate ? list[i].amount * 180 / (float)M_PI : list[i].amount, list[i].kind == W_blur ? "px" : list[i].kind == W_hue_rotate ? "deg" : "");
+            add(to, ")");
+        }
+        add(to, count ? "" : "none");
+        return;
+    }
+    case W_contain: {
+        int left = s->contain;
+        for (const struct contain *way = contain_ways; way->name; way++)
+            if (way->apart ? (left & way->apart) == way->apart : !left) {
+                add(to, left != s->contain ? " " : ""), add(to, word_text(way->name));
+                left &= ~way->apart;
+                if (!way->apart)
+                    break;
+            }
+        return;
+    }
+    case W_container_name: case W_will_change: {
+        const int is_change = property == W_will_change;
+        const word *names = is_change ? s->will_change : s->container_names;
+        int count = 0;
+        while (names && names[count])
+            count++;
+        write_words(names, count, is_change ? ", " : " ", is_change ? "auto" : "none", to);
+        return;
+    }
+    case W_container:
+        write_look(s, b, W_container_name, to);
+        if (s->container_type != W_normal)
+            add(to, " / "), add(to, word_text(s->container_type));
+        return;
+    case W_contain_intrinsic_width: case W_contain_intrinsic_height:
+        write_length(property == W_contain_intrinsic_width ? s->empty_width : s->empty_height, to);
         return;
     case W_vertical_align:
         if (s->vertical_align == W_length)
@@ -681,14 +728,11 @@ static void write_look(const struct style *s, const struct box *b, word property
         write_times(s->act.counts, s->act.counts_count, "", "1", to);
         return;
     // What never happens here, or doesn't matter:
-    case W_will_change: case W_touch_action: case W_user_select: case W_scrollbar_gutter: case W_scrollbar_width: case W_scrollbar_color: case W_caret_color: case W_accent_color:
+    case W_touch_action: case W_user_select: case W_scrollbar_gutter: case W_scrollbar_width: case W_scrollbar_color: case W_caret_color: case W_accent_color:
         add(to, "auto");
         return;
-    case W_clip_path: case W_perspective: case W_resize: case W_contain: case W_quotes: case W_counter_reset: case W_counter_increment: case W_grid_template_areas: case W_mask:
+    case W_clip_path: case W_resize: case W_quotes: case W_counter_reset: case W_counter_increment: case W_grid_template_areas: case W_mask:
         add(to, "none");
-        return;
-    case W_mix_blend_mode:
-        add(to, "normal");
         return;
     case W_zoom:
         add(to, "1");
@@ -883,7 +927,7 @@ FUNCTION(is_supported) {         // whether this condition, like for @supports, 
     int is_true = 0;
     const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
     if (text)
-        FOR_A_MOMENT(text, length, is_true = css_supports(css_tokens(now_read, length)););
+        FOR_A_MOMENT(text, length, is_true = css_can(css_tokens(now_read, length)) || css_supports(css_tokens(now_read, length)););
     JS_FreeCString(ctx, text);
     return JS_NewBool(ctx, is_true);
 }

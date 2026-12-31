@@ -42,6 +42,7 @@ struct turn {                    // one step of a transform
     word kind;                   // W_translate, W_scale, W_rotate, W_skew or W_matrix
     struct length x, y;
     float a, b, c, d;
+    int is_back;                 // it turns so far in space that its back side is in front
 };
 struct filter { word kind; float amount; const struct shadow *shadow; };
 struct underline { word line, style; uint32_t color; float font_size; struct length size, offset; const struct fonts *fonts; const struct underline *next; };
@@ -120,6 +121,18 @@ struct style {
     int no_bar[2];               // to the right, and down: the page doesn't want to show how far something was scrolled
     int was_inline;              // before it got a place of its own
     int own_look;                // the page says how a button or a field looks
+    int contain;                 // what the property says: APART_WIDTH and so on
+    int apart;                   // what comes out of that, and out of others that do the same
+    word container_type;         // whether questions in @container can be about it: W_normal, W_inline_size or W_size
+    const word *container_names; // with a 0 at the end, or NULL
+    const word *will_change;     // the same
+    struct length empty_width, empty_height;  // how big it is if what's in it doesn't count
+    struct length perspective;
+    word transform_style;        // W_flat or W_preserve_3d. shortcut: nothing is really in space here
+    word backface_visibility;
+    word mix_blend_mode;         // how its colors and those behind it become one
+    const struct filter *backdrops;  // for what's behind it
+    int backdrop_count;
     struct length width, height, min_width, min_height, max_width, max_height, basis;
     struct length margin[4], padding[4], inset[4];
     float border[4];             // how wide
@@ -138,8 +151,8 @@ struct style {
     const struct position *positions, *mask_position;
     const struct picture_size *sizes, *mask_size;
     const struct repeats *image_repeats, *mask_repeat;
-    const word *clips, *origins, *attachments;
-    int image_count, position_count, size_count, repeat_count, clip_count, origin_count, attachment_count;
+    const word *clips, *origins, *attachments, *blends;
+    int image_count, position_count, size_count, repeat_count, clip_count, origin_count, attachment_count, blend_count;
     const struct shadow *shadow;
     const struct turn *turns;
     int turn_count;
@@ -172,6 +185,16 @@ struct style {
     int animation_stays;
 };
 
+// How far a part is kept apart from what's around it.
+enum { APART_WIDTH = 1, APART_HEIGHT = 2,  // its size doesn't come from what's in it
+       APART_PLACES = 4,                   // for what's in it, there's nothing around it
+       APART_PAINT = 8,                    // and that can't be seen outside of it
+       APART_NUMBERS = 16,                 // shortcut: nothing, until a page counts something in there
+       HOLDS_AWAY = 32,                    // "absolute" and "fixed" go by it
+       IS_WHOLE = 64,                      // it's painted as a whole
+       OWN_FLOW = 128 };                   // floats and margins in it stay there
+extern const struct contain { word name; int apart; } contain_ways[];  // what the property can say. The last one has no name
+
 // A property that only needs a word, a size, a color or a number.
 struct field {
     word name;
@@ -196,6 +219,8 @@ int style_try(word property, struct tokens value, struct style *style);  // retu
 int style_with_font(struct tokens value, struct style *style);           // the same for one like "bold 12px Arial", with its letters
 int length_parts(struct length length, float *px, float *part);  // for writing it down. Returns 0 if it isn't just a sum of both
 
+float style_room(int is_high);  // how wide or high the part is that cqw and cqh go by, for the part that gets its style now
+extern int style_asks_for_rooms;  // whether @container or something like cqw does
 const void *style_keep(const void *data, size_t size);  // for what styles point to. What's the same is only kept once
 static inline uint32_t real_color(uint32_t color, const struct style *s) { return color == CURRENT ? s->color : color; }
 

@@ -55,6 +55,7 @@ struct layer {
     struct dots clip;            // only draws in here
     struct mask *mask;           // and only so much, or NULL
     float fade;                  // for everything that's drawn: 1 is all of it, and 0 is nothing
+    word blend;                  // how that and what's here already become one color, or 0 if it just covers it
     struct layer *below;
 };
 extern struct layer *layer;      // where everything goes now

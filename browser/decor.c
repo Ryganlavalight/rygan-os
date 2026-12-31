@@ -263,7 +263,10 @@ static void paint_backgrounds(const struct look *look, struct dots *all) {
             from = area_of(paint_view);
         if (all)
             to = area_of(*all), memset(radii, 0, sizeof radii);
+        const word blend = s->blend_count ? s->blends[i % s->blend_count] : W_normal;
+        layer->blend = blend == W_normal ? 0 : blend;  // shortcut: with what's behind the box, too, if its own background is see-through
         paint_image(&s->images[i], from, size, at, repeats, to, radii);
+        layer->blend = 0;
     }
 }
 

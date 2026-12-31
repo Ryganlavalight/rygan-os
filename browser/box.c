@@ -570,7 +570,7 @@ static int is_on_line(const struct style *s) {
 static int has_own_flow(const struct box *b, int is_item) {
     const struct style *s = b->style;
     return b->kind != FLOW_BOX || is_item || is_on_line(s) || is_loose(b) || s->display == W_flow_root || s->display == W__webkit_box
-           || (scrolls(b) && s->overflow_x != W_clip) || s->columns || s->column_width.kind != AUTO
+           || is_scroller(b) || s->apart & OWN_FLOW || s->columns || s->column_width.kind != AUTO
            || (b->node && !b->part && (node_is(b->node, W_button) || node_is(b->node, W_fieldset) || (b->node->parent && b->node->parent->kind == DOCUMENT)));
 }
 
@@ -621,7 +621,7 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
         b->inner = open.box->parent;
         return;
     }
-    if (is_made)
+    if (is_made || (s->content_visibility == W_hidden && s->apart))
         return;
     box->centers = box->kind == FLOW_BOX && !part && node_is(n, W_button);
     struct builder in = { .block = box };

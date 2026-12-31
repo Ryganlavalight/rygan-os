@@ -5,6 +5,7 @@
 struct move { float x, y; };
 
 // paint.c
+extern int paint_mixes;          // something changes what's behind it, so the window can't be painted in parts
 void paint_prepare(void);                       // what's above what. Once for each layout
 extern LIST(struct box *) page_texts;           // all boxes with lines of text, in the order of the page
 struct move move_inside(const struct box *b);     // from the places of what's in a box to those in the window

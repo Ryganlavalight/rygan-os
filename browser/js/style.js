@@ -269,7 +269,10 @@ class CSSGroupingRule extends CSSRule {
 class CSSConditionRule extends CSSGroupingRule { get conditionText() { return store(this).text.replace(/^@\S+\s*/, ''); } }
 class CSSMediaRule extends CSSConditionRule { get media() { return mediaOf(this, () => this.conditionText); } }
 class CSSSupportsRule extends CSSConditionRule {}
-class CSSContainerRule extends CSSConditionRule {}
+class CSSContainerRule extends CSSConditionRule {
+    get containerName() { return /^(?!not\b)[^\s(]*(?=\s|$)/i.exec(this.conditionText)?.[0] ?? ''; }
+    get containerQuery() { return this.conditionText.slice(this.containerName.length).trim(); }
+}
 class CSSLayerBlockRule extends CSSGroupingRule { get name() { return store(this).text.replace(/^@\S+\s*/, ''); } }
 class CSSLayerStatementRule extends CSSRule { get nameList() { return store(this).text.replace(/^@\S+\s*/, '').split(/\s*,\s*/); } }
 class CSSImportRule extends CSSRule {

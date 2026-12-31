@@ -105,6 +105,7 @@ struct box {
     struct box *over, *last_over, *next_over;  // what's painted after the rest of it, because it's above that (or before it, if it's below)
     uint32_t number;             // of a box with lines: its place in page_texts
     uint8_t is_over;             // it's in such a list itself
+    uint8_t has_blends;          // something in it has a mix-blend-mode, which is only for what's in this box, too
     uint8_t is_pinned;           // it stays where it is when the page scrolls
 };
 
@@ -120,6 +121,7 @@ void layout_forget(void);
 void layout(struct box *b, float w, float h, int h_counts, float around_w, float around_h);  // the inside of a box that's this wide.
                                                       // h is NOTHING if what's in it decides that. h_counts: "50%" can go by it
 float natural_height(struct box *b, float w, float around_w, float around_h);  // without giving everything in it a place
+int is_scroller(const struct box *box);                  // someone can scroll in it. What scrolls() says is also true for what's only cut off
 int only_sizes(void);                                 // whether that's going on now. If so, whoever asks can leave out the rest
 void set_sides(struct box *b, float around);          // margins, borders and paddings
 float across(const struct box *b);                    // left and right border and padding

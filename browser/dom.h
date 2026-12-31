@@ -39,6 +39,7 @@ struct node {
     struct box *box;             // the first one that shows it
     struct file *file;           // the picture that it shows
     float scroll_x, scroll_y;    // how far its content was moved
+    float room_w, room_h;        // for @container: the size that it's asked about, plus 1. 0 as long as nobody knows that
     union {
         struct edit *edit;       // what's in a field, once someone has been there. Until then, that's what the page says
         struct scope *rules;     // of an inside, see slots.c. NULL as long as nobody has looked for them

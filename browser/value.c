@@ -54,10 +54,18 @@ static float unit_of(word unit, const struct context *c) {
         return s ? line_height_of(s) : 18;
     case W_rlh:
         return root_font_size * 1.2f;
-    case W_vw: case W_svw: case W_lvw: case W_dvw: case W_vi: case W_cqw: case W_cqi:
+    case W_vw: case W_svw: case W_lvw: case W_dvw: case W_vi:
         return screen.wide / 100;
-    case W_vh: case W_svh: case W_lvh: case W_dvh: case W_vb: case W_cqh: case W_cqb:
+    case W_vh: case W_svh: case W_lvh: case W_dvh: case W_vb:
         return screen.high / 100;
+    case W_cqw: case W_cqi:
+        return style_room(0) / 100;
+    case W_cqh: case W_cqb:
+        return style_room(1) / 100;
+    case W_cqmin:
+        return min2(style_room(0), style_room(1)) / 100;
+    case W_cqmax:
+        return max2(style_room(0), style_room(1)) / 100;
     case W_vmin:
         return min2(screen.wide, screen.high) / 100;
     case W_vmax:

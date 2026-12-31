@@ -85,14 +85,14 @@ int box_clips(const struct box *b) {
 }
 
 static int can_scroll(const struct box *b) {
-    return b->node && !b->part && b->style->overflow_x != W_clip;
+    return b->node && !b->part && is_scroller(b);
 }
 
 // Parts with a look that's for all of them together, like being see-through, are painted as a whole.
 static int is_whole(const struct box *b) {
     const struct style *s = b->style;
     return s->position == W_fixed || s->position == W_sticky || (s->has_z && (s->position != W_static || s->is_flex_item)) || s->opacity < 1
-           || turns(s) || s->filter_count || s->mask || s->clip_path.at != s->clip_path.end || s->isolation == W_isolate;
+           || turns(s) || s->filter_count || s->mask || s->clip_path.at != s->clip_path.end || s->isolation == W_isolate || s->mix_blend_mode != W_normal || s->apart & IS_WHOLE;
 }
 
 static int z_of(const struct box *b) {
@@ -133,6 +133,7 @@ static struct edges ink_of(const struct style *s, float x, float y, float w, flo
 
 struct around { struct box *flow, *away, *fixed, *all; int is_held; };  // the frames for what's in a box, by its position
 
+int paint_mixes;
 static void prepare(struct box *b, struct around in);
 
 static void prepare_inside(struct box *b, struct around in, struct edges *all) {
@@ -153,14 +154,18 @@ static void prepare(struct box *b, struct around in) {
         return;
     depth++;
     b->over = b->last_over = NULL;
+    b->has_blends = 0;
+    paint_mixes |= s->backdrop_count > 0;
     if (box_is_above(b))         // what's around it has nothing to do with it
         in = (struct around){ 0 };
-    const int is_inline = b->kind == INLINE_BOX, is_turned = box_turns(b, &matrix), holds = !is_inline && (is_turned || s->filter_count);
+    const int is_inline = b->kind == INLINE_BOX, is_turned = box_turns(b, &matrix), holds = !is_inline && (is_turned || holds_away(s));
     b->frame = s->position == W_fixed ? in.fixed : s->position == W_absolute ? in.away : in.flow;
     b->is_pinned = s->position == W_fixed && !in.is_held;
     b->is_over = !is_inline && (s->position != W_static || is_whole(b));
-    if (b->is_over && in.all)
+    if (b->is_over && in.all) {
         add_over(in.all, b);
+        in.all->has_blends |= s->mix_blend_mode != W_normal && in.all != page_box;
+    }
     struct box *inner = !is_inline && (box_clips(b) || b->is_pinned || s->position == W_sticky || (is_turned && only_moves(matrix))) ? b : b->frame;
     in.flow = inner;
     if (s->position != W_static || holds)
@@ -208,6 +213,7 @@ static void prepare(struct box *b, struct around in) {
 
 void paint_prepare(void) {
     page_texts.count = 0;
+    paint_mixes = 0;
     if (page_box)
         prepare(page_box, (struct around){ 0 });
 }
@@ -227,7 +233,7 @@ static struct move sticks(const struct box *b, struct move m) {
     const struct box *around = b->parent, *f = b->frame;
     while (around && around->kind == INLINE_BOX)
         around = around->parent;
-    while (f && !(box_clips(f) && f->style->overflow_x != W_clip))
+    while (f && !(box_clips(f) && is_scroller(f)))
         f = f->frame;
     struct area room = { paint_view.x, paint_view.y, paint_view.wide, paint_view.high };
     if (f) {
@@ -398,7 +404,7 @@ static int start_effect(const struct box *b, struct effect *e) {
         layer->clip = (struct dots){ floorf(x * m.a + y * m.c + m.e), floorf(x * m.b + y * m.d + m.f), layer->clip.wide, layer->clip.high };
         layer->mask = NULL;
     }
-    e->is_layer = !finding && (e->is_turned || s->opacity < 1 || s->filter_count || s->mask);
+    e->is_layer = !finding && (e->is_turned || s->opacity < 1 || s->filter_count || s->backdrop_count || s->mask || s->mix_blend_mode != W_normal || b->has_blends);
     if (e->is_layer) {
         if (s->opacity <= 0)
             return 0;
@@ -559,11 +565,55 @@ static void end_effect(const struct box *b, struct effect *e) {
             if (s->filters[i].kind == W_drop_shadow && s->filters[i].shadow)
                 drop_shadow(own, s->filters[i].shadow);
         layer = own;
+        own->below->blend = s->mix_blend_mode == W_normal ? 0 : s->mix_blend_mode;
         layer_end(s->opacity, e->is_turned ? &e->matrix : NULL);
+        layer->blend = 0;
     }
     if (finding) {
         layer->clip = e->before.clip;
         layer->mask = e->before.mask;
+    }
+}
+
+// What's behind a box shows through it in another way, like through milky glass. What's around the box doesn't get in there: at its edge, it's like in a mirror.
+static void paint_backdrop(const struct box *b, const struct layer *from) {
+    const struct style *s = b->style;
+    const struct look look = look_at(b, moved);
+    const struct dots all = dots_both(dots_of(look.outer), from->at);
+    int more = 0;
+    for (int i = 0; i < s->backdrop_count; i++)
+        more += s->backdrops[i].kind == W_blur ? ceilf(s->backdrops[i].amount * 3) : 0;
+    struct layer behind = { .at = { all.x - more, all.y - more, all.wide + 2 * more, all.high + 2 * more } };
+    if (!all.wide || !all.high || (size_t)behind.at.wide * behind.at.high > (16u << 20))
+        return;
+    if (!(behind.dots = malloc((size_t)behind.at.wide * behind.at.high * sizeof *behind.dots)))
+        page_failed("There isn't enough memory for that.");
+    for (int y = 0; y < behind.at.high; y++) {
+        const int down = (y - more + 2 * all.high * (more / all.high + 1)) % (2 * all.high), row = down < all.high ? down : 2 * all.high - 1 - down;
+        const uint32_t *line = from->dots + (size_t)(all.y + row - from->at.y) * from->at.wide + all.x - from->at.x;
+        for (int x = 0; x < behind.at.wide; x++) {
+            const int right = (x - more + 2 * all.wide * (more / all.wide + 1)) % (2 * all.wide);
+            behind.dots[(size_t)y * behind.at.wide + x] = line[right < all.wide ? right : 2 * all.wide - 1 - right];
+        }
+    }
+    for (int i = 0; i < s->backdrop_count; i++)
+        use_filter(&behind, &s->backdrops[i]);
+    const struct paint paint = { .kind = PICTURE, .alpha = 1, .dots = behind.dots, .wide = behind.at.wide, .high = behind.at.high,
+                                 .from_window = { 1, 0, 0, 1, -behind.at.x, -behind.at.y } };
+    const struct clip before = clip_to(look.outer, look.radii);
+    draw_area(all, NULL, &paint);
+    clip_back(before);
+    free(behind.dots);
+}
+
+static int shows_back(const struct box *b) {  // it was turned in space, maybe together with what's around it
+    int is_back = 0;
+    for (;; b = b->parent) {
+        is_back ^= b->style->own_rotate && b->style->own_rotate->is_back;
+        for (int i = 0; i < b->style->turn_count; i++)
+            is_back ^= b->style->turns[i].is_back;
+        if (!b->parent || b->parent->style->transform_style != W_preserve_3d)
+            return is_back;
     }
 }
 
@@ -911,10 +961,12 @@ static void paint_over(const struct box *all, int below) {
 static void paint_box(struct box *b) {
     static int FLEETING depth;
     struct effect e;
-    if (depth > 200 || !is_seen(b))
+    if (depth > 200 || !is_seen(b) || (b->style->backface_visibility == W_hidden && shows_back(b)))
         return;
     depth++;
     if (start_effect(b, &e)) {
+        if (e.is_layer && !e.is_turned && b->style->backdrop_count && b->style->background_color >> 24 < 255 && b->style->visibility == W_visible)
+            paint_backdrop(b, layer->below);
         paint_back(b);
         paint_over(b, 1);
         for (int phase = BLOCKS; phase <= LINES; phase++)

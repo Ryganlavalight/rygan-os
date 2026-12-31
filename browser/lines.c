@@ -674,7 +674,7 @@ static float base_of(const struct box *b) {
     if (b->kind == FLOW_BOX && b->centers)
         base = b->last_base == NOTHING ? b->h - b->border[BOTTOM] - b->padding[BOTTOM] : b->last_base;
     else if (b->kind == FLOW_BOX)
-        base = scrolls(b) && b->style->overflow_x != W_clip ? NOTHING : b->last_base;
+        base = is_scroller(b) ? NOTHING : b->last_base;
     return base == NOTHING ? b->h + b->margin[BOTTOM] : base;
 }
 

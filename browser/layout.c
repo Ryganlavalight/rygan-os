@@ -24,7 +24,11 @@ static int is_for_window(const struct node *n) {
 }
 
 int scrolls(const struct box *b) {
-    return b->style->overflow_x != W_visible && (b->part || !is_for_window(b->node));
+    return (b->style->overflow_x != W_visible || b->style->apart & APART_PAINT) && (b->part || !is_for_window(b->node));
+}
+
+int is_scroller(const struct box *b) {
+    return b->style->overflow_x != W_clip && b->style->overflow_x != W_visible && scrolls(b);
 }
 
 // Sizes.
@@ -179,7 +183,14 @@ static void measure(struct box *b) {
         b->least = length_has_part(s->width) || length_has_part(s->max_width) ? across(b) : b->most;
         return;
     }
-    switch (b->kind) {
+    struct box *const first = b->first;
+    struct grid *const grid = b->grid;
+    const int is_empty = b->style->apart & APART_WIDTH;
+    if (is_empty)
+        b->first = NULL, b->grid = NULL;
+    switch (is_empty && b->kind != GRID_BOX ? -1 : (int)b->kind) {
+    case -1:
+        break;
     case FLEX_BOX:
         least = flex_width(b, 0), most = flex_width(b, 1);
         break;
@@ -212,7 +223,11 @@ static void measure(struct box *b) {
             most = max2(most, sides + h);
         }
     }
-    if (b->style->columns > 1 || b->style->column_width.kind == FIXED) {
+    b->first = first;
+    b->grid = grid;
+    if (is_empty && b->style->empty_width.kind != NONE)
+        least = most = length_of(b->style->empty_width, 0);
+    if (!is_empty && (b->style->columns > 1 || b->style->column_width.kind == FIXED)) {
         const float gap = b->style->column_gap.kind == AUTO ? b->style->font_size : length_of(b->style->column_gap, 0);
         const float wide = b->style->column_width.kind == FIXED ? b->style->column_width.px : 0;
         const int count = max2(b->style->columns, 1);
@@ -395,6 +410,17 @@ static float unknown_height(const struct box *b, float around_h) {
     return around_h - (b->node && node_is(b->node, W_body) ? upright(b) + b->margin[TOP] + b->margin[BOTTOM] : 0);
 }
 
+// How high it is if what's in it doesn't count. The rows that a grid has anyway do.
+static float empty_height(struct box *b) {
+    struct box empty = *b;
+    float high = length_of(b->style->empty_height, 0);
+    if (high == NOTHING && b->kind == GRID_BOX) {
+        empty.first = NULL, empty.grid = NULL;
+        high = layout_grid(&empty, max2(b->w - across(b), 0), NOTHING, 0);
+    }
+    return max2(high, 0);
+}
+
 // A block that shares its floats and margins with what's around it.
 static void lay_block(struct box *b, struct flow *f, float x, float y, float around_h) {
     float h = chosen_height(b, b->style->height, around_h), least = 0;
@@ -406,8 +432,8 @@ static void lay_block(struct box *b, struct flow *f, float x, float y, float aro
     b->base = b->last_base = NOTHING;
     const float inner_h = h != NOTHING ? max2(h - upright(b), 0) : least ? least - upright(b) : unknown_height(b, around_h);
     const float inside = lay_inside(b, f, x, y, inner_h, !b->border[TOP] && !b->padding[TOP], &under);
-    const int is_closed = h != NOTHING || b->border[BOTTOM] || b->padding[BOTTOM];
-    const float natural = max2(least, inside + (is_closed ? sum(under) : 0) + upright(b));
+    const int is_empty = b->style->apart & APART_HEIGHT, is_closed = h != NOTHING || b->border[BOTTOM] || b->padding[BOTTOM] || is_empty;
+    const float natural = max2(least, (is_empty ? empty_height(b) : inside + (is_closed ? sum(under) : 0)) + upright(b));
     b->h = snap(h != NOTHING ? h : limited_height(b, natural, around_h));
     b->under = is_closed || b->h > natural ? (struct strut){ 0 } : under;
     add_margin(&b->under, b->margin[BOTTOM]);
@@ -699,10 +725,12 @@ void layout(struct box *b, float w, float h, int h_counts, float around_w, float
         floats.count = f.first;
     }
     }
-    const float natural = inside + sides;
-    b->h = snap(h != NOTHING ? h : limited_height(b, by_ratio == NOTHING ? natural : scrolls(b) ? by_ratio : max2(natural, by_ratio), around_h));
+    const float natural = b->style->apart & APART_HEIGHT ? empty_height(b) + sides : inside + sides;
+    b->h = snap(h != NOTHING ? h : limited_height(b, by_ratio == NOTHING ? natural : is_scroller(b) ? by_ratio : max2(natural, by_ratio), around_h));
     b->known.inside = natural;
-    b->reach_bottom = scrolls(b) ? natural - b->border[BOTTOM] : natural;
+    b->reach_bottom = scrolls(b) ? inside + sides - b->border[BOTTOM] : inside + sides;
+    if (b->style->apart & APART_PLACES)
+        b->base = b->last_base = NOTHING;
     center_inside(b);
     b->known.w = b->w = w, b->known.h = asked, b->known.h_counts = asked_counts, b->known.around_w = around_w, b->known.around_h = around_h;
     b->known.is_set = left_out == before;
@@ -837,7 +865,7 @@ static void set_move(struct box *b, float w, float h) {  // position: relative
 }
 
 int holds_away(const struct style *s) {  // even without a position
-    return s->turn_count || s->own_translate || s->own_rotate || s->own_scale || s->filter_count;
+    return s->turn_count || s->own_translate || s->own_rotate || s->own_scale || s->filter_count || s->apart & HOLDS_AWAY;
 }
 
 static void settle(struct box *b, struct box *parent, struct around away, struct around fixed);

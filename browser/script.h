@@ -15,6 +15,7 @@ int scripts_tick(void);          // runs what has waited long enough
 int scripts_frame(void);         // and what wants to run before the page is painted again
 void scripts_resized(void);      // the window has another size
 int scripts_are_busy(void);      // whether something has to run right now
+int scripts_are_off(void);       // one of them never ended, so none of them runs any more
 double clock_now(void);          // in milliseconds
 void scripts_waited(void);       // for someone who had to answer something, so that doesn't count
 void script_found(struct node *script, int by_page);  // it's on the page now, so it has to run some time

@@ -13,6 +13,50 @@ static inline uint32_t over(uint32_t below, uint32_t color) {
     return color + times(below, 255 - (color >> 24));
 }
 
+// What comes out where two colors meet. Both go from 0 to 1.
+static float met(word how, float below, float own) {
+    const float deep = below <= 0.25f ? ((16 * below - 12) * below + 4) * below : sqrtf(below);
+    switch (how) {
+    case W_multiply:
+        return below * own;
+    case W_screen:
+        return below + own - below * own;
+    case W_overlay:
+        return met(W_hard_light, own, below);
+    case W_hard_light:
+        return own <= 0.5f ? 2 * below * own : 1 - 2 * (1 - below) * (1 - own);
+    case W_soft_light:
+        return own <= 0.5f ? below - (1 - 2 * own) * below * (1 - below) : below + (2 * own - 1) * (deep - below);
+    case W_darken:
+        return min2(below, own);
+    case W_lighten:
+        return max2(below, own);
+    case W_color_dodge:
+        return below <= 0 ? 0 : own >= 1 ? 1 : min2(1, below / (1 - own));
+    case W_color_burn:
+        return below >= 1 ? 1 : own <= 0 ? 0 : 1 - min2(1, (1 - below) / own);
+    case W_difference:
+        return fabsf(below - own);
+    case W_exclusion:
+        return below + own - 2 * below * own;
+    default:                     // shortcut: hue, saturation, color and luminosity just cover it, they'd need all three parts at once
+        return own;
+    }
+}
+
+static uint32_t blended(uint32_t below, uint32_t own, word how) {
+    const float a = (below >> 24) / 255.0f, b = (own >> 24) / 255.0f;
+    if (a <= 0 || b <= 0)
+        return over(below, own);
+    uint32_t all = (uint32_t)((a + b - a * b) * 255 + 0.5f) << 24;
+    for (int part = 0; part < 24; part += 8) {
+        const float x = (below >> part & 255) / 255.0f, y = (own >> part & 255) / 255.0f;
+        const float sum = how == W_plus_lighter ? x + y : x * (1 - b) + y * (1 - a) + a * b * met(how, min2(1, x / a), min2(1, y / b));
+        all |= (uint32_t)(max2(0, min2(1, sum)) * 255 + 0.5f) << part;
+    }
+    return all;
+}
+
 uint32_t multiplied(uint32_t color) {
     const uint32_t alpha = color >> 24;
     return alpha == 255 ? color : alpha << 24 | (times(color, alpha) & 0xffffff);
@@ -106,7 +150,7 @@ void draw_area(struct dots at, const struct mask *mask, const struct paint *pain
             picture_row(paint, at.x + 0.5f, y + 0.5f, at.wide, row);
         else if (row)
             gradient_row(paint, at.x + 0.5f, y + 0.5f, at.wide, row);
-        if (!cover && !limit && !row && color >> 24 == 255) {
+        if (!cover && !limit && !row && color >> 24 == 255 && !layer->blend) {
             for (int x = 0; x < at.wide; x++)
                 to[x] = color;
             continue;
@@ -120,7 +164,7 @@ void draw_area(struct dots at, const struct mask *mask, const struct paint *pain
             uint32_t from = row ? alpha == 255 ? row[x] : times(row[x], alpha) : color;
             if (c < 255)
                 from = times(from, c);
-            to[x] = from >> 24 == 255 ? from : over(to[x], from);
+            to[x] = layer->blend ? blended(to[x], from, layer->blend) : from >> 24 == 255 ? from : over(to[x], from);
         }
     }
     free(row);

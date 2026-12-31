@@ -66,6 +66,7 @@ static int is_down;          // the button, on a page with scripts
 static float wheeled;        // how far the wheel wants to go
 static int is_shown;         // whether you can see this page already. Until then, the old one stays in the window
 static int is_new;           // the page isn't completely read yet
+static uint64_t stopped_at;  // when a script of this page had to be stopped, or 0
 static uint64_t opened_at, next_places, next_frame;  // when the page came, when things get their next new places, and when scripts can move something again
 
 static jmp_buf gave_up;
@@ -146,6 +147,7 @@ static void show_page(const uint8_t *data, size_t size, const char *address) {
         asked[i] = 0;
     }
     *link = 0;
+    stopped_at = 0;
     holds = NOT_DOWN;
     select_nothing();
     is_shown = 0;
@@ -627,7 +629,7 @@ static void paint(int only_field) {
     if (is_shown) {
         const struct area bar = bar_of_page();
         window.clip = view();
-        if (only_field && now.focused && now.focused->box) {  // with the line around it
+        if (only_field && !paint_mixes && now.focused && now.focused->box) {  // with the line around it
             const struct area a = outside_window(now.focused->box);
             window.clip = dots_both(view(), dots_of((struct area){ a.x - 4, a.y - 4, a.wide + 8, a.high + 8 }));
         }
@@ -635,12 +637,13 @@ static void paint(int only_field) {
         paint_open_list();
         if (bar.high)
             draw_round(bar, (float[8]){ 2, 2, 2, 2, 2, 2, 2, 2 }, &(struct paint){ .color = 0x80808080, .alpha = 1 });
-        if (*link) {  // where a click would lead to
-            const float wide = min2(window.at.wide * 0.7f, width_of(link) + 16), y = window.at.high - 22;
+        const char *note = *link ? link : stopped_at > typed_at ? "A script here never ended, so RYGAN stopped it. F5 loads the page again." : "";
+        if (*note) {  // where a click would lead to, or what went wrong. That goes with the next key or click
+            const float wide = min2(window.at.wide * 0.7f, width_of(note) + 16), y = window.at.high - 22;
             const struct area at = { 0, y, wide, 22 };
             draw_box(at, SHADE);
             const struct clip before = clip_to(at, NULL);
-            write(link, 8, y + 16, GREY);
+            write(note, 8, y + 16, GREY);
             clip_back(before);
         }
     }
@@ -954,9 +957,15 @@ static void use_key(uint32_t key) {
     }
 }
 
+static void note_use(void) {
+    if (stopped_at > typed_at)   // someone has read that by now
+        news |= PAINT;
+    typed_at = page_time;
+}
+
 static void press_key(uint32_t key) {
     const int is_for_page = !is_typing && !now.list.select && key != KEY_F5 && key != KEY_LINE;
-    typed_at = page_time;
+    note_use();
     const int is_wanted = !is_for_page || scripts_hear("keydown", key_target(), key, 0, 0);
     const int waits = is_wanted && is_for_page && page_is_pressed(key);
     if (is_wanted && !waits)
@@ -1076,7 +1085,7 @@ static void press(uint32_t key) {
     if (kind == KEY_MOVE)
         tell_mouse("move");
     if (kind == KEY_CLICK) {
-        typed_at = page_time;
+        note_use();
         is_down = scripts && mouse_y >= BAR;
         press_button();
     }
@@ -1098,6 +1107,10 @@ static int run_scripts(void) {
     if (is_new && !scripts_are_reading()) {
         is_new = 0;
         look_where_it_goes_on();
+    }
+    if (scripts_are_off() && !stopped_at) {
+        stopped_at = now_is();
+        news |= PAINT;
     }
     return has_run;
 }

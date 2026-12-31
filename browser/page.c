@@ -355,6 +355,31 @@ static struct node *middle_of_window(void) {
     return middle;
 }
 
+// The answers of @container go by sizes from the last layout. If some aren't right any more, what's in these parts gets new
+// styles. shortcut: if it's more than one part, the whole page does
+static int rooms_changed(void) {
+    struct node *changed = NULL;
+    int count = 0;
+    for (struct node *n = style_asks_for_rooms ? now.page.html : NULL; n; n = node_next_whole(n, NULL)) {
+        const struct style *s = n->kind == ELEMENT && n->style && n->style->container_type != W_normal ? n->style : NULL;
+        const struct box *b = s && s->apart & APART_WIDTH ? n->box : NULL;
+        const float w = b ? b->w - across(b) + 1 : 0, h = b ? b->h - upright(b) + 1 : 0;
+        if (!s || (fabsf(w - n->room_w) < 0.01f && (s->container_type != W_size || fabsf(h - n->room_h) < 0.01f)))
+            continue;
+        n->room_w = w, n->room_h = h;
+        changed = n;
+        count++;
+    }
+    typeof(style_watcher) watcher = style_watcher;
+    style_watcher = NULL;        // for scripts, these changes are a part of the ones before
+    if (count == 1)
+        style_again(changed);
+    else if (count)
+        style_page(&now.page);
+    style_watcher = watcher;
+    return count;
+}
+
 // That stays where it is, even if pictures above it get bigger.
 void page_settle(void) {
     if (!(news & (STYLES_TOO | LOOKS | PLACES)))
@@ -366,6 +391,8 @@ void page_settle(void) {
     else if (news & LOOKS)
         style_page(&now.page);
     layout_page();
+    for (int looks = 0; looks < 10 && rooms_changed(); looks++)
+        layout_page();
     paint_prepare();
     page_moves++;
     news = (news & ~(STYLES_TOO | LOOKS | PLACES)) | MOVED | PAINT;
