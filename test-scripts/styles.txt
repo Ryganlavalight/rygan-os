@@ -1,0 +1,51 @@
+top: 3px; color: red !important; | 2 | top | color | true | red | red | important
+top: 3px; color: red !important; width: 20px; margin-left: 5px; margin-top: 1em; --own: a b; padding: 1px 2px !important; | true | 1px 2px | 2px |  | a b |  | 20px
+1px 2px | 2px | top: 3px; color: red !important; width: 20px; margin: 1px 2px; --own: a b; padding: 1px 2px !important;
+2px dashed blue | 2px dashed blue | 2px | blue | 2px
+red | red | none
+20px | true | top: 3px; color: red !important; margin: 1px 2px; --own: a b; padding: 1px 2px !important; border: 2px dashed blue; background: red;
+color: green; transform: translate(10px, 5px) rotate(45deg); transition: all 0.3s ease; opacity: 0.5; | translate(10px, 5px) rotate(45deg) | 0.5 | all 0.3s ease
+none | 1 | none
+0 | true
+rgb(51, 102, 153) | 1px | 1px 2px 3px 4px | 20px | Arial, sans-serif | 700 | italic | 30px | rgb(238, 238, 238) | block | static
+#336699 | true | 3px | 632px | 30px | auto | 1 | none | none
+150px | 8px | 1px | content-box
+rgb(51, 102, 153) | 1258px | 0px
+rgb(128, 0, 128)
+2 | true | 6 | true | null | text/css | false
+CSSStyleRule | 1 | :root | :root { --main: #336699; --gap: 4px; }
+CSSStyleRule | 1 | #a | #a { color: var(--main); margin: 1px 2px 3px 4px; font: italic bold 20px / 1.5 Arial, sans-serif; background: url("x.png") no-repeat 10px 20px rgb(238, 238, 238); }
+CSSStyleRule | 1 | .b | .b { width: 50%; padding: calc(var(--gap) * 2); border: 1px solid red; }
+CSSMediaRule | 4 | undefined | @media (min-width: 100px) {
+  .m { color: rgb(1, 2, 3); }
+}
+CSSMediaRule | 4 | undefined | @media (max-width: 100px) {
+  .m { color: blue; }
+}
+CSSStyleRule | 1 | .x > .y:hover::before, h1 | .x > .y:hover::before, h1 { content: "hi"; }
+var(--main) | 20px | true | (min-width: 100px) | 1 | (min-width: 100px)
+6 | rgb(9, 9, 9)
+6 | rgb(51, 102, 153)
+rgb(0, 128, 128) | teal
+rgb(0, 0, 0) | 0px
+rgb(0, 128, 128)
+3px | 3
+4px
+normal | 2
+7px | 2
+8px
+0px
+SyntaxError
+IndexSizeError
+true | false | true | true | \31 a\ b\#c | \- | a\.b\:c
+true | false | false | (min-width: 100px) | false | nonsense and | true | true
+0 | inline | none | true | 300px
+true
+true
+rgba(1, 2, 3, 0.5)
+rgb(170, 187, 204)
+rgb(0, 128, 0)
+1 | 1 | 1fr 2fr | 0px | 0px | 1px 2px | 1px | hidden | hidden | 12px | underline | 1px 2px | 1px | 0px 0px 5px red
+["flex-grow","flex-shrink","flex-basis","grid-template-columns","top","right"] | true | false | undefined | string | false
+overflow: hidden;
+

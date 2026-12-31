@@ -1,0 +1,44 @@
+running  true true 1 true {"delay":0,"endDelay":0,"fill":"auto","iterationStart":0,"iterations":1,"duration":60,"direction":"normal","easing":"linear"} 1
+true 100px 60 0 finished
+plain finish AnimationPlaybackEvent 60 finished
+plain: <div id="a">a</div>
+200px 3 rgb(255, 0, 0) left me 1 0
+200px 33px
+70px
+44px
+200px
+fill finish AnimationPlaybackEvent 40 finished
+2px 2
+200px
+100px null id style class <div id="a" style="" class=""></div>
+fill cancel AnimationPlaybackEvent null idle
+fill: <div id="a" style="" class="">a</div>
+AbortError The user aborted a request.
+cancel cancel AnimationPlaybackEvent null idle
+cancel: ["0.8","idle","opacity: 0.8;"]
+finished 5000
+finish finish AnimationPlaybackEvent 5000 finished
+finish cancel AnimationPlaybackEvent null idle
+finish: <div id="b" style="opacity: 0.4;">b</div>
+paused true
+60
+pause finish AnimationPlaybackEvent 100 finished
+pause: finished
+0.1 60
+running -1
+back finish AnimationPlaybackEvent 60 running
+0
+back finish AnimationPlaybackEvent 0 idle
+back cancel AnimationPlaybackEvent null idle
+0.4
+back: nothing
+running Infinity Infinity 1 0 1
+InvalidStateError Failed to execute 'finish' on 'Animation': Cannot finish Animation with an infinite target effect end.
+endless cancel AnimationPlaybackEvent null idle
+endless: 0
+handler: ["finish","rgb(0, 0, 0)"]
+delay: [true,70]
+idle null
+99
+new: <p id="c">c</p>
+none: 0

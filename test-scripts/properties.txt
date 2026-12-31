@@ -1,0 +1,482 @@
+480
+accent-color:undefined/undefined anchor-name:undefined/undefined anchor-scope:undefined/undefined animation-fill-mode:string(empty)/string animation-range-end:undefined/undefined animation-range-start:undefined/undefined animation-timeline:undefined/undefined animation-trigger:undefined/undefined app-region:undefined/undefined baseline-source:undefined/undefined border-shape:undefined/undefined buffered-rendering:undefined/undefined caret-animation:undefined/undefined caret-color:undefined/undefined caret-shape:undefined/undefined column-height:undefined/undefined column-rule-break:undefined/undefined column-rule-inset-cap-end:undefined/undefined column-rule-inset-cap-start:undefined/undefined column-rule-inset-junction-end:undefined/undefined column-rule-inset-junction-start:undefined/undefined column-rule-visibility-items:undefined/undefined column-wrap:undefined/undefined corner-bottom-left-shape:undefined/undefined corner-bottom-right-shape:undefined/undefined corner-end-end-shape:undefined/undefined corner-end-start-shape:undefined/undefined corner-start-end-shape:undefined/undefined corner-start-start-shape:undefined/undefined corner-top-left-shape:undefined/undefined corner-top-right-shape:undefined/undefined counter-set:string(empty)/string cx:undefined/undefined cy:undefined/undefined d:undefined/undefined dynamic-range-limit:undefined/undefined field-sizing:undefined/undefined flex-line-count:undefined/undefined font-language-override:undefined/undefined font-variant-emoji:undefined/undefined frame-sizing:undefined/undefined initial-letter:undefined/undefined interactivity:undefined/undefined interest-delay-end:undefined/undefined interest-delay-start:undefined/undefined interpolate-size:undefined/undefined margin-trim:undefined/undefined math-depth:undefined/undefined math-shift:undefined/undefined math-style:undefined/undefined object-view-box:undefined/undefined offset-anchor:undefined/undefined offset-distance:undefined/undefined offset-path:undefined/undefined offset-position:undefined/undefined offset-rotate:undefined/undefined orphans:string(empty)/string overflow-clip-margin:undefined/undefined overlay:undefined/undefined paint-order:string(empty)/string perspective-origin:string(empty)/string position-anchor:undefined/undefined position-area:undefined/undefined position-try-fallbacks:undefined/undefined position-try-order:undefined/undefined position-visibility:undefined/undefined r:undefined/undefined reading-flow:undefined/undefined reading-order:undefined/undefined row-rule-break:undefined/undefined row-rule-color:undefined/undefined row-rule-inset-cap-end:undefined/undefined row-rule-inset-cap-start:undefined/undefined row-rule-inset-junction-end:undefined/undefined row-rule-inset-junction-start:undefined/undefined row-rule-style:undefined/undefined row-rule-visibility-items:undefined/undefined row-rule-width:undefined/undefined ruby-align:undefined/undefined ruby-overhang:undefined/undefined rule-overlap:undefined/undefined rx:undefined/undefined ry:undefined/undefined scroll-axis-lock:undefined/undefined scroll-initial-target:undefined/undefined scroll-marker-group:undefined/undefined scroll-target-group:undefined/undefined scroll-timeline-axis:undefined/undefined scroll-timeline-name:undefined/undefined speak:undefined/undefined stroke-dasharray:string(empty)/string text-autospace:undefined/undefined text-box-edge:undefined/undefined text-box-trim:undefined/undefined text-decoration-inset:undefined/undefined text-fit:undefined/undefined text-rendering:string(empty)/string text-spacing-trim:undefined/undefined timeline-scope:undefined/undefined timeline-trigger-activation-range-end:undefined/undefined timeline-trigger-activation-range-start:undefined/undefined timeline-trigger-active-range-end:undefined/undefined timeline-trigger-active-range-start:undefined/undefined timeline-trigger-name:undefined/undefined timeline-trigger-source:undefined/undefined trigger-scope:undefined/undefined vector-effect:string(empty)/string view-timeline-axis:undefined/undefined view-timeline-inset:undefined/undefined view-timeline-name:undefined/undefined view-transition-class:undefined/undefined view-transition-group:undefined/undefined view-transition-name:undefined/undefined view-transition-scope:undefined/undefined widows:string(empty)/string window-drag:undefined/undefined writing-mode:string(empty)/string x:undefined/undefined y:undefined/undefined -webkit-border-horizontal-spacing:undefined/undefined -webkit-border-image:undefined/undefined -webkit-border-vertical-spacing:undefined/undefined -webkit-box-align:undefined/undefined -webkit-box-direction:undefined/undefined -webkit-box-flex:undefined/undefined -webkit-box-ordinal-group:undefined/undefined -webkit-box-orient:string(empty)/string -webkit-box-pack:undefined/undefined -webkit-mask-box-image:undefined/undefined -webkit-mask-box-image-outset:undefined/undefined -webkit-mask-box-image-repeat:undefined/undefined -webkit-mask-box-image-slice:undefined/undefined -webkit-mask-box-image-source:undefined/undefined -webkit-mask-box-image-width:undefined/undefined -webkit-mask-position-x:undefined/undefined -webkit-mask-position-y:undefined/undefined -webkit-rtl-ordering:undefined/undefined -webkit-ruby-position:undefined/undefined -webkit-text-combine:undefined/undefined -webkit-text-decorations-in-effect:undefined/undefined -webkit-text-orientation:undefined/undefined -webkit-user-modify:undefined/undefined -webkit-writing-mode:undefined/undefined
+accent-color: auto
+align-content: normal
+align-items: normal
+align-self: auto
+alignment-baseline: auto
+anchor-name: 
+anchor-scope: 
+animation-composition: replace
+animation-delay: 0s
+animation-direction: normal
+animation-duration: 0s
+animation-fill-mode: 
+animation-iteration-count: 1
+animation-name: none
+animation-play-state: running
+animation-range-end: 
+animation-range-start: 
+animation-timeline: 
+animation-timing-function: ease
+animation-trigger: 
+app-region: 
+appearance: none
+aspect-ratio: auto
+backdrop-filter: none
+backface-visibility: visible
+background-attachment: scroll
+background-blend-mode: normal
+background-clip: border-box
+background-color: rgba(0, 0, 0, 0)
+background-image: none
+background-origin: padding-box
+background-position: 0% 0%
+background-repeat: repeat
+background-size: auto
+baseline-shift: 0px
+baseline-source: 
+block-size: 0px
+border-block-end-color: rgb(0, 0, 0)
+border-block-end-style: none
+border-block-end-width: 0px
+border-block-start-color: rgb(0, 0, 0)
+border-block-start-style: none
+border-block-start-width: 0px
+border-bottom-color: rgb(0, 0, 0)
+border-bottom-left-radius: 0px
+border-bottom-right-radius: 0px
+border-bottom-style: none
+border-bottom-width: 0px
+border-collapse: separate
+border-end-end-radius: 0px
+border-end-start-radius: 0px
+border-image-outset: 0
+border-image-repeat: stretch
+border-image-slice: 100%
+border-image-source: none
+border-image-width: 1
+border-inline-end-color: rgb(0, 0, 0)
+border-inline-end-style: none
+border-inline-end-width: 0px
+border-inline-start-color: rgb(0, 0, 0)
+border-inline-start-style: none
+border-inline-start-width: 0px
+border-left-color: rgb(0, 0, 0)
+border-left-style: none
+border-left-width: 0px
+border-right-color: rgb(0, 0, 0)
+border-right-style: none
+border-right-width: 0px
+border-shape: 
+border-start-end-radius: 0px
+border-start-start-radius: 0px
+border-top-color: rgb(0, 0, 0)
+border-top-left-radius: 0px
+border-top-right-radius: 0px
+border-top-style: none
+border-top-width: 0px
+bottom: auto
+box-decoration-break: slice
+box-shadow: none
+box-sizing: content-box
+break-after: auto
+break-before: auto
+break-inside: auto
+buffered-rendering: 
+caption-side: top
+caret-animation: 
+caret-color: rgb(0, 0, 0)
+caret-shape: 
+clear: none
+clip: auto
+clip-path: none
+clip-rule: nonzero
+color: rgb(0, 0, 0)
+color-interpolation: srgb
+color-interpolation-filters: linearrgb
+color-rendering: auto
+color-scheme: normal
+column-count: auto
+column-fill: balance
+column-gap: normal
+column-height: 
+column-rule-break: 
+column-rule-color: rgb(0, 0, 0)
+column-rule-inset-cap-end: 
+column-rule-inset-cap-start: 
+column-rule-inset-junction-end: 
+column-rule-inset-junction-start: 
+column-rule-style: none
+column-rule-visibility-items: 
+column-rule-width: 0px
+column-span: none
+column-width: auto
+column-wrap: 
+contain: none
+contain-intrinsic-block-size: none
+contain-intrinsic-height: none
+contain-intrinsic-inline-size: none
+contain-intrinsic-size: none none
+contain-intrinsic-width: none
+container-name: none
+container-type: normal
+content: normal
+content-visibility: visible
+corner-bottom-left-shape: 
+corner-bottom-right-shape: 
+corner-end-end-shape: 
+corner-end-start-shape: 
+corner-start-end-shape: 
+corner-start-start-shape: 
+corner-top-left-shape: 
+corner-top-right-shape: 
+counter-increment: none
+counter-reset: none
+counter-set: 
+cursor: auto
+cx: 
+cy: 
+d: 
+direction: ltr
+display: block
+dominant-baseline: auto
+dynamic-range-limit: 
+empty-cells: show
+field-sizing: 
+fill: rgb(0, 0, 0)
+fill-opacity: 1
+fill-rule: nonzero
+filter: none
+flex-basis: auto
+flex-direction: row
+flex-grow: 0
+flex-line-count: 
+flex-shrink: 1
+flex-wrap: nowrap
+float: none
+flood-color: rgb(0, 0, 0)
+flood-opacity: 1
+font-family: serif
+font-feature-settings: normal
+font-kerning: auto
+font-language-override: 
+font-optical-sizing: auto
+font-palette: normal
+font-size: 16px
+font-size-adjust: none
+font-stretch: 100%
+font-style: normal
+font-synthesis-small-caps: auto
+font-synthesis-style: auto
+font-synthesis-weight: auto
+font-variant: normal
+font-variant-alternates: normal
+font-variant-caps: normal
+font-variant-east-asian: normal
+font-variant-emoji: 
+font-variant-ligatures: normal
+font-variant-numeric: normal
+font-variant-position: normal
+font-variation-settings: normal
+font-weight: 400
+forced-color-adjust: auto
+frame-sizing: 
+grid-auto-columns: auto
+grid-auto-flow: row
+grid-auto-rows: auto
+grid-column-end: auto
+grid-column-start: auto
+grid-row-end: auto
+grid-row-start: auto
+grid-template-areas: none
+grid-template-columns: none
+grid-template-rows: none
+height: 0px
+hyphenate-character: auto
+hyphenate-limit-chars: auto
+hyphens: manual
+image-orientation: from-image
+image-rendering: auto
+initial-letter: 
+inline-size: 1264px
+inset-block-end: auto
+inset-block-start: auto
+inset-inline-end: auto
+inset-inline-start: auto
+interactivity: 
+interest-delay-end: 
+interest-delay-start: 
+interpolate-size: 
+isolation: auto
+justify-content: normal
+justify-items: normal
+justify-self: auto
+left: auto
+letter-spacing: normal
+lighting-color: rgb(255, 255, 255)
+line-break: auto
+line-height: normal
+list-style-image: none
+list-style-position: outside
+list-style-type: disc
+margin-block-end: 8px
+margin-block-start: 8px
+margin-bottom: 8px
+margin-inline-end: 8px
+margin-inline-start: 8px
+margin-left: 8px
+margin-right: 8px
+margin-top: 8px
+margin-trim: 
+marker-end: none
+marker-mid: none
+marker-start: none
+mask-clip: border-box
+mask-composite: add
+mask-image: none
+mask-mode: match-source
+mask-origin: border-box
+mask-position: 0% 0%
+mask-repeat: repeat
+mask-size: auto
+mask-type: luminance
+math-depth: 
+math-shift: 
+math-style: 
+max-block-size: none
+max-height: none
+max-inline-size: none
+max-width: none
+min-block-size: 0px
+min-height: 0px
+min-inline-size: 0px
+min-width: 0px
+mix-blend-mode: normal
+object-fit: fill
+object-position: 50% 50%
+object-view-box: 
+offset-anchor: 
+offset-distance: 
+offset-path: 
+offset-position: 
+offset-rotate: 
+opacity: 1
+order: 0
+orphans: 
+outline-color: rgb(0, 0, 0)
+outline-offset: 0px
+outline-style: none
+outline-width: 3px
+overflow-anchor: auto
+overflow-block: visible
+overflow-clip-margin: 
+overflow-inline: visible
+overflow-wrap: normal
+overflow-x: visible
+overflow-y: visible
+overlay: 
+overscroll-behavior-block: auto
+overscroll-behavior-inline: auto
+overscroll-behavior-x: auto
+overscroll-behavior-y: auto
+padding-block-end: 0px
+padding-block-start: 0px
+padding-bottom: 0px
+padding-inline-end: 0px
+padding-inline-start: 0px
+padding-left: 0px
+padding-right: 0px
+padding-top: 0px
+paint-order: 
+perspective: none
+perspective-origin: 
+pointer-events: auto
+position: static
+position-anchor: 
+position-area: 
+position-try-fallbacks: 
+position-try-order: 
+position-visibility: 
+print-color-adjust: economy
+quotes: none
+r: 
+reading-flow: 
+reading-order: 
+resize: none
+right: auto
+rotate: none
+row-gap: normal
+row-rule-break: 
+row-rule-color: 
+row-rule-inset-cap-end: 
+row-rule-inset-cap-start: 
+row-rule-inset-junction-end: 
+row-rule-inset-junction-start: 
+row-rule-style: 
+row-rule-visibility-items: 
+row-rule-width: 
+ruby-align: 
+ruby-overhang: 
+ruby-position: over
+rule-overlap: 
+rx: 
+ry: 
+scale: none
+scroll-axis-lock: 
+scroll-behavior: auto
+scroll-initial-target: 
+scroll-margin-block-end: 0px
+scroll-margin-block-start: 0px
+scroll-margin-bottom: 0px
+scroll-margin-inline-end: 0px
+scroll-margin-inline-start: 0px
+scroll-margin-left: 0px
+scroll-margin-right: 0px
+scroll-margin-top: 0px
+scroll-marker-group: 
+scroll-padding-block-end: auto
+scroll-padding-block-start: auto
+scroll-padding-bottom: auto
+scroll-padding-inline-end: auto
+scroll-padding-inline-start: auto
+scroll-padding-left: auto
+scroll-padding-right: auto
+scroll-padding-top: auto
+scroll-snap-align: none
+scroll-snap-stop: normal
+scroll-snap-type: none
+scroll-target-group: 
+scroll-timeline-axis: 
+scroll-timeline-name: 
+scrollbar-color: auto
+scrollbar-gutter: auto
+scrollbar-width: auto
+shape-image-threshold: 0
+shape-margin: 0px
+shape-outside: none
+shape-rendering: auto
+speak: 
+stop-color: rgb(0, 0, 0)
+stop-opacity: 1
+stroke: none
+stroke-dasharray: 
+stroke-dashoffset: 0
+stroke-linecap: butt
+stroke-linejoin: miter
+stroke-miterlimit: 4
+stroke-opacity: 1
+stroke-width: 1px
+tab-size: 8
+table-layout: auto
+text-align: start
+text-align-last: auto
+text-anchor: start
+text-autospace: 
+text-box-edge: 
+text-box-trim: 
+text-combine-upright: none
+text-decoration: none
+text-decoration-color: rgb(0, 0, 0)
+text-decoration-inset: 
+text-decoration-line: none
+text-decoration-skip-ink: auto
+text-decoration-style: solid
+text-decoration-thickness: auto
+text-emphasis-color: rgb(0, 0, 0)
+text-emphasis-position: over
+text-emphasis-style: none
+text-fit: 
+text-indent: 0px
+text-justify: auto
+text-orientation: mixed
+text-overflow: clip
+text-rendering: 
+text-shadow: none
+text-size-adjust: auto
+text-spacing-trim: 
+text-transform: none
+text-underline-offset: auto
+text-underline-position: auto
+text-wrap-mode: wrap
+text-wrap-style: wrap
+timeline-scope: 
+timeline-trigger-activation-range-end: 
+timeline-trigger-activation-range-start: 
+timeline-trigger-active-range-end: 
+timeline-trigger-active-range-start: 
+timeline-trigger-name: 
+timeline-trigger-source: 
+top: auto
+touch-action: auto
+transform: none
+transform-box: view-box
+transform-origin: 632px 0px
+transform-style: flat
+transition-behavior: normal
+transition-delay: 0s
+transition-duration: 0s
+transition-property: all
+transition-timing-function: ease
+translate: none
+trigger-scope: 
+unicode-bidi: normal
+user-select: auto
+vector-effect: 
+vertical-align: baseline
+view-timeline-axis: 
+view-timeline-inset: 
+view-timeline-name: 
+view-transition-class: 
+view-transition-group: 
+view-transition-name: 
+view-transition-scope: 
+visibility: visible
+white-space-collapse: normal
+widows: 
+width: 1264px
+will-change: auto
+window-drag: 
+word-break: normal
+word-spacing: 0px
+writing-mode: 
+x: 
+y: 
+z-index: auto
+zoom: 1
+-webkit-border-horizontal-spacing: 
+-webkit-border-image: 
+-webkit-border-vertical-spacing: 
+-webkit-box-align: 
+-webkit-box-decoration-break: slice
+-webkit-box-direction: 
+-webkit-box-flex: 
+-webkit-box-ordinal-group: 
+-webkit-box-orient: 
+-webkit-box-pack: 
+-webkit-box-reflect: none
+-webkit-font-smoothing: auto
+-webkit-line-break: auto
+-webkit-line-clamp: none
+-webkit-locale: auto
+-webkit-mask-box-image: 
+-webkit-mask-box-image-outset: 
+-webkit-mask-box-image-repeat: 
+-webkit-mask-box-image-slice: 
+-webkit-mask-box-image-source: 
+-webkit-mask-box-image-width: 
+-webkit-mask-position-x: 
+-webkit-mask-position-y: 
+-webkit-rtl-ordering: 
+-webkit-ruby-position: 
+-webkit-tap-highlight-color: rgba(0, 0, 0, 0.18)
+-webkit-text-combine: 
+-webkit-text-decorations-in-effect: 
+-webkit-text-fill-color: rgb(0, 0, 0)
+-webkit-text-orientation: 
+-webkit-text-security: none
+-webkit-text-stroke-color: rgb(0, 0, 0)
+-webkit-text-stroke-width: 0px
+-webkit-user-drag: auto
+-webkit-user-modify: 
+-webkit-writing-mode: 

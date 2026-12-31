@@ -1,0 +1,13 @@
+<!doctype html><style>* { text-rendering: geometricPrecision } body { margin: 0; width: 600px } img, video, canvas, iframe { display: block; border: 1px solid }</style>
+<img src="missing-not.png" alt="" width=300 height=200 style="width: 100%; height: auto">
+<img src="slow.png" width=300 height=200 style="width: 50%; height: auto" loading=lazy>
+<canvas width=20 height=20 style="contain: size; width: 100px"></canvas>
+<canvas width=20 height=10 style="aspect-ratio: auto; width: 100px"></canvas>
+<video width=320 height=180 style="width: 100px; height: auto"></video>
+<video width=320 height=100 style="width: 100px; height: auto"></video>
+<img width=30 height=20 style="contain: size; width: 100px; height: auto">
+<img alt="text" width=30 height=20 style="width: 100px; height: auto">
+<img width="50%" height=20 style="width: 100px; height: auto">
+<img width="0" height=20 style="width: 100px; height: auto">
+<iframe width=30 height=20 style="width: 100px; height: auto"></iframe>
+<script>addEventListener('load', () => console.log([...document.querySelectorAll('img, canvas, video, iframe')].map(e => { const r = e.getBoundingClientRect(); return `${e.localName} ${r.width}x${r.height} ${getComputedStyle(e).aspectRatio}`; }).join('\n')));</script>

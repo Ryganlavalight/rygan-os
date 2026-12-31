@@ -1,0 +1,15 @@
+<!DOCTYPE html><html><body><div id=d class="a b" data-x=1 title=t hidden></div><svg id=s viewBox="0 0 1 1" xlink:href="#a"></svg><script src=tool.js></script><script>
+const d = $1('#d'), a = d.attributes, names = () => [...a].map(x => `${x.name}=${x.value}`).join();
+log(a === d.attributes, a.length, names(), Object.keys(a).join(), Object.getOwnPropertyNames(a).join(), String(a));
+log(a[0].name, a[9], a.item(1).name, a.item(9), a.item(-1), a.item('2').name, a.title.value, a['data-x'].value, a.nothing, a.id === a[0], 0 in a, 9 in a, 'title' in a, 'nothing' in a, a['0'] === a[0]);
+log(JSON.stringify(Object.getOwnPropertyDescriptor(a, 1)), JSON.stringify(Object.getOwnPropertyDescriptor(a, 'title')), Object.getOwnPropertyDescriptor(a, 7));
+d.setAttribute('new', 'n'); log(a.length, names()); d.removeAttribute('class'); log(a.length, names());
+const gone = a.removeNamedItem('title'); log(gone.name, gone.value, gone.ownerElement, a.length, a.title);
+for (let i = 0; i < a.length;) { log(a[i].name); d.removeAttributeNode(a[i]); } log(a.length, d.outerHTML);
+const x = document.createAttribute('Some'); x.value = '5'; log(a.setNamedItem(x), a.length, a.some === x, d.outerHTML, x.ownerElement === d); d.setAttribute('some', '6'); log(x.value);
+const s = $1('#s'); log([...s.attributes].map(o => [o.name, o.localName, o.prefix, o.namespaceURI, o.value].join('|')).join(), s.attributes.viewBox?.name, s.attributes.viewbox?.name, s.getAttributeNode('viewBox')?.name, s.getAttributeNode('viewbox')?.name);
+a[0] = 5; a.own = 7; log(a[0] === x, a.own, Object.keys(a).join()); try { (() => { 'use strict'; a[0] = 5; })(); } catch (e) { log(e.name); } log(delete a.own, a.own); try { a.removeNamedItem('no'); } catch (e) { log(e.name); }
+d.setAttribute('length', 3); log(a.length, a.item('0').name); log(Array.from(a, y => y.name).join(), Array.prototype.slice.call(a).length, a[Symbol.iterator] === Array.prototype.values, a.toString());
+for (const t of [...a]) d.removeAttribute(t.name); log(d.hasAttributes(), a.length, a[0]); const other = document.createElement('p'); other.setAttributeNode(x); log(other.outerHTML, x.ownerElement.localName);
+try { const y = document.createAttribute('q'); d.setAttributeNode(y); other.setAttributeNode(y); } catch (e) { log(e.name); } try { d.removeAttributeNode(document.createAttribute('zz')); } catch (e) { log(e.name); } for (const k in a) log(k);
+</script></body></html>

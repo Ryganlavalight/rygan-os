@@ -1,0 +1,29 @@
+<!doctype html><html><body><div id="a" class="x">text<b>b</b></div>
+<my-early name="one">inside</my-early>
+<script>
+const show = x => x === undefined ? 'undefined' : x === null ? 'null' : x instanceof Element ? `<${x.localName}${x.id ? '#' + x.id : ''}>` : x instanceof Node ? x.nodeName : x instanceof NodeList || Array.isArray(x) ? `[${[...x].map(show)}]` : typeof x === 'object' ? JSON.stringify(x) : String(x);
+const log = (...a) => console.log(a.map(show).join(' | ')), a = document.getElementById('a');
+const m = new MutationObserver((all, self) => { for (const r of all) log('change', r.type, r.target, r.attributeName, r.oldValue, r.addedNodes, r.removedNodes, r.previousSibling, r.nextSibling); log(self === m, all.length); });
+m.observe(a, { attributes: true, attributeOldValue: true, childList: true, characterData: true, characterDataOldValue: true, subtree: true });
+a.className = 'y'; a.setAttribute('data-q', 1); a.firstChild.data = 'new'; a.append('end', document.createElement('i')); a.querySelector('b').remove(); a.querySelector('i').title = 't'; a.innerHTML = '<p>1</p>2';
+Promise.resolve().then(() => log('after')); log('taken', m.takeRecords().length); a.id = 'a2'; a.id = 'a';
+setTimeout(() => { m.disconnect(); a.title = 'nobody'; try { m.observe(a, {}); } catch (e) { log(e.name); } new MutationObserver(all => log('filtered', all.length)).observe(a, { attributeFilter: ['lang'] }); a.lang = 'x'; a.title = 'y'; }, 10);
+class Early extends HTMLElement {
+    static get observedAttributes() { return ['name', 'size']; }
+    constructor() { super(); log('constructor', this.localName, this.isConnected, this.getAttribute('name')); this.count = 0; }
+    connectedCallback() { log('connected', this.innerHTML, this.count++); }
+    disconnectedCallback() { log('disconnected', this.count); }
+    attributeChangedCallback(name, old, value, space) { log('attribute', name, old, value, space); }
+}
+log(document.querySelector('my-early') instanceof Early, document.querySelector('my-early').constructor.name, document.querySelectorAll(':defined').length, document.querySelectorAll(':not(:defined)').length);
+customElements.whenDefined('my-early').then(c => log('defined', c === Early)); customElements.define('my-early', Early);
+const e = document.querySelector('my-early'); log(e instanceof Early, customElements.get('my-early') === Early, customElements.get('no-no')); e.setAttribute('name', 'two'); e.setAttribute('other', 'x'); e.removeAttribute('name');
+const n = new Early(); n.setAttribute('size', 5); document.body.append(n); n.remove(); a.append(n); const c = document.createElement('my-early'); log(c instanceof Early); a.innerHTML = '<my-early size="7">html</my-early>'; log(a.firstChild.count);
+const copy = a.firstChild.cloneNode(true); log(copy.count); const t = document.createElement('template'); t.innerHTML = '<my-early name="t"></my-early>'; log('in template', t.content.firstChild instanceof Early); const im = document.importNode(t.content, true); log('imported', im.firstChild instanceof Early); a.replaceChildren(im);
+class Button extends HTMLButtonElement { constructor() { super(); log('button made'); } connectedCallback() { log('button connected', this.type); } } customElements.define('my-button', Button, { extends: 'button' }); const b = document.createElement('button', { is: 'my-button' }); log(b instanceof Button, b.outerHTML); a.append(b); a.insertAdjacentHTML('beforeend', '<button is="my-button">x</button>'); log(a.lastChild instanceof Button);
+for (const [name, k] of [['nodash', class extends HTMLElement {}], ['my-early', class extends HTMLElement {}], ['my-other', Early], ['my-bad', 5]]) try { customElements.define(name, k); log('fine'); } catch (x) { log(x.name); }
+try { new (class extends HTMLElement {})(); } catch (x) { log(x.name); } try { HTMLElement(); } catch (x) { log(x.name); } try { new HTMLDivElement(); } catch (x) { log(x.name); }
+customElements.define('my-broken', class extends HTMLElement { constructor() { super(); throw new Error('no'); } }); const bad = document.createElement('my-broken'); log(bad instanceof HTMLUnknownElement, bad.localName);
+class Moves extends HTMLElement { connectedCallback() { this.textContent = 'made'; this.id = 'moves'; } } customElements.define('my-moves', Moves); a.innerHTML = '<div><my-moves></my-moves></div>'; log(a.innerHTML);
+log(document.querySelectorAll(':defined').length === document.querySelectorAll('*').length, Object.prototype.toString.call(e), customElements.getName(Early)); document.write('<my-early name="written">w</my-early>');
+</script><p id="late">late</p><script>log(document.getElementById('late').textContent); log(document.querySelector('my-early[name=written]').count);</script></body></html>

@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><style>* { text-rendering: geometricPrecision } body { font: 16px/20px sans-serif; margin: 8px; width: 500px }</style>
+<p>one<br>two</p><p>one <br> two</p><p>one<br></p><p>one <span>two<br></span></p><p><br>two</p><p>one<br><br>two</p><p>one<br><small>two</small></p><p>one <small>two</small><br>x</p>
+<p><a style="display:inline-flex;flex-direction:column">one<br><small>two</small></a></p><table><tr><td>one<br>(two)<td>a <br> b</table><p style="text-align:right">one<br>two</p><p>a<br clear="all">b</p><pre>one<br>two
+three<br></pre><p>one<wbr>two<wbr></p><p><span></span>a<span></span></p><p><span></span></p><p>a <span></span> b</p>
+<pre id="c">a → b … “c” — d ‘e’ ✓ ☃ é ñ ß 中</pre>
+<script src="tool.js"></script>
+<script>
+for (const e of document.querySelectorAll('br, wbr, span, small')) { const r = e.getBoundingClientRect(); log(e.localName, r.x.toFixed(2), r.y.toFixed(2), r.width.toFixed(2), r.height.toFixed(2), e.getClientRects().length, e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight); }
+const t = document.getElementById('c').firstChild; for (let i = 0; i < t.length; i++) { const r = document.createRange(); r.setStart(t, i); r.setEnd(t, i + 1); const q = r.getBoundingClientRect(); log(JSON.stringify(t.data[i]), q.width.toFixed(2)); }
+</script>

@@ -1,0 +1,20 @@
+<!DOCTYPE html><meta charset=utf-8><title>motion</title><style>
+#a{transition:opacity 60ms ease-in,transform .1s linear 20ms;opacity:0} #a.on{opacity:1;transform:translateX(5px)} #b{transition:all .05s} #b.on{color:red;width:50px;margin-left:3px;display:inline-block;visibility:hidden}
+@keyframes in{from{opacity:0}to{opacity:1}} @keyframes Out{to{opacity:0}} #c.in{animation:in 50ms} #c.out{animation:Out 40ms 10ms 2 forwards} #d{transition:height .05s;height:auto} #d.on{height:20px} #e{animation:in 1s infinite} #f{transition:none .1s;opacity:0}#f.on{opacity:1}
+#g{transition-property:opacity,width;transition-duration:.1s,40ms;width:10px} #g.on{opacity:.5;width:20px} #h{transition:opacity 80ms} #h.on{opacity:0}</style><body><div id=a>a</div><p id=b>b</p><p id=c>c</p><p id=d>d</p><p id=e>e</p><p id=f>f</p><p id=g>g</p><p id=h>h</p><script>
+const by = id => document.getElementById(id), rest = ms => new Promise(f => setTimeout(f, ms)), seen = [];
+for (const type of ['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel', 'animationstart', 'animationend', 'animationcancel', 'animationiteration'])
+    document.addEventListener(type, e => { if (type !== 'animationiteration') seen.push(`${e.target.id} ${type} ${e.propertyName ?? e.animationName} ${Math.floor(e.elapsedTime * 100) / 100 % 2 && 1} ${e.constructor.name} ${e.bubbles} ${e.pseudoElement === ''}`); });
+const say = name => { console.log('== ' + name); console.log(seen.splice(0).sort().join('\n')); };
+(async () => {
+    for (const id of 'abcdefg') { const c = getComputedStyle(by(id)); console.log(id, [c.transitionProperty, c.transitionDuration, c.transitionDelay, c.animationName, c.animationDuration, c.animationDelay, c.animationIterationCount].join(' | ')); }
+    await rest(50); say('start'); by('a').className = 'on'; await rest(200); say('a on'); by('a').className = ''; await rest(200); say('a off');
+    by('b').className = 'on'; await rest(150); say('b'); by('c').className = 'in'; await rest(120); say('c in'); by('c').className = 'out'; console.log(getComputedStyle(by('c')).animationName, getComputedStyle(by('c')).animationIterationCount); await rest(200); say('c out'); by('c').className = ''; await rest(50); say('c none');
+    by('d').className = 'on'; await rest(100); say('d'); by('f').className = 'on'; await rest(150); say('f'); by('g').className = 'on'; await rest(200); say('g');
+    by('h').className = 'on'; await rest(30); by('h').style.display = 'none'; await rest(150); say('h none'); by('h').style.display = ''; by('h').className = ''; await rest(50); by('h').className = 'on'; await rest(30); by('h').remove(); await rest(120); say('h away');
+    const p = document.createElement('p'); p.id = 'new'; p.className = 'x'; p.style.animation = 'in 30ms'; document.body.append(p); await rest(100); say('new'); p.style.animation = 'none'; await rest(20); p.style.animation = 'in 20ms'; await rest(80); say('again');
+    p.style.transition = 'opacity 20ms'; p.style.opacity = '0'; await rest(80); say('same time'); by('e').style.animationName = 'nothing'; await rest(40); say('no such'); by('e').remove(); await rest(30); say('away');
+    p.addEventListener('transitionend', () => console.log('own listener')); p.ontransitionend = e => console.log('handler', e.propertyName); p.style.opacity = '1'; await rest(100); p.style.cssText = 'transition: opacity 1s, color 2s 1s'; console.log(p.style.transitionProperty, p.style.transitionDuration, p.style.transitionDelay); console.log(typeof CSSTransition, 'scrollBehavior' in p.style, 'webkitTransition' in p.style, 'MozTransform' in p.style, 'WebkitTransform' in p.style);
+    p.style.scrollBehavior = 'smooth'; p.style.backfaceVisibility = 'hidden'; p.style.setProperty('scroll-margin-top', '10px'); console.log(p.getAttribute('style')); p.style.transitionDuration = '3s'; console.log(p.getAttribute('style'));
+})();
+</script>

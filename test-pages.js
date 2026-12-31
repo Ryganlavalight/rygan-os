@@ -1,6 +1,6 @@
 // Writes down where Chromium puts the parts of a page, for test-pages.sh: node test-pages.js test-pages/*.html
 // It needs Playwright, and the fonts that make puts into build/fonts. Take out the lines with parts where RYGAN's browser is meant
-// to be different.
+// to be different. With test-scripts/*.html, it writes down what the scripts say, and `git diff` shows what RYGAN's browser says instead.
 const { chromium } = require('playwright'), fs = require('fs'), path = require('path');
 
 const usual = { 'sans-serif': 'Sans', Arial: 'Sans', serif: 'Serif', 'Times New Roman': 'Serif', monospace: 'Mono', 'Courier New': 'Mono' };
@@ -10,7 +10,21 @@ fs.writeFileSync(config, `<fontconfig><dir>${path.dirname(config)}</dir>` + Obje
 
 (async () => {
   const browser = await chromium.launch({ args: ['--font-render-hinting=none'], env: { ...process.env, FONTCONFIG_FILE: config } });
-  for (const name of process.argv.slice(2)) {
+  for (const name of process.argv.slice(2).filter(name => name.includes('test-scripts'))) {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 728 }, reducedMotion: 'reduce' }), said = [];
+    page.on('console', message => /^Failed to load|^\[Deprecation/.test(message.text()) || said.push(message.text()));
+    page.on('pageerror', mistake => said.push(`Uncaught ${mistake}`));
+    await page.route('**/*', route => {
+      const file = path.join('test-scripts', path.basename(new URL(route.request().url()).pathname));
+      return fs.existsSync(file) && fs.statSync(file).isFile() ? route.fulfill({ path: file, contentType: /js$/.test(file) ? 'text/javascript' : 'text/html' }) : route.abort();
+    });
+    await page.goto('http://test/' + path.basename(name));
+    for (let count = -1; count < said.length; await page.waitForTimeout(700))
+      count = said.length;
+    fs.writeFileSync(name.replace('.html', '.txt'), said.join('\n') + '\n');
+    await page.close();
+  }
+  for (const name of process.argv.slice(2).filter(name => !name.includes('test-scripts'))) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 728 }, javaScriptEnabled: false });
     await page.route('**/*', route => route.request().url() === 'http://test/'
       ? route.fulfill({ contentType: 'text/html; charset=utf-8', path: name }) : route.abort());

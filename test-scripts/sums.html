@@ -1,0 +1,14 @@
+<!doctype html><style>div{font:italic bold 20px/2 serif}</style><div id=d></div><script src=tool.js></script><script>
+const d = document.getElementById('d');
+for (const f of ['0 Ahem','150px/1 Ahem','1 Ahem','20px','20px/ 1 Ahem','small-caps 20px Ahem, sans-serif','normal normal normal 20px Ahem','calc(10px + 1em)/2 Ahem','20px/normal Ahem','caption','menu','italic 700 condensed 12px/30px "A B"','oblique 10deg 20px Ahem','20px inherit','20px Ahem inherit','120% Ahem','larger Ahem','bold 1e1px Ahem','-20px Ahem','20px -Ahem', '20px 0Ahem', 'calc(0) Ahem','calc(0px) Ahem']) {
+  d.style.cssText = '--f:' + f + ';font:var(--f)';
+  const c = getComputedStyle(d), a = [c.fontStyle, c.fontWeight, c.fontSize, c.lineHeight, c.fontFamily].join(' ');
+  d.style.cssText = 'font:' + f;
+  const b = [c.fontStyle, c.fontWeight, c.fontSize, c.lineHeight, c.fontFamily].join(' ');
+  console.log(f, '|', a, a == b ? '' : '| ' + b);
+}
+for (const [p, v] of [['width','calc(0)'],['width','0'],['width','max(0, 10px)'],['width','max(0px, 10px)'],['width','clamp(0, 5px, 10px)'],['width','calc(1px * 2 + 0)'],['margin-left','calc(0)'],['opacity','calc(1 / 2)'],['z-index','calc(1.5)'],['z-index','calc(3)'],['transition-duration','calc(1s + 100ms)'],['transition-duration','calc(2 * 150ms)'],['transition-duration','calc(2)'],['rotate','calc(1turn / 4)'],['rotate','atan2(1, 1)'],['rotate','atan2(1px, 1px)'],['width','calc(tan(45deg) * 10px)'],['width','calc(exp(1) * 10px)'],['width','calc(log(8, 2) * 10px)'],['width','calc(10px * 10px)'],['width','calc(10 / 1px)'],['width','calc(10px / 1px * 1px)'],['width','calc(1px + 1deg)'],['width','hypot(3px, 4px, 12px)'],['width','mod(18px, 5px)'],['width','rem(-18px, 5px)'],['width','mod(-18px, 5px)'],['width','round(up, 11px, 5px)'],['width','round(to-zero, -11px, 5px)'],['width','round(down, -11px, 5px)'],['width','round(12px, 5px)'],['width','round(12px, 0px)'],['width','round(12.4px)'],['line-height','calc(1.5)'],['line-height','calc(1.5 * 10px)'],['width','abs(-5px)'],['width','calc(sign(-5px) * -4px)'],['width','calc(pow(2, 3) * 1px)'],['width','calc(pi * 10px)'],['width','calc(infinity * 1px)'],['width','calc(-infinity * 1px)'],['width','calc(NaN * 1px)'],['width','calc(1px / 0)'],['width','sqrt(16px)'],['width','calc(progress(5px, 0px, 10px) * 10px)'],['font-size','calc(0px)'],['font-weight','calc(100 * 5)'],['flex-grow','calc(1 + 1)'],['order','calc(5 / 2)'],['tab-size','calc(4)'],['color','rgb(calc(100 + 20) 0 0)'],['aspect-ratio','calc(16) / calc(9)']]) {
+  d.style.cssText = p + ':' + v;
+  console.log(p, v, '|', d.style.getPropertyValue(p), '|', getComputedStyle(d).getPropertyValue(p));
+}
+</script>

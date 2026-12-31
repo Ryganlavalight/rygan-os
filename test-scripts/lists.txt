@@ -1,0 +1,7 @@
+<select><div><option value="1">a</option><optgroup><option value="2" selected="">b</option></optgroup></div></select> 2 1 2
+<select id="q"><div><option value="1">a</option><p></p><optgroup label="g"><option value="2" selected="">b</option></optgroup></div><hr><button>x</button></select><input><b>k</b>
+<select id="w"><option>a</option><option>b</option><optgroup label="x"><option>c</option></optgroup><optgroup label="y"><option>d</option></optgroup><hr><option>e</option></select>
+
+2 2
+8 9 45 19 250.9 9 45 19
+END

@@ -1,0 +1,120 @@
+root | root of <my-card#card> | true | <my-card#card> | open | 11 | #document-fragment | null | true | root of <my-card#card> | document | document | [object ShadowRoot] | false | named | 0 | 4 | <h2#t>
+tree | <h2 slot="title" id="t">Title</h2><p id="p1">one</p>text<p id="p2">two</p> | Titleonetexttwo | true | no titlefallback | null | null | null | <div#box> | 1 | root of <my-card#card> | null | true | root of <my-card#card> | null | <div#box> | false | true | false | 1
+slots | true | true | true | [<h2#t>] | [P,#text,P] | [<p#p1>,<p#p2>] | [] | [<i#fall>] | title | title | null
+sizes | true | true | true | 0 | contents | Title
+
+one
+
+text
+
+two
+errors | NotSupportedError: Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree. | NotSupportedError: Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow | TypeError: Failed to execute 'attachShadow' on 'Element': Failed to read the 'mode' property from 'ShadowRootInit': Required member is undefined. | TypeError: Failed to execute 'attachShadow' on 'Element': Failed to read the 'mode' property from 'ShadowRootInit': The provided value 'x' is not a valid enum value of type ShadowRootMode. | NotSupportedError: Failed to execute 'cloneNode' on 'Node': ShadowRoot nodes are not clonable. | TypeError: Illegal constructor
+moved | <span id="s">span</span>a<b></b> | 0 | true
+not on | a
+not on | button
+not on | ul
+not on | table
+not on | img
+click | at | window | phase | 1 | target | <my-card#card> | path | <b#inner> <header> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+click | at | <my-card#card> | phase | 2 | target | <my-card#card> | path | <b#inner> <header> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+click | at | <div#box> | phase | 1 | target | <b#inner> | path | <b#inner> <header> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+click | at | <b#inner> | phase | 2 | target | <b#inner> | path | <b#inner> <header> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+click | at | root of <my-card#card> | phase | 3 | target | <b#inner> | path | <b#inner> <header> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+click | at | <my-card#card> | phase | 2 | target | <my-card#card> | path | <b#inner> <header> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+click | at | document | phase | 3 | target | <my-card#card> | path | <b#inner> <header> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+-
+own | at | <div#box> | phase | 1 | target | <b#inner> | path | <b#inner> <header> <div#box> root of <my-card#card>
+own | at | <b#inner> | phase | 2 | target | <b#inner> | path | <b#inner> <header> <div#box> root of <my-card#card>
+own | at | root of <my-card#card> | phase | 3 | target | <b#inner> | path | <b#inner> <header> <div#box> root of <my-card#card>
+-
+quiet | at | window | phase | 1 | target | <my-card#card> | path | <b#inner> <header> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+quiet | at | <my-card#card> | phase | 2 | target | <my-card#card> | path | <b#inner> <header> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+quiet | at | <div#box> | phase | 1 | target | <b#inner> | path | <b#inner> <header> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+quiet | at | <b#inner> | phase | 2 | target | <b#inner> | path | <b#inner> <header> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+quiet | at | <my-card#card> | phase | 2 | target | <my-card#card> | path | <b#inner> <header> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+after | <my-card#card> | 0 | 0
+-
+click | at | window | phase | 1 | target | <p#p1> | path | <p#p1> <slot#all> <main> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+click | at | <my-card#card> | phase | 1 | target | <p#p1> | path | <p#p1> <slot#all> <main> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+click | at | <div#box> | phase | 1 | target | <p#p1> | path | <p#p1> <slot#all> <main> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+click | at | root of <my-card#card> | phase | 3 | target | <p#p1> | path | <p#p1> <slot#all> <main> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+click | at | <my-card#card> | phase | 3 | target | <p#p1> | path | <p#p1> <slot#all> <main> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+click | at | document | phase | 3 | target | <p#p1> | path | <p#p1> <slot#all> <main> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+-
+own | at | window | phase | 1 | target | <p#p1> | path | <p#p1> <slot#all> <main> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+own | at | <my-card#card> | phase | 1 | target | <p#p1> | path | <p#p1> <slot#all> <main> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+own | at | <div#box> | phase | 1 | target | <p#p1> | path | <p#p1> <slot#all> <main> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+own | at | root of <my-card#card> | phase | 3 | target | <p#p1> | path | <p#p1> <slot#all> <main> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+own | at | <my-card#card> | phase | 3 | target | <p#p1> | path | <p#p1> <slot#all> <main> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+own | at | document | phase | 3 | target | <p#p1> | path | <p#p1> <slot#all> <main> <div#box> root of <my-card#card> <my-card#card> <body> <html> document window
+own | at | <div#box> | phase | 1 | target | <b#inner> | path | <b#inner> <header> <div#box> root of <my-card#card>
+own | at | <b#inner> | phase | 2 | target | <b#inner> | path | <b#inner> <header> <div#box> root of <my-card#card>
+own | at | root of <my-card#card> | phase | 3 | target | <b#inner> | path | <b#inner> <header> <div#box> root of <my-card#card>
+target after | null
+related | [<b#inner> <b#inner> <u#other>,root of <my-card#card> <b#inner> <u#other>]
+[<b#inner> <b#inner> <span#s>,root of <my-card#card> <b#inner> <span#s>,<my-card#card> <my-card#card> <span#s>,window <my-card#card> <span#s>]
+[<b#inner> <b#inner> <p#p1>,root of <my-card#card> <b#inner> <p#p1>,<my-card#card> <my-card#card> <p#p1>,window <my-card#card> <p#p1>]
+[<p#p1> <p#p1> <my-card#card>,root of <my-card#card> <p#p1> <b#inner>,<my-card#card> <p#p1> <my-card#card>,window <p#p1> <my-card#card>]
+[<span#s> <span#s> <my-card#card>,window <span#s> <my-card#card>]
+[]
+slotchange | title | [H2] | true | true | false | true
+in root | title
+slotchange | all | [P,#text,P] | true | true | false | true
+in root | all
+--- changes
+slotchange | all | [P,#text,P,P] | true | true | false | true
+in root | all
+later
+slotchange | title | [H2,P] | true | true | false | true
+in root | title
+slotchange | all | [P,#text,P] | true | true | false | true
+in root | all
+slotchange | title | [H2] | true | true | false | true
+in root | title
+slotchange | x | [] | true | true | false | true
+in root | x
+slotchange | title | [H2] | true | true | false | true
+in root | title
+slotchange | none | [] | true | true | false | true
+in root | none
+slotchange | title | [] | true | true | false | true
+in root | title
+slotchange | all | [#text] | true | true | false | true
+in root | all
+--- nested
+inner connected | root of <my-outer#o> | true
+outer connected | root of <my-inner>
+[<slot>] | [<i#a>] | [<slot>] | [<i#b>] | true
+own | at | window | phase | 1 | target | <i#a> | path | <i#a> <slot> <slot> <section> root of <my-inner> <my-inner> root of <my-outer#o> <my-outer#o> <div#plain> <body> <html> document window
+path | [<i#a>,<slot>,<slot>,<section>,root of <my-inner>,<my-inner>,root of <my-outer#o>,<my-outer#o>,<div#plain>,<body>,<html>,document,window]
+own | at | document | phase | 3 | target | <i#a> | path | <i#a> <slot> <slot> <section> root of <my-inner> <my-inner> root of <my-outer#o> <my-outer#o> <div#plain> <body> <html> document window
+order | true | ab
+inner gone
+gone
+--- closed
+null | closed | null | [<em>]
+own | at | window | phase | 1 | target | <div#closed> | path | <div#closed> <body> <html> document window
+inside | [<p>,root of <div#closed>,<div#closed>,<body>,<html>,document,window] | <p>
+outside | [<div#closed>,<body>,<html>,document,window] | <div#closed>
+own | at | document | phase | 3 | target | <div#closed> | path | <div#closed> <body> <html> document window
+own | at | window | phase | 1 | target | <em> | path | <em> <div#closed> <body> <html> document window
+inside | [<em>,<slot>,<p>,root of <div#closed>,<div#closed>,<body>,<html>,document,window] | <em>
+outside | [<em>,<div#closed>,<body>,<html>,document,window] | <em>
+own | at | document | phase | 3 | target | <em> | path | <em> <div#closed> <body> <html> document window
+--- watch
+change | childList | <body> | [#text]
+change | childList | <my-card#card> | [#text]
+change 2 | childList | <div#box> | [#text] | #text
+change 2 | childList | root of <my-card#card> | [#text] | null
+slotchange | all | [#text,#text] | true | true | false | true
+in root | all
+--- range
+<my-card#card> | 2 | vonly text
+root of <my-card#card> | root of <my-card#card> | true
+null | 9 | <u#other> | null | 2
+<s></s>text | 0 | true
+null | null | 0 | 0 | null
+false | <my-card#card> | false | <my-card#card>
+change | childList | <body> | []
+change 2 | childList | root of <my-card#card> | [<s>,#text] | null
+slotchange | all | [] | true | true | false | true

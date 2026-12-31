@@ -1,0 +1,75 @@
+0 Ahem | normal 400 16px normal serif | italic 700 20px 40px serif
+150px/1 Ahem | normal 400 150px 150px Ahem 
+1 Ahem | normal 400 16px normal serif | italic 700 20px 40px serif
+20px | normal 400 16px normal serif | italic 700 20px 40px serif
+20px/ 1 Ahem | normal 400 20px 20px Ahem 
+small-caps 20px Ahem, sans-serif | normal 400 20px normal Ahem, sans-serif 
+normal normal normal 20px Ahem | normal 400 20px normal Ahem 
+calc(10px + 1em)/2 Ahem | normal 400 26px 52px Ahem 
+20px/normal Ahem | normal 400 20px normal Ahem 
+caption | normal 400 16px normal sans-serif 
+menu | normal 400 16px normal sans-serif 
+italic 700 condensed 12px/30px "A B" | italic 700 12px 30px "A B" 
+oblique 10deg 20px Ahem | italic 400 20px normal Ahem 
+20px inherit | normal 400 16px normal serif | italic 700 20px 40px serif
+20px Ahem inherit | normal 400 20px normal "Ahem inherit" 
+120% Ahem | normal 400 19.2px normal Ahem 
+larger Ahem | normal 400 19.2px normal Ahem 
+bold 1e1px Ahem | normal 700 10px normal Ahem 
+-20px Ahem | normal 400 16px normal serif | italic 700 20px 40px serif
+20px -Ahem | normal 400 20px normal -Ahem 
+20px 0Ahem | normal 400 16px normal serif | italic 700 20px 40px serif
+calc(0) Ahem | normal 400 16px normal serif | italic 700 20px 40px serif
+calc(0px) Ahem | normal 400 0px normal Ahem 
+width calc(0) |  | 1264px
+width 0 | 0px | 0px
+width max(0, 10px) |  | 1264px
+width max(0px, 10px) | max(0px, 10px) | 10px
+width clamp(0, 5px, 10px) |  | 1264px
+width calc(1px * 2 + 0) |  | 1264px
+margin-left calc(0) |  | 0px
+opacity calc(1 / 2) | calc(1 / 2) | 0.5
+z-index calc(1.5) | calc(1.5) | 2
+z-index calc(3) | calc(3) | 3
+transition-duration calc(1s + 100ms) | calc(1s + 100ms) | 1.1s
+transition-duration calc(2 * 150ms) | calc(2 * 150ms) | 0.3s
+transition-duration calc(2) |  | 0s
+rotate calc(1turn / 4) | calc(1turn / 4) | 90deg
+rotate atan2(1, 1) | atan2(1, 1) | 45deg
+rotate atan2(1px, 1px) | atan2(1px, 1px) | 45deg
+width calc(tan(45deg) * 10px) | calc(tan(45deg) * 10px) | 10px
+width calc(exp(1) * 10px) | calc(exp(1) * 10px) | 27.1719px
+width calc(log(8, 2) * 10px) | calc(log(8, 2) * 10px) | 30px
+width calc(10px * 10px) |  | 1264px
+width calc(10 / 1px) |  | 1264px
+width calc(10px / 1px * 1px) | calc(10px / 1px * 1px) | 10px
+width calc(1px + 1deg) |  | 1264px
+width hypot(3px, 4px, 12px) | hypot(3px, 4px, 12px) | 13px
+width mod(18px, 5px) | mod(18px, 5px) | 3px
+width rem(-18px, 5px) | rem(-18px, 5px) | 0px
+width mod(-18px, 5px) | mod(-18px, 5px) | 2px
+width round(up, 11px, 5px) | round(up, 11px, 5px) | 15px
+width round(to-zero, -11px, 5px) | round(to-zero, -11px, 5px) | 0px
+width round(down, -11px, 5px) | round(down, -11px, 5px) | 0px
+width round(12px, 5px) | round(12px, 5px) | 10px
+width round(12px, 0px) | round(12px, 0px) | 0px
+width round(12.4px) |  | 1264px
+line-height calc(1.5) | calc(1.5) | 30px
+line-height calc(1.5 * 10px) | calc(1.5 * 10px) | 15px
+width abs(-5px) | abs(-5px) | 5px
+width calc(sign(-5px) * -4px) | calc(sign(-5px) * -4px) | 4px
+width calc(pow(2, 3) * 1px) | calc(pow(2, 3) * 1px) | 8px
+width calc(pi * 10px) | calc(pi * 10px) | 31.4062px
+width calc(infinity * 1px) | calc(infinity * 1px) | 33554432px
+width calc(-infinity * 1px) | calc(-infinity * 1px) | 0px
+width calc(NaN * 1px) |  | 1264px
+width calc(1px / 0) | calc(1px / 0) | 33554432px
+width sqrt(16px) |  | 1264px
+width calc(progress(5px, 0px, 10px) * 10px) | calc(progress(5px, 0px, 10px) * 10px) | 5px
+font-size calc(0px) | calc(0px) | 0px
+font-weight calc(100 * 5) | calc(100 * 5) | 500
+flex-grow calc(1 + 1) | calc(1 + 1) | 2
+order calc(5 / 2) | calc(5 / 2) | 3
+tab-size calc(4) | calc(4) | 4
+color rgb(calc(100 + 20) 0 0) | rgb(120, 0, 0) | rgb(120, 0, 0)
+aspect-ratio calc(16) / calc(9) | calc(16) / calc(9) | 1.77778 / 1

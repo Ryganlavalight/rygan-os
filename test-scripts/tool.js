@@ -1,0 +1,9 @@
+// for all f-*.html: prints what's on the page, and waits until it's quiet
+const log = (...a) => console.log(...a), rest = (ms = 30) => new Promise(f => setTimeout(f, ms)), $1 = s => document.querySelector(s), $all = s => [...document.querySelectorAll(s)];
+const html = (e = '#app') => { e = typeof e === 'string' ? $1(e) : e; return e ? e.outerHTML.replace(/\s+/g, ' ') : 'nothing'; };
+const type = (e, text) => { const proto = Object.getPrototypeOf(e); Object.getOwnPropertyDescriptor(proto, 'value').set.call(e, text); e.dispatchEvent(new Event('input', { bubbles: true })); };
+const pick = (e, value) => { e.value = value; e.dispatchEvent(new Event('change', { bubbles: true })); };
+const size = e => { e = typeof e === 'string' ? $1(e) : e; const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(n => Math.round(n * 10) / 10).join(' '); };
+const steps = async (...all) => { for (const [name, f] of all) { try { const r = await f(); await rest(); log(`${name}: ${r === undefined ? html() : typeof r === 'object' ? JSON.stringify(r) : r}`); } catch (e) { log(`${name} failed: ${e}`); } } };
+addEventListener('error', e => log('error event:', e.message)); addEventListener('unhandledrejection', e => log('rejected:', String(e.reason)));
+function cjs(paths) { const known = {}; const load = url => { if (known[url]) return known[url].exports; const x = new XMLHttpRequest(); x.open('GET', url, false); x.send(); if (x.status !== 200) throw new Error('no ' + url); const module = known[url] = { exports: {} }; new Function('module', 'exports', 'require', 'process', x.responseText + '\n//# sourceURL=' + url)(module, module.exports, name => load((paths[name] && new URL(paths[name], location.href).href) || new URL(name + (/\.js$/.test(name) ? '' : '.js'), url).href), { env: { NODE_ENV: 'production' } }); return module.exports; }; return name => load(new URL(paths[name], location.href).href); }

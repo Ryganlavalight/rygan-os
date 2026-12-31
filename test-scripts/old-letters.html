@@ -1,0 +1,5 @@
+<!doctype html><html><head><meta charset="windows-1251"><title>x</title><script src="tool.js"></script></head><body><p id=a>Привет, мир — «да» №5</p><a id=l href="/x?q=привет&z=&uuml;#д">a</a><script>
+log(document.characterSet, document.charset, document.inputEncoding, document.getElementById('a').textContent, document.getElementById('a').href);
+log($1('#l').href, $1('#l').search);
+log([...$1('#a').textContent].map(c => c.codePointAt(0).toString(16)).join(' '));
+</script></body></html>

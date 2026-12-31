@@ -1,0 +1,19 @@
+a 75% | 400 normal 16px
+b 125% | 400 normal 20px
+c 80% | 400 normal 16px
+d 130% | 400 normal 20px
+e 62.5% | 700 italic 20px
+f 100% | 400 normal 12.8px
+g 100% | 400 normal 16px
+h 0% | 400 normal 16px
+75%
+V 75% 125%
+W condensed
+normal | normal font-stretch: normal; 100%
+semi-expanded | semi-expanded font-stretch: semi-expanded; 112.5%
+33% | 33% font-stretch: 33%; 33%
+1px |   75%
+inherit | inherit font-stretch: inherit; 100%
+12 |   75%
+calc(50% + 10%) |   75%
+condensed 20px serif  font: condensed 20px serif;

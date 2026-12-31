@@ -1,0 +1,10 @@
+<!DOCTYPE html><meta charset=utf-8><style>* { text-rendering: geometricPrecision } body { width: 600px } .r { position: relative } i { position: absolute; inset: 0 }</style>
+<div id=all></div><script src=tool.js></script><script>
+const inner = ['<div>block</div>', 'x<div>block</div>', '<div style="margin: 10px 20px">block</div>', '<div>one</div>text<div>two</div>', '<b><div>one</div></b>y', '<div style="width: 50px; height: 20px"></div><div style="float: left">f</div>', '<div>a<i></i></div>', '<p>p</p>']
+let k = 0
+for (const text of inner) for (const style of ['', 'padding: 3px; border: 1px solid', 'position: relative; top: 5px']) for (const around of ['', 'before ']) {
+  all.innerHTML = `<div style="width: 300px; margin: 5px">${around}<a style="${style}">${text}</a> after</div>`
+  const a = all.querySelector('a'), r = e => [e.x, e.y, e.width, e.height].map(v => +v.toFixed(2)).join(' ')
+  log(k++, text, style, around, '|', r(a.getBoundingClientRect()), '|', [...a.getClientRects()].map(r).join(' , '), '|', a.offsetWidth, a.offsetHeight, a.offsetLeft, a.offsetTop, '|', r(a.lastElementChild.getBoundingClientRect()))
+}
+</script>

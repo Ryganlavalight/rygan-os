@@ -1,0 +1,85 @@
+states active any-link autofill buffering checked corner-present current default defined disabled double-button empty enabled end first-child first-of-type focus focus-visible focus-within fullscreen future horizontal host hover in-range increment indeterminate invalid last-child last-of-type link modal muted no-button only-child only-of-type open optional out-of-range past paused picture-in-picture placeholder-shown playing popover-open read-only read-write required root scope seeking single-button stalled start target target-current user-invalid user-valid valid vertical visited volume-locked window-inactive active-view-transition xr-overlay -webkit-any-link -webkit-autofill -webkit-drag -webkit-full-page-media -webkit-full-screen -webkit-full-screen-ancestor before after first-line first-letter
+elements before after first-line first-letter selection marker placeholder backdrop file-selector-button cue grammar-error spelling-error target-text view-transition scroll-marker scroll-marker-group details-content picker-icon checkmark column search-text -webkit-scrollbar -webkit-input-placeholder -webkit-details-marker
+functions nth-child(2n+1) nth-child(2n+1 of p) nth-last-child(even) nth-of-type(3) not(p) not(p, b) is(p) has(p) has(> p) lang(en) lang("en", de) dir(ltr) dir(rtl) dir(foo) state(x) -webkit-any(p) host(p) host-context(p) not(p b) :highlight(x) :cue(b) :part(a) :slotted(a) :view-transition-group(a) :view-transition-group(*) :scroll-button(up) :picker(select) :picker(foo)
+others p::before:hover = false = 0
+p::before::marker = true = 1
+p::before p = false = 0
+p::selection:window-inactive = false = 0
+p::-webkit-scrollbar-thumb:hover = false = 1
+p::-webkit-scrollbar-thumb:horizontal = false = 1
+p::-webkit-scrollbar:first-child = false = 0
+p::before:first-child = false = 0
+p::before.a = false = 0
+p::first-line::before = false = 0
+p::placeholder:hover = false = 0
+p::file-selector-button:hover = true = 1
+p::file-selector-button::before = false = 0
+p::marker:hover = false = 0
+p::backdrop:hover = false = 0
+p::-webkit-foo:hover = false = 1
+p::-webkit-foo::before = false = 0
+p::before::before = false = 0
+p::after::marker = true = 1
+p::before:not(.a) = false = 0
+p > > b = false = 0
+p > = false = 0
+> p = false = 0
+p, = false = 0
+,p = false = 0
+p || b = false = 0
+*|p = true = 1
+|p = false = 0
+x|p = true = 1
+p. = false = 0
+p# = false = 0
+p[ = false = 0
+p[a = false = 1
+[a=b = false = 1
+[a="b" s] = false = 0
+[a="b" i] = true = 1
+[a="b" x] = false = 0
+[a=1] = false = 0
+[1=a] = false = 0
+[a~=b] = true = 1
+[a!=b] = false = 0
+.1a = false = 0
+#1a = false = 0
+p! = false = 0
+p% = false = 0
+::before p = false = 0
+p& = true = 1
+& = true = 1
+& p = true = 1
+p & = true = 1
+p :before = true = 1
+.a.b:hover::after = true = 1
+p::BEFORE = true = 1
+P = true = 1
+:NOT(p) = true = 1
+p:hover:active::before = true = 1
+\31 a = true = 1
+.\31 a = true = 1
+a:b = false = 0
+.sm\:x = true = 1
+[data-a="]"] = true = 1
+[a='b"c'] = true = 1
+[a="b
+c"] = false = 0
+@p = false = 0
+p/**/b = true = 1
+p/* */ > b = true = 1
+ = false = 0
+  = false = 0
+before none rgb(255, 0, 0) inline auto 7 16px static none none normal normal rgb(255, 0, 0) normal normal rgb(255, 0, 0) rgb(255, 0, 0) true 312
+rules CSSStyleRule p::before
+CSSStyleRule i
+CSSStyleRule p > b, i
+CSSMediaRule @media print {
+  q { }
+}
+CSSLayerStatementRule @layer a, b;
+CSSLayerBlockRule @layer c {
+  u { }
+}
+CSSImportRule @import "x";
+CSSStyleRule p "a" attr(class) counter(x) url("http://test/x.png") 10px 50% block

@@ -1,0 +1,43 @@
+d at 0 0 0 0 none absolute auto 0px auto 16px 3px solid rgb(255, 255, 255) rgb(0, 0, 0) visible auto fit-content fit-content none none
+beforetoggle d closed open false true body 
+focus no   false false no 
+d at 521 300 238 109 block absolute 300px 0px 319px 0px 521px 16px 3px solid rgb(255, 255, 255) rgb(0, 0, 0) visible auto 238px 109px none none
+true false no
+beforetoggle d open closed false false no 
+blur no   false false body 
+false bye
+d at 0 0 0 0 none absolute auto 0px auto 16px 3px solid rgb(255, 255, 255) rgb(0, 0, 0) visible auto fit-content fit-content none none
+beforetoggle d closed open false true body bye
+focus no   false false no 
+d at 521 309.5 238 109 block fixed 0px 309.5px 521px 16px 3px solid rgb(255, 255, 255) rgb(0, 0, 0) auto auto 238px 109px calc(100% - 38px) calc(100% - 38px)
+true true null null null no
+InvalidStateError
+beforetoggle m closed open false true no 
+blur no   false false body 
+focus m   false false m 
+m at 30 40 100 60 block fixed 40px 0px 0px 30px 0px 0px 0px none rgb(255, 255, 255) rgb(0, 0, 0) auto auto 100px 60px calc(100% - 38px) calc(100% - 38px)
+null null true m
+beforetoggle m open closed false false m 
+blur m   false false body 
+focus no   false false no 
+beforetoggle d open closed false false no bye
+blur no   false false body 
+beforetoggle p closed open false true body 
+p at 573 342 134 44 block fixed 0px 342px 573px 4px 3px solid rgb(255, 255, 255) rgb(0, 0, 0) auto auto 134px 44px none none
+true null
+beforetoggle p2 closed open false true body 
+p2 at 500 100 50 50 block fixed 100px 730px 578px 500px 0px 4px 3px solid rgb(255, 255, 255) rgb(0, 0, 0) auto auto 50px 50px none none
+beforetoggle p open closed false false body 
+beforetoggle p2 open closed false false body 
+false
+close d   false false body bye
+close m   false false body 
+toggle m closed closed false false body 
+close d   false false body bye
+toggle d closed closed false false body bye
+toggle p closed closed false false body 
+toggle p2 closed closed false false body 
+ready
+beforetoggle d closed open false true body bye
+focus no   false false no 
+toggle d closed open false false no bye

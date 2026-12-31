@@ -1,0 +1,18 @@
+<!DOCTYPE html><meta charset=utf-8><title>extras</title><style>#m { transition: opacity .05s } #m.off { opacity: 0 }</style><body>
+<noscript>NOT SHOWN</noscript><form id=f><input type=radio name=r value=a><input type=radio name=r value=b checked><input name=one value=1></form>
+<button id=b popovertarget=p1 popovertargetaction=show>x</button><div id=p1 popover>one</div><div id=p2 popover>two</div><div id=m>moves</div><svg id=s><a id=sa href=#></a></svg><math id=ma><mi>x</mi></math><img id=i crossorigin><link id=l rel=x><script>
+const by = id => document.getElementById(id), log = console.log;
+const f = by('f'), r = f.elements.namedItem('r'); log(r.constructor.name, r.value, r.length); r.value = 'a'; log(r.value, f.elements[0].checked); log(f.elements.r.value, f.elements.one.value, f.elements.namedItem('none'));
+document.body.ariaLabel = 'hi'; log(document.body.getAttribute('aria-label'), document.body.ariaExpanded, document.body.role); document.body.role = 'main'; document.body.ariaLabel = null; log(document.body.outerHTML.slice(0, 40));
+log(by('i').crossOrigin, by('l').crossOrigin); by('l').crossOrigin = 'Use-Credentials'; log(by('l').crossOrigin, by('l').getAttribute('crossorigin'));
+log(HTMLScriptElement.supports('module'), HTMLScriptElement.supports('nope'), document.childElementCount, document.createDocumentFragment().childElementCount);
+const b = by('b'); log(b.popoverTargetElement?.id, b.popoverTargetAction, b.command); b.popoverTargetElement = by('p2'); log(b.outerHTML); b.click(); log(by('p1').matches(':popover-open'), by('p2').matches(':popover-open')); b.popoverTargetElement = null; log(b.outerHTML);
+log(HTMLMediaElement.HAVE_METADATA, document.createElement('video').NETWORK_NO_SOURCE, MediaError.MEDIA_ERR_DECODE, KeyboardEvent.DOM_KEY_LOCATION_RIGHT, Event.AT_TARGET, FileReader.DONE, WheelEvent.DOM_DELTA_LINE, new Event('x').BUBBLING_PHASE);
+log(by('s').tabIndex, by('sa').tabIndex, by('ma').tabIndex, by('ma').constructor.name, typeof by('ma').style, typeof by('ma').dataset, by('s').nonce === '');
+document.body.onresize = () => log('resized'); log(window.onresize === document.body.onresize); window.dispatchEvent(new Event('resize')); log(typeof document.body.onhashchange, 'onvisibilitychange' in document, 'onhashchange' in document.body);
+document.bgColor = 'red'; log(document.body.getAttribute('bgcolor'), document.bgColor); document.body.removeAttribute('bgcolor');
+class Mine extends Error { constructor(m) { super(m); this.name = 'Mine'; if (Error.captureStackTrace) Error.captureStackTrace(this, Mine); } } const e = new Mine('text'); log(typeof e.stack, e.stack.split('\n')[0], e instanceof Mine);
+log(document.body.innerText.includes('NOT SHOWN'), getComputedStyle(document.querySelector('noscript')).display);
+webkitRequestAnimationFrame(() => log('frame'));
+by('m').addEventListener('webkitTransitionEnd', x => log('old', x.type, x.propertyName)); document.body.addEventListener('transitionend', x => log('new', x.type)); by('m').offsetWidth; by('m').className = 'off';
+</script>

@@ -1,0 +1,104 @@
+<!doctype html><html><head><meta charset="utf-8">
+<style>
+* { text-rendering: geometricPrecision }
+body { font: 16px sans-serif; margin: 8px; color: rgb(1, 2, 3); --page: page }
+p { color: rgb(10, 0, 0); margin: 5px }
+.light { color: rgb(20, 0, 0) }
+b { font-style: italic }
+#outer { --shared: 7px }
+x-card::part(title) { color: rgb(0, 30, 0) }
+x-card::part(title):hover { color: rgb(0, 31, 0) }
+x-card.big::part(title) { padding-left: 11px }
+#outer x-card::part(both) { margin-left: 3px }
+x-card::part(one two) { border-left: 2px solid }
+::part(any) { text-indent: 4px }
+x-card::part(title)::before { content: "»"; color: rgb(0, 32, 0) }
+x-outer::part(deep) { color: rgb(0, 40, 0) }
+x-outer::part(deep2) { color: rgb(0, 41, 0) }
+x-outer::part(renamed) { padding-top: 9px }
+x-card { display: block; border-top: 1px solid }
+x-card.own { margin-top: 13px }
+@keyframes grow { to { width: 77px } }
+@keyframes both { to { width: 55px } }
+</style></head><body>
+<div id="outer"><x-card id="c" class="big own" lang="en"><p class="light" slot="title">T</p><p>one</p>text<p id="x">two</p></x-card></div>
+<x-outer id="o"></x-outer>
+<script>
+const say = (...a) => console.log(a.join(' | '));
+const look = (n, ...names) => names.map(k => getComputedStyle(n).getPropertyValue(k)).join(' | ');
+const c = document.getElementById('c'), r = c.attachShadow({ mode: 'open' });
+r.innerHTML = `<style>
+:host { display: flex; margin-top: 1px; padding: 2px; color: rgb(5, 5, 5); --in: 9px }
+:host(.big) { padding-bottom: 6px }
+:host([lang=en]) { letter-spacing: 1px }
+:host-context(#outer) { word-spacing: 2px }
+p { color: rgb(50, 0, 0) }
+.light { color: rgb(51, 0, 0) }
+b { font-weight: 400 }
+#t { color: rgb(60, 0, 0) }
+::slotted(p) { color: rgb(70, 0, 0); padding-left: 3px; font-style: italic }
+::slotted(.light) { margin: 9px; padding-left: 4px }
+slot[name=title]::slotted(*) { padding-right: 5px }
+.box > slot::slotted(#x) { text-indent: 6px }
+::slotted(#x)::before { content: "x:" }
+::slotted(p.nothing) { color: red }
+:host(.big) .box { border: 3px solid }
+:host > .box { padding: var(--shared) }
+.box { width: calc(var(--in) * 10); min-width: 0; animation: grow 0s forwards }
+.box2 { animation: own 0s forwards }
+slot { color: rgb(80, 0, 0) }
+@keyframes own { to { width: 66px } }
+</style><h2 part="title both" id="t"><slot name="title">none</slot></h2><div class="box" part="any one two"><slot></slot></div><div class="box2" part="any one"><b>B</b><p>in</p></div>`;
+const q = s => r.querySelector(s);
+say('host', look(c, 'display', 'margin-top', 'padding', 'color', 'letter-spacing', 'word-spacing', '--in', '--page', '--shared', 'border-top-width'));
+say('title', look(q('#t'), 'color', 'padding-left', 'margin-left', 'text-indent', 'border-left-width', 'letter-spacing'));
+say('title before', getComputedStyle(q('#t'), '::before').content, getComputedStyle(q('#t'), '::before').color);
+say('light', look(c.children[0], 'color', 'margin', 'padding-left', 'padding-right', 'font-style', 'text-indent'));
+say('one', look(c.children[1], 'color', 'margin', 'padding-left', 'padding-right', 'font-style'));
+say('two', look(c.children[2], 'color', 'text-indent', 'padding-left'), getComputedStyle(c.children[2], '::before').content);
+say('box', look(q('.box'), 'border-top-width', 'border-left-width', 'padding', 'width', 'text-indent', 'color'));
+say('box2', look(q('.box2'), 'width', 'text-indent', 'border-left-width'));
+say('b', look(q('b'), 'font-style', 'font-weight'), 'p', look(q('p'), 'color', 'margin'), 'slot', look(q('slot'), 'color', 'display'));
+say('places', JSON.stringify(c.getBoundingClientRect()), JSON.stringify(q('.box').getBoundingClientRect()), JSON.stringify(c.children[2].getBoundingClientRect()));
+
+say('--- changes');
+c.className = 'own'; say(look(c, 'padding'), look(q('#t'), 'padding-left'), look(q('.box'), 'border-top-width'));
+c.classList.add('big'); say(look(c, 'padding'), look(q('#t'), 'padding-left'), look(q('.box'), 'border-top-width'));
+c.children[1].slot = 'title'; say(look(c.children[1], 'padding-right', 'color'));
+c.children[1].removeAttribute('slot'); say(look(c.children[1], 'padding-right', 'color'));
+q('#t').setAttribute('part', 'other'); say(look(q('#t'), 'color', 'margin-left'));
+q('#t').part.add('title'); say(look(q('#t'), 'color', 'margin-left'), q('#t').part.value);
+r.querySelector('style').sheet.insertRule('b { color: rgb(1, 1, 90) }', 0); say(look(q('b'), 'color'));
+r.querySelector('style').textContent += 'b { color: rgb(1, 1, 91) }'; say(look(q('b'), 'color'));
+const sheet = new CSSStyleSheet(); sheet.replaceSync('b { color: rgb(1, 1, 92) } :host { outline-width: 5px; outline-style: solid }');
+r.adoptedStyleSheets = [sheet]; say(look(q('b'), 'color'), look(c, 'outline-width'));
+sheet.insertRule('b { color: rgb(1, 1, 93) }', 1); say(look(q('b'), 'color'));
+sheet.replaceSync('b { color: rgb(1, 1, 94) }'); say(look(q('b'), 'color'), look(c, 'outline-width'));
+r.adoptedStyleSheets = []; say(look(q('b'), 'color'));
+c.style.setProperty('--in', '12px'); say(look(q('.box'), 'width', '--in'), look(q('.box2'), '--in'));
+c.style.color = 'rgb(9, 9, 9)'; say(look(q('.box'), 'color'), look(q('b'), 'color'));
+
+say('--- important');
+r.querySelector('style').textContent = ':host { margin-top: 1px !important; color: rgb(5, 5, 5) } ::slotted(p) { color: rgb(70, 0, 0) !important } #t { color: rgb(60, 0, 0) !important } b { color: green }';
+say(look(c, 'margin-top', 'color'), look(c.children[1], 'color'), look(q('#t'), 'color'), look(q('b'), 'color', 'font-style'));
+
+say('--- deeper');
+customElements.define('x-deep', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<style>:host { color: rgb(0, 1, 0) } i { color: rgb(0, 2, 0) } ::slotted(*) { padding-left: 1px; padding-right: 1px }</style><i part="deep in">i</i><u part="second">u</u><slot></slot>'; } });
+const o = document.getElementById('o'), or = o.attachShadow({ mode: 'open' });
+or.innerHTML = '<style>x-deep { color: rgb(0, 3, 0); display: block } x-deep::part(in) { margin-left: 8px } ::slotted(*) { padding-left: 2px } ::part(second) { margin-left: 6px }</style><x-deep exportparts="deep, second: renamed"><slot></slot><em>e</em></x-deep><x-deep id="z" exportparts="deep: deep2, second: a, second: renamed"></x-deep>';
+o.innerHTML = '<s>s</s>';
+const d = or.querySelector('x-deep').shadowRoot, z = or.querySelector('#z').shadowRoot;
+say(look(d.querySelector('i'), 'color', 'margin-left'), look(d.querySelector('u'), 'color', 'margin-left', 'padding-top'));
+say(look(z.querySelector('i'), 'color', 'margin-left'), look(z.querySelector('u'), 'color', 'margin-left', 'padding-top'));
+say(look(o.querySelector('s'), 'padding-left', 'padding-right', 'color'), look(or.querySelector('em'), 'padding-left', 'padding-right', 'color'));
+or.querySelector('#z').setAttribute('exportparts', 'second: deep'); say(look(z.querySelector('i'), 'color'), look(z.querySelector('u'), 'color', 'padding-top'));
+
+say('--- names');
+const k = document.createElement('div'); document.body.append(k); k.attachShadow({ mode: 'open' }).innerHTML = '<style>#outer, .light { color: rgb(100, 0, 0) } body p, html p, div p { color: rgb(101, 0, 0) } p { color: rgb(102, 0, 0) } p:first-of-type { margin: 0 } :root { color: red } * { padding-left: 1px } :not(p) { padding-left: 2px } :is(p, b) { text-indent: 1px }</style><p class="light">a</p><section id="outer"><p>b</p></section>';
+const kr = k.shadowRoot; say(look(kr.querySelector('p'), 'color', 'margin', 'padding-left', 'text-indent'), look(kr.querySelector('section'), 'color', 'padding-left'), look(kr.querySelector('section p'), 'color', 'margin'), look(k, 'padding-left', 'color'));
+k.shadowRoot.innerHTML = '<style>@media (min-width: 100px) { p { color: rgb(110, 0, 0) } } @media (max-width: 100px) { p { color: red } } @layer a, b; @layer b { p { margin: 1px } } @layer a { p { margin: 2px; padding: 2px } } @supports (display: grid) { p { padding-left: 4px } } p { &:first-child { color: red } &.light { border-left: 5px solid } }</style><p class="light">a</p>';
+say(look(k.shadowRoot.querySelector('p'), 'color', 'margin', 'padding', 'border-left-width'));
+k.shadowRoot.innerHTML = '<p>no style</p>'; say(look(k.shadowRoot.querySelector('p'), 'color', 'margin', 'display'));
+say('sheets', document.styleSheets.length, r.styleSheets.length, r.styleSheets[0].cssRules.length, k.shadowRoot.styleSheets.length);
+say('texts', [...or.styleSheets[0].cssRules].map(x => x.selectorText).join(' / '));
+</script></body></html>

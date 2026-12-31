@@ -1,0 +1,25 @@
+true 5 id=d,class=a b,data-x=1,title=t,hidden= 0,1,2,3,4 0,1,2,3,4,id,class,data-x,title,hidden [object NamedNodeMap]
+id undefined class null null data-x t 1 undefined true true false true false true
+{"value":{},"writable":false,"enumerable":true,"configurable":true} {"value":{},"writable":false,"enumerable":false,"configurable":true} undefined
+6 id=d,class=a b,data-x=1,title=t,hidden=,new=n
+5 id=d,data-x=1,title=t,hidden=,new=n
+title t null 4 undefined
+id
+data-x
+hidden
+new
+0 <div></div>
+null 1 true <div some="5"></div> true
+6
+id|id|||s,viewBox|viewBox|||0 0 1 1,xlink:href|href|xlink|http://www.w3.org/1999/xlink|#a viewBox viewBox viewBox viewBox
+true 7 0,own
+TypeError
+true undefined
+NotFoundError
+2 some
+some,length 2 true [object NamedNodeMap]
+false 0 undefined
+<p some="6"></p> p
+InUseAttributeError
+NotFoundError
+0

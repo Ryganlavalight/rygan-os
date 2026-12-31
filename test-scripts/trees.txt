@@ -1,0 +1,48 @@
+[<tr>,<tr>,<tr>] | 3 | 1 | <thead> | null | <caption> | [<td>,<td>] | 1 | 0 | 1
+4 | <td>first</td><td>new</td> | 3 | 3
+<caption>C</caption><thead><tr><th>H</th></tr></thead><tbody><tr><td>3</td></tr></tbody>
+[<caption>,<tbody>,<tfoot>]
+threw | IndexSizeError | The index is outside of the table.
+[<input>,<input>,<input>,<input>,<select>,<textarea>,<fieldset#fs>,<input>,<button>] | 9 | 9 | <input> | [<input>,<input>] | true | <input> | [<input>,<input>] | <input> | login | <form#f> | <form#f> | 1 | <form#f>
+[<a#a>] | [<img#im>] | 0 | 1 | [<input>,<input>] | [<input>]
+[<option>,<option>] | 2 | 1 | b | 2 | [<option>] | 1
+3 | cc | 2 | <select name="s"><option>a</option><option selected="">b</option><option value="cc">c</option></select>
+<option>a</option> | a
+0 | -1
+<option>z</option>
+http://www.w3.org/2000/svg | svg | 0 0 10 10 | [id,viewBox] | <use> | 2 | k | true | k | <use href="#x"></use><circle r="5" class="k"></circle> | 0 | true
+<svg id="svg" viewBox="0 0 5 5" foo="1"><use href="#x"></use
+http://test/a?b#c | /a | ?b | #c | test | http://test/a?b#c | /a?b#c | link
+http://test/b/c | <a href="b/c" id="a">link</a>
+2 | <a href="b/c" id="a" target="_blank" rel="x y">link</a>
+http://test/x.png | A
+<div id="d" title="q" lang="de" dir="rtl" hidden="" tabindex="3" draggable="true" accesskey="k">one<span>two</span></div> | 3 | -1 | 0 | false | inherit
+true | false | true | false | true | <div id="d" lang="de" dir="rtl" tabindex="3" draggable="true" accesskey="k" data-y="">one<span>two</span></div>
+lang | de | <div#d> | 2 | rtl
+fr | fr | false
+bar | 7 | id=d,dir=rtl,tabindex=3,draggable=true,accesskey=k,data-y=,foo=bar
+<p>a</p><p>b</p>
+null | <div#d2> | <i>
+&lt;b&gt; &amp; &nbsp; © " | 11
+TAG | tag | null
+<table><tbody><tr><td>1</td></tr></tbody></table><select><option>1<div>2</div></option></select><p></p><div></div><p></p><br><img src="a"><input disabled="">
+<style>a>b{}</style><script>1<2</script><textarea>
+&lt;</textarea><pre>x</pre><!--c--> | a>b{}1<2
+<x
+T | hiconsole.log("no") | 1 | true | false | <br xmlns="http://www.w3.org/1999/xhtml">
+tr,td
+C,3
+3 | <tr> | 0 | 1 | false | <tr>
+2
+ctx
+ran true
+text later
+end
+click | function
+focus | function
+blur | function
+getBoundingClientRect | function
+scrollIntoView | function
+animate | function
+attachShadow | function
+requestFullscreen | function

@@ -1,0 +1,23 @@
+a offset 8 8 600 35 client 0 0 scroll 0 0 bounds 8 8 600 18 rects 8 8 0 0 | 8 8 600 18 | 8 26 0 17
+b offset 8 26 600 53 client 0 0 scroll 0 0 bounds 8 26 600 53 rects 8 26 45.38 17 | 8 44 600 18 | 8 62 32.02 17
+c offset 40 62 600 86 client 0 0 scroll 0 0 bounds 8 96 600 52 rects 40.02 62 0 17 | 8 96 600 52 | 8 164 0 0
+d offset 8 164 600 42 client 0 0 scroll 0 0 bounds 8 164 600 20 rects 8 164 0 0 | 8 164 600 20 | 8 189 0 17
+e offset 8 185 600 61 client 0 0 scroll 0 0 bounds 8 185 600 61 rects 8 185 12 25 | 8 207 600 18 | 8 221 12 25
+f offset 20 225 0 17 client 0 0 scroll 0 0 bounds 20 225 0 17 rects 20 225 0 17
+g offset 20 225 600 48 client 0 0 scroll 0 0 bounds 8 243 600 30 rects 20 225 0 17 | 8 243 600 30 | 8 273 0 0
+h offset 8 273 600 10 client 0 0 scroll 0 0 bounds 8 273 600 10 rects 8 273 0 0 | 8 273 600 10 | 38 283 0 0
+hh offset 8 273 600 10 client 0 0 scroll 0 0 bounds 8 273 600 10 rects 8 273 0 0 | 8 273 600 10 | 38 283 0 0
+i offset 38 283 0 0 client 0 0 scroll 0 0 bounds 38 283 0 0 rects 38 283 0 0
+j offset 8 313 0 0 client 0 0 scroll 0 0 bounds 8 313 0 0 rects 8 313 0 0
+<p>a</p><p>b</p> "a\n\nb"
+<h2>t</h2><p>a</p>x<p>b</p> "t\n\na\n\nx\n\nb"
+<div>a</div><div>b</div> "a\nb"
+<ul><li>a<li>b</ul> "a\nb"
+a<br>b "a\nb"
+<p>a</p> "a"
+<table><tr><td>1<td>2<tr><td>3</table> "1\t2\n3"
+<p>a <b>b</b></p> c "a b\n\nc"
+<div><p>a</p></div><div>b</div> "a\n\nb"
+<span><p>a</p>b</span> "a\n\nb"
+size of b 0 0 0
+seen a true 1

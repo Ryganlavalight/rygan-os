@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><style>* { text-rendering: geometricPrecision } body { font: 16px/20px monospace; margin: 8px; width: 500px } div { margin: 4px 0; width: 200px }</style>
+<div style="white-space:pre-wrap">a <span>b </span></div><div style="white-space:pre-wrap">a <span>b </span>
+c</div><div style="white-space:pre-wrap">a <span>b    </span>
+c</div><div style="white-space:pre-wrap">a <span>bbbbbbbbbb    </span>cccccccccccccc</div><div style="white-space:pre-wrap">a <span>bbbbbbbbbb</span>         cccccccccccccc</div>
+<div style="white-space:pre-wrap">a <span>bbbbbbbbbbbbbbbbb          c</span></div><div style="white-space:pre-wrap;text-align:right">a <span>b  </span></div><div style="white-space:pre-wrap;text-align:right">a <span>b  </span>
+c</div><div style="white-space:pre-wrap;text-align:center">a <span>b  </span>
+c</div><div style="white-space:pre">a <span>b  </span></div><div style="white-space:pre;text-align:right">a <span>b  </span>
+c</div><div style="white-space:break-spaces">a <span>b  </span></div><div>a <span>b  </span></div><div>a <span>b  </span><br>c</div><div style="white-space:pre-wrap"><span>  </span></div><div style="white-space:pre-wrap;display:inline-block;width:auto">a <span>b  </span></div><div style="white-space:pre-wrap;display:inline-block;width:auto">a <span>b  </span>
+c</div><div style="white-space:pre-line">a <span>b  </span>
+c</div><div style="white-space:pre-wrap">a <span>b<i> </i></span></div>
+<div style="white-space:pre-wrap">a<br><span> </span><br>b <i>c </i><br></div>
+<script src="tool.js"></script>
+<script>
+let k = 0; for (const e of document.querySelectorAll('div')) log(k++, [e, ...e.querySelectorAll('span, i')].map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(v => v.toFixed(1)).join(' ') + ' (' + [...e.getClientRects()].map(r => r.width.toFixed(1)).join(' ') + ')'; }).join(' | '));
+</script>

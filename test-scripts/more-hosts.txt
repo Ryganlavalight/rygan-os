@@ -1,0 +1,106 @@
+:host:has(b) 1 1 :host:has(b)
+:host:not(:host(.bar)) 1 1 :host:not(:host(.bar))
+:host:not(:host(.foo)) - 1 :host:not(:host(.foo))
+:host:is(:host(.foo), .bar) 1 1 :host:is(:host(.foo), .bar)
+:not(.bar) - 1 :not(.bar)
+:host:lang(en) - 1 :host:lang(en)
+:host(:lang(en)) 1 1 :host(:lang(en))
+:host:nth-child(1) - 1 :host:nth-child(1)
+:host(:nth-child(1)) 1 1 :host(:nth-child(1))
+:host(:hover) - 1 :host(:hover)
+:host(:not(:hover)) 1 1 :host(:not(:hover))
+:host(.foo):host([data-x]) 1 1 :host(.foo):host([data-x])
+:host-context(:not(.no)) 1 1 :host-context(:not(.no))
+:host(:is(.foo, .bar)) 1 1 :host(:is(.foo, .bar))
+:host(*) 1 1 :host(*)
+:host(:host) - 1 :host(:host)
+:host(:scope) - 1 :host(:scope)
+:host(:root) - 1 :host(:root)
+:host-context(:root) 1 1 :host-context(:root)
+:host( .foo ) 1 1 :host( .foo )
+:HOST 1 1 :HOST
+&:host - 1 &:host
+:host & - 1 :host &
+:host(:defined) - 1 :host(:defined)
+:host(::before) - 0 undefined
+:host(.foo::before) - 0 undefined
+:host::part(b) 1 1 1 :host::part(b)
+::part(b) - - 1 ::part(b)
+:host(.foo)::part(b) 1 1 1 :host(.foo)::part(b)
+x-a::part(b) - - 1 x-a::part(b)
+:host * 1 1 1 :host *
+:host(:has(p)) b 1 1 1 :host(:has(p)) b
+:host(:has(p)) > * 1 1 1 :host(:has(p)) > *
+:not(:host(.bar)) > b 1 1 1 :not(:host(.bar)) > b
+:host:not(:host(.bar)) > b 1 1 1 :host:not(:host(.bar)) > b
+:host-context(.up):host-context(.foo) i - 1 1 :host-context(.up):host-context(.foo) i
+.up :host b - - 1 .up :host b
+:is(:host(.foo)) b 1 1 1 :is(:host(.foo)) b
+:where(:host(.foo), .up) > b 1 1 1 :where(:host(.foo), .up) > b
+:host > :is(b) 1 1 1 :host > :is(b)
+:is(:host > b) 1 1 1 :is(:host > b)
+:not(:host b) - 1 1 :not(:host b)
+:not(:host > i) 1 1 1 :not(:host > i)
+:nth-child(2) 1 1 1 :nth-child(2)
+:first-child - 1 1 :first-child
+:only-child - 1 1 :only-child
+:has(> i) 1 1 1 :has(> i)
+:host:has(> b) b 1 1 1 :host:has(> b) b
+:host:has(> i) b - - 1 :host:has(> i) b
+b:is(:host > *) 1 1 1 b:is(:host > *)
+:root > b - - 1 :root > b
+:host + slot, b 1 1 1 :host + slot, b
+:is(.up b) - - 1 :is(.up b)
+:is(.foo b) - - 1 :is(.foo b)
+::slotted(*) 1 1 ::slotted(*)
+:host ::slotted(p) 1 1 :host ::slotted(p)
+:host > ::slotted(p) 1 1 :host > ::slotted(p)
+slot::slotted(p) 1 1 slot::slotted(p)
+.x::slotted(p) - 1 .x::slotted(p)
+:host(.foo) slot::slotted(p) 1 1 :host(.foo) slot::slotted(p)
+b + ::slotted(p) 1 1 b + ::slotted(p)
+::slotted(:first-child) 1 1 ::slotted(:first-child)
+::slotted(:not(b)) 1 1 ::slotted(:not(b))
+::slotted(p:not(.a)) 1 1 ::slotted(p:not(.a))
+::slotted(:is(p, b)) 1 1 ::slotted(:is(p, b))
+::slotted(:host) - 1 ::slotted(:host)
+::slotted(:hover) - 1 ::slotted(:hover)
+::slotted(:has(b)) - 1 ::slotted(:has(b))
+:is(::slotted(p)) - 1 :is(::slotted(p))
+*::slotted(p) 1 1 *::slotted(p)
+:not(b)::slotted(p) 1 1 :not(b)::slotted(p)
+b ~ slot::slotted(p) 1 1 b ~ slot::slotted(p)
+::slotted(p)::after - 1 ::slotted(p)::after
+::slotted(p)::first-letter - 1 ::slotted(p)::first-letter
+::slotted(p)::part(x) - 0 undefined
+x-a::part(b) 1 1 - 1 x-a::part(b)
+#h::part(b) 1 1 - 1 #h::part(b)
+.up x-a::part(b) 1 1 - 1 .up x-a::part(b)
+x-a ::part(b) - - - 1 x-a ::part(b)
+:is(x-a)::part(b) 1 1 - 1 :is(x-a)::part(b)
+x-a::part(b):is(b) 1 1 - 1 x-a::part(b):is(b)
+x-a::part(b):not(:hover) 1 1 - 1 x-a::part(b):not(:hover)
+x-a::part(b):empty - - - 0 undefined
+x-a::part(b):focus - - - 1 x-a::part(b):focus
+x-a::part(b):enabled - - - 1 x-a::part(b):enabled
+x-a::part(b):lang(en) 1 1 - 1 x-a::part(b):lang(en)
+x-a::part(b).in - - - 0 undefined
+x-a::part(B) - - - 1 x-a::part(B)
+x-a::part(b)::after - - - 1 x-a::part(b)::after
+x-a::part(b)::placeholder - - - 1 x-a::part(b)::placeholder
+x-a::PART(b) 1 1 - 1 x-a::PART(b)
+x-a::part(b c) - - - 1 x-a::part(b c)
+x-a::part( b ) 1 1 - 1 x-a::part( b )
+x-a::part(b):nth-child(2) - - - 0 undefined
+x-a::part(b):not(.in) - - - 1 x-a::part(b):not(.in)
+x-a::part(b):is(.in) 1 1 - 1 x-a::part(b):is(.in)
+x-a::part(b):has(i) - - - 0 undefined
+x-a::part(b):last-of-type - - - 0 undefined
+x-a::part(b)[part] - - - 0 undefined
+x-a::part(b):state(x) - - - 1 x-a::part(b):state(x)
+x-a::part(b):where(:hover, :not(:hover)) 1 1 - 1 x-a::part(b):where(:hover, :not(:hover))
+:host - - - 1 :host
+:host b - - - 1 :host b
+::slotted(p) - - - 1 ::slotted(p)
+:host, x-a 1 1 1 1 :host, x-a
+:not(:host) 1 1 1 1 :not(:host)

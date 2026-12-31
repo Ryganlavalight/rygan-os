@@ -1,0 +1,11 @@
+<!doctype html><script src=tool.js></script><style>
+@font-face { font-family: "V"; src: url(/x/none.woff2); font-stretch: 75% 125% }
+@font-face { font-family: "W"; src: url(/x/none.woff2); font-stretch: condensed; font-width: 50% }
+#a { font-stretch: condensed } #b { font: expanded 20px/1 serif } #c { font-stretch: 80% } #d { font: 20px serif; font-width: 130% } #e { font: bold extra-condensed italic 20px serif } #f { font: 80% serif } #g{font-stretch:-5%} #h{font-stretch: 0%}
+</style><div id=a><span></span></div><div id=b></div><div id=c></div><div id=d></div><div id=e></div><div id=f></div><div id=g></div><div id=h></div><script>
+for (const n of 'abcdefgh') { const c = getComputedStyle($1('#' + n)); log(n, c.fontStretch, '|', c.fontWeight, c.fontStyle, c.fontSize); }
+log(getComputedStyle($1('span')).fontStretch);
+for (const f of document.fonts) log(f.family, f.stretch);
+const d = $1('#a'); for (const v of ['normal', 'semi-expanded', '33%', '1px', 'inherit', '12', 'calc(50% + 10%)']) { d.style.cssText = ''; d.style.fontStretch = v; log(v, '|', d.style.fontStretch, d.style.cssText, getComputedStyle(d).fontStretch); }
+d.style.font = 'condensed 20px serif'; log(d.style.font, d.style.fontStretch, d.style.cssText);
+</script>

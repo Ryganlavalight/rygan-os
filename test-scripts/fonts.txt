@@ -1,0 +1,37 @@
+1
+0
+1 B
+1
+true true false
+false false
+\p{Letter}+ abc false true
+[\p{Letter}--[a-c]]+ def false true
+a)(b a false SyntaxError
+[(] ( false SyntaxError
+\q{abc} abc false SyntaxError
+[\q{abc}] abc false true
+[^@]+@[^@]+ a@b false true
+[a-z-]+ a-b false SyntaxError
+[A-Za-z0-9._%+-]+ a false SyntaxError
+2026-12-31 2026-12-31 1798675200000
+2026-02-29  NaN
+2024-02-29 2024-02-29 1709164800000
+10000-01-01 10000-01-01 253402300800000
+0000-01-01  NaN
+2026-W53 1798416000000 2026-12-28T00:00:00.000Z
+
+2026-W02
+12:01
+12:01:05
+00:00:01.500
+2027-01 684
+40
+45
+false
+true
+2
+TypeError Failed to fetch dynamically imported module: http://test/m1.mjs
+TypeError Failed to fetch dynamically imported module: http://test/m1.mjs
+rejected: TypeError: Failed to fetch dynamically imported module: http://test/m1.mjs
+Uncaught (in promise) TypeError: Failed to fetch dynamically imported module: http://test/m1.mjs
+

@@ -1,0 +1,14 @@
+<!doctype html><style>body{margin:8px} td{padding:1px;border:1px solid;font:16px/18px monospace} table{border-spacing:2px;margin-bottom:4px;table-layout:fixed}</style>
+<div id=o></div><script src=tool.js></script><script>
+const o = document.getElementById('o'), kinds = ['auto', '40px', '80px', '20%', '50%', '0%'];
+let bad = 0;
+for (const tw of [300, 120]) for (const a of kinds) for (const b of kinds) for (const c of [null, 'auto', '40px', '20%']) {
+    const t = document.createElement('table');
+    t.style.width = tw + 'px';
+    t.innerHTML = '<tr><td>x<td>y' + (c ? '<td>z' : '');
+    const cells = [...t.rows[0].cells];
+    cells[0].style.width = a; cells[1].style.width = b; if (c) cells[2].style.width = c;
+    o.append(t);
+    console.log(tw, a, b, c || '-', '|', t.offsetWidth, cells.map(e => Math.round(e.getBoundingClientRect().width * 10) / 10).join(' '));
+}
+</script>

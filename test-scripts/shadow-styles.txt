@@ -1,0 +1,38 @@
+host | block | 13px | 2px 2px 6px | rgb(5, 5, 5) | 1px | 2px | 9px | page | 7px | 1px
+title | rgb(0, 30, 0) | 11px | 3px | 0px | 0px | 1px
+title before | "»" | rgb(0, 32, 0)
+light | rgb(20, 0, 0) | 5px | 4px | 5px | italic | 0px
+one | rgb(10, 0, 0) | 5px | 3px | 0px | italic
+two | rgb(10, 0, 0) | 6px | 3px | "x:"
+box | 3px | 2px | 7px | 77px | 4px | rgb(5, 5, 5)
+box2 | 66px | 4px | 0px
+b | normal | 400 | p | rgb(50, 0, 0) | 16px 0px | slot | rgb(80, 0, 0) | contents
+places | {"x":8,"y":13,"width":1264,"height":271.8125,"top":13,"right":1272,"bottom":284.8125,"left":8} | {"x":10,"y":116.8125,"width":96,"height":94,"top":116.8125,"right":106,"bottom":210.8125,"left":10} | {"x":24,"y":177.8125,"width":67,"height":18,"top":177.8125,"right":91,"bottom":195.8125,"left":24}
+--- changes
+2px | 0px | 0px
+2px 2px 6px | 11px | 3px
+5px | rgb(10, 0, 0)
+0px | rgb(10, 0, 0)
+rgb(60, 0, 0) | 0px
+rgb(0, 30, 0) | 0px | other title
+rgb(1, 1, 90)
+rgb(1, 1, 91)
+rgb(1, 1, 92) | 5px
+rgb(1, 1, 93)
+rgb(1, 1, 94) | 3px
+rgb(1, 1, 91)
+77px | 12px | 12px
+rgb(9, 9, 9) | rgb(1, 1, 91)
+--- important
+1px | rgb(9, 9, 9) | rgb(70, 0, 0) | rgb(60, 0, 0) | rgb(0, 128, 0) | normal
+--- deeper
+rgb(0, 40, 0) | 8px | rgb(0, 3, 0) | 6px | 9px
+rgb(0, 41, 0) | 8px | rgb(0, 3, 0) | 6px | 9px
+2px | 1px | rgb(0, 3, 0) | 1px | 1px | rgb(0, 3, 0)
+rgb(0, 2, 0) | rgb(0, 40, 0) | 0px
+--- names
+rgb(100, 0, 0) | 0px | 1px | 1px | rgb(100, 0, 0) | 2px | rgb(102, 0, 0) | 0px | 0px | rgb(1, 2, 3)
+rgb(110, 0, 0) | 1px | 2px 2px 2px 4px | 5px
+rgb(1, 2, 3) | 16px 0px | block
+sheets | 1 | 1 | 4 | 0
+texts | x-deep / x-deep::part(in) / ::slotted(*) / ::part(second)

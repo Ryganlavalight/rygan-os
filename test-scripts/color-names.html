@@ -1,0 +1,13 @@
+<!doctype html><html><head><title>x</title><script src="tool.js"></script><style>
+  #blue {
+    background: blue;
+    height: 100px;
+    width: 150px;
+  }
+</style></head><body><div id="blue"></div><div id="blue2"></div>
+<style>#blue2 { background: red; height: 10px; }</style>
+<script>
+log(size('#blue'), size('#blue2'), getComputedStyle($1('#blue')).backgroundColor, document.styleSheets[0].cssRules.length, document.styleSheets[0].cssRules[0].cssText);
+log(document.querySelector('#blue') !== null, $1('#blue').matches('#blue'));
+log('END');
+</script></body></html>

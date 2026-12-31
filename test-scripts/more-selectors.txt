@@ -1,0 +1,86 @@
+::slotted(p)::marker 1 1
+::slotted(p)::placeholder 1 1
+::slotted(p)::file-selector-button 1 1
+::slotted(p)::first-line 1 1
+::slotted(p)::selection 1 1
+::slotted(p)::backdrop 1 1
+::slotted(p)::-webkit-foo 1 1
+::slotted(p)::details-content 1 1
+::slotted(p):before 1 1
+::part(a):before 1 1
+::part(a)::marker 1 1
+::part(a)::first-line 1 1
+::part(a)::selection 1 1
+::part(a)::-webkit-scrollbar 1 1
+::part(a)::before:hover 0 0
+::part(a)::slotted(b) 0 0
+::slotted(p)::before:hover 0 0
+p::before::before 0 0
+p::after::marker:hover 0 0
+p::selection:hover 0 0
+p::cue:hover 1 1
+p::target-text:hover 1 1
+p::file-selector-button:first-child 0 0
+p::-webkit-slider-thumb:not(:hover) 1 1
+p::-webkit-slider-thumb:is(:hover) 1 1
+p::part(a):root 0 0
+p::part(a):target 1 1
+p::part(a):checked 1 1
+p::part(a):open 1 1
+p::part(a):scope 0 0
+p::part(a):host 0 0
+p::part(a):defined 1 1
+p::part(a):is(:first-child) 1 1
+p::part(a):not(:first-child) 1 1
+p::part(a):not(:hover,:focus) 1 1
+p::details-content:hover 1 1
+p::picker(select):hover 1 1
+p::highlight(a):hover 1 1
+p::before:is(p) 0 0
+:not() 0 0
+:not(:is()) 1 1
+:not(p,) 0 0
+:is(p,) 1 1
+:where(,p) 1 1
+:has(,p) 0 0
+p,,b 0 0
+, 0 0
+a{} → CSSStyleRule 1 a "a { }"
+a,b{} → CSSStyleRule 1 a, b "a, b { }"
+a>b , c~d+e{} → CSSStyleRule 1 a > b, c ~ d + e "a > b, c ~ d + e { }"
+a:is(b,c)>d{} → CSSStyleRule 1 a:is(b,c) > d "a:is(b,c) > d { }"
+a   b{} → CSSStyleRule 1 a b "a b { }"
+a[x="1,2"],b{} → CSSStyleRule 1 a[x="1,2"], b "a[x=\"1,2\"], b { }"
+@media print{a,b{}} → CSSMediaRule 4 undefined "@media print {\n  a, b { }\n}"
+@font-face{font-family:x} → CSSFontFaceRule 5 undefined "@font-face { font-family:x }"
+@keyframes a{from{top:0}50%{top:1px}to{top:2px}} → CSSKeyframesRule 7 undefined "@keyframes a {\n  0% { top: 0px; }\n  50% { top: 1px; }\n  100% { top: 2px; }\n}"
+@foo{} → SyntaxError
+@foo; → SyntaxError
+@charset "utf-8"; → SyntaxError
+@import "x.css"; → CSSImportRule 3 undefined "@import \"x.css\";"
+@-moz-document url(){a{}} → SyntaxError
+@-moz-keyframes a{from{}} → SyntaxError
+@supports(display:grid){a{}} → CSSSupportsRule 12 undefined "@supports (display:grid) {\n  a { }\n}"
+@layer x; → CSSLayerStatementRule 0 undefined "@layer x;"
+@layer x{a{}} → CSSLayerBlockRule 0 undefined "@layer x {\n  a { }\n}"
+@container(width>1px){a{}} → CSSContainerRule 0 undefined "@container (width > 1px) {\n  a { }\n}"
+@page{margin:1px} → CSSPageRule 6 undefined "@page { margin:1px }"
+@starting-style{a{}} → CSSGroupingRule 0 undefined "@starting-style {\n  a { }\n}"
+@scope(a){b{}} → CSSGroupingRule 0 undefined "@scope (a) {\n  b { }\n}"
+@property --x{syntax:"*";inherits:false} → CSSPropertyRule 0 undefined "@property --x { syntax:\"*\";inherits:false }"
+@counter-style a{symbols:"x"} → CSSCounterStyleRule 11 undefined "@counter-style a { symbols:\"x\" }"
+@namespace svg url(x); → CSSNamespaceRule 10 undefined "@namespace svg url(x);"
+@view-transition{navigation:auto} → CSSRule 0 undefined "@view-transition { navigation:auto }"
+@font-feature-values a{} → CSSRule 14 undefined "@font-feature-values a { }"
+a:foo{} → SyntaxError
+::-moz-x{} → SyntaxError
+a{color:red → CSSStyleRule 1 a "a { color: red; }"
+a{}b{} → SyntaxError
+a → SyntaxError
+ → SyntaxError
+a{color:red;&:hover{color:blue}} → CSSStyleRule 1 a "a { color: red; }"
+:HOVER,P{} → CSSStyleRule 1 :HOVER, P ":HOVER, P { }"
+a::BEFORE{} → CSSStyleRule 1 a::BEFORE "a::BEFORE { }"
+li:nth-child( 2n + 1 ){} → CSSStyleRule 1 li:nth-child( 2n + 1 ) "li:nth-child( 2n + 1 ) { }"
+.a.b#c{} → CSSStyleRule 1 .a.b#c ".a.b#c { }"
+a /* x */ b{} → CSSStyleRule 1 a b "a b { }"

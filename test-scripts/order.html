@@ -1,0 +1,11 @@
+<!doctype html><html><body><button id="b">b</button>
+<script>
+const log = (...a) => console.log(...a), b = document.getElementById('b');
+b.addEventListener('click', () => { log('click 1'); Promise.resolve().then(() => log('micro in click 1')); }); b.addEventListener('click', () => log('click 2'));
+Promise.resolve().then(() => log('micro')); log('start'); b.click(); log('after click'); b.dispatchEvent(new Event('click')); log('end');
+setTimeout(() => { log('timer'); Promise.resolve().then(() => log('micro in timer')); b.click(); log('timer ends'); });
+class X extends HTMLElement { connectedCallback() { log('connected'); Promise.resolve().then(() => log('micro in connected')); } } customElements.define('x-x', X); b.append(document.createElement('x-x')); log('appended');
+new MutationObserver(() => log('observer')).observe(b, { attributes: true }); b.title = 'x'; b.click(); log('changed');
+</script>
+<script>log('second script'); Promise.resolve().then(() => { log('micro 2'); b.click(); log('micro 2 ends'); });</script>
+<script>log('third script');</script></body></html>

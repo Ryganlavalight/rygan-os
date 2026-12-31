@@ -1,0 +1,31 @@
+start
+click 1
+click 2
+after click
+click 1
+click 2
+end
+connected
+appended
+click 1
+click 2
+changed
+micro
+micro in click 1
+micro in click 1
+micro in connected
+observer
+micro in click 1
+second script
+micro 2
+click 1
+click 2
+micro 2 ends
+micro in click 1
+third script
+timer
+click 1
+click 2
+timer ends
+micro in timer
+micro in click 1

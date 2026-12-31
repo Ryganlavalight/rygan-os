@@ -1,0 +1,80 @@
+a opacity, transform | 0.06s, 0.1s | 0s, 0.02s | none | 0s | 0s | 1
+b all | 0.05s | 0s | none | 0s | 0s | 1
+c all | 0s | 0s | none | 0s | 0s | 1
+d height | 0.05s | 0s | none | 0s | 0s | 1
+e all | 0s | 0s | in | 1s | 0s | infinite
+f none | 0.1s | 0s | none | 0s | 0s | 1
+g opacity, width | 0.1s, 0.04s | 0s | none | 0s | 0s | 1
+== start
+e animationstart in 0 AnimationEvent true true
+== a on
+a transitionend opacity 1 TransitionEvent true true
+a transitionend transform 1 TransitionEvent true true
+a transitionrun opacity 0 TransitionEvent true true
+a transitionrun transform 0 TransitionEvent true true
+a transitionstart opacity 0 TransitionEvent true true
+a transitionstart transform 0 TransitionEvent true true
+== a off
+a transitionend opacity 1 TransitionEvent true true
+a transitionend transform 1 TransitionEvent true true
+a transitionrun opacity 0 TransitionEvent true true
+a transitionrun transform 0 TransitionEvent true true
+a transitionstart opacity 0 TransitionEvent true true
+a transitionstart transform 0 TransitionEvent true true
+== b
+b transitionend color 1 TransitionEvent true true
+b transitionend margin-left 1 TransitionEvent true true
+b transitionend visibility 1 TransitionEvent true true
+b transitionrun color 0 TransitionEvent true true
+b transitionrun margin-left 0 TransitionEvent true true
+b transitionrun visibility 0 TransitionEvent true true
+b transitionstart color 0 TransitionEvent true true
+b transitionstart margin-left 0 TransitionEvent true true
+b transitionstart visibility 0 TransitionEvent true true
+== c in
+c animationend in 1 AnimationEvent true true
+c animationstart in 0 AnimationEvent true true
+Out 2
+== c out
+c animationend Out 1 AnimationEvent true true
+c animationstart Out 0 AnimationEvent true true
+== c none
+
+== d
+
+== f
+
+== g
+g transitionend opacity 1 TransitionEvent true true
+g transitionend width 1 TransitionEvent true true
+g transitionrun opacity 0 TransitionEvent true true
+g transitionrun width 0 TransitionEvent true true
+g transitionstart opacity 0 TransitionEvent true true
+g transitionstart width 0 TransitionEvent true true
+== h none
+h transitioncancel opacity 1 TransitionEvent true true
+h transitionrun opacity 0 TransitionEvent true true
+h transitionstart opacity 0 TransitionEvent true true
+== h away
+h transitionrun opacity 0 TransitionEvent true true
+h transitionstart opacity 0 TransitionEvent true true
+== new
+new animationend in 1 AnimationEvent true true
+new animationstart in 0 AnimationEvent true true
+== again
+new animationend in 1 AnimationEvent true true
+new animationstart in 0 AnimationEvent true true
+== same time
+new transitionend opacity 1 TransitionEvent true true
+new transitionrun opacity 0 TransitionEvent true true
+new transitionstart opacity 0 TransitionEvent true true
+== no such
+e animationcancel in 1 AnimationEvent true true
+== away
+
+own listener
+handler opacity
+opacity, color 1s, 2s 0s, 1s
+function true true false true
+transition: opacity 1s, color 2s 1s; scroll-behavior: smooth; backface-visibility: hidden; scroll-margin-top: 10px;
+transition: opacity 1s, color 2s 1s; scroll-behavior: smooth; backface-visibility: hidden; scroll-margin-top: 10px; transition-duration: 3s;

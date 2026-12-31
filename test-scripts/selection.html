@@ -1,0 +1,4 @@
+<!doctype html><body><select id="c"><option>red<option>green<option value="B">blue</select><select id="d"><option>red</option><option>green</option></select><script>
+const c = document.getElementById('c'), d = document.getElementById('d'); console.log(c.value, c.selectedIndex, c.options.length, c.options[0].selected, c.innerHTML); console.log(d.value, d.selectedIndex, d.options.length, d.options[0].selected);
+setTimeout(() => { console.log(c.value, c.selectedIndex, c.options.length, c.options[0].selected); c.focus(); console.log(JSON.stringify(c.value)); c.value = 'B'; console.log(JSON.stringify(c.value), c.selectedIndex); c.selectedIndex = 1; console.log(c.value); c.selectedIndex = -1; console.log(JSON.stringify(c.value)); }, 50);
+</script></body>

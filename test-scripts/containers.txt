@@ -1,0 +1,73 @@
+start 0,0,10,10 10px none
+400 0,0,200,20 200px 20px "wide"
+600 0,0,77,20
+250 0,0,10,10
+no container 0,0,10,10
+again 0,0,77,20
+other name 0,0,77,10
+new part 77 20
+two inside 0,40,175,20 0,60,157.5,20
+wider 0,40,77,20 0,60,77,20
+removed 0,0,77,20
+new rule 9,0,77,20
+3 card (min-width: 300px) card (min-width: 300px) 2 true @container (min-width: 500px) {
+  .in { width: 77px; }
+}
+contain:size -> contain: size; | size | none | none | normal | auto | none | none | none | none none visible
+contain:strict -> contain: strict; | strict | none | none | normal | auto | none | none | none | none none visible
+contain:content -> contain: content; | content | none | none | normal | auto | none | none | none | none none visible
+contain:layout paint -> contain: layout paint; | layout paint | none | none | normal | auto | none | none | none | none none visible
+contain:style size -> contain: style size; | size style | none | none | normal | auto | none | none | none | none none visible
+contain:inline-size -> contain: inline-size; | inline-size | none | none | normal | auto | none | none | none | none none visible
+contain:none -> contain: none; | none | none | none | normal | auto | none | none | none | none none visible
+contain:foo ->  | none | none | none | normal | auto | none | none | none | none none visible
+container:x -> container: x; | none | x | x | normal | auto | none | none | none | none none visible
+container:x / size -> container: x / size; | none | x / size | x | size | auto | none | none | none | none none visible
+container:none -> container: none; | none | none | none | normal | auto | none | none | none | none none visible
+container:a b / inline-size -> container: a b / inline-size; | none | a b / inline-size | a b | inline-size | auto | none | none | none | none none visible
+container-name:X y -> container-name: X y; | none | X y | X y | normal | auto | none | none | none | none none visible
+container-type:size -> container-type: size; | none | none / size | none | size | auto | none | none | none | none none visible
+will-change:transform, opacity -> will-change: transform, opacity; | none | none | none | normal | transform, opacity | none | none | none | none none visible
+will-change:auto -> will-change: auto; | none | none | none | normal | auto | none | none | none | none none visible
+will-change:Scroll-Position -> will-change: scroll-position; | none | none | none | normal | scroll-position | none | none | none | none none visible
+perspective:100px -> perspective: 100px; | none | none | none | normal | auto | 100px | none | none | none none visible
+perspective:none -> perspective: none; | none | none | none | normal | auto | none | none | none | none none visible
+backdrop-filter:blur(4px) -> backdrop-filter: blur(4px); | none | none | none | normal | auto | none | blur(4px) | none | none none visible
+backdrop-filter:blur(4px) saturate(180%) -> backdrop-filter: blur(4px) saturate(180%); | none | none | none | normal | auto | none | blur(4px) saturate(1.8) | none | none none visible
+-webkit-backdrop-filter:blur(2px) ->  | none | none | none | normal | auto | none | none | none | none none visible
+filter:drop-shadow(1px 2px 3px red) brightness(0.5) -> filter: drop-shadow(1px 2px 3px red) brightness(0.5); | none | none | none | normal | auto | none | none | drop-shadow(rgb(255, 0, 0) 1px 2px 3px) brightness(0.5) | none none visible
+filter:hue-rotate(90deg) -> filter: hue-rotate(90deg); | none | none | none | normal | auto | none | none | hue-rotate(90deg) | none none visible
+contain-intrinsic-size:10px 20px -> contain-intrinsic-size: 10px 20px; | none | none | none | normal | auto | none | none | none | 10px 20px visible
+contain-intrinsic-size:auto 30px -> contain-intrinsic-size: auto 30px; | none | none | none | normal | auto | none | none | none | 30px 30px visible
+contain-intrinsic-width:5px -> contain-intrinsic-width: 5px; | none | none | none | normal | auto | none | none | none | 5px none visible
+content-visibility:auto -> content-visibility: auto; | none | none | none | normal | auto | none | none | none | none none auto
+content-visibility:hidden -> content-visibility: hidden; | none | none | none | normal | auto | none | none | none | none none hidden
+true,false,true,false,false,true,true,true,false,false
+nothing 3,4,5,5 6,7,5,5 body null
+container-type:inline-size 3,4,5,5 6,7,5,5 body null
+container-type:size 3,4,5,5 6,7,5,5 body null
+contain:layout 3,94,5,5 6,97,5,5 pos pos
+contain:paint 3,94,5,5 6,97,5,5 pos pos
+contain:size 3,4,5,5 6,7,5,5 body null
+contain:style 3,4,5,5 6,7,5,5 body null
+will-change:transform 3,94,5,5 6,97,5,5 pos pos
+will-change:opacity 3,4,5,5 6,7,5,5 body null
+will-change:filter 3,94,5,5 6,97,5,5 pos pos
+will-change:position 3,4,5,5 6,7,5,5 body null
+will-change:contents 3,4,5,5 6,7,5,5 body null
+will-change:left 3,4,5,5 6,7,5,5 body null
+perspective:9px 3,94,5,5 6,97,5,5 pos pos
+backdrop-filter:blur(1px) 3,94,5,5 6,97,5,5 pos pos
+filter:blur(0) 3,94,5,5 6,97,5,5 pos pos
+content-visibility:auto 3,94,5,5 6,97,5,5 pos pos
+transform-style:preserve-3d 3,94,5,5 6,97,5,5 pos pos
+backface-visibility:hidden 3,4,5,5 6,7,5,5 body null
+will-change:perspective 3,94,5,5 6,97,5,5 pos pos
+will-change:translate 3,94,5,5 6,97,5,5 pos pos
+isolation:isolate 3,4,5,5 6,7,5,5 body null
+mix-blend-mode:multiply 3,4,5,5 6,7,5,5 body null
+clip-path:inset(0) 3,4,5,5 6,7,5,5 body null
+contain:content 3,94,5,5 6,97,5,5 pos pos
+error event: Uncaught TypeError: cannot read property 'id' of null
+Uncaught TypeError: cannot read property 'id' of null
+

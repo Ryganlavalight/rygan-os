@@ -2761,9 +2761,17 @@ static void hint_cell(letters *text, const struct node *n) {
     hint_size(text, n, W_height, "height");
 }
 
+static void hint_ratio(letters *text, const struct node *sizes) {
+    const char *wide = node_value(sizes, W_width), *high = node_value(sizes, W_height);
+    if (!wide || !high || atof(wide) <= 0 || atof(high) <= 0 || strchr(wide, '%') || strchr(high, '%'))
+        return;
+    char ratio[64];
+    snprintf(ratio, sizeof ratio, "auto %g / %g", atof(wide), atof(high));
+    hint(text, "aspect-ratio", ratio, "");
+}
+
 static void hint_picture(letters *text, const struct node *n) {
     const struct node *sizes = picture_sizes(n);
-    const char *wide = node_value(sizes, W_width), *high = node_value(sizes, W_height);
     hint_size(text, sizes, W_width, "width");
     hint_size(text, sizes, W_height, "height");
     hint_size(text, n, W_hspace, "margin-left");
@@ -2774,12 +2782,8 @@ static void hint_picture(letters *text, const struct node *n) {
         hint(text, "border-style", "solid", "");
         hint_size(text, n, W_border, "border-width");
     }
-    const int has_ratio = n->name != W_iframe && n->name != W_embed && n->name != W_object;
-    if (has_ratio && wide && high && atof(wide) > 0 && atof(high) > 0 && !strchr(wide, '%') && !strchr(high, '%')) {
-        char ratio[64];
-        snprintf(ratio, sizeof ratio, "auto %g / %g", atof(wide), atof(high));
-        hint(text, "aspect-ratio", ratio, "");
-    }
+    if (n->name != W_iframe && n->name != W_embed && n->name != W_object)
+        hint_ratio(text, sizes);
 }
 
 static void hint_font(letters *text, const struct node *n) {
@@ -2833,6 +2837,9 @@ static const struct body *hints_of(struct node *n) {
         case W_img: case W_video: case W_iframe: case W_embed: case W_object: case W_input:
             if (n->name != W_input || says(n, W_type, "image"))
                 hint_picture(&text, n);
+            break;
+        case W_canvas:
+            hint_ratio(&text, n);
             break;
         case W_font: case W_basefont:
             hint_font(&text, n);

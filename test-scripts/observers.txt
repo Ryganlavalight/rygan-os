@@ -1,0 +1,68 @@
+taken | 7
+false | HTMLElement | 6 | 1
+constructor | my-early | true | one
+attribute | name | null | one | null
+connected | inside | 0
+true | true | undefined
+attribute | name | one | two | null
+attribute | name | two | null | null
+constructor | my-early | false | null
+attribute | size | null | 5 | null
+connected |  | 0
+disconnected | 1
+connected |  | 1
+constructor | my-early | false | null
+true
+disconnected | 2
+constructor | my-early | true | null
+attribute | size | null | 7 | null
+connected | html | 0
+1
+constructor | my-early | false | null
+attribute | size | null | 7 | null
+0
+in template | false
+constructor | my-early | false | t
+attribute | name | null | t | null
+imported | true
+disconnected | 1
+connected |  | 0
+button made
+true | <button is="my-button"></button>
+button connected | submit
+button made
+button connected | submit
+true
+SyntaxError
+NotSupportedError
+NotSupportedError
+TypeError
+TypeError
+TypeError
+TypeError
+Uncaught Error: no
+
+false | my-broken
+disconnected | 1
+<div><my-moves id="moves">made</my-moves></div>
+true | [object HTMLElement] | my-early
+constructor | my-early | true | written
+attribute | name | null | written | null
+connected | w | 0
+change | attributes | <div#a> | id | a | [] | [] | null | null
+change | attributes | <div#a> | id | a2 | [] | [] | null | null
+change | childList | <div#a> | null | null | [<my-early>] | [] | #text | null
+change | childList | <div#a> | null | null | [<my-early>] | [<p>,#text,<my-early>] | null | null
+change | childList | <div#a> | null | null | [<my-early>] | [<my-early>] | null | null
+change | childList | <div#a> | null | null | [<button>] | [] | <my-early> | null
+change | childList | <div#a> | null | null | [<button>] | [] | <button> | null
+change | childList | <div#a> | null | null | [<div>] | [<my-early>,<button>,<button>] | null | null
+change | childList | <my-moves#moves> | null | null | [#text] | [] | null | null
+change | attributes | <my-moves#moves> | id | null | [] | [] | null | null
+true | 10
+after
+defined | true
+late
+1
+TypeError
+filtered | 1

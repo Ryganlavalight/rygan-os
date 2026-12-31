@@ -1,0 +1,40 @@
+<!doctype html><html><head><meta charset=utf-8><title>container</title><script src=tool.js></script>
+<style id=sheet>
+* { text-rendering: geometricPrecision } body { margin: 0; font: 14px Arial }
+.c { container: card / inline-size; width: 200px } .in { width: 10px; height: 10px } .moves { transition: height 0.2s }
+@container card (min-width: 300px) { .in { width: 50cqw; height: 20px } .in::before { content: "wide" } }
+@container (min-width: 500px) { .in { width: 77px } }
+#abs { position: absolute; left: 3px; top: 4px; width: 5px; height: 5px } #fix { position: fixed; left: 6px; top: 7px; width: 5px; height: 5px }
+</style></head><body>
+<div id=a class=c><div id=i class=in></div></div><div id=out></div>
+<div id=pos style="margin-top:50px;height:30px"><div id=abs></div><div id=fix></div></div>
+<div id=o style="height:30px"><div id=u style="background:red;height:30px;margin-top:-10px"></div></div><div id=o2 style="height:30px;margin-top:-20px;position:relative"></div>
+<script>
+const $ = id => document.getElementById(id), w = id => { const r = $(id).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(v => Math.round(v * 100) / 100).join(','); };
+const a = $('a'), i = $('i'), c = getComputedStyle(i);
+log('start', w('i'), c.width, getComputedStyle(i, '::before').content);
+a.style.width = '400px'; log('400', w('i'), c.width, c.height, getComputedStyle(i, '::before').content);
+a.style.width = '600px'; log('600', w('i')); a.style.width = '250px'; log('250', w('i'));
+a.style.containerType = 'normal'; a.style.width = '600px'; log('no container', w('i')); a.style.containerType = ''; log('again', w('i'));
+a.style.containerName = 'other'; log('other name', w('i')); a.style.containerName = '';
+const n = document.createElement('div'); n.className = 'in'; a.append(n); const r = n.getBoundingClientRect(); log('new part', r.width, r.height);
+const d = document.createElement('div'); d.innerHTML = '<div class=c style="width:350px"><div class=in id=j></div><div class=c style="width:90%"><div class=in id=k></div></div></div>'; $('out').append(d); log('two inside', w('j'), w('k'));
+d.firstChild.style.width = '800px'; log('wider', w('j'), w('k')); d.remove(); log('removed', w('i'));
+$('sheet').sheet.insertRule('@container card (width > 550px) { #i { margin-left: 9px } }', $('sheet').sheet.cssRules.length); log('new rule', w('i'));
+const rule = [...$('sheet').sheet.cssRules].filter(x => x instanceof CSSContainerRule); log(rule.length, rule[0].containerName, rule[0].containerQuery, rule[0].conditionText, rule[0].cssRules.length, rule[1].containerName === '', rule[1].cssText);
+for (const css of ['contain:size', 'contain:strict', 'contain:content', 'contain:layout paint', 'contain:style size', 'contain:inline-size', 'contain:none', 'contain:foo', 'container:x', 'container:x / size', 'container:none', 'container:a b / inline-size', 'container-name:X y', 'container-type:size', 'will-change:transform, opacity', 'will-change:auto', 'will-change:Scroll-Position', 'perspective:100px', 'perspective:none', 'backdrop-filter:blur(4px)', 'backdrop-filter:blur(4px) saturate(180%)', '-webkit-backdrop-filter:blur(2px)', 'filter:drop-shadow(1px 2px 3px red) brightness(0.5)', 'filter:hue-rotate(90deg)', 'contain-intrinsic-size:10px 20px', 'contain-intrinsic-size:auto 30px', 'contain-intrinsic-width:5px', 'content-visibility:auto', 'content-visibility:hidden']) {
+  const e = document.createElement('div'); e.style.cssText = css; document.body.append(e); const s = getComputedStyle(e);
+  log(css, '->', e.style.cssText, '|', s.contain, '|', s.container, '|', s.containerName, '|', s.containerType, '|', s.willChange, '|', s.perspective, '|', s.backdropFilter, '|', s.filter, '|', s.containIntrinsicWidth, s.containIntrinsicHeight, s.contentVisibility); e.remove(); }
+log(['container-type: inline-size', 'container-type: foo', 'contain: paint', 'contain: 1px', 'container: a / b', 'backdrop-filter: blur(1px)', 'width: 10cqw', 'width: 1cqmin', 'container-name: 5px', 'will-change: 3'].map(x => CSS.supports(x)).join());
+const p = $('pos'); for (const css of ['', 'container-type:inline-size', 'container-type:size', 'contain:layout', 'contain:paint', 'contain:size', 'contain:style', 'will-change:transform', 'will-change:opacity', 'will-change:filter', 'will-change:position', 'will-change:contents', 'will-change:left', 'perspective:9px', 'backdrop-filter:blur(1px)', 'filter:blur(0)', 'content-visibility:auto', 'transform-style:preserve-3d', 'backface-visibility:hidden', 'will-change:perspective', 'will-change:translate', 'isolation:isolate', 'mix-blend-mode:multiply', 'clip-path:inset(0)', 'contain:content']) {
+  p.style.cssText = 'margin-top:50px;height:30px;' + css; log(css || 'nothing', w('abs'), w('fix'), $('abs').offsetParent.id || $('abs').offsetParent.localName, String($('fix').offsetParent && ($('fix').offsetParent.id || $('fix').offsetParent.localName))); }
+p.style.cssText = 'margin-top:50px;height:30px';
+const o = $('o'), o2 = $('o2'), top2 = () => { const q = $('o2').getBoundingClientRect(); return document.elementFromPoint(200, q.y + 5).id; };
+$('u').style.cssText = 'height:30px;position:relative;z-index:5;background:red'; o2.style.zIndex = 1;
+for (const css of ['', 'container-type:inline-size', 'contain:layout', 'contain:paint', 'contain:size', 'will-change:transform', 'will-change:opacity', 'will-change:z-index', 'will-change:position', 'will-change:color', 'perspective:9px', 'backdrop-filter:blur(1px)', 'content-visibility:auto', 'isolation:isolate', 'mix-blend-mode:multiply', 'opacity:0.9', 'transform-style:preserve-3d', 'will-change:clip-path', 'will-change:mask-image', 'will-change:isolation', 'will-change:mix-blend-mode', 'will-change:top']) { o.style.cssText = 'height:30px;' + css; log('above', css || 'nothing', top2()); }
+const h = document.createElement('div'); h.attachShadow({ mode: 'open' }).innerHTML = '<style>:host { display: block; container-type: inline-size; width: 450px } @container (min-width: 400px) { .x { width: 44px } } @container (min-width: 700px) { ::slotted(*) { width: 66px !important } } .x { height: 9px; width: 1px }</style><div class=x></div><div style="container-type:inline-size;width:720px"><slot></slot></div>';
+h.innerHTML = '<div id=s class=in></div>'; document.body.append(h); log('inside', h.shadowRoot.querySelector('.x').offsetWidth, $('s').offsetWidth);
+let told = []; for (const t of ['transitionrun', 'transitionstart', 'transitionend']) document.addEventListener(t, e => told.push(e.type + ' ' + e.propertyName + ' ' + (e.target.id || e.target.className)));
+new ResizeObserver(l => log('observed', l.map(e => e.target.id + ' ' + Math.round(e.contentRect.width) + 'x' + Math.round(e.contentRect.height)).join())).observe(i);
+i.className = 'in moves'; setTimeout(() => { told = []; a.style.width = '350px'; }, 100); setTimeout(() => { log('told', told.join('; ')); a.style.width = '100px'; }, 500); setTimeout(() => log('told', told.join('; ')), 900);
+</script></body></html>

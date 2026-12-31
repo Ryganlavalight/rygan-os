@@ -1,0 +1,96 @@
+:host 1 1
+:host.foo - -
+:host:hover - -
+:host:not(.bar) - -
+:host:has(p) - -
+:host:first-child - -
+.foo:host - -
+x-a:host - -
+*:host - -
+:host(.foo) 1 1
+:host(.bar) - -
+:host(.foo):not(.bar) - -
+:host([data-x]) 1 1
+:host(x-a) 1 1
+:host(:not(.bar)) 1 1
+:host(.foo, .bar) - -
+:host(.up .foo) - -
+:host-context(.up) 1 1
+:host-context(body) 1 1
+:host-context(.foo) 1 1
+:host-context(.no) - -
+.up :host - -
+:is(:host) 1 1
+:where(:host) 1 1
+:not(:host) - -
+:is(:host, b) 1 1
+:host:host 1 1
+:host::before - 1
+:root - -
+x-a - -
+:host:defined - -
+:host:is(.foo) - -
+:host:is(:host) 1 1
+:host(:has(p)) 1 1
+:host(:has(b)) - -
+:scope - -
+& - -
+:host b 1 1
+:host > b 1 1
+:host(.foo) b 1 1
+:host(.foo) > b > i - 1
+:host b i - 1
+.foo b - -
+x-a > b - -
+:host-context(.up) b 1 1
+:host + b - -
+:host ~ b - -
+:not(:host) > b - -
+:is(:host, .z) > b 1 1
+:host:not(.bar) b - -
+:host.foo b - -
+* > b - -
+:is(:host) b 1 1
+:host:hover b - -
+:has(b) b - -
+:host:has(b) b 1 1
+:host(:has(p)) b 1 1
+:root b - -
+body b - -
+:host { b { --x: 1 } } q 1 1
+:host { > b { --x: 1 } } q 1 1
+:host { & b { --x: 1 } } q 1 1
+&:hover, b 1 1
+find :host undefined false false false
+find :host b b true false true
+find :host > b b true false true
+find b b true false true
+find .foo b undefined false false false
+find x-a b undefined false false false
+find :host(.foo) > b b true false true
+find :scope undefined true true true
+find :scope > b undefined false false false
+find :not(:host) b undefined false false false
+valid ::slotted(p) 1 true true
+valid ::part(x) 1 true true
+valid :host 1 true true
+valid :host(.a .b) 0 false SyntaxError
+valid ::slotted(.a .b) 0 false SyntaxError
+valid ::slotted(p)::before 1 true true
+valid ::slotted(p):hover 0 false SyntaxError
+valid ::part(a b) 1 true true
+valid ::part(a)::before 1 true true
+valid ::part(a):hover 1 true true
+valid ::part(a) b 0 false SyntaxError
+valid ::slotted(p) b 0 false SyntaxError
+valid ::part(.a) 0 false SyntaxError
+valid :host-context(.a, .b) 0 false SyntaxError
+valid ::slotted(*) 1 true true
+valid ::slotted(p, b) 0 false SyntaxError
+valid ::part(a, b) 0 false SyntaxError
+valid ::part(a)::part(b) 0 false SyntaxError
+valid a::part(b).c 0 false SyntaxError
+valid ::part(a):first-child 0 false SyntaxError
+valid ::slotted 0 false SyntaxError
+valid ::part 0 false SyntaxError
+valid :host() 0 false SyntaxError

@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
 
-**Where we are:** RYGAN 2.9, on its way to 3.0, which builds itself. It starts from its own disk with its own bootloader, and shows its desktop. It's on the network: it has a web browser of its own that shows websites the way they're meant to look and logs in to them, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, shows your programs and below them the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
+**Where we are:** RYGAN 2.9, on its way to 3.0, which builds itself. It starts from its own disk with its own bootloader, and shows its desktop. It's on the network: it has a web browser of its own that shows websites the way they're meant to look, runs their JavaScript and logs in to them, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. **Apps**, at the bottom left, shows your programs and below them the terminal, your files, the editor, the browser and the system monitor. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -176,13 +176,15 @@ int main(void) {
 - `browse example.com` in the terminal opens the browser with that page.
 - The browser goes for https, but for addresses that are only numbers, like `192.168.1.10`, it takes http. Type `https://` or `http://` before an address if you want the other one.
 - It shows pages with their own colors, fonts, columns, menus and icons, and with their pictures (JPEG, PNG, GIF, WebP and SVG).
+- Pages can run their own programs, in JavaScript. So menus open, more shows up while you scroll, and websites work that are empty without it, like [crates.io](https://crates.io). A page only gets at what belongs to its own website, never at your files, and pages from the internet can't reach the other computers in your home.
+- If a program in a page never ends, RYGAN stops it after 10 seconds and says so at the bottom. The rest of the page still works, and F5 loads it again.
 - Fields, checkboxes, lists and buttons work, so you can search on a website or log in to one. Click into a field and type, and press Enter to send it off. Tab goes on to the next field, button or link, and Shift+Tab back. The keys from the editor work in fields, too: Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, and Shift with the arrow keys to select. A date goes in like `12/31/2026`. You can't send files to a website yet.
-- Websites use cookies to know that it's still you. RYGAN keeps those that should last in the file `settings/cookies`, and a website only gets its own. `delete settings/cookies` logs you out everywhere.
-- It can't run scripts yet, so videos and web apps don't work, and neither do the parts of a website that need them. If a page is empty without its scripts, the browser says so.
+- Websites use cookies to know that it's still you. RYGAN keeps those that should last in the file `settings/cookies`, and a website only gets its own. `delete settings/cookies` logs you out everywhere. What else a website wants to remember, like your settings there, is in a file of its own in `settings/websites`.
+- Videos, sound, 3D and games that draw their own pictures don't work yet. Nothing slides or fades either: a menu that would slide open is just there. Some websites first check whether you're a robot, and they may turn away a browser that they don't know.
 
-The browser is a program of its own. RYGAN keeps it away from your files and from everything else, because nobody knows what's in a web page. What reads the pictures and the fonts themselves come from others, `browser/licenses.txt` says from whom.
+The browser is a program of its own. RYGAN keeps it away from your files and from everything else, because nobody knows what's in a web page. What runs the scripts, what reads the pictures and the fonts themselves come from others, `browser/licenses.txt` says from whom.
 
-`test-pages.sh` compares where the browser puts things with what Chromium does, for the pages in `test-pages/`. To add a page there, run `test-pages.js` with it.
+`test-pages.sh` compares the browser with Chromium: where it puts things, for the pages in `test-pages/`, and what scripts find out, for those in `test-scripts/`. To add a page there, run `test-pages.js` with it.
 
 ## Use the network
 

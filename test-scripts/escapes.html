@@ -1,0 +1,11 @@
+<!doctype html><title>x</title><style>* { text-rendering: geometricPrecision } i { display: inline-block }
+#a:before { content: "Filler\
+ Text"; }
+#b:before { content: "Filler Text\00000a Filler Text"; }
+#c:before { content: "Filler\
+ Text\00000a Filler Text"; }
+#d:before { content: "x\a y"; }
+#e:before { content: "x\a y"; white-space: pre }
+</style><i id=a></i><br><i id=b></i><br><i id=c></i><br><i id=d></i><br><i id=e></i><script>
+for (const e of document.querySelectorAll('i')) console.log(e.id, Math.round(e.getBoundingClientRect().width * 100) / 100, e.offsetHeight, JSON.stringify(getComputedStyle(e, '::before').content));
+</script>

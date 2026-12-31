@@ -216,8 +216,10 @@ static struct inks prepare(struct box *b, struct around in) {
     }
     if (b->image)
         b->image->y = b->page_y;
-    if (box_clips(b))
-        all = (struct edges){ max2(all.left, b->page_x), max2(all.top, b->page_y), min2(all.right, b->page_x + b->w), min2(all.bottom, b->page_y + b->h) };
+    if (!is_inline && cuts_off(b, 0))
+        all.left = max2(all.left, b->page_x), all.right = min2(all.right, b->page_x + b->w);
+    if (!is_inline && cuts_off(b, 1))
+        all.top = max2(all.top, b->page_y), all.bottom = min2(all.bottom, b->page_y + b->h);
     if (b->marker)
         add_ink(&all, (struct edges){ b->page_x - b->marker->w - 4 * s->font_size, b->page_y - s->font_size, b->page_x, b->page_y + 3 * s->font_size });
     if (!is_inline)
@@ -936,17 +938,27 @@ static void paint_over(const struct box *all, int below) {
         const struct box *frames[16];
         struct clip clips[16];
         int count = 0;
+        moved = move_of(i);
+        if (!is_seen(i)) {
+            moved = before;
+            continue;
+        }
         for (const struct box *f = i->frame; f && f != all->frame && count < 16; f = f->frame)
             if (box_clips(f))
                 frames[count++] = f;
+        const struct clip whole = { layer->clip, layer->mask };
+        if (count) {                 // round corners only have to be cut off where it is
+            const struct edges ink = moved_ink(i->ink, moved.x, moved.y);
+            const float more = i->style->font_size;
+            clip_to((struct area){ ink.left - more, ink.top - more, ink.right - ink.left + 2 * more, ink.bottom - ink.top + 2 * more }, NULL);
+        }
         for (int k = count - 1; k >= 0; k--)
             clips[k] = clip_inside(frames[k], move_of(frames[k]));
-        moved = move_of(i);
-        if (is_seen(i))
-            paint_box(i);
+        paint_box(i);
         moved = before;
         for (int k = 0; k < count; k++)
             clip_back(clips[k]);
+        clip_back(whole);
     }
 }
 

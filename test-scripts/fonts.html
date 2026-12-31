@@ -1,0 +1,18 @@
+<!doctype html><html><head><title>x</title><script src="tool.js"></script></head><body><select id=s><option>a<option>b<option>c</select>
+<form><input type=radio name=r id=r1><input type=radio name=r required id=r2><input type=radio required id=r3></form>
+<script>
+const s = document.getElementById('s'); s.options[1].setAttribute('selected', ''); log(s.selectedIndex); s.options[1].removeAttribute('selected'); log(s.selectedIndex);
+const m = document.createElement('select'); m.append(new Option('A'), new Option('B')); m.options[1].setAttribute('selected', ''); log(m.selectedIndex, m.value);
+const o = new Option('C', 'c', true); m.append(o); log(m.selectedIndex); m.removeAttribute('multiple');
+log(r1.validity.valueMissing, r2.validity.valueMissing, r3.validity.valueMissing); r1.checked = true; log(r1.validity.valueMissing, r2.validity.valueMissing);
+for (const [p, v] of [['\\p{Letter}+', 'abc'], ['[\\p{Letter}--[a-c]]+', 'def'], ['a)(b', 'a'], ['[(]', '('], ['\\q{abc}', 'abc'], ['[\\q{abc}]', 'abc'], ['[^@]+@[^@]+', 'a@b'], ['[a-z-]+', 'a-b'], ['[A-Za-z0-9._%+-]+', 'a']]) { const i = document.createElement('input'); i.pattern = p; i.value = v; log(p, v, i.validity.patternMismatch, (() => { try { return new RegExp(p, 'v').test(v); } catch (e) { return e.name; } })()); }
+const t = document.createElement('input'); t.type = 'date'; for (const v of ['2026-12-31', '2026-02-29', '2024-02-29', '10000-01-01', '0000-01-01']) { t.value = v; log(v, t.value, t.valueAsNumber); }
+t.type = 'week'; t.value = '2026-W53'; log(t.value, t.valueAsNumber, t.valueAsDate?.toISOString()); t.value = '2025-W53'; log(t.value); t.value = '2026-W01'; t.stepUp(); log(t.value);
+t.type = 'time'; t.value = '12:00'; t.stepUp(); log(t.value); t.step = 1; t.stepUp(5); log(t.value); t.valueAsNumber = 1500; log(t.value);
+t.type = 'month'; t.value = '2026-12'; t.stepUp(); log(t.value, t.valueAsNumber); t.type = 'range'; t.step = 10; t.value = 44; log(t.value); t.min = 5; t.value = 44; log(t.value);
+t.type = 'number'; t.min = ''; t.step = 'any'; t.value = '1.5'; log(t.validity.stepMismatch); t.step = 1; log(t.validity.stepMismatch); t.stepUp(); log(t.value);
+new Function('return import("./m1.mjs")')().then(x => log(Object.keys(x)), e => log(e.name, e.message));
+(0, eval)('import("./m1.mjs")').then(x => log(Object.keys(x)), e => log(e.name, e.message));
+setTimeout('import("./m1.mjs").then(x => log("timer", Object.keys(x)))', 10);
+rest(500).then(() => log('END'));
+</script></body></html>

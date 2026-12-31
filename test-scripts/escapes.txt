@@ -1,0 +1,5 @@
+a 66.52 18 "\"Filler Text\""
+b 137.03 18 "\"Filler Text\\a Filler Text\""
+c 137.03 18 "\"Filler Text\\a Filler Text\""
+d 18.2 18 "\"x\\a y\""
+e 7.11 36 "\"x\\a y\""

@@ -1,0 +1,7 @@
+<!doctype html><html><head><title>x</title><script src="tool.js"></script><style>* { text-rendering: geometricPrecision }</style></head><body>
+<p><select><option>a<option>b</select><p><select><option>a<optgroup label=x><option>c</select><p><select><option>a<optgroup label=x><option>c</optgroup></select><p><select><optgroup label=x><option>c</optgroup></select>
+<p><select><option>a</option><hr><option>e</option></select><p><select><option>a</option><optgroup><option>e</option></optgroup></select><p><select><option>a</option><optgroup label="a long one here"><option>e</option></optgroup></select><p><select size=3><option>a</option><optgroup label="a long one here"><option>e</option></optgroup></select>
+<p><select size=3><option>abc</select><p><select size=3><optgroup label=x><option>abc</select><p><select multiple style="font: 20px sans-serif"><option>abc<optgroup label="hello x"><option>k</select><p><select><option>abcde<optgroup label=x><option>abc</select>
+<script>
+for (const s of $all('select')) log(s.outerHTML, size(s)); log('END');
+</script></body></html>

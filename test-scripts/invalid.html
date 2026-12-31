@@ -1,0 +1,15 @@
+<!doctype html><html><head><title>x</title><script src="tool.js"></script><style>* { text-rendering: geometricPrecision } :valid { outline: 3px solid green } :invalid { outline: 3px solid red } form { padding: 5px; margin: 10px } input:indeterminate { width: 40px } fieldset:invalid legend { color: red }</style></head><body>
+<form id=f1><input required><input required value=a><input type=email value=a><input type=email value=a@b.c><input type=email value="a@b..c"><input type=url value=abc><input type=url value="https://a.b"><input pattern="[a-c]+" value=abd><input pattern="[a-c]+" value=abc><input pattern="a)(b" value=abc></form>
+<form id=f2><input type=number value=5 max=4><input type=number value=5 min=4><input type=number value=1.5><input type=number value=1.5 step=any><input type=number value=1.5 step=0.5><input type=number value=7 min=1 step=3><input type=number value=8 min=1 step=3><input type=range value=500 max=40></form>
+<form id=f3><input type=checkbox required><input type=checkbox required checked><input type=radio name=a required><input type=radio name=a><input type=radio name=b required><input type=radio name=b checked><input type=radio required><select required><option value="">a<option>b</select><select required><option>a<option>b</select><textarea required></textarea><textarea required>x</textarea></form>
+<form id=f4><input type=date value=2026-12-31 max=2026-12-30><input type=date value=2026-12-31 min=2026-12-30><input type=time value=10:00 min=11:00><input required disabled><input required readonly><input type=hidden required><button>x</button><button type=button>x</button><fieldset><legend>L</legend><input id=in required></fieldset></form>
+<form id=f5><input id=t pattern="a+"><input type=checkbox id=m><input type=checkbox id=m2 checked></form>
+<script>
+const colors = () => $all('form, form *').filter(e => !/OPTION|LEGEND/.test(e.tagName)).map(e => ({ 'rgb(0, 128, 0)': 'v', 'rgb(255, 0, 0)': 'X' })[getComputedStyle(e).outlineColor] ?? '-').join('');
+log(colors()); for (const f of $all('form')) log(f.id, f.checkValidity(), f.querySelectorAll(':invalid').length, f.querySelectorAll(':valid').length);
+$1('#in').value = 'a'; log(colors()); $1('#t').value = 'b'; log(colors()); $1('#t').value = 'aa'; log(colors()); $1('#t').setCustomValidity('no'); log(colors()); $1('#t').setCustomValidity(''); log(colors());
+m.indeterminate = true; m2.indeterminate = true; log(m.offsetWidth, m.checked, m2.checked, m.matches(':indeterminate')); 
+const s = document.createElement('select'); s.innerHTML = '<div><option value=1>a</option><optgroup><option value=2 selected>b</option></optgroup></div>'; log(s.value, s.selectedIndex, s.options.length);
+const r = document.createElement('input'); r.type = 'radio'; r.name = 'b'; r.checked = true; f3.append(r); log($all('[name=b]').map(e => e.checked).join());
+rest(300).then(() => log('END'));
+</script></body></html>

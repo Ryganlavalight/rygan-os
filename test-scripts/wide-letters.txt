@@ -1,0 +1,3 @@
+UTF-16LE UTF-16LE UTF-16LE Grüße 日本 € 😀 undefined
+http://test/x?q=gr%C3%B6%C3%9Fe#%C3%B6 ?q=gr%C3%B6%C3%9Fe
+47 72 fc df 65 20 65e5 672c 20 20ac 20 1f600

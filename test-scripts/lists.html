@@ -1,0 +1,8 @@
+<!doctype html><html><head><title>x</title><script src="tool.js"></script></head><body><select id=q><div><option value=1>a</option><p><optgroup label=g><option value=2 selected>b</option></optgroup></div><hr><button>x</button><input><b>k</b></select>
+<select id=w><option>a<option>b<optgroup label=x><option>c<optgroup label=y><option>d<hr><option>e</select>
+<script>
+const s = document.createElement('select'); s.innerHTML = '<div><option value=1>a</option><optgroup><option value=2 selected>b</option></optgroup></div>'; log(s.outerHTML, s.value, s.selectedIndex, s.options.length);
+const q = document.getElementById('q'); log(document.body.innerHTML.split('<script')[0]); log(q.options.length, q.value);
+log(size('#q'), size('#w'));
+log('END');
+</script></body></html>

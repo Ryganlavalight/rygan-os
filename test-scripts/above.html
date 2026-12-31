@@ -1,0 +1,16 @@
+<!doctype html><html><head><style>html { font: 16px/20px 'Liberation Sans' } * { text-rendering: geometricPrecision } body { margin: 0; height: 2000px } #high { position: relative; z-index: 9999; width: 300px; height: 300px; background: #cfc } * { box-sizing: border-box } .own { padding: 0; border: 0; margin: 0; left: 30px; top: 40px; width: 100px; height: 60px } .own::backdrop { background: rgba(0, 0, 255, .3) } dialog p { margin: 0; width: 200px; height: 50px }</style></head><body>
+<div id="high">High</div><dialog id="d"><p>Text</p><button id="ok">OK</button><button id="no" autofocus>No</button></dialog><dialog id="m" class="own">Mine</dialog><dialog id="f"><form method="dialog" id="form"><input id="in" name="in"><button id="send" value="sent">Send</button></form></dialog>
+<div id="p" popover><p style="margin: 0; width: 120px; height: 30px">Pop</p></div><div id="p2" popover="manual" style="inset: auto; left: 500px; top: 100px; width: 50px; height: 50px; margin: 0">Two</div><button id="open" popovertarget="p" style="position: absolute; left: 400px; top: 300px; width: 60px; height: 30px">Pop</button><button id="behind" style="position: absolute; left: 600px; top: 300px; width: 60px; height: 30px">Behind</button>
+<script>
+const $ = id => document.getElementById(id), nameOf = x => !x ? String(x) : x === window ? 'window' : x === document ? 'document' : x.id || x.localName || x.nodeName, log = (...a) => console.log(a.join(' '));
+const place = id => { const r = $(id).getBoundingClientRect(), s = getComputedStyle($(id)); log(id, 'at', r.x, r.y, r.width, r.height, s.display, s.position, s.inset, s.margin, s.padding, s.borderTopWidth, s.borderTopStyle, s.backgroundColor, s.color, s.overflow, s.zIndex, s.width, s.height, s.maxWidth, s.maxHeight); };
+const at = (x, y) => nameOf(document.elementFromPoint(x, y));
+for (const type of ['click', 'close', 'cancel', 'toggle', 'beforetoggle', 'focus', 'blur', 'submit', 'mousedown'])
+    addEventListener(type, e => { if (e.target !== window) log(type, nameOf(e.target), e.oldState ?? '', e.newState ?? '', e.bubbles, e.cancelable, nameOf(document.activeElement), e.target.returnValue ?? ''); }, true);
+place('d'); $('d').show(); place('d'); log($('d').open, $('d').matches(':modal'), nameOf(document.activeElement)); $('d').close('bye'); log($('d').open, $('d').returnValue); place('d');
+$('d').showModal(); place('d'); log($('d').open, $('d').matches(':modal'), at(100, 100), at(640, 310), at(620, 280), nameOf(document.activeElement)); try { $('d').show(); } catch (e) { log(e.name); } try { $('d').showModal(); } catch (e) { log(e.name); }
+$('m').showModal(); place('m'); log(at(40, 50), at(100, 200), $('m').matches(':modal'), nameOf(document.activeElement)); $('m').close(); $('d').close();
+$('p').showPopover(); place('p'); log($('p').matches(':popover-open'), at(640, 360)); $('p2').showPopover(); place('p2'); $('p').hidePopover(); $('p2').togglePopover(); log($('p2').matches(':popover-open'));
+setTimeout(() => { log('ready'); $('d').showModal(); }, 100);
+addEventListener('keydown', e => { if (e.key === 'f') { $('f').showModal(); place('f'); } if (e.key === 'o') $('p').showPopover(); });
+</script></body></html>

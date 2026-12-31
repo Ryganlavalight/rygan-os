@@ -1,0 +1,35 @@
+#document | 0 | #document | 0 | true | #document
+"One " | 2 | "Four " | 3 | false | <div#a> | e two threeFou
+2 | <p id="p">e <b>two</b> three</p> | <p id="q">Fou</p>
+<p id="p">e <b>two</b> three</p> | <p id="p">On</p><p id="q">r <i>five</i></p> | <div#a> | 1 | <div#a> | 1 | true
+<p#p> | 1 | <p#p> | 2 | false | two
+<p id="p">One  three</p><p id="q">Four <i>five</i></p>
+<p id="p">One <hr> three</p><p id="q">Four <i>five</i></p> | <p#p> | 1 | <p#p> | 2 | false
+<p#p> | 0 | <p#p> | 3 | false
+<p#p> | 0 | <p#p> | 0 | true
+<p#p> | 2 | <div#a> | 2 | false
+0 | -1
+false | -1 | true | false
+<p id="p">One <b>two</b> three</p><p id="q">Four <i><u>five</u></i></p>
+2 | <li>
+IndexSizeError
+<p#p> | 0 | <p#p> | 0 | true
+<p#p> | 0 | <p#p> | 2 | false
+<p#p> | 0 | <p#p> | 3 | false
+<p#p> | 0 | <p#p> | 3 | false | 4
+3
+[<div#a>,<b>,<i>,<script>]
+<i> | <div#a> | <b> | <i> | null
+["One ","two"," three"] | " three" | " three" | true
+null
+0 | true | None | null | true
+1 | Four five | Range | <p#q> | 0 | 2 | false
+Caret | 1 | 1
+ne
+0
+true | true
+One two threeFour five | <p#q> | <p#p>
+a | 2 | 1 | text/xml | <a><b c="1">x</b><!--n--></a>
+true
+true | http://www.w3.org/2000/svg
+selectionchange

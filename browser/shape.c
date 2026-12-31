@@ -419,13 +419,27 @@ struct mask mask_of(const struct shape *shape, struct matrix m, enum filling fil
     const int wide = mask.at.wide;
     float *row = calloc(wide + 2, sizeof *row);
     size_t *active = malloc(edges.count * sizeof *active), active_count = 0, next = 0;
+    int ends = 1;                // whether an edge ended in the row above
     mask.cover = calloc(wide, mask.at.high);
     if (!row || !active || !mask.cover)
         page_failed("There isn't enough memory for that.");
     for (int y = 0; y < mask.at.high; y++) {
         const float above = mask.at.y + y, below = above + 1;
+        uint8_t *cover = mask.cover + (size_t)y * wide;
+        int is_same = !ends;     // with nothing but the same straight edges, it looks like the row above
         for (; next < edges.count && edges.items[next].y < below; next++)
-            active[active_count++] = next;
+            active[active_count++] = next, is_same = 0;
+        for (size_t i = 0; is_same && i < active_count; i++) {
+            const struct edge *e = &edges.items[active[i]];
+            is_same = !e->slope && e->y <= above - 1 && e->low >= below;
+        }
+        if (is_same) {
+            memcpy(cover, cover - wide, wide);
+            for (size_t i = 0; i < active_count; i++)
+                ends |= edges.items[active[i]].low <= below;
+            if (!ends)
+                continue;
+        }
         if (filling != SIMPLE)
             add_strips(row, wide, mask.at.x, edges.items, active, active_count, above, filling == EVEN_ODD);
         size_t kept = 0;
@@ -437,9 +451,9 @@ struct mask mask_of(const struct shape *shape, struct matrix m, enum filling fil
             if (e->low > below)
                 active[kept++] = active[i];
         }
+        ends = kept != active_count;
         active_count = kept;
         float sum = 0;
-        uint8_t *cover = mask.cover + (size_t)y * wide;
         for (int x = 0; x < wide; x++) {
             sum += row[x];
             const float full = fabsf(sum);
@@ -454,32 +468,52 @@ struct mask mask_of(const struct shape *shape, struct matrix m, enum filling fil
 }
 
 // One step of a blur: each dot becomes the average of those around it.
-static void blur_row(const uint8_t *from, uint8_t *to, int count, int step, int size) {
+static void blur_row(const uint8_t *from, uint8_t *to, int count, int size) {
     const int before = size / 2, after = size - before;
     uint32_t sum = 0, scale = (1u << 24) / size;
     for (int i = -before; i < count; i++) {
         if (i + before < count)
-            sum += from[(i + before) * step];
+            sum += from[i + before];
         if (i - after >= 0)
-            sum -= from[(i - after) * step];
+            sum -= from[i - after];
         if (i >= 0)
-            to[i * step] = (sum * (uint64_t)scale + (1 << 23)) >> 24;
+            to[i] = (sum * (uint64_t)scale + (1 << 23)) >> 24;
+    }
+}
+
+// The same for all columns. Going through the rows one after the other is much quicker than going down each column.
+static void blur_rows(const uint8_t *from, uint8_t *to, int wide, int high, int size, uint32_t *sums) {
+    const int before = size / 2, after = size - before;
+    const uint32_t scale = (1u << 24) / size;
+    memset(sums, 0, wide * sizeof *sums);
+    for (int y = -before; y < high; y++) {
+        const uint8_t *in = from + (size_t)(y + before) * wide, *out = from + (size_t)max2(y - after, 0) * wide;
+        for (int x = 0; y + before < high && x < wide; x++)
+            sums[x] += in[x];
+        for (int x = 0; y >= after && x < wide; x++)
+            sums[x] -= out[x];
+        for (int x = 0; y >= 0 && x < wide; x++)
+            to[(size_t)y * wide + x] = (sums[x] * (uint64_t)scale + (1 << 23)) >> 24;
     }
 }
 
 // Nobody can tell that a strong blur was made from a smaller picture, and it's many times faster.
-static void blur_small(struct mask *mask, float across, float down, int by) {
+static void blur_small(struct mask *mask, float across, float down, int shift) {
     const struct dots old = mask->at;
-    struct mask small = { { 0, 0, (old.wide + by - 1) / by, (old.high + by - 1) / by }, NULL };
+    const int by = 1 << shift;
+    struct mask small = { { 0, 0, (old.wide + by - 1) >> shift, (old.high + by - 1) >> shift }, NULL };
     uint32_t *sums = calloc((size_t)small.at.wide * small.at.high, sizeof *sums);
     small.cover = malloc((size_t)small.at.wide * small.at.high);
     if (!sums || !small.cover)
         page_failed("There isn't enough memory for that.");
-    for (int y = 0; y < old.high; y++)
+    for (int y = 0; y < old.high; y++) {
+        const uint8_t *from = mask->cover + (size_t)y * old.wide;
+        uint32_t *to = sums + (size_t)(y >> shift) * small.at.wide;
         for (int x = 0; x < old.wide; x++)
-            sums[y / by * small.at.wide + x / by] += mask->cover[(size_t)y * old.wide + x];
+            to[x >> shift] += from[x];
+    }
     for (size_t i = 0; i < (size_t)small.at.wide * small.at.high; i++)
-        small.cover[i] = sums[i] / (by * by);
+        small.cover[i] = sums[i] >> 2 * shift;
     free(sums);
     free(mask->cover);
     mask_blur(&small, across / by, down / by);
@@ -487,18 +521,23 @@ static void blur_small(struct mask *mask, float across, float down, int by) {
     const int wide = small.at.wide;
     mask->at = (struct dots){ old.x + small.at.x * by, old.y + small.at.y * by, wide * by, small.at.high * by };
     mask->cover = malloc((size_t)mask->at.wide * mask->at.high);
-    if (!mask->cover)
+    uint32_t *row = malloc((wide + 2) * sizeof *row);  // one between two rows of the small picture, with its ends twice
+    if (!mask->cover || !row)
         page_failed("There isn't enough memory for that.");
     for (int y = 0; y < mask->at.high; y++) {
-        const int down = 2 * y + 1 + by, y1 = min2(down / (2 * by), small.at.high - 1), y0 = y1 ? y1 - 1 : 0, low = down % (2 * by) * 128 / by;
-        const uint8_t *above = small.cover + (size_t)y0 * wide, *below = small.cover + (size_t)y1 * wide;
+        const int down = 2 * y + 1 + by, y1 = down >> (shift + 1), low = (down & (2 * by - 1)) << 7 >> shift;
+        const uint8_t *above = small.cover + (size_t)max2(y1 - 1, 0) * wide, *below = small.cover + (size_t)min2(y1, small.at.high - 1) * wide;
+        for (int x = 0; x < wide; x++)
+            row[x + 1] = above[x] * (256 - low) + below[x] * low;
+        row[0] = row[1], row[wide + 1] = row[wide];
+        uint8_t *to = mask->cover + (size_t)y * mask->at.wide;
         for (int x = 0; x < mask->at.wide; x++) {
-            const int across = 2 * x + 1 + by, x1 = across / (2 * by) < wide ? across / (2 * by) : wide - 1, x0 = x1 ? x1 - 1 : 0;
-            const int right = across % (2 * by) * 128 / by;
-            const int top = above[x0] * (256 - right) + above[x1] * right, bottom = below[x0] * (256 - right) + below[x1] * right;
-            mask->cover[(size_t)y * mask->at.wide + x] = (top * (256 - low) + bottom * low) >> 16;
+            const int across = 2 * x + 1 + by, right = (across & (2 * by - 1)) << 7 >> shift;
+            const uint32_t *at = row + (across >> (shift + 1));
+            to[x] = (at[0] * (256 - right) + at[1] * right) >> 16;
         }
     }
+    free(row);
     free(small.cover);
 }
 
@@ -506,7 +545,7 @@ static void blur_small(struct mask *mask, float across, float down, int by) {
 void mask_blur(struct mask *mask, float across, float down) {
     const float radius = min2(across, down), by = 3 * sqrtf(2 * (float)M_PI) / 4;
     if (radius >= 8 && mask->cover) {
-        blur_small(mask, across, down, radius >= 32 ? 8 : radius >= 16 ? 4 : 2);
+        blur_small(mask, across, down, radius >= 32 ? 3 : radius >= 16 ? 2 : 1);
         return;
     }
     const int size = (int)(across * by + 0.5f) | 1, size_down = (int)(down * by + 0.5f) | 1;  // an even one would move it by half a dot
@@ -514,16 +553,17 @@ void mask_blur(struct mask *mask, float across, float down) {
         return;
     const int more = size / 2 * 3 + 1, more_down = size_down / 2 * 3 + 1, wide = mask->at.wide + 2 * more, high = mask->at.high + 2 * more_down;
     uint8_t *a = calloc(wide, high), *b = calloc(wide, high);
-    if (!a || !b)
+    uint32_t *sums = malloc(wide * sizeof *sums);
+    if (!a || !b || !sums)
         page_failed("There isn't enough memory for that.");
     for (int y = 0; y < mask->at.high; y++)
         memcpy(a + (size_t)(y + more_down) * wide + more, mask->cover + (size_t)y * mask->at.wide, mask->at.wide);
     for (int round = 0; round < 3; round++) {
         for (int y = 0; y < high; y++)
-            blur_row(a + (size_t)y * wide, b + (size_t)y * wide, wide, 1, size);
-        for (int x = 0; x < wide; x++)
-            blur_row(b + x, a + x, high, wide, size_down);
+            blur_row(a + (size_t)y * wide, b + (size_t)y * wide, wide, size);
+        blur_rows(b, a, wide, high, size_down, sums);
     }
+    free(sums);
     free(b);
     free(mask->cover);
     *mask = (struct mask){ { mask->at.x - more, mask->at.y - more_down, wide, high }, a };

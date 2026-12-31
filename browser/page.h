@@ -27,7 +27,6 @@ struct page_state {
     struct node *hovered;        // the smallest part that the mouse is on, or NULL
     struct node *focused;        // the one that gets the keys, or NULL
     struct node *left_at;        // where someone was before that, or clicked last. Tab goes on from there
-    int restyle_count;           // how many parts got new styles because of these two
     float scroll_x, scroll_y;    // how far down someone is
     int shows_cursor;            // whether you can see it right now, because it blinks
     struct { struct node *select, *marked; float scroll; } list;  // the one that's open, see lists.c

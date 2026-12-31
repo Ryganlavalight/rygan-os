@@ -1,0 +1,46 @@
+<!doctype html><html><head><title>styles</title>
+<style id="s1">
+:root { --main: #336699; --gap: 4px }
+#a { color: var(--main); margin: 1px 2px 3px 4px; font: italic bold 20px/1.5 Arial, sans-serif; background: url(x.png) no-repeat 10px 20px #eee }
+.b { width: 50%; padding: calc(var(--gap) * 2); border: 1px solid red }
+@media (min-width: 100px) { .m { color: rgb(1, 2, 3) } }
+@media (max-width: 100px) { .m { color: blue } }
+.x > .y:hover::before, h1 { content: "hi" }
+</style>
+<style media="print">.p { color: red }</style>
+</head><body>
+<div id="a" class="b m p" style="top: 3px; COLOR: Red !important; nonsense: 4; background-color:">text</div>
+<div id="w" style="width: 300px"><div id="in" class="b"></div></div>
+<svg id="svg" width="10" height="20"></svg>
+<script>
+const log = (...a) => console.log(a.map(x => typeof x === 'object' && x !== null && !(x instanceof Node) ? JSON.stringify(x) : String(x)).join(' | '));
+const $ = id => document.getElementById(id), a = $('a'), s = a.style, c = getComputedStyle(a);
+log(s.cssText, s.length, s[0], s[1], s.item(5) === '', s.color, s.getPropertyValue('color'), s.getPropertyPriority('color'));
+s.width = '20px'; s.height = 30; s.marginLeft = '5px'; s['margin-top'] = '1em'; s.setProperty('--own', ' a b '); s.setProperty('padding', '1px 2px', 'important');
+log(s.cssText, s.height === '', s.padding, s.paddingLeft, s.margin, s.getPropertyValue('--own'), s.cssFloat, s.width);
+s.margin = '1px 2px 1px 2px'; log(s.margin, s.marginRight, s.cssText);
+s.border = '2px dashed blue'; log(s.border, s.borderTop, s.borderTopWidth, s.borderColor, s.borderWidth);
+s.background = 'red'; log(s.background, s.backgroundColor, s.backgroundImage);
+log(s.removeProperty('width'), s.width === '', a.getAttribute('style'));
+s.cssText = 'color: green; transform: translate(10px, 5px) rotate(45deg); transition: all 0.3s ease; opacity: .5'; log(a.getAttribute('style'), s.transform, s.opacity, s.transition);
+a.setAttribute('style', 'display: none'); log(s.display, s.length, c.display); a.removeAttribute('style'); log(s.length, s.cssText === '');
+log(c.color, c.marginTop, c.margin, c.fontSize, c.fontFamily, c.fontWeight, c.fontStyle, c.lineHeight, c.backgroundColor, c.display, c.position);
+log(c.getPropertyValue('--main'), c.getPropertyValue('--none') === '', c.getPropertyValue('margin-bottom'), c.width, c.height, c.zIndex, c.opacity, c.transform, c.float);
+log(getComputedStyle($('in')).width, getComputedStyle($('in')).padding, getComputedStyle($('in')).borderTopWidth, getComputedStyle($('in')).boxSizing);
+a.className = 'q'; log(c.color, c.width, c.paddingLeft); a.style.color = 'purple'; log(c.color); a.style.color = '';
+const sheet = $('s1').sheet; log(document.styleSheets.length, document.styleSheets[0] === sheet, sheet.cssRules.length, sheet.ownerNode === $('s1'), sheet.href, sheet.type, sheet.disabled);
+for (const r of sheet.cssRules) log(r.constructor.name, r.type, r.selectorText, r.cssText);
+log(sheet.cssRules[1].style.color, sheet.cssRules[1].style.fontSize, sheet.cssRules[1].style.length > 10, sheet.cssRules[3].conditionText, sheet.cssRules[3].cssRules.length, sheet.cssRules[3].media.mediaText);
+log(sheet.insertRule('#a { color: rgb(9, 9, 9) !important }', sheet.cssRules.length), c.color); sheet.deleteRule(sheet.cssRules.length - 1); log(sheet.cssRules.length, c.color);
+sheet.cssRules[1].style.color = 'teal'; log(c.color, sheet.cssRules[1].style.color); sheet.disabled = true; log(c.color, c.margin); sheet.disabled = false; log(c.color);
+const made = document.createElement('style'); made.textContent = '#a { letter-spacing: 3px }'; document.head.append(made); log(c.letterSpacing, document.styleSheets.length); made.textContent = '#a { letter-spacing: 4px }'; log(c.letterSpacing); made.remove(); log(c.letterSpacing, document.styleSheets.length);
+const own = new CSSStyleSheet(); own.replaceSync('#a { word-spacing: 7px } .z { color: red }'); document.adoptedStyleSheets = [own]; log(c.wordSpacing, own.cssRules.length); own.insertRule('#a { word-spacing: 8px }', 1); log(c.wordSpacing); document.adoptedStyleSheets = []; log(c.wordSpacing);
+try { sheet.insertRule('nonsense', 0); } catch (e) { log(e.name); } try { sheet.insertRule('a { }', 99); } catch (e) { log(e.name); }
+log(CSS.supports('display', 'grid'), CSS.supports('display', 'nonsense'), CSS.supports('(display: flex) and (not (color: nothing))'), CSS.supports('selector(a > b)'), CSS.escape('1a b#c'), CSS.escape('-'), CSS.escape('a.b:c'));
+log(matchMedia('(min-width: 100px)').matches, matchMedia('(max-width: 100px)').matches, matchMedia('print').matches, matchMedia('(min-width:100px)').media, matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('nonsense and').media, matchMedia('(hover: hover)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches);
+log($('svg').style.length, getComputedStyle($('svg')).display, getComputedStyle(a, '::before').content, getComputedStyle(document.createElement('p')).color === '', $('w').style.width);
+s.setProperty('color', 'blue', 'nonsense'); log(s.color === ''); s.color = 'nonsense'; log(s.color === ''); s.color = 'rgba(1,2,3,.5)'; log(s.color); s.color = '#AbC'; log(s.color); s.color = 'hsl(120, 100%, 25%)'; log(s.color);
+s.cssText = 'flex: 1; grid-template-columns: 1fr 2fr; inset: 0; gap: 1px 2px; overflow: hidden; font: 12px Arial; text-decoration: underline; border-radius: 1px 2px; box-shadow: 0 0 5px red'; log(s.flex, s.flexGrow, s.gridTemplateColumns, s.top, s.inset, s.gap, s.rowGap, s.overflow, s.overflowX, s.fontSize, s.textDecoration, s.borderRadius, s.borderTopLeftRadius, s.boxShadow);
+log([...s].slice(0, 6), 'color' in s, 'nonsense' in s, s.nonsense, typeof s.webkitTransform, Object.keys(s).length > 0);
+document.body.style.overflow = 'hidden'; log(document.body.getAttribute('style')); document.body.style.overflow = ''; log(document.body.getAttribute('style'));
+</script></body></html>

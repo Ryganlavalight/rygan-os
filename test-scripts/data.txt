@@ -1,0 +1,33 @@
+61c3a4c3b6c3bce282acf09f9880efbfbd | aä�� | windows-1252 | AB | TypeError | RangeError | {"read":2,"written":3}
+😀 | a | 2
+aGVsbG8= | hello | hello | InvalidCharacterError | InvalidCharacterError | /wA=
+6 | text/plain | abcdef | bc | 2 | 616263646566 | x/y
+a.txt | 1 | 5 | true | [object File]
+1
+start
+loaded | data:text/plain;base64,YWJjZGVm | true | 2 | 6 | 6
+false | 53
+[["a","1"],["c","on"],["s","x"],["t","two\nlines"]]
+1 | ["1","2"] | false | ["a","s","t","a","new"] | null
+n.txt | true
+true | true | 5 | /x/gi | 2 | true | null | true | 2 | RangeError | no | true | 5
+DataCloneError | DataCloneError | DataCloneError
+0 | 8
+false
+abort | abort | true | AbortError
+onabort
+AbortError | why | true
+TimeoutError
+["a","b"] | false
+streamed | streamed
+["X","Y"]
+pipe
+4 | 36 | true | TypeMismatchError
+me | measure | true | 5 | 2 | true | true | true
+1 | SyntaxError
+port | {"a":[1]} | 0 | true
+window | hi | http://test | true
+broadcast | all
+["now","microtask","promise"] | 6
+9
+true | en-US | true | true | string | true | 0 | false | true | 0 | false | null | true | true | null

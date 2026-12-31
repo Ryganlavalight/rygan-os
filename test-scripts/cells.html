@@ -1,0 +1,13 @@
+<!doctype html><style>body{margin:8px} td{padding:1px;border:1px solid;font:16px/18px monospace} table{border-spacing:2px;margin-bottom:4px}</style>
+<div id=o></div><script src=tool.js></script><script>
+const o = document.getElementById('o');
+for (const w of ['auto','50%','calc(50%)','calc(50% + 0px)','calc(50% + 10px)','calc(10px + 90px)','min(50%, 100px)','max(10%, 80px)','calc(50% - 50%)','calc(0% + 60px)','calc(0%)','0%'])
+  for (const tw of ['auto','300px','fixed'])  {
+    const t = document.createElement('table');
+    if (tw == 'fixed') t.style.cssText = 'table-layout:fixed;width:300px'; else t.style.width = tw;
+    t.innerHTML = '<tr><td>x<td style="width:100px">y';
+    t.rows[0].cells[0].style.width = w;
+    o.append(t);
+    console.log(w, '|', tw, '|', t.offsetWidth, t.rows[0].cells[0].offsetWidth, t.rows[0].cells[1].offsetWidth);
+  }
+</script>

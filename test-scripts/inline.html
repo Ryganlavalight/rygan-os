@@ -1,0 +1,19 @@
+<!doctype html><html><head><style>* { text-rendering: geometricPrecision } body { font: 16px Arial; width: 600px } my-x { background: #eee }</style></head><body>
+<my-x id="a"><div>block</div></my-x>
+<my-x id="b">before<div>block</div>after</my-x>
+<my-x id="c"><p>one</p><p>two</p></my-x>
+<my-x id="d"><div style="width: 100px; height: 20px; margin: 5px 10px"></div></my-x>
+<span id="e" style="padding: 3px; border: 1px solid">x<div>block</div>y</span>
+<my-x id="f"></my-x>
+<my-x id="g"><div style="display: flex; height: 30px"><b>flex</b></div></my-x>
+<my-x id="h"><i id="hh"><div style="height: 10px"></div></i></my-x>
+<my-x id="i"><div style="float: left; width: 30px; height: 30px"></div></my-x><div style="clear: both"></div>
+<my-x id="j"><div style="position: absolute; width: 30px; height: 30px"></div></my-x>
+<script>
+const r = e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(n => Math.round(n * 100) / 100).join(' '); };
+for (const e of document.querySelectorAll('my-x, span, i')) console.log(e.id, 'offset', e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight, 'client', e.clientWidth, e.clientHeight, 'scroll', e.scrollWidth, e.scrollHeight, 'bounds', r(e), 'rects', [...e.getClientRects()].map(b => [b.x, b.y, b.width, b.height].map(n => Math.round(n * 100) / 100).join(' ')).join(' | '));
+const t = document.createElement('div'); document.body.append(t);
+for (const h of ['<p>a</p><p>b</p>', '<h2>t</h2><p>a</p>x<p>b</p>', '<div>a</div><div>b</div>', '<ul><li>a<li>b</ul>', 'a<br>b', '<p>a</p>', '<table><tr><td>1<td>2<tr><td>3</table>', '<p>a <b>b</b></p> c', '<div><p>a</p></div><div>b</div>', '<span><p>a</p>b</span>']) { t.innerHTML = h; console.log(h, JSON.stringify(t.innerText)); }
+new ResizeObserver(all => { for (const x of all) console.log('size of', x.target.id, x.contentRect.width, x.contentRect.height, x.borderBoxSize[0].inlineSize); }).observe(document.getElementById('b'));
+new IntersectionObserver(all => { for (const x of all) console.log('seen', x.target.id, x.isIntersecting, x.intersectionRatio); }).observe(document.getElementById('a'));
+</script></body></html>

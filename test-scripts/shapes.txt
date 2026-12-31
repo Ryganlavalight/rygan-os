@@ -1,0 +1,11 @@
+img 602x402 auto 1.5 / 1
+img 302x202 auto 1.5 / 1
+canvas 102x102 auto 1 / 1
+canvas 102x52 auto
+video 102x58.25 auto 1.77778 / 1
+video 102x33.25 auto 3.2 / 1
+img 102x68.65625 auto 1.5 / 1
+img 102x68.65625 auto 1.5 / 1
+img 102x2 auto
+img 102x2 auto
+iframe 102x152 auto

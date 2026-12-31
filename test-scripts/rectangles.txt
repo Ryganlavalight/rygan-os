@@ -1,0 +1,48 @@
+0 <div>block</div>   | 13 8 300 18 | 13 8 0 0 , 13 8 300 18 , 13 26 0 17 | 300 35 13 8 | 13 8 300 18
+1 <div>block</div>  before  | 13 26 300 18 | 53.86 8 0 17 , 13 26 300 18 , 13 44 0 17 | 300 53 54 8 | 13 26 300 18
+2 <div>block</div> padding: 3px; border: 1px solid  | 13 4 300 61 | 13 4 4 25 , 13 26 300 18 , 13 40 4 25 | 300 61 13 4 | 13 26 300 18
+3 <div>block</div> padding: 3px; border: 1px solid before  | 13 4 300 61 | 53.86 4 4 25 , 13 26 300 18 , 13 40 4 25 | 300 61 54 4 | 13 26 300 18
+4 <div>block</div> position: relative; top: 5px  | 13 13 300 18 | 13 13 0 0 , 13 13 300 18 , 13 31 0 17 | 300 35 13 13 | 13 13 300 18
+5 <div>block</div> position: relative; top: 5px before  | 13 31 300 18 | 53.86 13 0 17 , 13 31 300 18 , 13 49 0 17 | 300 53 54 13 | 13 31 300 18
+6 x<div>block</div>   | 13 8 300 36 | 13 8 8 17 , 13 26 300 18 , 13 44 0 17 | 300 53 13 8 | 13 26 300 18
+7 x<div>block</div>  before  | 13 8 300 36 | 57.86 8 8 17 , 13 26 300 18 , 13 44 0 17 | 300 53 58 8 | 13 26 300 18
+8 x<div>block</div> padding: 3px; border: 1px solid  | 13 4 300 61 | 13 4 12 25 , 13 26 300 18 , 13 40 4 25 | 300 61 13 4 | 13 26 300 18
+9 x<div>block</div> padding: 3px; border: 1px solid before  | 13 4 300 61 | 57.86 4 12 25 , 13 26 300 18 , 13 40 4 25 | 300 61 58 4 | 13 26 300 18
+10 x<div>block</div> position: relative; top: 5px  | 13 13 300 36 | 13 13 8 17 , 13 31 300 18 , 13 49 0 17 | 300 53 13 13 | 13 31 300 18
+11 x<div>block</div> position: relative; top: 5px before  | 13 13 300 36 | 57.86 13 8 17 , 13 31 300 18 , 13 49 0 17 | 300 53 58 13 | 13 31 300 18
+12 <div style="margin: 10px 20px">block</div>   | 13 10 300 18 | 13 10 0 0 , 13 10 300 18 , 13 38 0 17 | 300 45 13 10 | 33 10 260 18
+13 <div style="margin: 10px 20px">block</div>  before  | 13 36 300 18 | 53.86 8 0 17 , 13 36 300 18 , 13 64 0 17 | 300 73 54 8 | 33 36 260 18
+14 <div style="margin: 10px 20px">block</div> padding: 3px; border: 1px solid  | 13 4 300 81 | 13 4 4 25 , 13 36 300 18 , 13 60 4 25 | 300 81 13 4 | 33 36 260 18
+15 <div style="margin: 10px 20px">block</div> padding: 3px; border: 1px solid before  | 13 4 300 81 | 53.86 4 4 25 , 13 36 300 18 , 13 60 4 25 | 300 81 54 4 | 33 36 260 18
+16 <div style="margin: 10px 20px">block</div> position: relative; top: 5px  | 13 15 300 18 | 13 15 0 0 , 13 15 300 18 , 13 43 0 17 | 300 45 13 15 | 33 15 260 18
+17 <div style="margin: 10px 20px">block</div> position: relative; top: 5px before  | 13 41 300 18 | 53.86 13 0 17 , 13 41 300 18 , 13 69 0 17 | 300 73 54 13 | 33 41 260 18
+18 <div>one</div>text<div>two</div>   | 13 8 300 54 | 13 8 0 0 , 13 8 300 18 , 13 26 24 17 , 13 44 300 18 , 13 62 0 17 | 300 71 13 8 | 13 44 300 18
+19 <div>one</div>text<div>two</div>  before  | 13 26 300 54 | 53.86 8 0 17 , 13 26 300 18 , 13 44 24 17 , 13 62 300 18 , 13 80 0 17 | 300 89 54 8 | 13 62 300 18
+20 <div>one</div>text<div>two</div> padding: 3px; border: 1px solid  | 13 4 300 97 | 13 4 4 25 , 13 26 300 18 , 13 40 24 25 , 13 62 300 18 , 13 76 4 25 | 300 97 13 4 | 13 62 300 18
+21 <div>one</div>text<div>two</div> padding: 3px; border: 1px solid before  | 13 4 300 97 | 53.86 4 4 25 , 13 26 300 18 , 13 40 24 25 , 13 62 300 18 , 13 76 4 25 | 300 97 54 4 | 13 62 300 18
+22 <div>one</div>text<div>two</div> position: relative; top: 5px  | 13 13 300 54 | 13 13 0 0 , 13 13 300 18 , 13 31 24 17 , 13 49 300 18 , 13 67 0 17 | 300 71 13 13 | 13 49 300 18
+23 <div>one</div>text<div>two</div> position: relative; top: 5px before  | 13 31 300 54 | 53.86 13 0 17 , 13 31 300 18 , 13 49 24 17 , 13 67 300 18 , 13 85 0 17 | 300 89 54 13 | 13 67 300 18
+24 <b><div>one</div></b>y   | 13 8 300 35 | 13 8 0 0 , 13 8 300 18 , 13 26 8 17 | 300 35 13 8 | 13 8 300 18
+25 <b><div>one</div></b>y  before  | 13 26 300 35 | 53.86 8 0 17 , 13 26 300 18 , 13 44 8 17 | 300 53 54 8 | 13 26 300 18
+26 <b><div>one</div></b>y padding: 3px; border: 1px solid  | 13 4 300 61 | 13 4 4 25 , 13 26 300 18 , 13 40 12 25 | 300 61 13 4 | 13 26 300 18
+27 <b><div>one</div></b>y padding: 3px; border: 1px solid before  | 13 4 300 61 | 53.86 4 4 25 , 13 26 300 18 , 13 40 12 25 | 300 61 54 4 | 13 26 300 18
+28 <b><div>one</div></b>y position: relative; top: 5px  | 13 13 300 35 | 13 13 0 0 , 13 13 300 18 , 13 31 8 17 | 300 35 13 13 | 13 13 300 18
+29 <b><div>one</div></b>y position: relative; top: 5px before  | 13 31 300 35 | 53.86 13 0 17 , 13 31 300 18 , 13 49 8 17 | 300 53 54 13 | 13 31 300 18
+30 <div style="width: 50px; height: 20px"></div><div style="float: left">f</div>   | 13 8 300 20 | 13 8 0 0 , 13 8 300 20 , 18.33 28 0 17 | 300 37 13 8 | 13 28 5.33 18
+31 <div style="width: 50px; height: 20px"></div><div style="float: left">f</div>  before  | 13 26 300 20 | 53.86 8 0 17 , 13 26 300 20 , 18.33 46 0 17 | 300 55 54 8 | 13 46 5.33 18
+32 <div style="width: 50px; height: 20px"></div><div style="float: left">f</div> padding: 3px; border: 1px solid  | 13 4 300 63 | 13 4 4 25 , 13 26 300 20 , 18.33 42 4 25 | 300 63 13 4 | 13 46 5.33 18
+33 <div style="width: 50px; height: 20px"></div><div style="float: left">f</div> padding: 3px; border: 1px solid before  | 13 4 300 63 | 53.86 4 4 25 , 13 26 300 20 , 18.33 42 4 25 | 300 63 54 4 | 13 46 5.33 18
+34 <div style="width: 50px; height: 20px"></div><div style="float: left">f</div> position: relative; top: 5px  | 13 13 300 20 | 13 13 0 0 , 13 13 300 20 , 18.33 33 0 17 | 300 37 13 13 | 13 33 5.33 18
+35 <div style="width: 50px; height: 20px"></div><div style="float: left">f</div> position: relative; top: 5px before  | 13 31 300 20 | 53.86 13 0 17 , 13 31 300 20 , 18.33 51 0 17 | 300 55 54 13 | 13 51 5.33 18
+36 <div>a<i></i></div>   | 13 8 300 18 | 13 8 0 0 , 13 8 300 18 , 13 26 0 17 | 300 35 13 8 | 13 8 300 18
+37 <div>a<i></i></div>  before  | 13 26 300 18 | 53.86 8 0 17 , 13 26 300 18 , 13 44 0 17 | 300 53 54 8 | 13 26 300 18
+38 <div>a<i></i></div> padding: 3px; border: 1px solid  | 13 4 300 61 | 13 4 4 25 , 13 26 300 18 , 13 40 4 25 | 300 61 13 4 | 13 26 300 18
+39 <div>a<i></i></div> padding: 3px; border: 1px solid before  | 13 4 300 61 | 53.86 4 4 25 , 13 26 300 18 , 13 40 4 25 | 300 61 54 4 | 13 26 300 18
+40 <div>a<i></i></div> position: relative; top: 5px  | 13 13 300 18 | 13 13 0 0 , 13 13 300 18 , 13 31 0 17 | 300 35 13 13 | 13 13 300 18
+41 <div>a<i></i></div> position: relative; top: 5px before  | 13 31 300 18 | 53.86 13 0 17 , 13 31 300 18 , 13 49 0 17 | 300 53 54 13 | 13 31 300 18
+42 <p>p</p>   | 13 16 300 18 | 13 16 0 0 , 13 16 300 18 , 13 50 0 17 | 300 51 13 16 | 13 16 300 18
+43 <p>p</p>  before  | 13 42 300 18 | 53.86 8 0 17 , 13 42 300 18 , 13 76 0 17 | 300 85 54 8 | 13 42 300 18
+44 <p>p</p> padding: 3px; border: 1px solid  | 13 4 300 93 | 13 4 4 25 , 13 42 300 18 , 13 72 4 25 | 300 93 13 4 | 13 42 300 18
+45 <p>p</p> padding: 3px; border: 1px solid before  | 13 4 300 93 | 53.86 4 4 25 , 13 42 300 18 , 13 72 4 25 | 300 93 54 4 | 13 42 300 18
+46 <p>p</p> position: relative; top: 5px  | 13 21 300 18 | 13 21 0 0 , 13 21 300 18 , 13 55 0 17 | 300 51 13 21 | 13 21 300 18
+47 <p>p</p> position: relative; top: 5px before  | 13 47 300 18 | 53.86 13 0 17 , 13 47 300 18 , 13 81 0 17 | 300 85 54 13 | 13 47 300 18
