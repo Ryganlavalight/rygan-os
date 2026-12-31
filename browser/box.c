@@ -65,6 +65,7 @@ static void reopen(struct builder *b, struct open *open) {
     struct box *again = new_box(INLINE_BOX, open->box->node, open->box->style);
     again->part = open->box->part;
     again->cut_left = 1;
+    again->within = open->box->within ? open->box->within : open->box;
     open->box->cut_right = 1;
     open->box = open->box->goes_on = again;
     append(b->inner, again);
@@ -84,6 +85,7 @@ static struct box *line_place(struct builder *b) {
 
 static void put_block(struct builder *b, struct box *box) {
     b->lines = NULL;
+    box->within = b->open ? b->open->box : NULL;
     append(b->block, box);
 }
 
@@ -348,6 +350,12 @@ static void add_text(struct builder *b, const char *text, size_t length, const s
     }
     struct builder *at = place_for(b, TEXT_BOX);
     struct box *place = line_place(at);
+    if (style->display == W_contents) {  // its letters can be bigger than those around it
+        struct box *own = anonymous(INLINE_BOX, style, W_inline);
+        own->on_line = 1;
+        append(place, own);
+        place = own;
+    }
     if (first_letter.style && !is_all_blank(text, length, style)) {  // like a big one at the start of a story
         const struct style *s = first_letter.style;
         size_t start, end = first_letter_end(text, length, &start);
@@ -543,7 +551,7 @@ static void add_inside(struct builder *b, struct node *n) {
 // An inline part that's faded, moved and so on as a whole can't be taken apart when there are blocks in it.
 static int must_stay_whole(const struct node *n) {
     const struct style *s = n->style;
-    if (s->opacity >= 1 && !s->filter_count && !(s->position == W_relative && (s->has_z || s->inset[TOP].kind == FIXED || s->inset[LEFT].kind == FIXED)))
+    if (s->opacity >= 1 && !s->filter_count && !(s->position == W_relative && s->has_z))
         return 0;
     for (const struct node *c = shown_first(n); c; c = shown_next(c, n))
         if (c->kind == ELEMENT && c->style && (c->style->display == W_block || c->style->display == W_flex || c->style->display == W_grid
@@ -596,27 +604,37 @@ static int has_own_flow(const struct box *b, int is_item) {
 // The title of a fieldset sits on its border. It's never one of the boxes in it.
 static int is_title(const struct builder *b, const struct box *box) {
     const struct box *around = b->block;
-    return node_is(box->node, W_legend) && !box->part && !is_loose(box) && !b->open && around->node == shown_parent(box->node) && !around->part
+    const struct node *parent = shown_parent(box->node);
+    while (parent && parent->style && parent->style->display == W_contents)
+        parent = shown_parent(parent);
+    return node_is(box->node, W_legend) && !box->part && !is_loose(box) && !b->open && around->node == parent && !around->part
            && node_is(around->node, W_fieldset) && !around->legend;
 }
 
 static void put(struct builder *b, struct box *box) {
     if (is_title(b, box))
         b->block->legend = box, box->parent = b->block, box->own_flow = 1;
-    else if (is_loose(box) && !holds_items(b->block))
-        append(b->lines ? b->inner : is_out(box) && box->style->was_inline ? line_place(b) : b->block, box);  // it stays where it would be in a line
-    else if (box->on_line)
+    else if (is_loose(box) && !holds_items(b->block)) {
+        struct box *place = b->lines ? b->inner : is_out(box) && box->style->was_inline ? line_place(b) : b->block;  // it stays where it would be in a line
+        box->within = b->open && place == b->block ? b->open->box : NULL;
+        append(place, box);
+    } else if (box->on_line)
         append(line_place(b), box);
     else
         put_block(b, box);
+    for (struct box *in = box->parent; is_out(box) && in && !in->has_out; in = in->parent)
+        in->has_out = 1;
 }
 
 static void add_box(struct builder *b, struct node *n, const struct style *s, int part) {
     if (part && (s->has_content <= 0 || s->display == W_none))
         return;
     count(n, s, part ? n : shown_parent(n), part);
-    if (!part && s->display == W_contents) {
-        add_inside(b, n);
+    if (s->display == W_contents) {
+        if (part)
+            add_content(b, n, s, part);
+        else if (!is_picture(n) && field_kind(n) == NO_FIELD)
+            add_inside(b, n);
         return;
     }
     struct box *box = part ? NULL : field_box(n);
@@ -627,14 +645,15 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
     if (box && box->kind == REPLACED_BOX && !part && n->space == SVG)
         svg_size(n, &box->natural_w, &box->natural_h, &box->ratio);
     const int is_made = box != NULL, never_inline = !part && (node_is(n, W_button) || node_is(n, W_fieldset));  // these always stay in one piece
+    const int is_like_cell = kind_of(s) >= ROWS_BOX && (is_made || never_inline);  // these can't be a part of a table
     if (!box)
-        box = new_box(never_inline && s->display == W_inline ? FLOW_BOX : kind_of(s), n, s);
+        box = new_box(never_inline && (s->display == W_inline || is_like_cell) ? FLOW_BOX : kind_of(s), n, s);
     box->part = part;
-    const int stays_whole = box->kind == INLINE_BOX && !part && must_stay_whole(n);
-    box->kind = stays_whole ? FLOW_BOX : box->kind;
+    box->stays_whole = box->kind == INLINE_BOX && !part && must_stay_whole(n);
+    box->kind = box->stays_whole ? FLOW_BOX : box->kind;
     b = place_for(b, box->kind);
-    box->on_line = is_on_line(s) && !stays_whole && !is_loose(box) && !holds_items(b->block);
-    box->own_flow = has_own_flow(box, holds_items(b->block)) && !stays_whole;
+    box->on_line = (is_on_line(s) || is_like_cell) && !box->stays_whole && !is_loose(box) && !holds_items(b->block);
+    box->own_flow = has_own_flow(box, holds_items(b->block)) && !box->stays_whole;
     put(b, box);
     if (box->kind == INLINE_BOX) {
         struct open open = { box, b->open };
@@ -671,7 +690,7 @@ static void add_node(struct builder *b, struct node *n) {
     }
     if (n->kind != ELEMENT || !n->style || n->style->display == W_none)
         return;
-    if (node_is(n, W_br) || node_is(n, W_wbr)) {
+    if ((node_is(n, W_br) || node_is(n, W_wbr)) && n->style->display != W_contents) {
         struct builder *at = place_for(b, TEXT_BOX);
         struct box *end = new_box(n->name == W_br ? BREAK_BOX : CHANCE_BOX, n, n->style);
         end->on_line = 1;

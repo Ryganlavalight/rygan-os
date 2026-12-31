@@ -342,7 +342,7 @@ static struct grid *grid_of(struct box *b, float w, float h) {
 }
 
 // How big an item is in its field.
-static word align_in(const struct box *b, const struct box *c, int side) {
+word align_in(const struct box *b, const struct box *c, int side) {
     const word own = side ? c->style->align_self : c->style->justify_self;
     return own == W_auto ? side ? b->style->align_items : b->style->justify_items : own;
 }
@@ -352,12 +352,15 @@ static int fills(const struct box *b, const struct box *c, int side) {
     const word way = align_in(b, c, side);
     if (side ? m[TOP].kind == AUTO || m[BOTTOM].kind == AUTO : m[LEFT].kind == AUTO || m[RIGHT].kind == AUTO)
         return 0;
-    return way == W_stretch || (way == W_normal && (c->kind != REPLACED_BOX || is_field_box(c)) && !c->style->ratio);
+    if (way != W_normal || !c->style->ratio)
+        return way == W_stretch || (way == W_normal && (c->kind != REPLACED_BOX || is_field_box(c)));
+    return !side && c->kind != REPLACED_BOX && align_in(b, c, ROWS) != W_stretch;  // one that keeps a shape is only as wide as its field
 }
 
 static float item_width(const struct box *b, struct box *c, float field, float field_h) {
     float w = chosen_width(c, c->style->width, field), h;
-    if (w == NOTHING && fills(b, c, COLUMNS))
+    c->given = c->style->height.kind == AUTO && field_h != NOTHING && fills(b, c, ROWS) ? limited_height(c, max2(field_h - c->margin[TOP] - c->margin[BOTTOM], upright(c)), field_h) : 0;
+    if (w == NOTHING && fills(b, c, COLUMNS) && !(ratio_of(c) && own_height(c, field_h) != NOTHING))
         w = max2(field - c->margin[LEFT] - c->margin[RIGHT], across(c));
     if (w != NOTHING)
         return limited_width(c, w, field);
@@ -381,12 +384,25 @@ static float field_size(const struct grid *g, int side, const struct grid_item *
     return size;
 }
 
+static float known_height(const struct grid_item *t) {  // of its field, before anything is in it
+    const struct grid *g = t->home->grid;
+    float high = gaps_in(g, ROWS, t->own->start[ROWS], t->own->span[ROWS]);
+    for (int i = 0; i < t->own->span[ROWS]; i++) {
+        const struct track_size *s = &g->sizes[ROWS][t->own->start[ROWS] + i];
+        if (s->least.kind != FIXED || s->most.kind != FIXED || length_has_part(s->least) || length_has_part(s->most))
+            return NOTHING;
+        high += max2(s->least.px, s->most.px);
+    }
+    return high;
+}
+
 enum { LEAST, MINIMUM, MOST };
 static float contribution(const struct grid_item *t, int side, int which) {
     struct box *c = t->box;
     const struct style *s = c->style;
     const int clips = is_scroller(c);
     if (side == COLUMNS) {
+        set_high_around(known_height(t));
         set_sides(c, NOTHING);
         const float margins = c->margin[LEFT] + c->margin[RIGHT] + t->more;
         if (which == MINIMUM && (s->width.kind == AUTO || length_has_part(s->width))) {
@@ -638,7 +654,9 @@ static float size_tracks(struct box *b, struct grid *g, int side, int way, float
 
 float grid_width(struct box *b, int most) {
     struct grid *g = grid_of(b, NOTHING, NOTHING);
-    return size_tracks(b, g, COLUMNS, most ? AS_BIG : AS_SMALL, NOTHING, 0);
+    const float before = set_high_around(NOTHING), w = size_tracks(b, g, COLUMNS, most ? AS_BIG : AS_SMALL, NOTHING, 0);
+    set_high_around(before);
+    return w;
 }
 
 static void place_tracks(const struct box *b, struct grid *g, int side, float room, float all) {
@@ -660,10 +678,35 @@ static float place_in(const struct box *b, const struct box *c, int side, float 
     return c->margin[start] + (way == W_center ? free / 2 : way == W_end || way == W_flex_end || way == W_self_end || (way == W_right && !side) ? free : 0);
 }
 
+// The part of a grid that a box with its own place goes by, from its border. Where it doesn't name a line, that's the edge of the grid.
+struct area grid_field(const struct box *b, const struct box *c) {
+    const struct grid *g = b->grid;
+    float from[2] = { 0, 0 }, to[2] = { b->w - b->border[LEFT] - b->border[RIGHT], b->h - b->border[TOP] - b->border[BOTTOM] };
+    for (int side = 0; side < 2; side++) {
+        const struct grid_line *lines = side ? c->style->row : c->style->column;
+        const struct track_size *t = g->sizes[side];
+        int at[2];
+        for (int i = 0; i < 2; i++) {
+            const struct grid_line *l = &lines[i];
+            at[i] = l->span || (!l->number && !l->name) ? INT32_MIN : g->before[side] + (l->name ? line_named(b, side, l->name, l->number, i, g->chosen[side], g->repeats[side])
+                                                                                                 : l->number > 0 ? l->number - 1 : g->chosen[side] + 1 + l->number);
+        }
+        for (int i = 0; i < 2; i++) {
+            const int line = lines[i].span && at[!i] != INT32_MIN ? at[!i] + (i ? lines[i].span : -lines[i].span) : at[i];
+            if (line < 0 || line > g->tracks[side] || !g->tracks[side])
+                continue;
+            const float place = b->padding[side ? TOP : LEFT] + (line && (i || line == g->tracks[side]) ? t[line - 1].at + t[line - 1].size : t[line].at);
+            *(i ? &to[side] : &from[side]) = place;
+        }
+    }
+    return (struct area){ from[0], from[1], max2(to[0] - from[0], 0), max2(to[1] - from[1], 0) };
+}
+
 float layout_grid(struct box *b, float w, float h, float least_h) {
     struct grid *g = grid_of(b, w, h);
     const float left = b->border[LEFT] + b->padding[LEFT], top = b->border[TOP] + b->padding[TOP];
-    const float all_w = size_tracks(b, g, COLUMNS, IN_ROOM, w, 0);
+    const float before = set_high_around(NOTHING), all_w = size_tracks(b, g, COLUMNS, IN_ROOM, w, 0);
+    set_high_around(before);
     const float all_h = size_tracks(b, g, ROWS, h == NOTHING ? AS_BIG : IN_ROOM, h, h == NOTHING ? least_h : 0);
     const struct grid_item *first = NULL;
     for (int i = 0; i < g->count; i++) {  // the one in the corner gives the grid its line

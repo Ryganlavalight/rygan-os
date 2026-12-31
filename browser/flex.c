@@ -101,8 +101,6 @@ static struct length basis_of(const struct box *c, int column) {
     return s->basis.kind != AUTO ? s->basis : column ? s->height : s->width;
 }
 
-static int is_by_content(struct length l) { return l.kind == MIN_CONTENT || l.kind == MAX_CONTENT || l.kind == FIT_CONTENT; }
-
 // How big an item would like to be, and how small or big it can get.
 static void set_base(const struct box *b, struct item *i, float w, float h, int single) {
     struct box *c = i->box;
@@ -123,6 +121,8 @@ static void set_base(const struct box *b, struct item *i, float w, float h, int 
         }
         if (inside == NOTHING && ((i->least == NOTHING && !clips) || is_by_content(s->min_height) || is_by_content(s->max_height)))
             inside = natural_size(b, i, w, h, single);
+        if (inside != NOTHING && ratio_of(c) && c->kind != REPLACED_BOX)
+            inside = keep_shape(c, 1, max2(inside, height_by_ratio(c, i->cross)), w, h);
         if (is_by_content(s->max_height))
             i->most = inside;
         if (is_by_content(s->min_height))
@@ -349,7 +349,7 @@ float layout_flex(struct box *b, float w, float h, float part_h, float least_h, 
     set_high_around(before);
 
     // Which items are in which row.
-    float limit = column ? h != NOTHING ? h : most_h : w;
+    float limit = !column ? w : h != NOTHING ? h : part_h != NOTHING ? min2(part_h, most_h) : most_h;
     struct row one = { 0 }, *rows = &one;
     int row_count = 1;
     if (wraps && count) {
@@ -462,7 +462,7 @@ float layout_flex(struct box *b, float w, float h, float part_h, float least_h, 
             else if (t->is_stretched)
                 t->cross = limited_height(c, max2(r->cross - sides, upright(c)), part_h);
             if (column)
-                layout(c, snap(t->cross), snap(t->main), part_h != NOTHING || chosen_height(c, basis_of(c, 1), part_h) != NOTHING, w, part_h);
+                layout(c, snap(t->cross), snap(t->main), part_h != NOTHING || ratio_of(c) || chosen_height(c, basis_of(c, 1), part_h) != NOTHING, w, part_h);
             else
                 layout(c, t->main, snap(t->cross), t->is_stretched || chosen_height(c, c->style->height, part_h) != NOTHING, w, part_h);
             float cross_at = t->cross_place;

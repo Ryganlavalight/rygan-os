@@ -31,7 +31,7 @@ struct lines {
     struct piece *pieces;
     size_t piece_count, piece_room;
     float least, most;           // how wide it has to be, and how wide it would be without breaking a line
-    int is_empty, is_measured;
+    int is_empty, is_moved;      // the pieces are where `position: relative` moves them
 };
 
 struct marker {                  // in front of the items of a list
@@ -68,6 +68,9 @@ struct box {
     uint8_t part;                // of a node: 0 for the node itself, 1 for ::before, 2 for ::after, 3 for a marker
     uint8_t cut_left, cut_right; // an inline box with a block in the middle gets a box for each part around that
     struct box *goes_on;         // and this is the next one
+    struct box *within;          // of the parts after the first one: that one. Of a block in the middle: the innermost inline box that it's in
+    uint8_t stays_whole;         // an inline box that isn't cut like that, because something is done to all of it at once
+    uint8_t has_out;             // there's something in it that has a place of its own
     uint8_t own_flow;            // floats and margins in it have nothing to do with those outside
     uint8_t centers;             // like in a button, what's in it is in the middle
     uint8_t is_anonymous;
@@ -81,13 +84,17 @@ struct box {
     struct strut under;          // the margin below it, with those in it that touch it
     float natural_w, natural_h;  // the size of what's in it, if that has one, like a field. NOTHING if not
     float given;                 // how high the box around it makes it, if that's known before anything is in it, or 0
+    float measured_given, measured_high;  // what `least` and `most` go by, if they go by a height
     float ratio;                 // width by height, or 0
     const char *text;            // of a TEXT_BOX
     size_t length;
     struct lines *lines;
     struct marker *marker;
     struct box *legend;          // of a fieldset. It's not in the list of boxes
-    int columns, clamped;        // how many columns it has, and how many lines are shown if there's a limit
+    union {
+        struct { int columns, clamped; };  // how many columns it has, and how many lines are shown if there's a limit
+        struct { uint32_t first_piece, last_piece; };  // of an inline box
+    };
     struct stretch { float x, y, h; } *parts;  // only if it goes over several columns: where, from its own place. h above is the first one's
     int part_count;
     struct file *image;          // in a REPLACED_BOX
@@ -131,6 +138,9 @@ float upright(const struct box *b);                   // top and bottom
 int holds_away(const struct style *s);                // whether everything in a box like that goes by it, even without a position
 int box_is_above(const struct box *b);                // whether it's a dialog or the like, which goes by the window and lies above everything else
 void scroll_room(const struct box *b, float *right, float *down);  // how far it can be scrolled
+int is_by_content(struct length l);
+word align_in(const struct box *grid, const struct box *item, int is_down);
+struct area grid_field(const struct box *grid, const struct box *b);  // what a box with its own place in there goes by
 float set_high_around(float h);                       // for measuring widths: how high the inside of the box around is, or NOTHING. Returns what it was
 float own_height(struct box *b, float around_h);      // if that's known before anything is in it
 float keep_shape(struct box *b, int is_height, float size, float around_w, float around_h);  // what limits one side of it also limits the other one
@@ -151,6 +161,7 @@ float height_by_ratio(const struct box *b, float w);
 float snap(float size);                               // browsers count in 64ths of a dot
 void push_down(struct box *b, float by);              // moves everything in it, for cells and buttons
 int is_out(const struct box *b);                      // absolute or fixed
+const struct box *lines_around(const struct box *b);  // of a text or an inline box: the box with the lines that it's in
 int scrolls(const struct box *b);                     // or cuts off what's outside
 
 // Floats, and what goes around them.

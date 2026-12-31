@@ -83,8 +83,12 @@ size_t option_text(const struct node *option, char *to, size_t room) {  // witho
 static float widest_option(const struct node *n, const struct style *s, float inside, int with_titles) {  // `inside` is how much further right the ones in a group are
     float widest = 0;
     char text[1000];
-    for (const struct node *o = n->first; o; o = node_next(o, n)) {
+    int is_hidden = 0;           // that only counts in lists
+    for (const struct node *o = n->first; o; o = is_hidden ? node_next_whole(o, n) : node_next(o, n)) {
         const char *label = node_value(o, W_label);
+        is_hidden = with_titles && o->kind == ELEMENT && o->style && o->style->display == W_none;
+        if (is_hidden)
+            continue;
         if (node_is(o, W_option)) {
             const size_t length = label && *label ? strlen(label) : option_text(o, text, sizeof text);
             widest = max2(widest, text_width(s, label && *label ? label : text, length) + (node_is(o->parent, W_optgroup) ? inside : 0));

@@ -25,13 +25,6 @@ static struct area on_page(const struct box *b) {  // with the parts of it that 
     return (struct area){ e.left, e.top, e.right - e.left, e.bottom - e.top };
 }
 
-static const struct box *lines_around(const struct box *b) {  // the box with the lines that it's in, if it's in some
-    const struct box *in = b->kind == TEXT_BOX || b->kind == INLINE_BOX ? b->parent : NULL;
-    while (in && !in->has_lines)
-        in = in->parent;
-    return in;
-}
-
 static struct area blocks_in(const struct box *b) {  // everything between an inline box and the one that it goes on in
     const struct box *in = lines_around(b), *end = lines_around(b->goes_on);
     struct area a = { in->page_x, in->page_y, in->w, 0 };
@@ -253,9 +246,9 @@ static float size_of(struct node *n, const struct box *b, int which) {
     case OFFSET_H:
         return all_of(b, 1).high;
     case OFFSET_X:
-        return left_of(b) - (a ? a->page_x + a->border[LEFT] : 0);
+        return left_of(b) + (b->style->position == W_sticky ? paint_stuck(b).x : 0) - (a ? a->page_x + a->border[LEFT] : 0);
     case OFFSET_Y:
-        return all_of(b, 1).y - (a ? a->page_y + a->border[TOP] : 0);
+        return all_of(b, 1).y + (b->style->position == W_sticky ? paint_stuck(b).y : 0) - (a ? a->page_y + a->border[TOP] : 0);
     case CLIENT_W:
         return is_window(n) ? screen.wide : inside_w;
     case CLIENT_H:

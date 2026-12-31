@@ -845,7 +845,7 @@ int read_position(struct tokens *t, const struct context *c, struct position *po
             if (!read_word(&probe, sides, &side)) {
                 items[1].at = items[0].at;
                 items[1].has = 1;
-                items[0].has = 0;
+                items[0].at = (struct length){ 0 };
                 count = 2;
                 break;
             }

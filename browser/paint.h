@@ -8,6 +8,7 @@ struct move { float x, y; };
 extern int paint_mixes;          // something changes what's behind it, so the window can't be painted in parts
 void paint_prepare(void);                       // what's above what. Once for each layout
 extern LIST(struct box *) page_texts;           // all boxes with lines of text, in the order of the page
+struct move paint_stuck(const struct box *b);     // how far one with `position: sticky` is from its usual place now
 struct move move_inside(const struct box *b);     // from the places of what's in a box to those in the window
 void paint_page(struct dots view, float x, float y);  // into this part of the window. The page was scrolled by x and y
 void paint_scrolled(struct dots view, float x, float y);  // the same without painting it, for whoever wants to know where something is

@@ -137,25 +137,34 @@ static struct edges ink_of(const struct style *s, float x, float y, float w, flo
 struct around { struct box *flow, *away, *fixed, *all; int is_held; };  // the frames for what's in a box, by its position
 
 int paint_mixes;
-static void prepare(struct box *b, struct around in);
+#define NO_INK { INFINITY, INFINITY, -INFINITY, -INFINITY }
+struct inks { struct edges held, away, fixed; };  // what a box cuts off if it does that, and what goes by another one further out
+static struct inks prepare(struct box *b, struct around in);
 
-static void prepare_inside(struct box *b, struct around in, struct edges *all) {
+static void prepare_inside(struct box *b, struct around in, struct inks *all) {
     struct matrix matrix;
-    prepare(b, in);
+    struct inks own = prepare(b, in);
     if (box_is_above(b))
         return;
     // A box that's only moved doesn't have that in its own ink, because painting it moves it anyway.
-    const int is_moved = box_turns(b, &matrix) && only_moves(matrix);
-    add_ink(all, is_moved ? moved_ink(b->ink, matrix.e, matrix.f) : b->ink);
+    if (box_turns(b, &matrix) && only_moves(matrix))
+        own.held = moved_ink(own.held, matrix.e, matrix.f);
+    add_ink(b->style->position == W_absolute ? &all->away : b->style->position == W_fixed ? &all->fixed : &all->held, own.held);
+    add_ink(&all->away, own.away);
+    add_ink(&all->fixed, own.fixed);
 }
 
-static void prepare(struct box *b, struct around in) {
+static struct inks prepare(struct box *b, struct around in) {
     const struct style *s = b->style;
+    struct inks inks = { NO_INK, NO_INK, NO_INK };
     struct matrix matrix;
     static int FLEETING depth;
     if (b->kind == TEXT_BOX || b->kind == BREAK_BOX || b->kind == CHANCE_BOX || depth > 900)
-        return;
+        return inks;
     depth++;
+    for (const struct box *i = b->within; b->kind != INLINE_BOX && i && i->kind == INLINE_BOX; i = i->parent)
+        if (i->style->position != W_static || holds_away(i->style))
+            in.away = in.flow;
     b->over = b->last_over = NULL;
     b->has_blends = 0;
     paint_mixes |= s->backdrop_count > 0;
@@ -178,11 +187,15 @@ static void prepare(struct box *b, struct around in) {
     if (!is_inline && (is_whole(b) || !in.all))
         in.all = b;
 
-    struct edges all = { INFINITY, INFINITY, -INFINITY, -INFINITY };
     for (struct box *c = b->first; c; c = c->next)
-        prepare_inside(c, in, &all);
+        prepare_inside(c, in, &inks);
     if (b->legend)
-        prepare_inside(b->legend, in, &all);
+        prepare_inside(b->legend, in, &inks);
+    if (s->position != W_static || holds)
+        add_ink(&inks.held, inks.away), inks.away = (struct edges)NO_INK;
+    if (holds)
+        add_ink(&inks.held, inks.fixed), inks.fixed = (struct edges)NO_INK;
+    struct edges all = inks.held;
     const struct lines *l = b->has_lines ? b->lines : NULL;
     if (l) {
         b->number = page_texts.count;
@@ -210,8 +223,11 @@ static void prepare(struct box *b, struct around in) {
                                     b->page_y + b->parts[i].y + b->parts[i].h });
     if (b->is_pinned || s->position == W_sticky)  // it could be anywhere
         all = (struct edges){ -1e9f, -1e9f, 1e9f, 1e9f };
-    b->ink = is_turned && !only_moves(matrix) ? turned_edges(all, matrix) : all;
+    inks.held = b->ink = is_turned && !only_moves(matrix) ? turned_edges(all, matrix) : all;
+    add_ink(&b->ink, inks.away);
+    add_ink(&b->ink, inks.fixed);
     depth--;
+    return inks;
 }
 
 void paint_prepare(void) {
@@ -234,7 +250,8 @@ static float stick(float first, float last, float near, float far, float start, 
 static struct move sticks(const struct box *b, struct move m) {
     const struct style *s = b->style;
     const struct box *around = b->parent, *f = b->frame;
-    while (around && around->kind == INLINE_BOX)
+    const int is_in_table = b->kind == CELL_BOX || b->kind == ROW_BOX || b->kind == ROWS_BOX;
+    while (around && (around->kind == INLINE_BOX || around->is_anonymous || (is_in_table && around->kind != TABLE_BOX)) && around->parent)
         around = around->parent;
     while (f && !(box_clips(f) && is_scroller(f)))
         f = f->frame;
@@ -252,11 +269,17 @@ static struct move sticks(const struct box *b, struct move m) {
         return m;
     const float left = around->page_x + m.x + around->border[LEFT] + around->padding[LEFT] + b->margin[LEFT];
     const float top = around->page_y + m.y + around->border[TOP] + around->padding[TOP] + b->margin[TOP];
-    const float right = around->page_x + m.x + around->w - around->border[RIGHT] - around->padding[RIGHT] - b->margin[RIGHT];
-    const float bottom = around->page_y + m.y + around->h - around->border[BOTTOM] - around->padding[BOTTOM] - b->margin[BOTTOM];
+    // In the box that scrolls itself, it can go to the end of everything in there.
+    const float wide = around == f ? around->reach_right : around->w - around->border[RIGHT], high = around == f ? around->reach_bottom : around->h - around->border[BOTTOM];
+    const float right = around->page_x + m.x + wide - around->padding[RIGHT] - b->margin[RIGHT], bottom = around->page_y + m.y + high - around->padding[BOTTOM] - b->margin[BOTTOM];
     m.x += stick(x, x + b->w, inset[LEFT], inset[RIGHT], room.x, room.x + room.wide, left, right);
     m.y += stick(y, y + b->h, inset[TOP], inset[BOTTOM], room.y, room.y + room.high, top, bottom);
     return m;
+}
+
+struct move paint_stuck(const struct box *b) {
+    const struct move m = b->frame ? move_inside(b->frame) : page_move, stuck = sticks(b, m);
+    return (struct move){ stuck.x - m.x, stuck.y - m.y };
 }
 
 // How far the box is moved from its place on the page to the window, and what's in it.

@@ -418,8 +418,6 @@ static float outer_width(const struct box *b) {
 // How wide the box has to be at least, and how wide it would be with lines that never end.
 void measure_lines(struct box *b) {
     struct lines *l = lines_of(b);
-    if (l->is_measured)
-        return;
     float least = 0, most = 0, part = 0, blanks = 0, all = length_has_part(b->style->indent) ? 0 : length_of(b->style->indent, 0), sides = 0;
     part = all;
     for (size_t i = 0; i < l->bit_count; i++) {
@@ -481,7 +479,6 @@ void measure_lines(struct box *b) {
     }
     l->most = max2(most, all + sides);
     l->least = min2(least, l->most);
-    l->is_measured = 1;
 }
 
 // Then the bits get their places, one line after the other.
@@ -745,6 +742,7 @@ static void close_level(struct maker *m, float x, int ends) {
     struct piece *own = &l->pieces[level.piece];
     own->w = x - own->x;
     own->ends = ends;
+    b->last_piece = level.piece;
     int group;
     const float shift = level.up == -INFINITY ? 0 : shift_of(m, b, around->box->style, level.up, level.down, &group);
     for (size_t i = level.piece; i < l->piece_count && level.up != -INFINITY; i++) {
@@ -876,6 +874,7 @@ static float place_line(struct maker *m, size_t i, uint32_t letters, const struc
             blanks = 0;
             x += b->cut_left ? 0 : b->margin[LEFT];
             open_level(m, b, x, !b->cut_left);
+            b->first_piece = l->piece_count - 1;
             x += b->cut_left ? 0 : b->border[LEFT] + b->padding[LEFT];
             is_solid |= !b->cut_left && b->margin[LEFT] + b->border[LEFT] + b->padding[LEFT] != 0;
             text = NULL;
