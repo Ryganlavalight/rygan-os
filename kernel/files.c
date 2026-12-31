@@ -359,14 +359,11 @@ uint64_t files_size(uint64_t *count) {
 
 // Writes a file that starts with the first `kept` bytes of the old one, if there is one. All of it goes to a new place on
 // the disk before the list changes. So if RYGAN stops halfway, the old one is still there.
-static const char *put(const char *name, uint64_t kept, const char *text, size_t length, int must_be_new) {
-    HOLD(lock);
+static const char *put_anywhere(const char *name, uint64_t kept, const char *text, size_t length, int must_be_new) {
     if (!files)
         return why_not;
     if (!*name || is_folder(name))
         return "That isn't the name of a file.\n";
-    if (begins(name, OWN))
-        return NOT_YOURS;
     struct file *file = find(name), old = { 0 }, new = { 0 };
     if (file && must_be_new)
         return there_already;
@@ -396,6 +393,11 @@ static const char *put(const char *name, uint64_t kept, const char *text, size_t
     works = works && disk_write(new.start, data, sectors(new.size));
     memory_give_back(data);
     return works ? change(file, new) : failed();
+}
+
+static const char *put(const char *name, uint64_t kept, const char *text, size_t length, int must_be_new) {
+    HOLD(lock);
+    return begins(name, OWN) ? NOT_YOURS : put_anywhere(name, kept, text, length, must_be_new);
 }
 
 const char *file_add(const char *name, const char *text, size_t length) {
@@ -633,20 +635,65 @@ static volatile struct limine_executable_file_request start_request = {
     .id = LIMINE_EXECUTABLE_FILE_REQUEST_ID,
 };
 
-// Finds the file that starts one of the versions in the first sector, or returns NULL if there is no such version.
-static struct file *starter(int number) {
+// Finds the file that starts this version, or returns NULL if the disk doesn't have it.
+static struct file *starter(const char *version) {
     char name[NAME_ROOM] = OWN;
-    memcpy(name + strlen(name), first.versions[number].name, sizeof first.versions->name);
+    memcpy(name + strlen(name), version, strlen(version));
     memcpy(name + strlen(name), START, sizeof START);
     return find(name);
 }
 
+#define YOURS " (yours)"  // comes after the name of a version if it's one that you have built
+
+// Whether this file of RYGAN's belongs to a version that can start. One that you have built also needs the one that it's made
+// from, because that has its browser and its compiler.
+static int is_needed(const char *name) {
+    const char *folder = name + sizeof OWN - 1;
+    for (int i = 0; i < 2; i++) {
+        const char *version = first.versions[i].name;
+        size_t length = 0;
+        while (version[length] && version[length] == folder[length])
+            length++;
+        if (length && folder[length] == '/' && (!version[length] || same(version + length, YOURS)))
+            return 1;
+    }
+    return 0;
+}
+
+// Deletes the versions that can't start any more. If this folder has just come from a CD, it takes the place of an older one:
+// before RYGAN 2.9, all versions shared the folder compiler/. Your own files in there stay.
+static const char *clean_up(const char *new) {
+    const size_t length = strlen(new);
+    int found_some = 0;
+    for (struct file *file = files; file < files + FILES; file++) {
+        struct file *extra = begins(file->name, OWN) && !is_needed(file->name) ? file
+            : length && begins(file->name, new) && begins(file->name + length, "compiler/") ? find(file->name + length) : NULL;
+        if (extra) {
+            *extra->name = 0;
+            found_some = 1;
+        }
+    }
+    return found_some ? write_list() : NULL;
+}
+
+const char *file_start(const void *data, size_t size) {
+    _Static_assert(sizeof BASE YOURS <= sizeof first.versions->name, "The name of this version is too long");
+    HOLD(lock);
+    const char *problem = put_anywhere(OWN BASE YOURS START, 0, data, size, 0);
+    struct file *from_cd = starter(first.versions[ends_with(first.versions[0].name, YOURS)].name);
+    if (!problem && !write_first_sector(list_at, find(OWN BASE YOURS START), from_cd, first.cd))
+        problem = failed();
+    return problem ? problem : clean_up("");
+}
+
 // If there's another CD than the last time, this copies its version of RYGAN to the disk and makes it the one that starts. The
 // version before that stays, and an older one goes. Each step leaves a disk that still starts, in case the power goes off.
-// shortcut: for a moment there are three versions, 11 MB each. Delete the oldest one first if disks ever get too small for that
-static const char *update(int from_disk, uint8_t *data, size_t room) {
+// `running` is the name of the version that has started from the disk, or NULL.
+// shortcut: for a moment there are three versions, 12 MB each. Delete the oldest one first if disks ever get too small for that
+static const char *update(const char *running, uint8_t *data, size_t room) {
     HOLD(lock);
-    struct file *theirs = (struct file *)(data + room), *found = NULL, *newest = starter(0), *before = starter(1);
+    struct file *theirs = (struct file *)(data + room), *found = NULL;
+    struct file *newest = starter(first.versions[0].name), *before = starter(first.versions[1].name);
     if (!newest) {
         newest = before;
         before = NULL;
@@ -661,42 +708,26 @@ static const char *update(int from_disk, uint8_t *data, size_t room) {
             found = file;
     if (!found || first.cd == (uint32_t)found->changed)
         return NULL;
-    char folder[NAME_ROOM] = "", gone[NAME_ROOM] = "";
-    const size_t length = strlen(found->name) - sizeof START + 2;  // with the / at its end
-    memcpy(folder, found->name, length);
+    char folder[NAME_ROOM] = "";
+    memcpy(folder, found->name, strlen(found->name) - sizeof START + 2);  // with the / at its end
     const char *problem = copy_folder(folder, theirs, cd_start, data, room);
     if (problem)
         return problem;
 
-    struct file *const new = find(found->name), *const running = from_disk ? find(HOME "start") : NULL;
-    struct file *const kept = running && running != new ? running : newest != new ? newest : before;
-    struct file *const old = newest != new && newest != kept ? newest : before != new && before != kept ? before : NULL;
-    if (!write_first_sector(list_at, new, kept, found->changed))
-        return failed();
-    if (old)
-        memcpy(gone, old->name, strlen(old->name) - sizeof START + 2);
-    int found_some = 0;
-    for (struct file *file = files; file < files + FILES; file++) {
-        // Before RYGAN 2.9, all versions shared the folder compiler/. Your own files in there stay.
-        struct file *extra = *gone && begins(file->name, gone) ? file
-            : begins(file->name, folder) && begins(file->name + length, "compiler/") ? find(file->name + length) : NULL;
-        if (extra) {
-            *extra->name = 0;
-            found_some = 1;
-        }
-    }
-    return found_some ? write_list() : NULL;
+    struct file *const new = find(found->name), *const mine = running ? starter(running) : NULL;
+    struct file *const kept = mine && mine != new ? mine : newest != new ? newest : before;
+    return write_first_sector(list_at, new, kept, found->changed) ? clean_up(folder) : failed();
 }
 
 void files_update(void) {
     const struct limine_executable_file_response *answer = start_request.response;
-    const int from_disk = answer && answer->executable_file->path;
+    const char *running = answer ? answer->executable_file->path : NULL;
     const struct first_sector before = first;
     const size_t room = 64 * CD_SECTOR;
     if (!files)
         return;
     uint8_t *data = memory_take(room + LIST_SECTORS * SECTOR);
-    const char *problem = data ? update(from_disk, data, room) : no_memory;
+    const char *problem = data ? update(running, data, room) : no_memory;
     if (data)
         memory_give_back(data);
     if (problem) {
@@ -704,9 +735,9 @@ void files_update(void) {
         print(problem);
     } else if (memcmp(&first, &before, sizeof first)) {
         desktop_terminal();
-        print(from_disk ? "RYGAN restarts now, to start the version from the CD.\n"
+        print(running ? "RYGAN restarts now, to start the new version.\n"
             : "RYGAN " VERSION " is on the disk now, so it also starts without its CD.\n");
-        if (from_disk) {
+        if (running) {
             job_sleep(3 * TICKS_PER_SECOND);  // so you can read it
             reboot();
         }

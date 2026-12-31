@@ -179,8 +179,9 @@ $(TCC):
 # RYGAN for. {B} stands for the folder with all of that, which RYGAN tells it. Without that, it's the folder compiler, so Tiny C
 # runs in build/ to build its own library. The patch makes it name the line where something is missing, and not the next one
 # that has code in it.
+# For RYGAN's own kernel, there's also the encryption.
 PROGRAM_HEADERS := $(addprefix programs/,rygan.h ask.h calls.h colors.h)
-build/compiler/tcc: Makefile $(TCC) compiler/start.c compiler/tcc.patch $(PROGRAM_HEADERS)
+build/compiler/tcc: Makefile $(TCC) compiler/start.c compiler/tcc.patch $(PROGRAM_HEADERS) build/bearssl/bearssl.a
 	rm -rf build/tcc build/compiler
 	mkdir -p build/tcc build/compiler/lib
 	tar -xzf $(TCC) --strip-components=1 -C build/tcc
@@ -189,7 +190,8 @@ build/compiler/tcc: Makefile $(TCC) compiler/start.c compiler/tcc.patch $(PROGRA
 		--tccdir=compiler --sysincludepaths={B}/include --libpaths={B}/lib --crtprefix={B}/lib --elfinterp=none
 	$(MAKE) -C build/tcc tcc
 	cp -r /usr/include/x86_64-linux-musl build/compiler/include
-	cp build/tcc/include/*.h $(PROGRAM_HEADERS) build/compiler/include/
+	cp build/tcc/include/*.h $(PROGRAM_HEADERS) build/bearssl/inc/*.h build/compiler/include/
+	strip --strip-debug -o build/compiler/lib/bearssl.a build/bearssl/bearssl.a
 	for name in crt1.o crti.o crtn.o libc.a libm.a; do cp /usr/lib/x86_64-linux-musl/$$name build/compiler/lib/ || exit; done
 	musl-gcc -O2 -c -o build/compiler/lib/start.o compiler/start.c
 	cp build/tcc/tcc $@
@@ -209,11 +211,14 @@ build/bootloader/disk/start: Makefile $(wildcard bootloader/*) kernel/limine.h b
 	        -o build/bootloader/$$place/start bootloader/$$place.S bootloader/boot.S bootloader/main.c || exit; done
 	truncate -s 1440K build/bootloader/cd/start
 
-# A folder with all of this version, which RYGAN copies to its disk: how it starts, the browser and the compiler. The CD has it
-# as a disk in RYGAN's own format.
+# A folder with all of this version, which RYGAN copies to its disk: how it starts, the browser, the compiler and the kernel's
+# code. The CD has it as a disk in RYGAN's own format.
 build/files.img: files.py build/bootloader/disk/start build/compiler/tcc build/browser/cd/browser
+	rm -rf build/headers
+	mkdir build/headers
+	cp $(addprefix programs/,address.h calls.h colors.h) build/headers/
 	python3 files.py $@ rygan/$(VERSION)/compiler=build/compiler rygan/$(VERSION)=build/browser/cd \
-		rygan/$(VERSION)=build/bootloader/disk
+		rygan/$(VERSION)=build/bootloader/disk rygan/$(VERSION)/code/kernel=kernel rygan/$(VERSION)/code/programs=build/headers
 
 # The website for the store: all programs, and a list with what the first line of each one says about it.
 store: $(addprefix build/programs/,$(STORE))

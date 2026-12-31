@@ -1,12 +1,12 @@
 // The editor: shows a text file, lets you change it and saves it by itself. It starts with your notes, in the file "notes".
-// C code has colors, and F5 compiles and runs it. The editor also keeps the clipboard: the text that was copied last.
+// C code has colors, and F5 compiles and runs it, or builds RYGAN if it's a part of that. The editor also keeps the clipboard:
+// the text that was copied last.
 // shortcut: only one file at a time, open more windows when that's not enough
 #include "kernel.h"
 
 #define ROOM (64 << 10)  // the biggest file that fits, in bytes
 #define GUTTER 6         // how many columns at the left are for the line numbers, because compilers talk about those
 #define TAB 4            // a tab goes on to the next column that's a multiple of this
-#define BUTTON " Run (F5) "  // at the bottom right, if it's code
 #define WRONG 0x551111   // what's behind a line with a mistake
 
 struct text *editor_page;
@@ -198,16 +198,26 @@ static void set_note(size_t line, const char *what) {
     changed = 1;
 }
 
+// Whether this is RYGAN's own code, maybe from an older version. Those folders have numbers for names.
+static int is_rygan(void) {
+    return begins(name, CODES) && is_digit(name[sizeof CODES - 1]);
+}
+
+// The button at the bottom right, or an empty text if there is none.
+static const char *button(void) {
+    return is_rygan() ? " Build (F5) " : ends_with(name, ".c") ? " Run (F5) " : "";
+}
+
 // Compiles and runs the code by typing that in the terminal, like the Files app does it for programs.
 static void run(void) {
-    if (!ends_with(name, ".c")) {
+    if (!*button()) {
         set_note(0, "F5 runs C code. Give the file a name that ends with .c, like hello.c.");
     } else if (!compiles) {
         set_note(0, "");
         compiles = 1;
         keyboard_type((char[]){ KEY_ESCAPE, 0 });  // whatever is in the line there
-        keyboard_type("run ");
-        keyboard_type(name);
+        keyboard_type(is_rygan() ? "build" : "run ");
+        keyboard_type(is_rygan() ? "" : name);
         keyboard_type("\n");
     }
 }
@@ -298,8 +308,8 @@ void editor_click(size_t column, size_t row, int selects) {
     if (!selects)
         is_below = row >= editor_page->rows - 2;
     if (is_below) {
-        const int is_button = row == editor_page->rows - 1 && column >= editor_page->columns - strlen(BUTTON);
-        if (is_button && !selects && ends_with(name, ".c"))
+        const int is_button = row == editor_page->rows - 1 && column >= editor_page->columns - strlen(button());
+        if (is_button && !selects)
             run();
         return;
     }
@@ -373,11 +383,9 @@ void editor_show(void) {
     write(0, rows, note, RED);
     write(0, rows + 1, problem ? problem : compiles ? "Compiling..." : edits != saved ? "Saving..." : "Everything is saved.",
           problem ? WHITE : DIM);
-    if (ends_with(name, ".c")) {
-        editor_page->paper = DARK;  // like the buttons in the Files app
-        write(columns - strlen(BUTTON), rows + 1, BUTTON, WHITE);
-        editor_page->paper = BLACK;
-    }
+    editor_page->paper = DARK;  // like the buttons in the Files app
+    write(columns - strlen(button()), rows + 1, button(), WHITE);
+    editor_page->paper = BLACK;
     if (editor_page->cursor)
         text_move(editor_page, (row - first_row) * editor_page->columns + GUTTER + column);
 }

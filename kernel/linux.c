@@ -173,6 +173,17 @@ static struct open_file *file_of(struct program *p, uint64_t number) {
     return number < PROGRAM_FILES && *p->files[number].name ? &p->files[number] : NULL;
 }
 
+// A folder with /.. behind it leads back to where that folder is, so this takes out both.
+static void shorten(char *name) {
+    for (char *at = name, *start = name; *at;)
+        if (begins(at, "/../")) {
+            memmove(start, at + 4, strlen(at + 4) + 1);
+            at = start = name;
+        } else if (*at++ == '/') {
+            start = at;
+        }
+}
+
 // Copies a name out of the program's memory. Returns 0 if it's not in there, or too long for a file. All files are in the
 // folder / for the program, and that one has an empty name here.
 static int copy_name(struct program *p, char to[NAME_ROOM], uint64_t from) {
@@ -182,8 +193,10 @@ static int copy_name(struct program *p, char to[NAME_ROOM], uint64_t from) {
         if (!program_owns(p, from + i, 1))
             return 0;
         to[i] = ((const char *)from)[i];
-        if (!to[i])
+        if (!to[i]) {
+            shorten(to);
             return 1;
+        }
     }
     return 0;
 }

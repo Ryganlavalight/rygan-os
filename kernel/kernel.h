@@ -1,5 +1,6 @@
 // What the parts of the kernel offer each other.
 #pragma once
+#include <stdatomic.h>           // RYGAN's own compiler keeps __atomic_compare_exchange_n() in here
 #include <stddef.h>
 #include <stdint.h>
 #include "../programs/address.h"
@@ -10,7 +11,10 @@
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "2.9"
+#define VERSION "2.10"
+#ifndef BASE
+#define BASE VERSION             // the version from a CD that this one is made from. When RYGAN builds one, it says which
+#endif
 
 struct text;                     // see screen.c below
 struct connection;               // see tcp.c below
@@ -44,6 +48,9 @@ void clock_setting(char text[CLOCK_SETTING]);  // the time zone, the way that th
 void compiler_run(const char *files);  // turns C code into a program
 void compiler_try(const char *file, const char *typed);  // and starts it, too. If there's a mistake, the editor shows it
 void compiler_says(char c);      // for everything that the compiler prints
+#define CODES "code/"            // the folder with your own copy of RYGAN's code. Each version has a folder in there, too
+#define CODE CODES BASE "/"
+void compiler_build(void);       // turns that into a RYGAN, which starts from then on. The first time, it makes the copy
 
 // desktop.c
 const char *desktop_start(void); // from now on print() writes in a window. Returns why there is no desktop, or NULL
@@ -91,9 +98,9 @@ void filer_show(void);
 #define FILES     4096           // the most there can be
 #define NAME_ROOM 104            // for the name of a file with all its folders, and a 0 at the end
 #define SETTINGS  "settings/"    // the folder with what RYGAN remembers for itself
-#define OWN       "rygan/"       // the folder with RYGAN itself. Only an update changes something in there
+#define OWN       "rygan/"       // the folder with RYGAN itself. Only an update or compiler_build() changes something in there
 #define NOT_YOURS "That's a part of RYGAN itself, so it has to stay as it is.\n"
-#define HOME      OWN VERSION "/"  // each version has a folder of its own, with what starts it, its browser and its compiler
+#define HOME      OWN BASE "/"   // each version has a folder of its own, with what starts it, its browser, compiler and code
 struct item {                    // in a folder
     char name[NAME_ROOM];        // with a / at the end if it's a folder itself
     uint64_t size;
@@ -116,6 +123,8 @@ const char *folder_from_cd(const char *folder);  // makes it the same as on RYGA
 const char *file_of_rygan(const char *name, uint8_t **to, size_t *size);  // from the disk, or from the CD if it isn't there. It
                                  // goes straight into a block of memory
 const char *file_load(const char *name, void *to, size_t room, size_t *size);  // a file that isn't there counts as empty
+const char *file_start(const void *data, size_t size);  // from now on, this is the RYGAN that starts. The one from the last CD
+                                 // is number 2 in the menu
 extern volatile uint64_t file_changes;  // how many there have been
 uint64_t files_size(uint64_t *count);  // how many bytes all the files have together
 char small(char c);              // if it's a capital, this is the small letter
@@ -159,6 +168,9 @@ char *line_read(void);           // lets you type a line and change it, until yo
 void line_print_history(void);
 void line_suggest(const char *word);  // for shell_suggest(): this may be the whole word
 
+// main.c
+extern uint8_t stack[];          // the kernel's. Nothing is in its first page, and a full stack crashes RYGAN there
+
 // memory.c
 extern uint8_t *memory_window;   // the kernel sees all of the VM's memory from this address on
 extern size_t memory_total, memory_left;  // in bytes
@@ -168,6 +180,7 @@ void memory_print(void);         // how much there is and how much is free
 void *memory_take(size_t bytes); // a block filled with zeros, or NULL if there isn't enough left
 void memory_give_back(void *block);
 void *memory_device(uint64_t place, size_t bytes);  // makes a device's memory visible, or returns NULL
+void memory_hide(void *page);    // from now on, RYGAN crashes if it uses this page of its own
 void *memset(void *to, int value, size_t count);
 void *memcpy(void *to, const void *from, size_t count);
 void *memmove(void *to, const void *from, size_t count);  // the two may overlap

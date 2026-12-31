@@ -5,7 +5,6 @@ PHDRS
 {
     text   PT_LOAD FLAGS(5); /* read and run */
     rodata PT_LOAD FLAGS(4); /* read only */
-    stack  PT_LOAD FLAGS(6); /* read and write */
     data   PT_LOAD FLAGS(6); /* read and write */
 }
 
@@ -18,13 +17,6 @@ SECTIONS
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
     .rodata : { *(.rodata .rodata.*) } :rodata
-
-    /* The stack fills up from top to bottom. Nothing is in the page below it,
-       so a full stack crashes RYGAN instead of quietly overwriting other things. */
-    . = ALIGN(CONSTANT(MAXPAGESIZE));
-    stack_guard = .;
-    . += CONSTANT(MAXPAGESIZE);
-    .stack (NOLOAD) : { . += 64K; stack_top = .; } :stack
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
     .data : {

@@ -20,10 +20,10 @@ enum { PRESENT = 1, WRITE = 2, LARGE = 0x80 };
 #define FILE(name, path) \
     extern char file_##name[], size_##name[]; \
     asm(".pushsection .files, \"a\"\n .balign 8\n" \
-        "file_" #name ": .incbin \"" path "\"\n .set size_" #name ", . - file_" #name "\n .popsection");
+        ".globl file_" #name "\nfile_" #name ": .incbin \"" path "\"\n .set size_" #name ", . - file_" #name "\n .popsection");
 #define PROGRAM(name) FILE(name, "build/programs/" #name)
-FILE(rygan, "build/bootloader/rygan")
 PROGRAMS(PROGRAM)  // the Makefile has the list
+FILE(rygan, "build/bootloader/rygan")  // the last one, because the ones that RYGAN builds are bigger
 
 // Where disk.S has the entry of this version in its list, or 0 if RYGAN comes from the CD. The name is at its byte 8.
 extern uint16_t chosen;
@@ -105,9 +105,11 @@ static void add_region(uint64_t start, uint64_t end, uint64_t type) {
 
 _Noreturn void main64(void) {
     // RYGAN's file has several parts. Each one says where it goes, and whether RYGAN may change it or run code in it. The
-    // file leaves out the zeros at the end of a part.
+    // file leaves out the zeros at the end of a part. RYGAN's own compiler adds notes behind them that nobody needs.
     const Elf64_Ehdr *file = (void *)file_rygan;
     const Elf64_Phdr *parts = (void *)(file_rygan + file->e_phoff), *last = parts + file->e_phnum - 1;
+    while (last->p_type != PT_LOAD)
+        last--;
     next = (PLACE + last->p_vaddr - RYGAN + last->p_memsz + PAGE - 1) & -PAGE;
     tables = new_table();
     for (const Elf64_Phdr *part = parts; part <= last; part++) {
@@ -115,8 +117,8 @@ _Noreturn void main64(void) {
         for (uint64_t i = 0; i < part->p_memsz; i++)
             place[i] = i < part->p_filesz ? file_rygan[part->p_offset + i] : 0;
         uint64_t rules = (part->p_flags & PF_W ? WRITE : 0) | (part->p_flags & PF_X ? 0 : NO_CODE);
-        for (uint64_t i = 0; i < part->p_memsz; i += PAGE)
-            show(part->p_vaddr + i, (uint64_t)(place + i) | rules, 12);
+        for (uint64_t at = part->p_vaddr & -PAGE; at < part->p_vaddr + part->p_memsz; at += PAGE)
+            show(at, (PLACE + at - RYGAN) | rules, 12);
     }
 
     // The window has the screen in it, too. That's somewhere in the first 4 GB.

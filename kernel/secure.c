@@ -33,7 +33,7 @@ static void collect(uint64_t seed[48]) {
         seed[i] = cycles();
         if (c & 1 << 30) {
             uint64_t more;
-            asm volatile("rdrand %0" : "=r"(more) : : "cc");
+            asm volatile(".byte 0x48, 0x0f, 0xc7, 0xf0" : "=a"(more) : : "cc");  // rdrand %rax
             seed[i] ^= more;
         }
     }
