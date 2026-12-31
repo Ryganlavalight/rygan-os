@@ -18,8 +18,10 @@ uint32_t *svg_dots(struct node *svg, int w, int h);  // a file as a picture in t
 // fields.c
 enum { NO_FIELD, TEXT_FIELD, AREA_FIELD, CHECK_FIELD, RADIO_FIELD, BUTTON_FIELD, IMAGE_FIELD, FILE_FIELD, RANGE_FIELD, COLOR_FIELD, DATE_FIELD,
        CHOICE_FIELD, LIST_FIELD, BAR_FIELD };
+#define CHECK_SIZE 13            // of a box to check, if the page doesn't say it
 int field_kind(const struct node *n);
 struct box *field_box(struct node *n);      // for a field of a form, or NULL if it's a box like any other
+int is_check(const struct node *n);         // whether it's one to check
 int is_field_box(const struct box *b);      // whether it can be stretched, unlike a picture
 void field_lines(struct box *b);            // finds out where the text in it stands
 const char *field_label(const struct node *n);  // what's on a button

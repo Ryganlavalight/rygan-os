@@ -742,7 +742,15 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
         box = missing_picture(n);
     if (box && box->kind == REPLACED_BOX && !part && n->space == SVG)
         svg_size(n, &box->natural_w, &box->natural_h, &box->ratio);
-    const int is_made = box != NULL, never_inline = !part && (node_is(n, W_button) || node_is(n, W_fieldset));  // these always stay in one piece
+    const int is_made = box != NULL, with_parts = !part && !is_made && is_check(n);
+    const int never_inline = !part && (node_is(n, W_button) || node_is(n, W_fieldset) || with_parts);  // these always stay in one piece
+    if (with_parts && s->appearance != W_none && (s->width.kind == AUTO || s->height.kind == AUTO)) {
+        struct style *own = pool_take(&layout_pool, sizeof *own);
+        *own = *s;
+        own->width = s->width.kind == AUTO ? (struct length){ .px = CHECK_SIZE } : s->width;
+        own->height = s->height.kind == AUTO ? (struct length){ .px = CHECK_SIZE } : s->height;
+        s = own;
+    }
     const int is_like_cell = kind_of(s) >= ROWS_BOX && (is_made || never_inline);  // these can't be a part of a table
     if (!box)
         box = new_box(never_inline && (s->display == W_inline || is_like_cell) ? FLOW_BOX : kind_of(s), n, s);

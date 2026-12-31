@@ -1,0 +1,19 @@
+<!DOCTYPE html><html><head><meta charset=utf-8><style>body{margin:10px;font:16px Arial;background:#eee}
+.t{appearance:none;width:50px;height:30px;border-radius:999px;background:#d5d9e3;position:relative;margin:0}
+.t::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.t:checked{background:#34c759}.t:checked::after{left:23px}
+.c{appearance:none;width:1.2em;height:1.2em;border:2px solid #555;display:inline-grid;place-content:center;font:inherit}
+.c::before{content:"";width:.65em;height:.65em;background:red;transform:scale(0)}.c:checked::before{transform:scale(1)}
+.o{position:relative}.o::before{content:"";position:absolute;inset:-3px;border:2px solid blue}
+.x{appearance:none;font-size:20px}.x::before{content:"☐ "}.x:checked::before{content:"☑ "}
+.n{display:none}.r{appearance:none;border-radius:50%;width:16px;height:16px;border:1px solid #333;display:inline-flex;align-items:center;justify-content:center}.r:checked::after{content:"";width:8px;height:8px;border-radius:50%;background:#06c}
+.w::before{content:"no"}
+</style></head><body>
+<p>One <input type=checkbox class=t> <b>two</b> <input type=checkbox class=t checked> <b>three</b></p>
+<p>Boxes <input type=checkbox class=c> <b>a</b> <input type=checkbox class=c checked> <b>b</b></p>
+<p>Over it <input type=checkbox class=o> <b>a</b> <input type=checkbox class=o checked> <b>b</b> <input type=radio class=o checked> <b>c</b></p>
+<p>Text <input type=checkbox class=x> <b>a</b> <input type=checkbox class=x checked> <b>b</b></p>
+<p>Rounds <input type=radio name=q class=r> <b>a</b> <input type=radio name=q class=r checked> <b>b</b></p>
+<p>Not here <input class=w size=5> <b>a</b> <input type=submit class=w value=Go> <b>b</b> <textarea class=w rows=1 cols=5></textarea> <b>c</b> <select class=w><option>1</select> <b>d</b></p>
+<div style="display:flex;width:300px;align-items:center"><span style="flex:1">In a row</span><input type=checkbox class=t checked></div>
+</body></html>

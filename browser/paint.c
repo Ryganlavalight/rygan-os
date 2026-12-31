@@ -895,6 +895,8 @@ static void paint_inside(struct box *b, int phase) {
     const struct move before = moved;
     const int clips = box_clips(b);
     struct clip clip;
+    if (phase == LINES && b->node && !b->part && b->kind != REPLACED_BOX && is_check(b->node))
+        paint_content(b);        // its own parts come on top
     if (phase == LINES && b->kind == REPLACED_BOX) {
         paint_content(b);
         depth--;

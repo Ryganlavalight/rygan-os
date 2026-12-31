@@ -99,10 +99,19 @@ static float widest_option(const struct node *n, const struct style *s, float in
     return widest;
 }
 
+int is_check(const struct node *n) { return field_kind(n) == CHECK_FIELD || field_kind(n) == RADIO_FIELD; }
+
+// Boxes to check can have parts of their own, like the knob that makes one look like a switch.
+static int has_parts(const struct node *n) {
+    const struct style *const before = n->before_style, *const after = n->after_style;
+    return (before && before->has_content > 0 && before->display != W_none) || (after && after->has_content > 0 && after->display != W_none);
+}
+
 struct box *field_box(struct node *n) {
     const int kind = field_kind(n);
     const struct style *s = n->style;
-    if (kind == NO_FIELD || (kind == IMAGE_FIELD && picture_file(n) && picture_file(n)->state != MISSING))
+    if (kind == NO_FIELD || (kind == IMAGE_FIELD && picture_file(n) && picture_file(n)->state != MISSING)
+        || (is_check(n) && has_parts(n)))
         return NULL;
     font_sign(s->fonts, 'x');    // how big it is goes by its font, even as long as there are no letters in it
     const float line = line_height_of(s), usual_line = usual_line_height(s), letter = letter_width(s);
@@ -151,7 +160,7 @@ struct box *field_box(struct node *n) {
         break;
     }
     case CHECK_FIELD: case RADIO_FIELD:
-        b->natural_w = b->natural_h = s->appearance == W_none ? 0 : 13;
+        b->natural_w = b->natural_h = s->appearance == W_none ? 0 : CHECK_SIZE;
         break;
     case RANGE_FIELD:
         b->natural_w = 129;
@@ -176,7 +185,7 @@ void field_lines(struct box *b) {
     const int kind = kind_of_box(b);
     const struct style *s = b->style;
     if (kind == CHECK_FIELD || kind == RADIO_FIELD || kind == RANGE_FIELD || kind == BAR_FIELD)
-        b->base = b->h;
+        b->base = b->last_base = b->h;
     if (kind != TEXT_FIELD && kind != CHOICE_FIELD && kind != FILE_FIELD && kind != DATE_FIELD && kind != COLOR_FIELD)
         return;
     const float line = kind == TEXT_FIELD ? max2(line_height_of(s), usual_line_height(s)) : line_height_of(s), up = letters_up(s);

@@ -921,6 +921,8 @@ void layout(struct box *b, float w, float h, int h_counts, float around_w, float
     if (b->style->apart & APART_PLACES)
         b->base = b->last_base = NOTHING;
     center_inside(b);
+    if (b->style->appearance != W_none)
+        field_lines(b);          // a box to check that has parts of its own
     b->known.w = b->w = w, b->known.h = asked, b->known.h_counts = asked_counts, b->known.around_w = around_w, b->known.around_h = around_h;
     b->known.is_set = left_out == before;
     depth--;
