@@ -69,7 +69,7 @@ static void find_tables(const struct font *f, uint32_t table, const uint32_t *fe
             for (uint32_t j = 0; u32(f, name) == *wanted && j < u16(f, feature + 2); j++)
                 if (u16(f, feature + 4 + 2 * j) < count)
                     used[u16(f, feature + 4 + 2 * j)] |= 1 + (*wanted >> 24 == 'r');
-        page_steps(1);
+        page_steps(1 + u16(f, feature + 2) / 8);
     }
     for (uint32_t i = 0; i < count; i++) {
         const uint32_t lookup = lookups + u16(f, lookups + 2 + 2 * i);
@@ -125,7 +125,7 @@ static void count_letters_in(const struct font *f, struct pairs *p) {
                     if (letters > p->most[must][glyph] && letters <= MOST_JOINED)
                         p->most[must][glyph] = letters;
             }
-            page_steps(1 + (set != 0));
+            page_steps(1 + (set ? u16(f, set) : 0));
         }
     }
 }
@@ -200,6 +200,7 @@ float pairs_kern(const struct font *f, int left, int right) {
         return known->by;
     float by = 0;
     int done = -1;
+    page_steps(p->closer.count);
     for (size_t i = 0; i < p->closer.count; i++)
         if (p->closer.items[i].number != done && is_pair(f, p->closer.items[i].at, left, right, &by))
             done = p->closer.items[i].number;

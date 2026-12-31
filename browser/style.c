@@ -7,6 +7,38 @@
 int page_age;
 float root_font_size = 16;
 
+// Many parts look the same, and styles are big. So what's the same is only kept once. Sizes are multiples of 4.
+struct kept { struct kept *next; uint64_t hash; size_t size; char data[]; };
+static struct kept *all_kept[1 << 12];
+
+static void forget_kept(void) { memset(all_kept, 0, sizeof all_kept); }
+
+void styles_empty(void) {
+    pool_empty(&style_pool);
+    forget_kept();
+}
+
+static uint64_t mix(uint64_t hash, uint64_t more) { return hash = (hash ^ more) * 0x9e3779b97f4a7c15, hash ^ hash >> 32; }
+
+const void *style_keep(const void *data, size_t size) {
+    uint64_t hash = size, eight;
+    uint32_t four;
+    for (size_t i = 0; i + 8 <= size; i += 8)
+        hash = mix(hash, (memcpy(&eight, (const char *)data + i, 8), eight));
+    if (size & 4)
+        hash = mix(hash, (memcpy(&four, (const char *)data + size - 4, 4), four));
+    struct kept **place = &all_kept[hash % (sizeof all_kept / sizeof *all_kept)], *k = *place;
+    while (k && (k->hash != hash || k->size != size || memcmp(k->data, data, size)))
+        k = k->next;
+    if (!k) {
+        k = pool_take(&style_pool, sizeof *k + size);
+        *k = (struct kept){ *place, hash, size };
+        memcpy(k->data, data, size);
+        *place = k;
+    }
+    return k->data;
+}
+
 // Names like --color, and what they stand for in a part of the page. Parts inside of it have them, too.
 struct variables {
     const struct variables *around;
@@ -79,12 +111,11 @@ static int replace_variables(const struct variables *v, struct tokens t, token_l
 }
 
 static struct tokens keep_tokens(token_list *list) {
-    struct token *kept = pool_take(&style_pool, (list->count + 1) * sizeof *kept);
-    if (list->count)
-        memcpy(kept, list->items, list->count * sizeof *kept);
-    struct tokens tokens = { kept, kept + list->count };
-    free(list->items);
+    struct tokens tokens = { list->items, list->items + list->count };
     css_match(&tokens);
+    const struct token *kept = style_keep(list->items, list->count * sizeof *kept);
+    tokens = (struct tokens){ kept, kept + list->count };
+    free(list->items);
     return tokens;
 }
 
@@ -454,12 +485,9 @@ static int read_families(struct tokens *t, struct making *m) {
         if (count < 31)
             names[count++] = name;
     }
-    if (!count)
-        return 0;
-    word *kept = pool_take(&style_pool, (count + 1) * sizeof *kept);
-    memcpy(kept, names, count * sizeof *kept);
-    m->style->families = kept;
-    return 1;
+    names[count] = 0;
+    m->style->families = count ? style_keep(names, (count + 1) * sizeof *names) : m->style->families;
+    return count > 0;
 }
 
 static int is_mono(const struct style *s) {  // the usual size of these is smaller, unless another font is asked for, too
@@ -562,7 +590,7 @@ static int keep_line_height(struct making *m, const struct style *before) {
 }
 
 static int read_axes(struct tokens *t, const struct axis **axes, int *count, int is_feature) {  // those can be on, which is 1, or off
-    struct axis *list = pool_take(&style_pool, (t->end - t->at) * sizeof *list + 1);
+    struct axis list[64];
     int found = 0, wants_more = 0;
     while (t->at < t->end && t->at->kind == STRING && t->at->length == 4) {
         const uint8_t *name = (const uint8_t *)t->at++->text;
@@ -574,6 +602,8 @@ static int read_axes(struct tokens *t, const struct axis **axes, int *count, int
         int place = 0;           // in the order of their names, and the last one of the same name counts
         while (place < found && list[place].name < new.name)
             place++;
+        if (found == 64)
+            return 0;
         if (place == found || list[place].name != new.name)
             memmove(&list[place + 1], &list[place], (found++ - place) * sizeof *list);
         list[place] = new;
@@ -584,7 +614,7 @@ static int read_axes(struct tokens *t, const struct axis **axes, int *count, int
     }
     if (!found && t->at < t->end && t->at->kind == NAME && t->at->name == W_normal)
         t->at++;
-    *axes = found ? list : NULL;
+    *axes = found ? style_keep(list, found * sizeof *list) : NULL;
     *count = found;
     return t->at == t->end && !wants_more;
 }
@@ -643,19 +673,20 @@ static int read_display(struct tokens *t, struct making *m) {
     return 1;
 }
 
-static int read_shadows(struct tokens *t, struct making *m, struct shadow **result) {
-    struct shadow *first = NULL, **last = &first;
+static int read_shadows(struct tokens *t, struct making *m, const struct shadow **result) {
+    struct shadow all[32] = { 0 };
+    int found = 0;
+    *result = NULL;
     if (t->at < t->end && t->at->kind == NAME && t->at->name == W_none) {
         t->at++;
-        *result = NULL;
         return 1;
     }
     while (t->at < t->end) {
         struct tokens one = css_split(t, ',');
-        struct shadow *s = pool_take(&style_pool, sizeof *s);
+        struct shadow *s = &all[found < 32 ? found++ : 31];
         float *sizes[] = { &s->x, &s->y, &s->blur, &s->spread };
         int count = 0, has_color = 0;
-        s->color = CURRENT;
+        *s = (struct shadow){ .color = CURRENT };
         while (one.at < one.end) {
             if (one.at->kind == NAME && one.at->name == W_inset) {
                 s->inside = 1;
@@ -670,11 +701,21 @@ static int read_shadows(struct tokens *t, struct making *m, struct shadow **resu
         }
         if (count < 2 || s->blur < 0)
             return 0;
-        *last = s;
-        last = &s->next;
     }
-    *result = first;
-    return first != NULL;
+    for (int i = found; i--;) {
+        all[i].next = *result;
+        *result = style_keep(&all[i], sizeof *all);
+    }
+    return found > 0;
+}
+
+static const struct shadow *with_colors(const struct shadow *shadow, const struct style *s) {
+    if (!shadow)
+        return NULL;
+    struct shadow new = *shadow;
+    new.color = real_color(new.color, s);
+    new.next = with_colors(new.next, s);
+    return style_keep(&new, sizeof new);
 }
 
 static int read_turns(struct tokens *t, struct making *m, const struct turn **result, int *result_count) {
@@ -784,9 +825,7 @@ static int read_turns(struct tokens *t, struct making *m, const struct turn **re
             turns[count++] = turn;
         read_mark(t, ',');
     }
-    struct turn *kept = pool_take(&style_pool, count * sizeof *kept + 1);
-    memcpy(kept, turns, count * sizeof *kept);
-    *result = kept;
+    *result = style_keep(turns, count * sizeof *turns);
     *result_count = count;
     return 1;
 }
@@ -822,9 +861,7 @@ static int read_filters(struct tokens *t, struct making *m) {
             return 0;
         }
     }
-    struct filter *kept = pool_take(&style_pool, count * sizeof *kept + 1);
-    memcpy(kept, filters, count * sizeof *kept);
-    m->style->filters = kept;
+    m->style->filters = style_keep(filters, count * sizeof *filters);
     m->style->filter_count = count;
     return 1;
 }
@@ -858,12 +895,6 @@ static int read_picture_size(struct tokens *t, struct making *m, struct picture_
         return 0;
     read_length(t, &m->context, CAN_AUTO | NOT_NEGATIVE, &size->high);
     return 1;
-}
-
-static void *keep(const void *items, size_t size) {
-    void *kept = pool_take(&style_pool, size + 1);
-    memcpy(kept, items, size);
-    return kept;
 }
 
 static int read_layers(struct tokens *t, struct making *m, word property) {
@@ -902,7 +933,7 @@ static int read_layers(struct tokens *t, struct making *m, word property) {
     if (!count)
         return 0;
     switch (property) {
-#define KEEP(name, list, member, number) case name: s->member = keep(list, count * sizeof *list); s->number = count; break
+#define KEEP(name, list, member, number) case name: s->member = style_keep(list, count * sizeof *list); s->number = count; break
         KEEP(W_background_image, images, images, image_count);
         KEEP(W_background_position, positions, positions, position_count);
         KEEP(W_background_size, sizes, sizes, size_count);
@@ -911,16 +942,16 @@ static int read_layers(struct tokens *t, struct making *m, word property) {
         KEEP(W_background_clip, words, clips, clip_count);
         KEEP(W_background_origin, words, origins, origin_count);
     case W_mask_image:
-        s->mask = images->kind ? keep(images, sizeof *images) : NULL;
+        s->mask = images->kind ? style_keep(images, sizeof *images) : NULL;
         break;
     case W_mask_position:
-        s->mask_position = keep(positions, sizeof *positions);
+        s->mask_position = style_keep(positions, sizeof *positions);
         break;
     case W_mask_size:
-        s->mask_size = keep(sizes, sizeof *sizes);
+        s->mask_size = style_keep(sizes, sizeof *sizes);
         break;
     default:
-        s->mask_repeat = keep(repeats, sizeof *repeats);
+        s->mask_repeat = style_keep(repeats, sizeof *repeats);
     }
     return 1;
 }
@@ -973,23 +1004,23 @@ static int read_background(struct tokens *t, struct making *m, int is_mask) {
     if (!count)
         return 0;
     if (is_mask) {
-        s->mask = images->kind ? keep(images, sizeof *images) : NULL;
-        s->mask_position = keep(positions, sizeof *positions);
-        s->mask_size = keep(sizes, sizeof *sizes);
-        s->mask_repeat = keep(repeats, sizeof *repeats);
+        s->mask = images->kind ? style_keep(images, sizeof *images) : NULL;
+        s->mask_position = style_keep(positions, sizeof *positions);
+        s->mask_size = style_keep(sizes, sizeof *sizes);
+        s->mask_repeat = style_keep(repeats, sizeof *repeats);
         return 1;
     }
     s->background_color = color;
     s->image_count = s->position_count = s->size_count = s->repeat_count = s->clip_count = s->origin_count = s->attachment_count = count;
     if (count == 1 && !images->kind)
         s->image_count = 0;
-    s->images = keep(images, count * sizeof *images);
-    s->positions = keep(positions, count * sizeof *positions);
-    s->sizes = keep(sizes, count * sizeof *sizes);
-    s->image_repeats = keep(repeats, count * sizeof *repeats);
-    s->clips = keep(clips, count * sizeof *clips);
-    s->origins = keep(origins, count * sizeof *origins);
-    s->attachments = keep(fixed, count * sizeof *fixed);
+    s->images = style_keep(images, count * sizeof *images);
+    s->positions = style_keep(positions, count * sizeof *positions);
+    s->sizes = style_keep(sizes, count * sizeof *sizes);
+    s->image_repeats = style_keep(repeats, count * sizeof *repeats);
+    s->clips = style_keep(clips, count * sizeof *clips);
+    s->origins = style_keep(origins, count * sizeof *origins);
+    s->attachments = style_keep(fixed, count * sizeof *fixed);
     return 1;
 }
 
@@ -1008,7 +1039,7 @@ static int read_position_side(struct tokens *t, struct making *m, int vertical) 
         else
             positions[count].x = p.x;
     }
-    s->positions = keep(positions, count * sizeof *positions);
+    s->positions = style_keep(positions, count * sizeof *positions);
     s->position_count = count;
     return count > 0;
 }
@@ -1056,7 +1087,7 @@ static void read_line_names(struct tokens *t, struct track_reader *r) {
 
 static int read_tracks(struct tokens *t, struct making *m, const struct tracks **result) {
     struct track_reader r = { 0 };
-    struct tracks *tracks = pool_take(&style_pool, sizeof *tracks);
+    struct tracks tracks = { 0 };
     int good = 1;
     if (t->at < t->end && t->at->kind == NAME && t->at->name == W_none) {
         t->at++;
@@ -1065,8 +1096,8 @@ static int read_tracks(struct tokens *t, struct making *m, const struct tracks *
     }
     if (t->at < t->end && t->at->kind == NAME && t->at->name == W_subgrid) {
         t->at = t->end;
-        tracks->subgrid = 1;
-        *result = tracks;
+        tracks.subgrid = 1;
+        *result = style_keep(&tracks, sizeof tracks);
         return 1;
     }
     while (good && t->at < t->end) {
@@ -1096,9 +1127,9 @@ static int read_tracks(struct tokens *t, struct making *m, const struct tracks *
                 }
             }
             if (fill && good) {
-                tracks->again_from = start;
-                tracks->again_count = r.items.count - start;
-                tracks->again_fit = times.at->name == W_auto_fit;
+                tracks.again_from = start;
+                tracks.again_count = r.items.count - start;
+                tracks.again_fit = times.at->name == W_auto_fit;
             }
             continue;
         }
@@ -1108,15 +1139,15 @@ static int read_tracks(struct tokens *t, struct making *m, const struct tracks *
             ADD(&r.items) = track;
     }
     if (good) {
-        tracks->count = r.items.count;
-        tracks->name_count = r.names.count;
-        tracks->items = r.items.count ? keep(r.items.items, r.items.count * sizeof *tracks->items) : NULL;
-        tracks->names = r.names.count ? keep(r.names.items, r.names.count * sizeof *tracks->names) : NULL;
-        *result = tracks;
+        tracks.count = r.items.count;
+        tracks.name_count = r.names.count;
+        tracks.items = r.items.count ? style_keep(r.items.items, r.items.count * sizeof *tracks.items) : NULL;
+        tracks.names = r.names.count ? style_keep(r.names.items, r.names.count * sizeof *tracks.names) : NULL;
+        *result = style_keep(&tracks, sizeof tracks);
     }
     free(r.items.items);
     free(r.names.items);
-    return good && tracks->count;
+    return good && tracks.count;
 }
 
 static int read_areas(struct tokens *t, struct making *m) {
@@ -1145,9 +1176,8 @@ static int read_areas(struct tokens *t, struct making *m) {
         columns = count;
     }
     if (good && rows) {
-        struct areas *areas = pool_take(&style_pool, sizeof *areas);
-        *areas = (struct areas){ keep(names.items, names.count * sizeof(word)), columns, rows };
-        m->style->areas = areas;
+        const struct areas areas = { style_keep(names.items, names.count * sizeof *names.items), columns, rows };
+        m->style->areas = style_keep(&areas, sizeof areas);
     }
     free(names.items);
     return good && rows;
@@ -1188,12 +1218,10 @@ static int read_grid_template(struct tokens *t, struct making *m) {
     struct tokens names = keep_tokens(&strings);
     good = good && read_areas(&names, m) && (t->at >= t->end || read_tracks(t, m, &columns));
     if (good) {
-        struct tracks *kept = pool_take(&style_pool, sizeof *kept);
-        kept->items = keep(r.items.items, r.items.count * sizeof *kept->items);
-        kept->count = r.items.count;
-        kept->names = r.names.count ? keep(r.names.items, r.names.count * sizeof *kept->names) : NULL;
-        kept->name_count = r.names.count;
-        s->grid_rows = kept;
+        const struct tracks tracks = { .items = style_keep(r.items.items, r.items.count * sizeof *tracks.items), .count = r.items.count,
+                                       .names = r.names.count ? style_keep(r.names.items, r.names.count * sizeof *tracks.names) : NULL,
+                                       .name_count = r.names.count };
+        s->grid_rows = style_keep(&tracks, sizeof tracks);
         s->grid_columns = columns;
     }
     free(r.items.items);
@@ -1343,7 +1371,7 @@ static int read_counts(struct tokens *t, struct making *m, int usual, const stru
         if (count < 16)
             counts[count++] = (struct counts){ name, number };
     }
-    *result = keep(counts, count * sizeof *counts);
+    *result = style_keep(counts, count * sizeof *counts);
     *result_count = count;
     return count > 0;
 }
@@ -1498,21 +1526,6 @@ static int read_ratio(struct tokens *t, struct making *m) {
     return 1;
 }
 
-// Lists that are the same are only kept once, so that the styles they're in can be the same, too.
-static struct { const void *items; size_t size; } kept[256];
-static const void *keep_list(const void *items, size_t size) {
-    uint32_t hash = 0;
-    for (size_t i = 0; i < size / sizeof(uint32_t); i++)
-        hash = (hash ^ ((const uint32_t *)items)[i]) * 0x9e3779b1, hash ^= hash >> 15;
-    typeof(*kept) *place = &kept[hash % (sizeof kept / sizeof *kept)];
-    if (place->size != size || memcmp(place->items, items, size)) {
-        void *copy = pool_take(&style_pool, size);
-        place->items = memcpy(copy, items, size);
-        place->size = size;
-    }
-    return place->items;
-}
-
 enum { MOST_MOTIONS = 32 };
 float motion_time(const float *list, int count, int i, float usual) { return count ? list[i % count] : usual; }
 
@@ -1535,7 +1548,7 @@ static int read_times(struct tokens *t, const float **list, int *count) {  // al
         found++;
     }
     t->at = t->end;
-    *list = keep_list(times, found * sizeof *times);
+    *list = style_keep(times, found * sizeof *times);
     *count = found;
     return 1;
 }
@@ -1553,7 +1566,7 @@ static int read_names(struct tokens *t, struct motions *m, int is_act) {
             names[found++] = name_of_motion(one.at, is_act);
     }
     t->at = t->end;
-    m->names = keep_list(names, found * sizeof *names);
+    m->names = style_keep(names, found * sizeof *names);
     m->name_count = found;
     return found > 0;
 }
@@ -1589,8 +1602,8 @@ static int read_motions(struct tokens *t, struct motions *m, int is_act, int *st
         }
     }
     t->at = t->end;
-    *m = (struct motions){ keep_list(names, found * sizeof *names), keep_list(times[0], found * sizeof(float)), keep_list(times[1], found * sizeof(float)),
-                           is_act ? keep_list(times[2], found * sizeof(float)) : NULL, found, found, found, is_act ? found : 0 };
+    *m = (struct motions){ style_keep(names, found * sizeof *names), style_keep(times[0], found * sizeof(float)), style_keep(times[1], found * sizeof(float)),
+                           is_act ? style_keep(times[2], found * sizeof(float)) : NULL, found, found, found, is_act ? found : 0 };
     return found > 0;
 }
 
@@ -1733,7 +1746,7 @@ static int read_dashes(struct tokens *t, struct making *m) {
     for (int i = 0; count % 2 && i < count; i++)  // an odd number of them goes twice
         dashes[count + i] = dashes[i];
     count *= count % 2 ? 2 : 1;
-    m->style->dashes = keep(dashes, count * sizeof *dashes);
+    m->style->dashes = style_keep(dashes, count * sizeof *dashes);
     m->style->dash_count = count;
     return count > 0;
 }
@@ -1848,13 +1861,13 @@ static int read_property(struct making *m, word property, struct tokens *t) {
             return 0;
         read_length(t, c, 0, &turn.y);
         t->at = t->end;
-        s->own_translate = keep(&turn, sizeof turn);
+        s->own_translate = style_keep(&turn, sizeof turn);
         return 1;
     case W_rotate:
         turn.kind = W_rotate;
         if (!read_word(t, CHOICES(W_none), &w) && !read_angle(t, c, &turn.a))
             return 0;
-        s->own_rotate = turn.a ? keep(&turn, sizeof turn) : NULL;
+        s->own_rotate = turn.a ? style_keep(&turn, sizeof turn) : NULL;
         return 1;
     case W_scale:
         turn.kind = W_scale;
@@ -1873,7 +1886,7 @@ static int read_property(struct making *m, word property, struct tokens *t) {
         else
             read_number(t, c, &turn.b);
         t->at = t->end;
-        s->own_scale = keep(&turn, sizeof turn);
+        s->own_scale = style_keep(&turn, sizeof turn);
         return 1;
     case W_transform_origin:
         if (!read_position(t, c, &s->turn_origin))
@@ -2181,7 +2194,12 @@ static struct variables *new_variables(const struct variables *around, int count
     if (count > 8)
         for (room = 32; room < count * 2;)
             room *= 2;
-    struct variables *v = pool_take(&style_pool, sizeof *v + (room ? room : count) * sizeof *v->items);
+    static LIST(char) place;     // the same one each time
+    struct variables *v;
+    const size_t size = sizeof *v + (room ? room : count) * sizeof *v->items;
+    while (place.room < size)
+        place.count = place.room, ADD(&place) = 0;
+    v = memset(place.items, 0, size);
     v->around = around;
     v->room = room;
     return v;
@@ -2254,7 +2272,7 @@ static void set_variables(struct making *m, const struct source *sources, int co
         different |= v->name && (!before || before->known != v->known || !same_tokens(before->value, v->value));
     }
     if (different)
-        m->style->variables = all;
+        m->style->variables = style_keep(all, sizeof *all + slots * sizeof *all->items);
 }
 
 // Attributes that say how something looks, from the time before style sheets. They become styles.
@@ -2564,10 +2582,8 @@ static void finish(struct making *m, int is_root) {
     s->column_rule_color = real_color(s->column_rule_color, s);
     s->stop_color = real_color(s->stop_color, s);
     s->line_color = real_color(s->line_color, s);
-    for (struct shadow *shadow = s->shadow; shadow; shadow = shadow->next)
-        shadow->color = real_color(shadow->color, s);
-    for (struct shadow *shadow = s->text_shadow; shadow; shadow = shadow->next)
-        shadow->color = real_color(shadow->color, s);
+    s->shadow = with_colors(s->shadow, s);
+    s->text_shadow = with_colors(s->text_shadow, s);
     s->opacity = s->opacity < 0 ? 0 : s->opacity > 1 ? 1 : s->opacity;
     if (s->text_align == W_match_parent || s->text_align == W__webkit_match_parent)
         s->text_align = m->parent->text_align;
@@ -2577,32 +2593,12 @@ static void finish(struct making *m, int is_root) {
     if (leaves || s->floats != W_none || s->display == W_inline_block || s->display == W_inline_flex || s->display == W_inline_table || s->display == W_inline_grid)
         s->underlines = NULL;
     if (s->line_more) {
-        struct underline *u = pool_take(&style_pool, sizeof *u);
-        *u = (struct underline){ s->line_more, s->line_style, s->line_color, s->line_size, s->line_offset, m->node, s->underlines };
-        s->underlines = u;
+        const struct underline new = { s->line_more, s->line_style, s->line_color, s->font_size, s->line_size, s->line_offset, s->fonts, s->underlines };
+        s->underlines = style_keep(&new, sizeof new);
     }
 }
 
-// Most parts look exactly like another one. Those share a style, because it's big.
-static struct style *shared[1 << 12];
-
-static void forget_shared(void) {
-    memset(shared, 0, sizeof shared);
-    memset(kept, 0, sizeof kept);
-}
-
-static struct style *share_style(const struct style *s) {
-    uint64_t hash = 0, words[sizeof *s / 8];
-    memcpy(words, s, sizeof words);
-    for (size_t i = 0; i < sizeof words / 8; i++)
-        hash = (hash ^ words[i]) * 0x9e3779b97f4a7c15, hash ^= hash >> 32;
-    struct style **place = &shared[hash % (sizeof shared / sizeof *shared)];
-    if (!*place || memcmp(*place, s, sizeof *s)) {
-        *place = pool_take(&style_pool, sizeof *s);
-        **place = *s;
-    }
-    return *place;
-}
+static struct style *share_style(const struct style *s) { return (struct style *)style_keep(s, sizeof *s); }
 
 struct style *style_anonymous(const struct style *around, word display) {
     struct style *s = pool_take(&layout_pool, sizeof *s);
@@ -2766,7 +2762,7 @@ void style_page(struct page *page) {
     struct pool never_painted = { 0 };
     *(old_styles.blocks ? &never_painted : &old_styles) = style_pool;
     style_pool = (struct pool){ 0 };
-    forget_shared();
+    forget_kept();
     page_age = page->age;
     root_font_size = 16;
     if (!usual_style.fonts)
@@ -2786,7 +2782,7 @@ static struct { struct pool styles; float font_size; int age; } waiting;
 static int FLEETING is_waiting;
 
 static void go_back_to_page(void) {
-    forget_shared();
+    forget_kept();
     root_font_size = waiting.font_size;
     page_age = waiting.age;
     css_aside(NULL);
@@ -2817,7 +2813,7 @@ void style_drawing(struct node *svg) {
     }
     css_aside(css_scope_of(sheets.items, sheets.count));  // it stays as long as the page
     free(sheets.items);
-    forget_shared();
+    forget_kept();
     root_font_size = 16;
     page_age = MODERN;
     style_part(svg, &usual_style);

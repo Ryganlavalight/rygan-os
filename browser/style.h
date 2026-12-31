@@ -6,6 +6,7 @@
 struct length {                  // like 10px, 50% or calc(100% - 10px)
     enum { FIXED, AUTO, NONE, MIN_CONTENT, MAX_CONTENT, FIT_CONTENT, STRETCH, SUM } kind;
     float px, part;              // a fixed size, and how much of the space around it: 0.5 is half of that
+    int no_gap;                  // always 0. A gap could have anything in it, and then two that are the same look different
     const struct sum *sum;
 };
 float length_of(struct length length, float whole);  // NOTHING if it's not a size, or if it needs the whole and that's NOTHING
@@ -22,7 +23,7 @@ struct gradient {
     int circle;
     word reach;                  // how big a round one is, like W_farthest_corner, or 0 if it has a size
     struct length wide, high, x, y;
-    struct gradient_stop *stops;
+    const struct gradient_stop *stops;
     int count;
 };
 struct image {
@@ -36,27 +37,27 @@ struct position { struct length x, y; };
 struct picture_size { word fit; struct length wide, high; };  // W_cover, W_contain or 0
 struct repeats { word x, y; };   // W_repeat, W_no_repeat, W_space or W_round
 
-struct shadow { float x, y, blur, spread; uint32_t color; int inside; struct shadow *next; };
+struct shadow { float x, y, blur, spread; uint32_t color; int inside; const struct shadow *next; };
 struct turn {                    // one step of a transform
     word kind;                   // W_translate, W_scale, W_rotate, W_skew or W_matrix
     struct length x, y;
     float a, b, c, d;
 };
-struct filter { word kind; float amount; struct shadow *shadow; };
-struct underline { word line, style; uint32_t color; struct length size, offset; const struct node *from; struct underline *next; };
+struct filter { word kind; float amount; const struct shadow *shadow; };
+struct underline { word line, style; uint32_t color; float font_size; struct length size, offset; const struct fonts *fonts; const struct underline *next; };
 
 struct track {                   // a column or a row of a grid
     struct length least, most;
     float share;                 // like 1fr, or 0
 };
 struct tracks {
-    struct track *items;
+    const struct track *items;
     int count, again_from, again_count;  // some are repeated as often as they fit
     int again_fit;                       // and the empty ones disappear
-    struct line_name { word name; int line; } *names;
+    const struct line_name { word name; int line; } *names;
     int name_count, subgrid;
 };
-struct areas { word *names; int columns, rows; };
+struct areas { const word *names; int columns, rows; };
 struct grid_line { int number, span; word name; };  // all of them are 0 for auto
 
 struct motions {                 // changes or animations, and how many seconds they take. If there are less of these than names, they start over
@@ -99,8 +100,8 @@ struct style {
     struct image list_image;
     const struct token *quotes;
     int quote_count;
-    struct shadow *text_shadow;
-    struct underline *underlines;  // from all parts around it
+    const struct shadow *text_shadow;
+    const struct underline *underlines;  // from all parts around it
     const struct variables *variables;
     int dark;                    // its form fields and so on are dark
     struct ink fill, stroke;
@@ -139,7 +140,7 @@ struct style {
     const struct repeats *image_repeats, *mask_repeat;
     const word *clips, *origins, *attachments;
     int image_count, position_count, size_count, repeat_count, clip_count, origin_count, attachment_count;
-    struct shadow *shadow;
+    const struct shadow *shadow;
     const struct turn *turns;
     int turn_count;
     const struct turn *own_translate, *own_rotate, *own_scale;
@@ -195,6 +196,7 @@ int style_try(word property, struct tokens value, struct style *style);  // retu
 int style_with_font(struct tokens value, struct style *style);           // the same for one like "bold 12px Arial", with its letters
 int length_parts(struct length length, float *px, float *part);  // for writing it down. Returns 0 if it isn't just a sum of both
 
+const void *style_keep(const void *data, size_t size);  // for what styles point to. What's the same is only kept once
 static inline uint32_t real_color(uint32_t color, const struct style *s) { return color == CURRENT ? s->color : color; }
 
 const struct style *style_plain(const struct style *around);  // of something in there that no rule is for
@@ -211,6 +213,7 @@ float font_up(const struct font *font, float size);        // the same for a fon
 float font_down(const struct font *font, float size);
 void style_again(struct node *top);                     // the same with a new state, like when the mouse is on it
 void style_rescue(void);                                // after a page has failed
+void styles_empty(void);
 void style_forget(struct node *node);                   // it isn't on the page any more
 void style_attributes_changed(struct node *node);       // so what they say about its look has to be read again
 const struct node *picture_sizes(const struct node *n);  // in picture.c: the part of the page that says how big this picture is

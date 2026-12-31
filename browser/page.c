@@ -189,7 +189,7 @@ static void close_page(void) {
     page_above.count = 0;
     made = NULL;
     layout_forget();
-    pool_empty(&style_pool);
+    styles_empty();
     pool_empty(&drawing_pool);
     nodes_forget();
     css_forget();

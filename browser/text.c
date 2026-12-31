@@ -102,13 +102,12 @@ static void line_piece(float from, float to, float y, float high, word style, ui
 
 static void text_lines(const struct box *b, const struct piece *p, float x, float base, float end, int through) {
     for (const struct underline *u = p->box->style->underlines; u; u = u->next) {
-        const struct style *s = u->from && u->from->style ? u->from->style : p->box->style;
         const uint32_t color = paint_text_as ? paint_text_as : u->color;
-        float high = length_of(u->size, s->font_size);
-        high = max2(1, floorf(high == NOTHING ? s->font_size / 10 : high));
-        const float offset = length_of(u->offset, s->font_size), up = letters_up(s);
+        float high = length_of(u->size, u->font_size);
+        high = max2(1, floorf(high == NOTHING ? u->font_size / 10 : high));
+        const float offset = length_of(u->offset, u->font_size), up = font_up(u->fonts->first, u->font_size);
         if (!through && u->line & 1) {
-            const float thick = max2(1, s->font_size / 10), y = floorf(base + (offset == NOTHING ? max2(1, ceilf(thick / 2)) : offset) + 0.5f);
+            const float thick = max2(1, u->font_size / 10), y = floorf(base + (offset == NOTHING ? max2(1, ceilf(thick / 2)) : offset) + 0.5f);
             struct gap gaps[200];
             const int count = u->style == W_wavy ? 0 : find_gaps(b, p, x, floorf(base + 0.5f), y, y + high, gaps, 200);
             float from = x;

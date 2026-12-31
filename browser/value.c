@@ -88,16 +88,13 @@ static float angle_of(word unit) {
 struct sum {
     enum { JUST_NUMBER, SIZE_, PLUS, TIMES, LEAST, MOST, BETWEEN, ROUND_ } kind;
     float number, part;
+    int no_gap;                  // like in struct length
     const struct sum *items[4];
     const struct sum *next;      // more of them
 };
 
 #define MOST_DOTS 33554432.0f  // for "infinity". Bigger numbers wouldn't be exact
-static const struct sum *new_sum(struct sum sum) {
-    struct sum *s = pool_take(&style_pool, sizeof *s);
-    *s = sum;
-    return s;
-}
+static const struct sum *new_sum(struct sum sum) { return style_keep(&sum, sizeof sum); }
 
 static float worth(const struct sum *s, float whole) {
     float a, b;
@@ -887,15 +884,14 @@ static int read_stops(struct tokens *in, const struct context *c, struct gradien
     }
     if (good && stops.count) {
         g->count = stops.count;
-        g->stops = pool_take(&style_pool, stops.count * sizeof *g->stops);
-        memcpy(g->stops, stops.items, stops.count * sizeof *g->stops);
+        g->stops = style_keep(stops.items, stops.count * sizeof *g->stops);
     }
     free(stops.items);
     return good && g->count;
 }
 
 static int read_gradient(struct tokens *t, const struct context *c, struct image *image) {
-    struct gradient *g = pool_take(&style_pool, sizeof *g);
+    struct gradient new, *g = memset(&new, 0, sizeof new);
     const word name = t->at->name;
     struct tokens in = enter(t), rest = in, first = css_split(&rest, ',');
     int taken = 0;
@@ -969,7 +965,7 @@ static int read_gradient(struct tokens *t, const struct context *c, struct image
         return 0;
     if (!read_stops(taken ? &rest : &in, c, g))
         return 0;
-    *image = (struct image){ .kind = FROM_GRADIENT, .gradient = g };
+    *image = (struct image){ .kind = FROM_GRADIENT, .gradient = style_keep(g, sizeof *g) };
     return 1;
 }
 
