@@ -2,7 +2,7 @@
 # Boots RYGAN with a small website on this computer, and looks at it with RYGAN's browser.
 . ./test-tools.sh
 python3 -c '
-import base64, gzip, http.server, struct, time, zlib
+import base64, gzip, http.server, json, struct, time, zlib
 
 def part(name, data):
     return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
@@ -46,6 +46,16 @@ pages = {
     "/login": """<title>Log in</title><form method=post><input name=user autofocus><p><input name=password type=password><p><select name=for>
         <option>Today<option value=always>All days</select><p><label><input type=checkbox name=sure>Sure</label><p><button name=go>Go</button></form>""",
     "/again": "<title>Second try</title>",
+    "/scripts": """<title>Scripts</title><style>button, input { position: fixed; left: 100px; top: 100px; width: 200px; height: 50px }
+        input { top: 200px }</style><button>Click</button><input><script>
+        document.querySelector("button").onclick = event => document.title = `Clicked at ${event.offsetX > 0}`;
+        document.querySelector("input").oninput = event => document.title = `Typed ${event.target.value}`;
+        document.cookie = "mine=1";
+        fetch("/ask", { method: "PUT", headers: { "X-Word": "very" }, body: "fine" }).then(answer => answer.json()).then(all => {
+            localStorage.visits = Number(localStorage.visits || 0) + 1;
+            document.title = `Visit ${localStorage.visits} is ${all.word} with ${all.cookie}`;
+        });</script>""",
+    "/endless": "<title>Endless page</title><script>for (;;);</script>",
     "/busy": "<title>Busy page</title>" + "<div style=float:right>x" * 200000,
 }
 
@@ -93,6 +103,9 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.answer(200, "image/svg+xml", svg)
         else:
             self.answer(404, "text/html", b"<title>Not here</title>")
+    def do_PUT(self):
+        word = self.headers["X-Word"] + " " + self.rfile.read(int(self.headers["Content-Length"])).decode()
+        self.answer(200, "application/json", json.dumps({"word": word, "cookie": self.headers["Cookie"]}).encode())
     def do_POST(self):
         data, host = self.rfile.read(int(self.headers["Content-Length"])), "http://" + self.headers["Host"]
         if (data, self.headers["Origin"]) == (b"user=Ada+B&password=p%2Fw&for=always&sure=on&go=", host):
@@ -152,6 +165,9 @@ free() {
         letters "Ada X" && press backspace && letters "B" && press tab && letters "p/w" && press tab a tab spc ret && saw 1 "^Hello Ada$" &&
         click 1260 12 && sleep 0.5 && line "browse $site/home" && saw 2 "^Hello Ada$" && click 1260 12 && sleep 0.5 &&
         line "delete settings/cookies" && line "browse $site/home" && saw 2 "^Who are you$" &&
+        line "$site/scripts" && saw 1 "^Visit 1 is very fine with mine=1$" && click 200 180 && saw 1 "^Clicked at true$" &&
+        click 200 280 && letters "hi" && saw 1 "^Typed hi$" && line "$site/endless" && saw 1 "^Endless page$" && sleep 11 &&
+        line "$site/scripts" && saw 1 "^Visit 2 is very fine with mine=1$" &&
         line "$site/busy" && sleep 3 && click 1260 12 && sleep 0.5 && app 4 && saw 3 "^Browser$" && click 1260 12 && sleep 0.5 &&
         line "mem" && sleep 1 && line "uptime" && saw 1 "running for" && free > "$log.5"
     echo quit 2> /dev/null
@@ -162,4 +178,4 @@ if ! grep -q "running for" "$log" || grep -q "WRONG" "$log" || ! cmp "$log.4" "$
     cat "$log" "$log.2"
     exit 1
 fi
-echo "RYGAN's browser shows pages with styles, pictures and menus, logs in to a website, and nasty pages can't break it."
+echo "RYGAN's browser shows pages with styles, pictures and menus, runs scripts, logs in to a website, and nasty pages can't break it."
