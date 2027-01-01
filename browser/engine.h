@@ -1,5 +1,6 @@
 // The JavaScript engine: QuickJS, and what a browser needs on top of it. See script.c for when scripts run.
 #pragma once
+#include <time.h>
 #include "base.h"
 #define CONFIG_TEMPORAL_INTL     // dates, numbers and words in all languages
 #include "quickjs.h"
@@ -37,6 +38,10 @@ int engine_inherits(JSContext *ctx, JSValueConst object, JSAtom name);  // wheth
 int engine_set(JSContext *ctx, JSValueConst object, JSAtom name, JSValueConst value, JSValueConst receiver, int flags);  // sets it like in any other object
 int engine_found(JSContext *ctx, JSPropertyDescriptor *to, JSValue value);  // returns 0 if it's undefined
 int engine_numbers(JSContext *ctx, JSPropertyEnum **names, uint32_t *count, uint32_t wanted);  // 0, 1, 2 and so on
+
+// In zones.c
+void zones_start(void);                                      // before the first script runs
+struct tm *local_time(const time_t *when, struct tm *time);  // only fills in how many seconds it's ahead of UTC here
 
 // In modules.c. These take the names that modules have for each other, like "./tools.js", and the script that has them.
 char *module_address(JSContext *ctx, const char *from, const char *name);  // from js_malloc(), or NULL with an exception

@@ -27,14 +27,18 @@ struct zone {
     char name[12];
     int minutes;                  // how far it's ahead of UTC in winter
     const struct summer *summer;  // NULL if the clocks never change there
+    char official[20];            // what web pages call it
 };
 static const struct zone zones[] = {
-    { "hawaii", -600, NULL }, { "alaska", -540, &america }, { "pacific", -480, &america }, { "arizona", -420, NULL },
-    { "mountain", -420, &america }, { "central", -360, &america }, { "eastern", -300, &america },
-    { "atlantic", -240, &america }, { "brazil", -180, NULL }, { "utc", 0, NULL }, { "london", 0, &europe },
-    { "paris", 60, &europe }, { "athens", 120, &europe }, { "moscow", 180, NULL }, { "dubai", 240, NULL },
-    { "india", 330, NULL }, { "bangkok", 420, NULL }, { "china", 480, NULL }, { "japan", 540, NULL },
-    { "sydney", 600, &australia }, { "auckland", 720, &new_zealand },
+    { "hawaii", -600, NULL, "Pacific/Honolulu" }, { "alaska", -540, &america, "America/Anchorage" },
+    { "pacific", -480, &america, "America/Los_Angeles" }, { "arizona", -420, NULL, "America/Phoenix" },
+    { "mountain", -420, &america, "America/Denver" }, { "central", -360, &america, "America/Chicago" },
+    { "eastern", -300, &america, "America/New_York" }, { "atlantic", -240, &america, "America/Halifax" },
+    { "brazil", -180, NULL, "America/Sao_Paulo" }, { "utc", 0, NULL, "UTC" }, { "london", 0, &europe, "Europe/London" },
+    { "paris", 60, &europe, "Europe/Paris" }, { "athens", 120, &europe, "Europe/Athens" },
+    { "moscow", 180, NULL, "Europe/Moscow" }, { "dubai", 240, NULL, "Asia/Dubai" }, { "india", 330, NULL, "Asia/Kolkata" },
+    { "bangkok", 420, NULL, "Asia/Bangkok" }, { "china", 480, NULL, "Asia/Shanghai" }, { "japan", 540, NULL, "Asia/Tokyo" },
+    { "sydney", 600, &australia, "Australia/Sydney" }, { "auckland", 720, &new_zealand, "Pacific/Auckland" },
 };
 #define ZONES (sizeof zones / sizeof *zones)
 
@@ -260,15 +264,22 @@ void clock_set_zone(const char *name) {
     }
 }
 
-void clock_setting(char text[CLOCK_SETTING]) {
-    int64_t utc = utc_now();
-    int ahead = here ? minutes_ahead(here, utc) : 0, minutes = ahead < 0 ? -ahead : ahead;
-    memcpy(text, "TZ=RYGAN+00:00", CLOCK_SETTING);
-    text[8] = ahead > 0 ? '-' : '+';  // they count how far UTC is ahead, not how far you are
-    text[9] += minutes / 600;
-    text[10] += minutes / 60 % 10;
-    text[12] += minutes % 60 / 10;
-    text[13] += minutes % 10;
+// The browser gets TZ=America/Chicago, because it knows all places with their summer time, or TZ=-05:45. All others get what the
+// C library understands, like TZ=RYGAN+05:45, and that counts how far UTC is ahead, not how far you are.
+void clock_setting(char text[CLOCK_SETTING], int is_browser) {
+    const int ahead = here ? minutes_ahead(here, utc_now()) : 0, minutes = ahead < 0 ? -ahead : ahead;
+    const char *official = here ? here->official : "UTC";
+    memcpy(text, "TZ=RYGAN", 8);
+    text += is_browser ? 3 : 8;
+    if (is_browser && *official) {
+        memcpy(text, official, strlen(official) + 1);
+        return;
+    }
+    memcpy(text, (is_browser ? ahead < 0 : ahead > 0) ? "-00:00" : "+00:00", 7);
+    text[1] += minutes / 600;
+    text[2] += minutes / 60 % 10;
+    text[4] += minutes % 60 / 10;
+    text[5] += minutes % 10;
 }
 
 void clock_print_calendar(const char *month_name, int year) {

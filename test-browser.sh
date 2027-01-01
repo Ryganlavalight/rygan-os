@@ -75,6 +75,9 @@ pages = {
         const field = document.querySelector("input");
         field.oncancel = () => document.title = "Nothing chosen";
         field.onchange = async () => document.title = `Chose ${field.files[0].name} with ${(await field.files[0].text()).trim()}`;</script>""",
+    "/clock": """<title>Clock</title><script>
+        const july = new Date(Date.UTC(2027, 6, 1, 12)), at = timeZone => july.toLocaleTimeString("en-US", { timeZone });
+        document.title = `At ${july.getHours()}, it is ${at()} here and ${at("Asia/Tokyo")} in Tokyo`;</script>""",
     "/endless": "<title>Endless page</title><script>for (;;);</script>",
     "/busy": "<title>Busy page</title>" + "<div style=float:right>x" * 200000,
 }
@@ -190,7 +193,8 @@ free() {
 {
     saw 1 "^Network: on" && saw 1 "^Type help" && sleep 2 && app 4 && saw 1 "^Browser$" && click 1260 12 && sleep 0.5 &&
         app 1 && line "mem" && saw 1 "MB, .*MB free.$" && free > "$log.4" &&
-        line "browse $site" && saw 1 "^First páge$" && line "$site" && saw 2 "^First páge$" && sleep 1 &&
+        line "timezone central" && line "browse $site/clock" && saw 1 "^At 7, it is 7:00:00.*AM here and 9:00:00.*PM in Tokyo$" &&
+        click 1260 12 && sleep 0.5 && line "browse $site" && saw 1 "^First páge$" && line "$site" && saw 2 "^First páge$" && sleep 1 &&
         dot 150 306 110 && dot 300 306 001 && dot 450 306 100 && dot 600 306 011 && dot 780 270 101 && dot 720 330 000 &&
         mouse 150 480 false && dot 280 470 010 && mouse 5 5 false && dot 280 470 001 &&
         dot 1100 480 111 && click 410 465 && dot 1100 480 110 &&

@@ -1,6 +1,7 @@
 // The JavaScript engine: QuickJS, by Fabrice Bellard and Charlie Gordon. It's in one file with what only works from inside of it.
 #define _GNU_SOURCE
 #define CONFIG_TEMPORAL_INTL
+#define localtime_r local_time   // in zones.c, which also knows when your clocks change
 #include "quickjs.c"
 #define is_digit is_a_digit      // QuickJS has another one with this name
 #include "engine.h"
@@ -62,6 +63,7 @@ JSRuntime *engine_new(void) {
     nothing = NULL;
     memset(hidden, 0, sizeof hidden);
     init_list_head(&waiting);
+    zones_start();
     if (rt)
         JS_SetModuleLoaderFunc2(rt, find_address, load, NULL, NULL);
     return rt;

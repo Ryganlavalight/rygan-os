@@ -11,7 +11,7 @@
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "3.1"
+#define VERSION "3.1.1"
 #ifdef BASE                      // the version from a CD that this one is made from. When RYGAN builds one, it says which
 #define IS_YOURS 1
 #else
@@ -43,8 +43,8 @@ void clock_set_zone(const char *name);  // prints them all if the name is empty
 const char *clock_zone(size_t number);  // the name of this time zone, or NULL after the last one
 uint64_t clock_now(void);        // how many seconds it is since 1970 in UTC, like Linux counts them
 uint64_t clock_of(int year, int month, int day);  // the same for the start of any day from then on
-#define CLOCK_SETTING 15
-void clock_setting(char text[CLOCK_SETTING]);  // the time zone, the way that the C library of standard programs wants it
+#define CLOCK_SETTING 24
+void clock_setting(char text[CLOCK_SETTING], int is_browser);  // the time zone, for standard programs
 
 // compiler.c
 void compiler_run(const char *files);  // turns C code into a program

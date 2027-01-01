@@ -74,7 +74,7 @@ const char *linux_load(struct program *p, uint64_t *code, uint64_t *stack) {
     // they are.
     char *text = (char *)PROGRAM_TOP - sizeof p->name - sizeof p->words, *word = text + strlen(p->name) + 1;
     char *zone = text - CLOCK_SETTING;
-    clock_setting(zone);
+    clock_setting(zone, p->is_browser);
     memcpy(text, p->name, strlen(p->name));
     memcpy(word, p->words, sizeof p->words);
     uint64_t *random = (uint64_t *)((uint64_t)zone / 16 * 16) - 2, places[1 + WORDS_ROOM / 2], count = 0;

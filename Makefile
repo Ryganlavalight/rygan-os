@@ -188,11 +188,13 @@ $(EMOJIS):
 	curl -fL -o $@ https://registry.npmjs.org/twemoji-colr-font/-/$(notdir $@)
 	echo "$(EMOJIS_SHA256)  $@" | sha256sum -c -
 
-# What runs the scripts of web pages: QuickJS, with what the browser needs from inside of it.
+# What runs the scripts of web pages: QuickJS, with what the browser needs from inside of it. Pages can also ask for the time zone
+# EST, and not only for names like America/New_York, so it has to look for them in its list.
 build/engine/engine.a: Makefile $(QUICKJS) browser/engine.c browser/engine.h
 	rm -rf build/engine
 	mkdir -p build/engine/objects
 	tar -xzf $(QUICKJS) --strip-components=1 -C build/engine
+	sed -i 's/^    return has_slash;$$/    return ti_tz_can_be_named(str);/' build/engine/intl/datetimeformat.c
 	cd build/engine/objects && ls ../../../browser/engine.c ../libregexp.c ../libunicode.c ../cutils.c ../dtoa.c ../intl/*.c ../temporal/*.c | \
 		xargs -P 4 -n 1 musl-gcc -O2 -w -D_GNU_SOURCE '-DCONFIG_VERSION="$(QUICKJS_VERSION)"' -DCONFIG_TEMPORAL_INTL -isystem .. -c
 	ar rcs $@ build/engine/objects/*.o
