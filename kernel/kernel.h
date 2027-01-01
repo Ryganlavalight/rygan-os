@@ -11,7 +11,7 @@
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "3.3.1"
+#define VERSION "4.0"
 #ifdef BASE                      // the version from a CD that this one is made from. When RYGAN builds one, it says which
 #define IS_YOURS 1
 #else
