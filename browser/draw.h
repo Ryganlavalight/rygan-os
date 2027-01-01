@@ -42,10 +42,11 @@ void shape_stroke(struct shape *to, const struct shape *from, const struct strok
 // How much of each dot something covers: 0 is nothing, and 255 is all of it.
 // What's inside of a shape: SIMPLE is the fastest, for shapes whose lines never lie on or across each other.
 enum filling { SIMPLE, EVEN_ODD, NOT_ZERO };
-struct mask { struct dots at; uint8_t *cover; };
+struct mask { struct dots at; uint8_t *cover; uint64_t what; };  // the last one is for the notes below
 struct mask mask_of(const struct shape *shape, struct matrix matrix, enum filling filling, struct dots limit);  // the cover is NULL
                                  // if it's empty. Free it later
 void mask_blur(struct mask *mask, float across, float down);  // makes it bigger, too
+int blur_reach(float by);        // by how much
 
 // draw.c. Everything is drawn into a layer: the window, or one that's put into it later.
 // Colors are 0xAARRGGBB. In the dots of layers and pictures, the colors are already multiplied by alpha.
@@ -56,9 +57,27 @@ struct layer {
     struct mask *mask;           // and only so much, or NULL
     float fade;                  // for everything that's drawn: 1 is all of it, and 0 is nothing
     word blend;                  // how that and what's here already become one color, or 0 if it just covers it
+    int is_mirrored;             // a blur takes what's around it from the inside, like in a mirror. Otherwise there's nothing
+    size_t first;                // the first note about something in it
     struct layer *below;
 };
 extern struct layer *layer;      // where everything goes now
+
+// Everything can be written down instead of being drawn: where it would go, and a number that's another one if it looks different. Comparing
+// that with the last time shows which parts of the window have to be painted again. Then layers have no dots, and masks only say what they are.
+struct note { struct dots at; uint64_t what; };
+typedef LIST(struct note) note_list;
+extern note_list *draw_notes;    // NULL: it gets drawn
+uint64_t layer_what(const struct layer *layer);  // all notes about it become this number. 0 if it was drawn
+void layer_join(const struct layer *layer, uint64_t more);  // they become one note
+struct mask mask_noted(struct dots at, uint64_t what);
+#define WHAT(hash, type, ...) hash_more(hash, (type[]){ __VA_ARGS__ }, sizeof (type[]){ __VA_ARGS__ })
+#define MOST_PARTS 8
+struct parts { struct dots items[MOST_PARTS]; int count; };  // of the window
+void parts_add(struct parts *parts, struct dots at);  // makes the others bigger if there are too many
+int parts_join(struct parts *parts, struct dots at);  // makes one part out of all that touch this place, and the place itself. Returns 0 if
+                                 // that's how it was before
+void notes_compare(const note_list *old, const note_list *new, struct parts *parts);  // adds all that's different
 
 struct paint {
     enum { PLAIN, LINEAR, RADIAL, CONIC, PICTURE } kind;
@@ -69,6 +88,7 @@ struct paint {
     float first, last;           // the shades only go from here to there
     int repeats, reflects;       // the gradient starts again after its end
     const uint32_t *dots;        // for pictures
+    uint64_t what;               // which one that is, for the notes
     int wide, high;
     int repeats_x, repeats_y;
     float step_x, step_y;        // the distance from one to the next, if it repeats
@@ -79,6 +99,7 @@ struct paint plain(uint32_t color);
 void layer_start(struct layer *new, struct dots at);          // full of nothing. `at` should only be as big as what can be seen
 void layer_end(float alpha, const struct matrix *matrix);     // puts it into the one below. The matrix is NULL if it stays there
 void layer_end_masked(float alpha, const struct mask *mask);
+void layer_cut(struct layer *layer, const struct mask *mask);  // only leaves so much of it. The mask is as big as the layer
 struct clip { struct dots clip; struct mask *mask; };
 struct clip clip_to(struct area area, const float radii[8]);  // returns what it was before. Radii can be NULL
 struct clip clip_to_mask(struct mask mask);                   // takes the mask over

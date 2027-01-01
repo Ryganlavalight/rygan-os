@@ -212,6 +212,7 @@ static void close_page(void) {
     scripts_stop();
     uploads_forget();
     pictures_close();
+    glass_forget();
     fonts_forget();
     filters_forget();
     for (struct file *f = now.files; f; f = f->next) {

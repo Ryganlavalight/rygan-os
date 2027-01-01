@@ -186,11 +186,7 @@ static void text_shadows(const struct box *b, const struct piece *p, float x, fl
         layer_start(&letters, at);
         paint_all_as(0xff000000, b, p, x, base, stand, end, limit);
         layer = letters.below;
-        struct mask mask = { at, malloc((size_t)at.wide * at.high) };
-        if (!mask.cover)
-            page_failed("There isn't enough memory for that.");
-        for (size_t k = 0; k < (size_t)at.wide * at.high; k++)
-            mask.cover[k] = letters.dots[k] >> 24;
+        struct mask mask = mask_of_layer(&letters, 0);
         free(letters.dots);
         mask_blur(&mask, i->blur / 2, i->blur / 2);
         mask.at.x += roundf(i->x), mask.at.y += roundf(i->y);
@@ -307,8 +303,8 @@ void paint_marker(const struct box *b, struct move move) {
         paint_letters(s, m->text, m->length, edge - (is_right ? 0 : text_width(s, m->text, m->length)), base, real_color(s->text_fill, s));
     } else if (m->kind == MARK_IMAGE) {
         const struct dots at = dots_of((struct area){ edge + (is_right ? 7 : -m->w - 7), base - m->h, m->w, m->h });
-        const struct paint paint = { .kind = PICTURE, .alpha = 1, .dots = picture_dots(m->image, at.wide, at.high), .wide = at.wide, .high = at.high,
-                                     .from_window = { 1, 0, 0, 1, -at.x, -at.y } };
+        struct paint paint = picture_paint(m->image, at.wide, at.high);
+        paint.from_window = (struct matrix){ 1, 0, 0, 1, -at.x, -at.y };
         if (paint.dots)
             draw_area(at, NULL, &paint);
     } else {

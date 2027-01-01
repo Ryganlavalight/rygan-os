@@ -353,7 +353,7 @@ static int pattern_of(const struct node *p, struct area box, struct matrix m, st
     layer = tile.below;
     depth--;
     const struct matrix back = matrix_back(matrix_then((struct matrix){ area.wide / wide, 0, 0, area.high / high, area.x, area.y }, m));
-    *paint = (struct paint){ .kind = PICTURE, .alpha = 1, .dots = tile.dots, .wide = wide, .high = high, .from_window = back, .repeats_x = 1, .repeats_y = 1,
+    *paint = (struct paint){ .kind = PICTURE, .alpha = 1, .dots = tile.dots, .what = layer_what(&tile), .wide = wide, .high = high, .from_window = back, .repeats_x = 1, .repeats_y = 1,
                              .step_x = wide, .step_y = high };
     return 1;
 }
@@ -661,7 +661,7 @@ static void draw_picture(const struct node *n, struct matrix m, struct sight in)
     const int is_free = !ratio || (way && strstr(way, "none"));
     const float new_w = is_free ? wide : w * by, new_h = is_free ? high : h * by;
     const int dots_w = roundf(new_w * scale), dots_h = roundf(new_h * scale);
-    struct paint paint = { .kind = PICTURE, .alpha = 1, .dots = picture_dots(file, dots_w, dots_h), .wide = dots_w, .high = dots_h };
+    struct paint paint = picture_paint(file, dots_w, dots_h);
     if (!paint.dots)
         return;
     const float x = svg_amount(n, W_x, in.w, 0) + (wide - new_w) / 2, y = svg_amount(n, W_y, in.h, 0) + (high - new_h) / 2;

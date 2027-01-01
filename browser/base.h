@@ -60,6 +60,8 @@ extern struct pool layout_pool;  // until everything on the page gets a new plac
 void *list_grow(void *items, size_t *count, size_t *room, size_t size);  // makes room for one more, and returns its place
 #define LIST(type) struct { type *items; size_t count, room; }
 
+uint64_t hash_more(uint64_t hash, const void *data, size_t size);  // a number for all that data and what came before it. Another one means other data
+
 // Every name has a number, so that comparing two of them is quick. The ones in words.h have constants, like W_div.
 typedef uint32_t word;
 enum {

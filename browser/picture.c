@@ -389,7 +389,7 @@ static uint32_t *read_dots(const struct file *f, int *w, int *h) {
     return right;
 }
 
-const uint32_t *picture_dots(struct file *f, int w, int h) {
+static const uint32_t *picture_dots(struct file *f, int w, int h) {
     struct picture *p = open_picture(f);
     if (!p || w <= 0 || h <= 0 || (size_t)w * h * 4 > MOST_DOTS)
         return NULL;
@@ -424,4 +424,11 @@ const uint32_t *picture_dots(struct file *f, int w, int h) {
     p->dots_h = h;
     dots_size += (size_t)w * h * 4;
     return dots;
+}
+
+struct paint picture_paint(struct file *f, int w, int h) {
+    static const uint32_t some;
+    const struct picture *p = open_picture(f);
+    const uint32_t *dots = !draw_notes ? picture_dots(f, w, h) : p && w > 0 && h > 0 ? &some : NULL;
+    return (struct paint){ .kind = PICTURE, .alpha = 1, .dots = dots, .what = (uintptr_t)f, .wide = w, .high = h };
 }

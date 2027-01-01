@@ -31,7 +31,7 @@ FUNCTION(give_focus) {           // to a part or null, and whether there's a lin
     n = n && page_first_field(n) ? page_first_field(n) : n;
     if (n && !page_can_focus(n))
         return JS_FALSE;
-    news |= page_focus(n, JS_ToBool(ctx, argv[1])) & (PAINT | FIELD | PLACES);
+    news |= page_focus(n, JS_ToBool(ctx, argv[1])) & (PAINT | PLACES);
     return JS_NewBool(ctx, now.focused == n);
 }
 

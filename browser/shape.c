@@ -306,9 +306,17 @@ static int higher(const void *a, const void *b) {
 }
 
 static void add_edge(float *row, int wide, float xa, float xb, float d) {
-    xa = xa < 0 ? 0 : xa > wide ? wide : xa;
-    xb = xb < 0 ? 0 : xb > wide ? wide : xb;
-    const float left = xa < xb ? xa : xb, right = xa < xb ? xb : xa;
+    float left = xa < xb ? xa : xb, right = xa < xb ? xb : xa;
+    if (right <= 0 || left >= wide) {  // that's outside, and what's right of it covers the whole row, or nothing of it
+        row[0] += right <= 0 ? d : 0;
+        return;
+    }
+    if (left < 0) {
+        const float outside = d * left / (left - right);
+        row[0] += outside, d -= outside, left = 0;
+    }
+    if (right > wide)
+        d *= (wide - left) / (right - left), right = wide;
     const int first = left, last = ceilf(right);
     if (last <= first + 1) {
         const float middle = (left + right) / 2 - first;
@@ -402,18 +410,24 @@ struct mask mask_of(const struct shape *shape, struct matrix m, enum filling fil
                 continue;
             left = min2(left, min2(ax, bx)), right = max2(right, max2(ax, bx));
             top = min2(top, min2(ay, by)), bottom = max2(bottom, max2(ay, by));
-            if (ay != by)
+            if (ay != by && !draw_notes)
                 ADD(&edges) = ay < by ? (struct edge){ ax, ay, by, (bx - ax) / (by - ay), 1 }
                                       : (struct edge){ bx, by, ay, (ax - bx) / (ay - by), -1 };
         }
     }
-    if (edges.count && right > left) {
+    if (bottom > top && right > left) {
         const int x = floorf(left), y = floorf(top);
         mask.at = dots_both(limit, (struct dots){ x, y, (int)ceilf(right) - x, (int)ceilf(bottom) - y });
     }
     if (!mask.at.wide || !mask.at.high) {
         free(edges.items);
         return mask;
+    }
+    if (draw_notes) {
+        uint64_t what = hash_more(hash_more(filling, &m, sizeof m), shape->points.items, shape->points.count * sizeof *shape->points.items);
+        for (size_t i = 0; i < shape->parts.count; i++)
+            what = WHAT(what, uint64_t, shape->parts.items[i].start);
+        return mask_noted(mask.at, what);
     }
     qsort(edges.items, edges.count, sizeof *edges.items, higher);
     const int wide = mask.at.wide;
@@ -497,20 +511,27 @@ static void blur_rows(const uint8_t *from, uint8_t *to, int wide, int high, int 
     }
 }
 
-// Nobody can tell that a strong blur was made from a smaller picture, and it's many times faster.
+// How far something gets when it's blurred.
+int blur_reach(float by) {
+    const int shift = by >= 32 ? 3 : by >= 16 ? 2 : by >= 8 ? 1 : 0, size = (int)(by / (1 << shift) * 3 * sqrtf(2 * (float)M_PI) / 4 + 0.5f) | 1;
+    return size < 2 ? 0 : ((size / 2 * 3 + 2) << shift) - 1;
+}
+
+// Nobody can tell that a strong blur was made from a smaller picture, and it's many times faster. Its squares are always in the same places
+// of the window, so that a part of the picture looks like all of it.
 static void blur_small(struct mask *mask, float across, float down, int shift) {
     const struct dots old = mask->at;
-    const int by = 1 << shift;
-    struct mask small = { { 0, 0, (old.wide + by - 1) >> shift, (old.high + by - 1) >> shift }, NULL };
+    const int by = 1 << shift, left = old.x & (by - 1), top = old.y & (by - 1);
+    struct mask small = { .at = { 0, 0, (left + old.wide + by - 1) >> shift, (top + old.high + by - 1) >> shift } };
     uint32_t *sums = calloc((size_t)small.at.wide * small.at.high, sizeof *sums);
     small.cover = malloc((size_t)small.at.wide * small.at.high);
     if (!sums || !small.cover)
         page_failed("There isn't enough memory for that.");
     for (int y = 0; y < old.high; y++) {
         const uint8_t *from = mask->cover + (size_t)y * old.wide;
-        uint32_t *to = sums + (size_t)(y >> shift) * small.at.wide;
+        uint32_t *to = sums + (size_t)((y + top) >> shift) * small.at.wide;
         for (int x = 0; x < old.wide; x++)
-            to[x >> shift] += from[x];
+            to[(x + left) >> shift] += from[x];
     }
     for (size_t i = 0; i < (size_t)small.at.wide * small.at.high; i++)
         small.cover[i] = sums[i] >> 2 * shift;
@@ -519,7 +540,7 @@ static void blur_small(struct mask *mask, float across, float down, int shift) {
     mask_blur(&small, across / by, down / by);
 
     const int wide = small.at.wide;
-    mask->at = (struct dots){ old.x + small.at.x * by, old.y + small.at.y * by, wide * by, small.at.high * by };
+    mask->at = (struct dots){ old.x - left + small.at.x * by, old.y - top + small.at.y * by, wide * by, small.at.high * by };
     mask->cover = malloc((size_t)mask->at.wide * mask->at.high);
     uint32_t *row = malloc((wide + 2) * sizeof *row);  // one between two rows of the small picture, with its ends twice
     if (!mask->cover || !row)
@@ -544,6 +565,12 @@ static void blur_small(struct mask *mask, float across, float down, int shift) {
 // Three of them in both directions look almost like the real thing. The radius is that of the bell curve.
 void mask_blur(struct mask *mask, float across, float down) {
     const float radius = min2(across, down), by = 3 * sqrtf(2 * (float)M_PI) / 4;
+    if (draw_notes && mask->cover) {
+        const int more = blur_reach(across), more_down = blur_reach(down);
+        mask->at = (struct dots){ mask->at.x - more, mask->at.y - more_down, mask->at.wide + 2 * more, mask->at.high + 2 * more_down };
+        mask->what = WHAT(mask->what, float, across, down);
+        return;
+    }
     if (radius >= 8 && mask->cover) {
         blur_small(mask, across, down, radius >= 32 ? 3 : radius >= 16 ? 2 : 1);
         return;
@@ -566,5 +593,5 @@ void mask_blur(struct mask *mask, float across, float down) {
     free(sums);
     free(b);
     free(mask->cover);
-    *mask = (struct mask){ { mask->at.x - more, mask->at.y - more_down, wide, high }, a };
+    *mask = (struct mask){ .at = { mask->at.x - more, mask->at.y - more_down, wide, high }, .cover = a };
 }

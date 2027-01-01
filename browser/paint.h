@@ -5,12 +5,13 @@
 struct move { float x, y; };
 
 // paint.c
-extern int paint_mixes;          // something changes what's behind it, so the window can't be painted in parts
 void paint_prepare(void);                       // what's above what. Once for each layout
 extern LIST(struct box *) page_texts;           // all boxes with lines of text, in the order of the page
 struct move paint_stuck(const struct box *b);     // how far one with `position: sticky` is from its usual place now
 struct move move_inside(const struct box *b);     // from the places of what's in a box to those in the window
 void paint_page(struct dots view, float x, float y);  // into this part of the window. The page was scrolled by x and y
+void paint_glass(struct parts *parts);  // after the notes for the whole page: makes the parts bigger where glass is painted again
+void glass_forget(void);         // gives back the memory for that
 void paint_scrolled(struct dots view, float x, float y);  // the same without painting it, for whoever wants to know where something is
 struct node *paint_find(struct dots view, float x, float y, int at_x, int at_y);  // the part that's there in the window, or NULL
 extern LIST(struct node *) paint_all_there;  // and what's behind that, from the back to the front. The same one can be in it more than once
@@ -49,6 +50,7 @@ struct sight { float w, h; };                                // how big a drawin
 struct mask mask_of_layer(const struct layer *l, int by_light);  // how much of each dot is there, or how bright it is
 void filter_layer(struct layer *l, const struct filter *filters, int count, const struct node *n, struct area box, struct sight in, struct matrix m);
                                                 // the box is around what's in the layer, in its own numbers, and the matrix leads to the window
+uint64_t filters_what(const struct filter *filters, int count);  // for the notes in draw.h
 float filters_need(const struct style *s, const struct node *n, struct area box, struct sight in, struct matrix m);  // from how far away dots come
 struct edges filters_reach(const struct style *s, const struct node *n, struct area box, struct sight in, struct matrix m, struct edges ink);
 

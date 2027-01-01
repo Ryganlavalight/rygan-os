@@ -150,15 +150,19 @@ void text_write(struct text *text, size_t column, size_t row, const char *string
     flip_cursor(text);
 }
 
-void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_t high) {
+void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_t high, size_t first, size_t rows) {
     uint64_t flags = interrupts_off();
     const struct text now = *text;  // its window may get another size at any time
     interrupts_restore(flags);
     if (wide != now.columns * CHAR_W || high != now.rows * CHAR_H)
         return;
-    for (size_t y = 0; y < high; y++)
+    for (size_t y = first; y < first + rows; y++)
         memcpy((void *)(now.at + y * now.width), picture + y * wide, wide * sizeof *picture);
-    text->changed = 1;
+    flags = interrupts_off();
+    text->first = text->changed && text->first < first ? text->first : first;
+    text->end = text->changed && text->end > first + rows ? text->end : first + rows;
+    text->changed |= 2;
+    interrupts_restore(flags);
 }
 
 void text_move(struct text *text, int distance) {

@@ -30,8 +30,9 @@ enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, A
 // app: it gets to know what the mouse does, and its window closes when it ends. ASK_WRITE writes a text at any place, with a
 // color for the characters and one for what's behind them.
 
-// ASK_NAME sets the name of the browser's window, and ASK_DRAW its picture, with how many dots it's wide and high. Someone can
-// change the size of the window at any time, and pictures with another size aren't shown. ASK_FETCH orders something from the
+// ASK_NAME sets the name of the browser's window, and ASK_DRAW its picture. The second number is how many dots it's wide, with how many
+// it's high in the upper half. The third one is the first row that's different from the last picture, with how many there are in the upper
+// half. Someone can change the size of the window at any time, and pictures with another size aren't shown. ASK_FETCH orders something from the
 // web, and ASK_FETCHED finds out whether it's there. The browser can have this many orders at a time. ASK_COPY puts text on
 // the clipboard. ASK_PASTE gets what's on there, but only once after each KEY_PASTE.
 #define FETCHES 20

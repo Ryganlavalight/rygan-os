@@ -73,6 +73,7 @@ static char note[400];       // something that someone should know. It goes with
 static uint64_t noted_at;
 static const char *told = "";  // what's at the bottom of the window right now
 static struct node *gets_file;  // the field that someone chooses a file for
+static int FLEETING is_painted;  // whether what the notes about the last picture say is in the window
 static int is_shown;         // whether you can see this page already. Until then, the old one stays in the window
 static int is_new;           // the page isn't completely read yet
 static uint64_t stopped_at;  // when a script of this page had to be stopped, or 0
@@ -791,15 +792,10 @@ static void paint_at_bottom(const char *text, float higher) {
     clip_back(before);
 }
 
-static void paint(int only_field) {
-    layer = &window;
+static void paint_part(struct dots only) {  // of the window
     if (is_shown) {
         const struct area bar = bar_of_page();
-        window.clip = view();
-        if (only_field && !paint_mixes && now.focused && now.focused->box) {  // with the line around it
-            const struct area a = outside_window(now.focused->box);
-            window.clip = dots_both(view(), dots_of((struct area){ a.x - 4, a.y - 4, a.wide + 8, a.high + 8 }));
-        }
+        window.clip = dots_both(view(), only);
         paint_page(view(), now.scroll_x, now.scroll_y);
         paint_open_list();
         if (bar.high)
@@ -809,9 +805,36 @@ static void paint(int only_field) {
         paint_at_bottom(told, 0);
         paint_at_bottom(link, *told ? 22 : 0);  // where a click would lead to
     }
-    window.clip = window.at;
+    window.clip = only;
     paint_top();
-    ask(ASK_DRAW, (uint64_t)window.dots, window.at.wide, window.at.high, 0);
+}
+
+static void show_rows(int first, int rows) {
+    ask(ASK_DRAW, (uint64_t)window.dots, window.at.wide | (uint64_t)window.at.high << 32, first | (uint64_t)rows << 32, 0);
+}
+
+// Only paints what looks different now.
+static void paint(void) {
+    static note_list notes[2];
+    static int last;
+    struct parts parts = { 0 };
+    layer = &window;
+    notes[!last].count = 0;
+    draw_notes = &notes[!last];
+    paint_part(window.at);
+    draw_notes = NULL;
+    if (is_painted)
+        notes_compare(&notes[last], &notes[!last], &parts);
+    else
+        parts_add(&parts, window.at);
+    paint_glass(&parts);
+    is_painted = 0;                  // until all of it is there
+    for (int i = 0; i < parts.count; i++)
+        paint_part(parts.items[i]);
+    is_painted = 1;
+    last = !last;
+    for (int i = 0; i < parts.count; i++)
+        show_rows(parts.items[i].y, parts.items[i].high);
 }
 
 // Gives everything on the page its place, and shows it.
@@ -826,6 +849,7 @@ static void find_places(void) {
     if (now.list.select && !now.list.select->box)  // the page doesn't show it any more
         now.list.select = NULL;
     is_shown = 1;
+    is_painted &= !is_first;
     if (wanted_scroll >= 0)
         page_scroll_to(0, wanted_scroll);
     else if (*part)
@@ -886,10 +910,10 @@ static int catch_up(void) {
         find_places();
         look_under_mouse();
     }
-    if (!(news & (PAINT | FIELD)))
+    if (!(news & PAINT))
         return 0;
-    paint(!(news & PAINT));
-    news &= ~(PAINT | FIELD);
+    paint();
+    news &= ~PAINT;
     failures = 0;
     return 1;
 }
@@ -903,7 +927,7 @@ void window_leave(int result) {
 
 // Does what's left to do after a click or a key on the page. Returns 0 if that wasn't for the page.
 static int act(int result) {
-    news |= result & (PAINT | FIELD | PLACES);
+    news |= result & (PAINT | PLACES);
     if (result & PLACES)
         find_places();
     window_leave(result);
@@ -914,7 +938,7 @@ static int act(int result) {
 static void blink(void) {
     const int shows = !is_typing && (page_time - typed_at) / BLINK % 2 == 0;
     if (shows != now.shows_cursor && page_typing())
-        news |= FIELD;
+        news |= PAINT;
     now.shows_cursor = shows;
 }
 
@@ -1183,6 +1207,7 @@ static struct area paint_dialog(int kind, const char *text, struct edit *answer)
     const struct area d = { x, y, wide, high + 80 + (kind == ASK_TEXT ? 40 : 0) };
     layer = &window;
     window.clip = window.at;
+    is_painted = 0;
     draw_round((struct area){ d.x - 1, d.y - 1, d.wide + 2, d.high + 2 }, corners, &(struct paint){ .color = FAINT, .alpha = 1 });
     draw_round(d, corners, &(struct paint){ .color = SHADE, .alpha = 1 });
     write_lines(text, (struct area){ d.x + 20, d.y + 18, d.wide - 40, high });
@@ -1203,7 +1228,7 @@ static struct area paint_dialog(int kind, const char *text, struct edit *answer)
         draw_round(b, corners, &(struct paint){ .color = i ? 0xff1967d2 : 0xff444444, .alpha = 1 });
         write(name, b.x + (b.wide - width_of(name)) / 2, b.y + 19, LIGHT);
     }
-    ask(ASK_DRAW, (uint64_t)window.dots, window.at.wide, window.at.high, 0);
+    show_rows(0, window.at.high);
     return d;
 }
 
@@ -1213,7 +1238,7 @@ int window_ask(int kind, const char *text, struct edit *answer) {
     if (is_leaving)
         return 0;
     news |= PAINT;
-    paint(0);
+    paint();
     for (;;) {
         const struct area d = paint_dialog(kind, text, answer);
         uint32_t key;
@@ -1304,6 +1329,7 @@ static void look_at_size(void) {
         exit(1);
     screen.wide = wide, screen.high = high - BAR;
     paint_view = view();
+    is_painted = 0;
     now.list.select = NULL;
     news |= STYLES_TOO | PLACES;
     scripts_resized();

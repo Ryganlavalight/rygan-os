@@ -150,6 +150,7 @@ extern volatile uint64_t ticks;  // timer ticks since the kernel started
 void interrupts_start(void);
 const char *uptime(char text[32]);  // writes something like "0:01:23" and returns where it starts
 #define NOT_ITS_MEMORY "It used memory that doesn't belong to it."
+#define UNKNOWN_WISH   "It asked RYGAN for something that doesn't exist."
 const char *program_enter(uint64_t code, uint64_t stack);  // runs a program, and returns why it crashed or NULL
 _Noreturn void program_end(const char *problem);           // makes program_enter() return this
 uint64_t interrupts_swap_stack(uint64_t stack);  // sets where the processor goes when it interrupts a program
@@ -272,7 +273,8 @@ struct text {                    // something to write on: the whole screen, or 
     int cursor;                  // 1 if it has a cursor
     size_t above, below;         // how many more rows there is memory for above and below it. Those above hold older text
     size_t back;                 // how many rows someone has scrolled back
-    volatile int changed;        // 1 if there is something new, for the desktop
+    volatile int changed;        // for the desktop: 1 if there is something new, or 2 if that's only a part of a picture,
+    size_t first, end;           // from this row of pixels up to the one before that
     char part[4];                // the first bytes of a character, until print_to() has the rest
     size_t parts;
 };
@@ -290,8 +292,8 @@ void text_char(struct text *text, char c);
 void text_print(struct text *text, const char *string);
 void text_put(struct text *text, size_t column, size_t row, char c, uint32_t ink);
 void text_write(struct text *text, size_t column, size_t row, const char *string, size_t length, uint32_t ink, uint32_t paper);
-void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_t high);  // shows this in place of the text, if
-                                 // it's just as big
+void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_t high, size_t first, size_t rows);  // shows these rows
+                                 // of it in place of the text, if it's just as big
 void text_move(struct text *text, int distance);  // moves the cursor this many characters, back if it's negative
 void print(const char *string);  // these also write to the log
 void print_to(struct text *text, char c);  // also to the log, like the others

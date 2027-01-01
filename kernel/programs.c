@@ -515,10 +515,9 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         text_write(p->text, (uint32_t)c, c >> 32, (const char *)a, b, (uint32_t)d, d >> 32);
         break;
     default:
-        if (p->is_browser && what <= ASK_CHOSEN)
-            answer = browser_asks(p, p - programs, what, a, b, c);
-        else
-            program_end("It asked RYGAN for something that doesn't exist.");
+        if (!p->is_browser)
+            program_end(UNKNOWN_WISH);
+        answer = browser_asks(p, p - programs, what, a, b, c);
     }
     program_check(p);
     return answer;

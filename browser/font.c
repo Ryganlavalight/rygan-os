@@ -563,7 +563,9 @@ static const struct mask *glyph_mask(const struct font *f, int glyph, float size
         glyphs_forget();
         place = &drawn[hash % PLACES];
     }
+    note_list *const notes = draw_notes;
     static struct shape shape;
+    draw_notes = NULL;           // this one is really needed
     shape_clear(&shape);
     font_outline(f, glyph, size, part / 4.0f, 0, 1, &shape);
     d = calloc(1, sizeof *d);
@@ -574,6 +576,8 @@ static const struct mask *glyph_mask(const struct font *f, int glyph, float size
     d->mask = mask_of(&shape, lean, SIMPLE, EVERYWHERE);
     if (f->is_bolder)
         make_bolder(&d->mask, &shape, lean, size);
+    d->mask.what = WHAT(WHAT((uintptr_t)f, float, size), int, glyph, part, slanted);
+    draw_notes = notes;
     kept += sizeof *d + (size_t)d->mask.at.wide * d->mask.at.high;
     return &(*place = d)->mask;
 }

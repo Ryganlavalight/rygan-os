@@ -1367,19 +1367,8 @@ size_t css_look_for_imports(const char *text, size_t length) {
     return before;
 }
 
-static uint64_t hash_of(const char *text, size_t length) {
-    uint64_t hash = length, part;
-    for (; length >= sizeof part; text += sizeof part, length -= sizeof part) {
-        memcpy(&part, text, sizeof part);
-        hash = (hash ^ part) * 0x9e3779b97f4a7c15, hash ^= hash >> 32;
-    }
-    for (; length; text++, length--)
-        hash = (hash ^ (uint8_t)*text) * 0x9e3779b97f4a7c15, hash ^= hash >> 32;
-    return hash;
-}
-
 struct sheet *css_sheet(const char *text, size_t length, const char *base, int stays) {
-    struct sheet **place = &sheets[hash_of(text, length) % (sizeof sheets / sizeof *sheets)];
+    struct sheet **place = &sheets[hash_more(length, text, length) % (sizeof sheets / sizeof *sheets)];
     for (struct sheet *s = *place; s; s = s->next)
         if (s->length == length && !memcmp(&s->screen, &screen, sizeof screen) && !strcmp(s->base, base) && (s->text == text || !memcmp(s->text, text, length)))
             return s;
@@ -1397,7 +1386,7 @@ struct sheet *css_sheet(const char *text, size_t length, const char *base, int s
 static void sheet_leave(struct sheet *s) {
     if (--s->users)
         return;
-    struct sheet **at = &sheets[hash_of(s->text, s->length) % (sizeof sheets / sizeof *sheets)];
+    struct sheet **at = &sheets[hash_more(s->length, s->text, s->length) % (sizeof sheets / sizeof *sheets)];
     while (*at != s)
         at = &(*at)->next;
     *at = s->next;

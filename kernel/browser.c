@@ -325,9 +325,10 @@ uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, 
         program_title(p, (const char *)a, b);
         break;
     case ASK_DRAW:
-        if (b > MOST_WIDE || c > MOST_WIDE || !program_owns(p, a, b * c * sizeof(uint32_t)))
+        if ((uint32_t)b > MOST_WIDE || b >> 32 > MOST_WIDE || !program_owns(p, a, (b >> 32) * (uint32_t)b * sizeof(uint32_t)))
             program_end(NOT_ITS_MEMORY);
-        text_picture(p->text, (const uint32_t *)a, b, c);
+        if ((uint32_t)c + (c >> 32) <= b >> 32)
+            text_picture(p->text, (const uint32_t *)a, (uint32_t)b, b >> 32, (uint32_t)c, c >> 32);
         break;
     case ASK_FETCH:
         drop(order);
@@ -366,6 +367,8 @@ uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, 
         return give_file(p, number, (struct fetched *)a, b, c);
     case ASK_COOKIES: case ASK_COOKIE: case ASK_KEPT: case ASK_KEEP:
         return remember(p, number, what, a, b, c);
+    default:
+        program_end(UNKNOWN_WISH);
     }
     return 0;
 }

@@ -9,7 +9,7 @@ int is_picture(struct node *n);             // whether the part is shown as one 
 int picture_size(struct file *file, float *w, float *h, float *ratio);  // returns 0 if it isn't here, or can't be read. 0 is unknown
 void picture_fill_in(float *w, float *h, float ratio, float wide, float high);  // what's unknown, in a room that is this big
 struct node *picture_drawing(struct file *file);   // the <svg> in it, or NULL
-const uint32_t *picture_dots(struct file *file, int w, int h);  // in this size. NULL if that doesn't work
+struct paint picture_paint(struct file *file, int w, int h);  // for drawing it in this size. Its dots are NULL if that doesn't work
 void svg_size(const struct node *svg, float *w, float *h, float *ratio);   // NOTHING if it doesn't say
 
 // svg.c

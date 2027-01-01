@@ -13,41 +13,129 @@ static size_t dots_in(struct dots at) { return (size_t)at.wide * at.high; }
 static uint32_t least(uint32_t a, uint32_t b) { return a < b ? a : b; }
 
 struct mask mask_of_layer(const struct layer *l, int by_light) {
-    struct mask mask = { l->at, room_for(dots_in(l->at)) };
+    if (draw_notes)
+        return mask_noted(l->at, WHAT(by_light, uint64_t, layer_what(l)));
+    struct mask mask = { .at = l->at, .cover = room_for(dots_in(l->at)) };
     for (size_t i = 0; i < dots_in(l->at); i++)
         mask.cover[i] = by_light ? (54 * (l->dots[i] >> 16 & 255) + 183 * (l->dots[i] >> 8 & 255) + 19 * (l->dots[i] & 255)) >> 8 : l->dots[i] >> 24;
     return mask;
 }
 
-static void blur_dots(uint32_t *dots, struct dots at, float across, float down) {  // each of the four parts of the colors
-    const size_t count = dots_in(at);
-    struct mask masks[4];
-    for (int k = 0; k < 4; k++) {
-        masks[k] = (struct mask){ at, room_for(count) };
-        for (size_t i = 0; i < count; i++)
-            masks[k].cover[i] = dots[i] >> 8 * k;
-        mask_blur(&masks[k], across, down);
+// Four numbers with 16 bits each, for the four parts of a color. So all of them can be added and multiplied at once.
+#define PARTS 0x00ff00ff00ff00ffull
+#define EACH 0x0001000100010001ull
+
+static inline uint64_t spread(uint32_t color) {
+    const uint64_t two = (color | (uint64_t)color << 16) & 0x0000ffff0000ffff;
+    return (two | two << 8) & PARTS;
+}
+
+static inline uint32_t gather(uint64_t parts) {
+    parts = (parts | parts >> 8) & 0x0000ffff0000ffff;
+    return parts | parts >> 16;
+}
+
+static inline uint64_t scaled(uint64_t parts, uint32_t by) {  // `by` is that much of 65536
+    const uint64_t low = 0x0000ffff0000ffff, half = 0x0000800000008000;
+    return (((parts & low) * by + half) >> 16 & low) | (((parts >> 16 & low) * by + half) & ~low);
+}
+
+// One step of a blur: everything becomes the average of what's around it, first in the rows, and then in the columns.
+static void average(uint64_t *dots, uint64_t *between, int wide, int high, int across, int down) {
+    const uint32_t scale = (65536 + across / 2) / across, scale_down = (65536 + down / 2) / down;
+    for (int y = 0; y < high; y++) {
+        const uint64_t *from = dots + (size_t)y * wide;
+        uint64_t sum = 0, *to = between + (size_t)y * wide;
+        for (int x = -(across / 2); x < wide; x++) {
+            sum += x + across / 2 < wide ? from[x + across / 2] : 0;
+            sum -= x > across / 2 ? from[x - across / 2 - 1] : 0;
+            if (x >= 0)
+                to[x] = scaled(sum, scale);
+        }
     }
-    memset(dots, 0, count * sizeof *dots);
-    for (int k = 0; k < 4; k++) {
-        const struct dots a = masks[k].at, both = dots_both(a, at);
-        for (int y = both.y; y < both.y + both.high; y++)
-            for (int x = both.x; x < both.x + both.wide; x++)
-                dots[(size_t)(y - at.y) * at.wide + x - at.x] |= (uint32_t)masks[k].cover[(size_t)(y - a.y) * a.wide + x - a.x] << 8 * k;
-        free(masks[k].cover);
+    uint64_t *sums = room_for(wide * sizeof *sums);  // going through the rows is much quicker than going down each column
+    memset(sums, 0, wide * sizeof *sums);
+    for (int y = -(down / 2); y < high; y++) {
+        const uint64_t *in = y + down / 2 < high ? between + (size_t)(y + down / 2) * wide : NULL;
+        const uint64_t *out = y > down / 2 ? between + (size_t)(y - down / 2 - 1) * wide : NULL;
+        for (int x = 0; in && x < wide; x++)
+            sums[x] += in[x];
+        for (int x = 0; out && x < wide; x++)
+            sums[x] -= out[x];
+        for (int x = 0; y >= 0 && x < wide; x++)
+            dots[(size_t)y * wide + x] = scaled(sums[x], scale_down);
     }
+    free(sums);
+}
+
+static int inside(int at, int count) {  // the number of the dot that's there, like in a mirror at both ends
+    at = at < 0 ? -1 - at : at;
+    at %= 2 * count;
+    return at < count ? at : 2 * count - 1 - at;
+}
+
+// Like mask_blur(), but for colors. There's nothing around the picture, or the same once more, like in a mirror.
+static void blur_dots(uint32_t *dots, struct dots at, float across, float down, int is_mirrored) {
+    const float radius = min2(across, down), size = 3 * sqrtf(2 * (float)M_PI) / 4;
+    const int shift = radius >= 32 ? 3 : radius >= 16 ? 2 : radius >= 8 ? 1 : 0, by = 1 << shift;
+    const int size_x = (int)(min2(across, 2000) / by * size + 0.5f) | 1, size_y = (int)(min2(down, 2000) / by * size + 0.5f) | 1;
+    if ((size_x < 2 && size_y < 2) || !at.wide || !at.high)
+        return;
+    // The squares that become one dot are always in the same places of the window. So a part of a picture looks like all of it.
+    const int left = at.x & (by - 1), top = at.y & (by - 1), more_x = size_x / 2 * 3 + 1, more_y = size_y / 2 * 3 + 1;
+    const int small_x = (left + at.wide + by - 1) >> shift, small_y = (top + at.high + by - 1) >> shift;
+    const int wide = small_x + 2 * more_x, high = small_y + 2 * more_y;
+    uint64_t *small = room_for((size_t)wide * high * sizeof *small), *between = room_for((size_t)wide * high * sizeof *between);
+    memset(small, 0, (size_t)wide * high * sizeof *small);
+    for (int y = is_mirrored ? -top : 0; y < (is_mirrored ? (small_y << shift) - top : at.high); y++) {
+        const uint32_t *from = dots + (size_t)inside(y, at.high) * at.wide;
+        uint64_t *to = small + (size_t)((y + top) >> shift) * wide + (size_t)more_y * wide + more_x;
+        for (int x = 0; x < at.wide; x++)
+            to[(x + left) >> shift] += spread(from[x]);
+        for (int x = 1; is_mirrored && x <= left; x++)
+            to[0] += spread(from[inside(-x, at.wide)]);
+        for (int x = at.wide; is_mirrored && x < (small_x << shift) - left; x++)
+            to[small_x - 1] += spread(from[inside(x, at.wide)]);
+    }
+    for (size_t i = 0; shift && i < (size_t)wide * high; i++)
+        small[i] = (small[i] + (EACH << (2 * shift - 1))) >> 2 * shift & PARTS;
+    for (int y = 0; is_mirrored && y < high; y++) {
+        const uint64_t *from = small + (size_t)(inside(y - more_y, small_y) + more_y) * wide + more_x;
+        uint64_t *to = small + (size_t)y * wide;
+        if (y < more_y || y >= more_y + small_y)
+            memcpy(to + more_x, from, small_x * sizeof *to);
+        for (int x = 0; x < more_x; x++)
+            to[x] = from[inside(x - more_x, small_x)], to[more_x + small_x + x] = from[inside(small_x + x, small_x)];
+    }
+    for (int round = 0; round < 3; round++)
+        average(small, between, wide, high, size_x, size_y);
+    for (int y = 0; y < at.high; y++) {  // each dot is somewhere between four of the small picture
+        const int below = 2 * (y + top) + 1 + by, part = (below & (2 * by - 1)) << 3 >> shift;
+        const uint64_t *b = small + (size_t)((below >> (shift + 1)) + more_y) * wide + more_x - 1, *a = b - wide;
+        uint32_t *to = dots + (size_t)y * at.wide;
+        for (int x = 0; x < small_x + 2; x++)
+            between[x] = a[x] * (16 - part) + b[x] * part;
+        for (int x = 0; x < at.wide; x++) {
+            const int right = 2 * (x + left) + 1 + by;
+            const uint64_t *i = between + (right >> (shift + 1));
+            to[x] = gather((i[0] * 16 + (i[1] - i[0]) * ((right & (2 * by - 1)) << 3 >> shift) + (EACH << 7)) >> 8 & PARTS);
+        }
+    }
+    free(small);
+    free(between);
 }
 
 static void change_colors(struct layer *l, const float m[9], float more) {  // `more` is added to each color
+    uint32_t last = 0, new = 0;
     for (size_t i = 0; i < dots_in(l->at); i++) {
         const uint32_t c = l->dots[i];
         const float alpha = c >> 24, r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
-        if (!c)
-            continue;
-        uint32_t new = c & 0xff000000;
-        for (int k = 0; k < 3; k++)
+        if (c != last)           // many dots next to each other have the same color
+            new = c & 0xff000000;
+        for (int k = 0; c != last && k < 3; k++)
             new |= (uint32_t)(max2(0, min2(alpha, m[3 * k] * r + m[3 * k + 1] * g + m[3 * k + 2] * b + more * alpha)) + 0.5f) << (16 - 8 * k);
         l->dots[i] = new;
+        last = c;
     }
 }
 
@@ -75,7 +163,7 @@ static void use_filter(struct layer *l, const struct filter *f, float scale) {
     float grey = 1 - min2(a, 1);
     switch (f->kind) {
     case W_blur:
-        blur_dots(l->dots, l->at, a * scale, a * scale);
+        blur_dots(l->dots, l->at, a * scale, a * scale, l->is_mirrored);
         break;
     case W_drop_shadow:
         if (f->shadow)
@@ -570,7 +658,7 @@ static void run_step(struct chain *c, const struct node *step) {
         if (step->name == W_feoffset) {
             a = moved_dots(a, c->at, roundf(x), roundf(y));
         } else if (step->name == W_fegaussianblur && by[0] >= 0 && by[1] >= 0) {
-            blur_dots(a, c->at, by[0], by[1]);
+            blur_dots(a, c->at, by[0], by[1], 0);
         } else if (step->name == W_fedropshadow) {
             struct layer l = { .at = c->at, .dots = a };
             uint32_t dot = color | 0xff000000;
@@ -620,8 +708,23 @@ static const struct node *filter_of(const struct filter *f, const struct node *n
     return from && from->name == W_filter && from->space == SVG ? from : NULL;
 }
 
-void filter_layer(struct layer *l, const struct filter *filters, int count, const struct node *n, struct area box, struct sight in, struct matrix m) {
+uint64_t filters_what(const struct filter *filters, int count) {
+    static uint64_t changes;
+    uint64_t what = count;
     for (int i = 0; i < count; i++) {
+        const struct filter *f = &filters[i];
+        const struct shadow *d = f->shadow;
+        what = WHAT(WHAT(what, uint64_t, f->kind, d ? d->color : 0), float, f->amount, d ? d->x : 0, d ? d->y : 0, d ? d->blur : 0);
+        if (f->kind == W_url)    // shortcut: something in that drawing could be different now, so this gets painted again each time
+            what = WHAT(what, uint64_t, ++changes);
+    }
+    return what;
+}
+
+void filter_layer(struct layer *l, const struct filter *filters, int count, const struct node *n, struct area box, struct sight in, struct matrix m) {
+    if (draw_notes && count)
+        layer_join(l, filters_what(filters, count));
+    for (int i = 0; i < count && !draw_notes; i++) {
         const struct node *filter = filter_of(&filters[i], n);
         use_filter(l, &filters[i], sqrtf(fabsf(m.a * m.d - m.b * m.c)));
         if (!filter)
@@ -653,12 +756,15 @@ float filters_need(const struct style *s, const struct node *n, struct area box,
     for (int i = 0; i < s->filter_count; i++) {
         const struct filter *f = &s->filters[i];
         const struct node *filter = filter_of(f, n);
-        more += f->kind == W_blur ? f->amount * 3 * scale : f->kind == W_drop_shadow && f->shadow ? (f->shadow->blur * 3 + max2(fabsf(f->shadow->x), fabsf(f->shadow->y))) * scale : 0;
+        const struct shadow *d = f->kind == W_drop_shadow ? f->shadow : NULL;
+        more += blur_reach((f->kind == W_blur ? f->amount : d ? d->blur : 0) * scale) + (d ? max2(fabsf(d->x), fabsf(d->y)) * scale : 0);
         const struct chain c = filter ? chain_of(filter, box, in, m) : (struct chain){ 0 };
         for (const struct node *step = filter ? filter->first : NULL; step; step = step->after) {
             static const word names[] = { W_stddeviation, W_dx, W_dy, W_radius, W_scale, 0 };
-            for (const word *w = names; step->kind == ELEMENT && *w; w++)
-                more += fabsf(number_of(step, *w, 0)) * max2(c.by_x, c.by_y) * (*w == W_stddeviation ? 3 : 1);
+            for (const word *w = names; step->kind == ELEMENT && *w; w++) {
+                const float by = fabsf(number_of(step, *w, 0)) * max2(c.by_x, c.by_y);
+                more += *w == W_stddeviation ? blur_reach(by) : by;
+            }
         }
     }
     return min2(more, 2000);

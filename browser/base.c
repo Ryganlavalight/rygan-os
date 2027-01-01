@@ -238,6 +238,18 @@ void *list_grow(void *items, size_t *count, size_t *room, size_t size) {
     return new;
 }
 
+uint64_t hash_more(uint64_t hash, const void *data, size_t size) {
+    const uint8_t *at = data;
+    uint64_t part;
+    for (; size >= sizeof part; at += sizeof part, size -= sizeof part) {
+        memcpy(&part, at, sizeof part);
+        hash = (hash ^ part) * 0x9e3779b97f4a7c15, hash ^= hash >> 32;
+    }
+    for (; size; at++, size--)
+        hash = (hash ^ *at) * 0x9e3779b97f4a7c15, hash ^= hash >> 32;
+    return hash;
+}
+
 // All names: a table where a name's place comes from its letters.
 static struct { const char *text; uint32_t length, hash; } *words;
 static uint32_t *places, place_count, word_count, word_room;

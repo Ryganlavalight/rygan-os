@@ -117,7 +117,8 @@ struct box {
     struct box *over, *last_over, *next_over;  // what's painted after the rest of it, because it's above that (or before it, if it's below)
     uint32_t number;             // of a box with lines: its place in page_texts
     uint8_t is_over;             // it's in such a list itself
-    uint8_t has_blends;          // something in it has a mix-blend-mode, which is only for what's in this box, too
+    uint8_t has_blends;          // something in it changes with what's behind it, but only with what's in this box, too
+    uint8_t has_glass;           // the same for glass inside of glass: what shines through this box doesn't shine through that one again
     uint8_t is_pinned;           // it stays where it is when the page scrolls
 };
 

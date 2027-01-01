@@ -47,7 +47,6 @@ enum {
     PAINT = 1,
     PLACES = 2,                  // everything needs a new place
     STYLES_TOO = 4,              // there are other rules, so everything needs a new style before that
-    FIELD = 8,                   // only the field that gets the keys has to be painted
     LOOKS = 64,                  // like STYLES_TOO, but with the same rules
     TITLE = 128,
     MOVED = 256,                 // everything has a new place now, but the window hasn't looked at that yet

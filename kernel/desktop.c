@@ -147,9 +147,13 @@ static void paint(uint32_t left, uint32_t top, uint32_t wide, uint32_t high) {
         }
 }
 
+static void show_rows(struct window *window, uint32_t first, uint32_t rows) {
+    paint(window->x, window->y + first, window->width, rows);
+    screen_show(picture, window->x, window->y + first, window->width, rows);
+}
+
 static void show(struct window *window) {
-    paint(window->x, window->y, window->width, window->height);
-    screen_show(picture, window->x, window->y, window->width, window->height);
+    show_rows(window, 0, window->height);
 }
 
 // Something went from one place to another. The new place comes first, so that it's never gone.
@@ -816,7 +820,15 @@ static void work(void) {
         }
         for (int i = 0; i < count; i++)
             if (apps[open[i]].text.changed) {
-                apps[open[i]].text.changed = 0;
+                struct window *window = &apps[open[i]];
+                const uint64_t flags = interrupts_off();
+                const struct text now = window->text;
+                window->text.changed = 0;
+                interrupts_restore(flags);
+                if (now.changed == 2) {
+                    show_rows(window, BAR + window->margin + now.first, now.end - now.first);
+                    continue;
+                }
                 if (open[i] == TERMINAL) {
                     size_t end = end_of_terminal();
                     has_selection &= end == old_end;  // new text may take the place of what's selected

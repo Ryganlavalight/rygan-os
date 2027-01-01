@@ -142,7 +142,6 @@ static struct edges ink_of(const struct style *s, float x, float y, float w, flo
 
 struct around { struct box *flow, *away, *fixed, *all; int is_held; };  // the frames for what's in a box, by its position
 
-int paint_mixes;
 #define NO_INK { INFINITY, INFINITY, -INFINITY, -INFINITY }
 struct inks { struct edges held, away, fixed; };  // what a box cuts off if it does that, and what goes by another one further out
 static struct inks prepare(struct box *b, struct around in);
@@ -172,8 +171,7 @@ static struct inks prepare(struct box *b, struct around in) {
         if (i->style->position != W_static || holds_away(i->style))
             in.away = in.flow;
     b->over = b->last_over = NULL;
-    b->has_blends = 0;
-    paint_mixes |= s->backdrop_count > 0;
+    b->has_blends = b->has_glass = 0;
     if (box_is_above(b))         // what's around it has nothing to do with it
         in = (struct around){ 0 };
     const int is_inline = b->kind == INLINE_BOX, is_turned = box_turns(b, &matrix), holds = !is_inline && (is_turned || holds_away(s));
@@ -184,6 +182,8 @@ static struct inks prepare(struct box *b, struct around in) {
         add_over(in.all, b);
         in.all->has_blends |= s->mix_blend_mode != W_normal && in.all != page_box && !is_root(in.all);
     }
+    for (struct box *i = b->parent; s->backdrop_count && i; i = i->parent)
+        i->has_glass |= i->style->backdrop_count > 0;
     struct box *inner = !is_inline && (box_clips(b) || b->is_pinned || s->position == W_sticky || (is_turned && only_moves(matrix))) ? b : b->frame;
     in.flow = inner;
     if (s->position != W_static || holds)
@@ -242,7 +242,6 @@ static struct inks prepare(struct box *b, struct around in) {
 
 void paint_prepare(void) {
     page_texts.count = 0;
-    paint_mixes = 0;
     if (page_box)
         prepare(page_box, (struct around){ 0 });
 }
@@ -433,7 +432,7 @@ static int start_effect(const struct box *b, struct effect *e) {
         layer->clip = (struct dots){ floorf(x * m.a + y * m.c + m.e), floorf(x * m.b + y * m.d + m.f), layer->clip.wide, layer->clip.high };
         layer->mask = NULL;
     }
-    e->is_layer = !finding && (e->is_turned || s->opacity < 1 || s->filter_count || s->backdrop_count || s->mask || s->mix_blend_mode != W_normal || b->has_blends);
+    e->is_layer = !finding && (e->is_turned || s->opacity < 1 || s->filter_count || s->mask || s->mix_blend_mode != W_normal || b->has_blends);
     if (e->is_layer) {
         if (s->opacity <= 0)
             return 0;
@@ -468,11 +467,7 @@ static void end_effect(const struct box *b, struct effect *e) {
         if (s->mask) {               // a picture says how much of it can be seen
             const struct look look = look_at(b, moved);
             const struct mask mask = mask_by_pictures(b->node, &look, e->layer.at);
-            for (size_t i = 0; i < (size_t)e->layer.at.wide * e->layer.at.high; i++)
-                for (int part = 0; part < 32; part += 8) {
-                    const uint32_t old = e->layer.dots[i] >> part & 255;
-                    e->layer.dots[i] -= (old - old * mask.cover[i] / 255) << part;
-                }
+            layer_cut(&e->layer, &mask);
             free(mask.cover);
         }
         layer->below->blend = s->mix_blend_mode == W_normal ? 0 : s->mix_blend_mode;
@@ -487,34 +482,100 @@ static void end_effect(const struct box *b, struct effect *e) {
     }
 }
 
+// What shines through each box of glass now. As long as nothing behind it changes, only what's on top of it has to be painted again.
+struct glass { const void *who; struct dots at; uint64_t what; uint32_t *dots; };
+static LIST(struct glass) glasses, old_glasses;
+static struct dots painted;      // the part of the window that gets painted right now
+
+static struct glass *glass_of(const struct box *b) {
+    const void *who = b->node ? (const void *)b : b->style;  // what's behind a dialog has no box of its own
+    for (size_t i = 0; i < glasses.count; i++)
+        if (glasses.items[i].who == who)
+            return &glasses.items[i];
+    if (!draw_notes)
+        return NULL;
+    ADD(&glasses).who = who;
+    return &glasses.items[glasses.count - 1];
+}
+
+static void forget_glass(void) {
+    for (size_t i = 0; i < old_glasses.count; i++)
+        free(old_glasses.items[i].dots);
+    old_glasses.count = 0;
+}
+
+static int holds_all(struct dots a, struct dots b) {
+    const struct dots both = dots_both(a, b);
+    return both.wide == b.wide && both.high == b.high;
+}
+
+void glass_forget(void) {
+    for (size_t i = 0; i < glasses.count; i++) {
+        free(glasses.items[i].dots);
+        glasses.items[i].dots = NULL;
+    }
+}
+
+// Without its old dots, glass can only be painted together with everything behind it.
+void paint_glass(struct parts *parts) {
+    forget_glass();
+    for (size_t i = 0; i < glasses.count; i++)
+        if (!glasses.items[i].dots && parts_join(parts, glasses.items[i].at))
+            i = -1;                  // that part may touch other glass now
+}
+
+// It's the same as before if what's behind it didn't change.
+static void note_glass(struct glass *g, const struct style *s, const struct layer *from, struct dots at) {
+    g->at = at;
+    g->what = WHAT(filters_what(s->backdrops, s->backdrop_count), int, at.x, at.y, at.wide, at.high);
+    for (size_t i = from->first; i < draw_notes->count; i++)
+        if (dots_both(draw_notes->items[i].at, at).wide && dots_both(draw_notes->items[i].at, at).high)
+            g->what = hash_more(g->what, &draw_notes->items[i], sizeof (struct note));
+    for (size_t i = 0; i < old_glasses.count && !g->dots; i++)
+        if (old_glasses.items[i].what == g->what) {
+            g->dots = old_glasses.items[i].dots;
+            old_glasses.items[i].dots = NULL;
+        }
+}
+
+static int glass_fits(struct dots at) {  // into the 16 MB for all of them
+    size_t all = (size_t)at.wide * at.high;
+    for (size_t i = 0; i < glasses.count; i++)
+        all += glasses.items[i].dots ? (size_t)glasses.items[i].at.wide * glasses.items[i].at.high : 0;
+    return all <= 4 << 20;
+}
+
 // What's behind a box shows through it in another way, like through milky glass. What's around the box doesn't get in there: at its edge, it's like in a mirror.
 static void paint_backdrop(const struct box *b, const struct layer *from) {
     const struct style *s = b->style;
     const struct look look = look_at(b, moved);
-    const struct dots all = dots_both(dots_of(look.outer), from->at);
-    int more = 0;
-    for (int i = 0; i < s->backdrop_count; i++)
-        more += s->backdrops[i].kind == W_blur ? ceilf(s->backdrops[i].amount * 3) : 0;
-    struct layer behind = { .at = { all.x - more, all.y - more, all.wide + 2 * more, all.high + 2 * more } };
-    if (!all.wide || !all.high || (size_t)behind.at.wide * behind.at.high > (16u << 20))
+    const struct dots all = dots_both(dots_both(dots_of(look.outer), paint_view), from->at);
+    struct layer behind = { .at = all, .is_mirrored = 1 };
+    if (!all.wide || !all.high)
         return;
-    if (!(behind.dots = malloc((size_t)behind.at.wide * behind.at.high * sizeof *behind.dots)))
+    struct glass *const g = glass_of(b);
+    if (draw_notes)
+        note_glass(g, s, from, all);
+    const int is_known = draw_notes || (g && g->dots);
+    if (is_known)
+        behind.at = g->at, behind.dots = g->dots;
+    else if (!(behind.dots = malloc((size_t)all.wide * all.high * sizeof *behind.dots)))
         page_failed("There isn't enough memory for that.");
-    for (int y = 0; y < behind.at.high; y++) {
-        const int down = (y - more + 2 * all.high * (more / all.high + 1)) % (2 * all.high), row = down < all.high ? down : 2 * all.high - 1 - down;
-        const uint32_t *line = from->dots + (size_t)(all.y + row - from->at.y) * from->at.wide + all.x - from->at.x;
-        for (int x = 0; x < behind.at.wide; x++) {
-            const int right = (x - more + 2 * all.wide * (more / all.wide + 1)) % (2 * all.wide);
-            behind.dots[(size_t)y * behind.at.wide + x] = line[right < all.wide ? right : 2 * all.wide - 1 - right];
-        }
-    }
-    filter_layer(&behind, s->backdrops, s->backdrop_count, NULL, (struct area){ 0 }, (struct sight){ 0 }, same_place);
-    const struct paint paint = { .kind = PICTURE, .alpha = 1, .dots = behind.dots, .wide = behind.at.wide, .high = behind.at.high,
+    for (int y = 0; !is_known && y < all.high; y++)
+        memcpy(behind.dots + (size_t)y * all.wide, from->dots + (size_t)(all.y + y - from->at.y) * from->at.wide + all.x - from->at.x, all.wide * sizeof *behind.dots);
+    if (!is_known)
+        filter_layer(&behind, s->backdrops, s->backdrop_count, NULL, (struct area){ 0 }, (struct sight){ 0 }, same_place);
+    const struct paint paint = { .kind = PICTURE, .alpha = 1, .dots = behind.dots, .what = g ? g->what : 0, .wide = behind.at.wide, .high = behind.at.high,
                                  .from_window = { 1, 0, 0, 1, -behind.at.x, -behind.at.y } };
     const struct clip before = clip_to(look.outer, look.radii);
     draw_area(all, NULL, &paint);
     clip_back(before);
-    free(behind.dots);
+    if (is_known)
+        return;
+    if (g && holds_all(all, g->at) && (from->below || holds_all(painted, all)) && glass_fits(all))
+        g->dots = behind.dots;
+    else
+        free(behind.dots);
 }
 
 static int shows_back(const struct box *b) {  // it was turned in space, maybe together with what's around it
@@ -736,9 +797,9 @@ static void paint_content(const struct box *b) {
         }
         const struct dots at = dots_of((struct area){ area.x + shift(area.wide, new_w, s->object_position.x),
                                                       area.y + shift(area.high, new_h, s->object_position.y), new_w, new_h });
-        const uint32_t *dots = picture_dots(file, at.wide, at.high);
-        const struct paint paint = { .kind = PICTURE, .alpha = 1, .dots = dots, .wide = at.wide, .high = at.high, .from_window = { 1, 0, 0, 1, -at.x, -at.y } };
-        if (dots)
+        struct paint paint = picture_paint(file, at.wide, at.high);
+        paint.from_window = (struct matrix){ 1, 0, 0, 1, -at.x, -at.y };
+        if (paint.dots)
             draw_area(at, NULL, &paint);
     }
     clip_back(before);
@@ -972,8 +1033,11 @@ static void paint_box(struct box *b) {
         return;
     depth++;
     if (start_effect(b, &e)) {
-        if (e.is_layer && !e.is_turned && b->style->backdrop_count && b->style->background_color >> 24 < 255 && b->style->visibility == W_visible)
-            paint_backdrop(b, layer->below);
+        struct layer inside;
+        if (!finding && !e.is_turned && b->style->backdrop_count && b->style->background_color >> 24 < 255 && b->style->visibility == W_visible)
+            paint_backdrop(b, e.is_layer ? layer->below : layer);
+        if (!finding && b->has_glass)
+            layer_start(&inside, dots_both(layer->clip, dots_around(moved_ink(b->ink, moved.x, moved.y))));
         paint_back(b);
         paint_over(b, 1);
         for (int phase = BLOCKS; phase <= LINES; phase++)
@@ -983,6 +1047,8 @@ static void paint_box(struct box *b) {
             const struct look look = look_at(b, moved);
             paint_outline(&look);
         }
+        if (!finding && b->has_glass)
+            layer_end(1, NULL);
         end_effect(b, &e);
     } else if (finding) {
         layer->clip = e.before.clip, layer->mask = e.before.mask;
@@ -1055,6 +1121,14 @@ void paint_scrolled(struct dots view, float x, float y) {
 
 void paint_page(struct dots view, float x, float y) {
     paint_scrolled(view, x, y);
+    painted = layer->clip;
+    if (draw_notes) {
+        const typeof(glasses) others = old_glasses;
+        forget_glass();
+        old_glasses = glasses;
+        glasses = others;
+        glasses.count = 0;
+    }
     if (!page_box)
         return;
     paint_canvas();

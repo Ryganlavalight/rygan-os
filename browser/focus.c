@@ -259,8 +259,8 @@ int page_text_changed(struct node *field) {
 
 static int has_typed(struct node *n, const char *change, const char *text, size_t length) {  // the change is NULL if only the cursor has moved
     field_follow(n);
-    const int result = USED | FIELD | page_text_changed(n);
-    news |= result & (FIELD | PLACES);
+    const int result = USED | PAINT | page_text_changed(n);
+    news |= result & (PAINT | PLACES);
     if (change)
         scripts_hear_text("input", n, change, text, length);
     return result;
@@ -389,7 +389,7 @@ int page_click(struct node *on, float x, float y) {
             struct edit *e = field_edit(target);
             edit_move(e, n == target ? field_letter(n, x, y) : e->length, 0);
             field_follow(target);
-            return result | USED | FIELD;
+            return result | USED | PAINT;
         }
         return result | use(target, x, y);
     }
@@ -413,7 +413,7 @@ int page_press(struct node *on, float x, float y) {
     if (is_typed(n)) {
         edit_move(field_edit(n), field_letter(n, x, y), 0);
         field_follow(n);
-        return result | USED | FIELD;
+        return result | USED | PAINT;
     }
     if (field_kind(n) == CHOICE_FIELD)
         list_open(n);
@@ -428,7 +428,7 @@ int page_drag(float x, float y) {
         return 0;
     edit_move(e, field_letter(now.focused, x, y), 1);
     field_follow(now.focused);
-    return USED | FIELD;
+    return USED | PAINT;
 }
 
 // A button that's pressed with this key only does something once the key goes up again.

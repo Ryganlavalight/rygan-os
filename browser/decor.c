@@ -215,7 +215,7 @@ void paint_image(const struct image *image, struct area area, struct picture_siz
     struct paint paint;
     struct layer tile = { 0 };
     if (file) {
-        paint = (struct paint){ .kind = PICTURE, .alpha = 1, .dots = picture_dots(file, one.wide, one.high), .wide = one.wide, .high = one.high };
+        paint = picture_paint(file, one.wide, one.high);
         if (!paint.dots)
             return;
     } else {
@@ -225,7 +225,7 @@ void paint_image(const struct image *image, struct area area, struct picture_siz
             layer_start(&tile, own);
             draw_area(own, NULL, &paint);
             layer = tile.below;
-            paint = (struct paint){ .kind = PICTURE, .alpha = 1, .dots = tile.dots, .wide = own.wide, .high = own.high };
+            paint = (struct paint){ .kind = PICTURE, .alpha = 1, .dots = tile.dots, .what = layer_what(&tile), .wide = own.wide, .high = own.high };
         }
     }
     const struct matrix back = { 1, 0, 0, 1, -t.x, -t.y };
@@ -296,7 +296,8 @@ struct mask mask_by_pictures(const struct node *n, const struct look *look, stru
         free(drawn.dots);
         layer = drawn.below;
         const word how = m->blend_count ? m->blends[i % m->blend_count] : W_add;
-        for (size_t k = 0; mask.cover && k < (size_t)at.wide * at.high; k++) {
+        one.what = WHAT(one.what, uint64_t, mask.what, how);
+        for (size_t k = 0; mask.cover && !draw_notes && k < (size_t)at.wide * at.high; k++) {
             const int a = one.cover[k], b = mask.cover[k];
             one.cover[k] = (how == W_intersect ? a * b : how == W_subtract ? a * (255 - b) : how == W_exclude ? a * (255 - b) + b * (255 - a) : 255 * a + b * (255 - a)) / 255;
         }
@@ -629,11 +630,7 @@ static void paint_through_text(const struct look *look, const struct box *b) {
     paint_text_of(b);
     paint_text_as = 0;
     layer = letters.below;
-    struct mask mask = { at, malloc((size_t)at.wide * at.high + 1) };
-    if (!mask.cover)
-        page_failed("There isn't enough memory for that.");
-    for (size_t i = 0; i < (size_t)at.wide * at.high; i++)
-        mask.cover[i] = letters.dots[i] >> 24;
+    const struct mask mask = mask_of_layer(&letters, 0);
     free(letters.dots);
     layer_start(&back, at);
     paint_backgrounds(look, NULL);
