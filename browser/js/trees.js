@@ -477,6 +477,10 @@ function readXML(text) {
         if (comment !== undefined) {
             parent.appendChild(made.createComment(comment));
         } else if (tag) {
+            if (parent === made && made.firstElementChild) {  // there can only be one
+                parent = null;
+                break;
+            }
             const known = { ...spaces[spaces.length - 1] }, list = [...attributes.matchAll(/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g)];
             for (const [, name, a, b] of list)
                 if (/^xmlns(:|$)/.test(name))
@@ -498,8 +502,10 @@ function readXML(text) {
             parent.appendChild(made.createTextNode(data ?? plainXML(plain)));
         }
     }
-    if (parent !== made || !made.documentElement && !made.firstElementChild)
-        made.replaceChildren(made.createElementNS('http://www.mozilla.org/newlayout/xml/parsererror.xml', 'parsererror'));
+    if (parent !== made || !made.firstElementChild) {
+        made.replaceChildren();
+        made.appendChild(made.createElementNS('http://www.mozilla.org/newlayout/xml/parsererror.xml', 'parsererror'));
+    }
     return made;
 }
 class DOMParser {

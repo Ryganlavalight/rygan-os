@@ -11,7 +11,7 @@
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "3.1.1"
+#define VERSION "3.2"
 #ifdef BASE                      // the version from a CD that this one is made from. When RYGAN builds one, it says which
 #define IS_YOURS 1
 #else
@@ -315,7 +315,8 @@ int secure_read(struct secure *secure, uint8_t *to, size_t room, size_t *size); 
 int secure_write(struct secure *secure, const void *data, size_t length);  // and like tcp_write()
 void secure_hash(const void *data, size_t size, char hex[64]);  // the SHA-256, without a 0 at the end
 void secure_noise(void);         // for interrupts: nobody can guess exactly when they come
-uint64_t secure_random(void);    // nobody can guess this number either
+void secure_fill(void *to, size_t size);  // with random numbers that nobody can guess
+uint64_t secure_random(void);    // one of them
 
 // shell.c
 _Noreturn void shell(void);
@@ -395,6 +396,7 @@ void browser_gets_file(int program, const char *name);  // what someone has chos
 
 // downloads.c
 int download_is(const char *header);  // whether an answer isn't something that the browser can show
+int byte_in(const char *from);    // what something like %20 in an address stands for, or 0 if there's none
 void download_name(char name[NAME_ROOM], const char *header, const char *address, const char *wish);  // what its file will be called
 const char *download_save(char name[NAME_ROOM], const void *data, size_t size);  // never over another file, so the name may change
 

@@ -39,14 +39,18 @@ static void collect(uint64_t seed[48]) {
     }
 }
 
-uint64_t secure_random(void) {
-    uint64_t seed[48], hash[4];
-    br_sha256_context sha;
+void secure_fill(void *to, size_t size) {
+    uint64_t seed[48];
+    br_hmac_drbg_context numbers;
     collect(seed);
-    br_sha256_init(&sha);
-    br_sha256_update(&sha, seed, sizeof seed);
-    br_sha256_out(&sha, hash);
-    return hash[0];
+    br_hmac_drbg_init(&numbers, &br_sha256_vtable, seed, sizeof seed);
+    br_hmac_drbg_generate(&numbers, to, size);
+}
+
+uint64_t secure_random(void) {
+    uint64_t number;
+    secure_fill(&number, sizeof number);
+    return number;
 }
 
 // Only the strongest ways to encrypt that BearSSL has.
@@ -75,11 +79,8 @@ static void set_up(struct secure *s) {
         br_ssl_engine_set_hash(engine, br_sha256_ID + i, hashes[i]);
         br_x509_minimal_set_hash(&s->judge, br_sha256_ID + i, hashes[i]);
     }
-    // The VM's clock shows local time, which is up to 12 hours behind the time in certificates. A new one mustn't look as if
-    // it isn't valid yet, so RYGAN goes by the time in 12 hours.
     uint32_t seconds, days = clock_date(&seconds);
-    seconds += 12 * 3600;
-    br_x509_minimal_set_time(&s->judge, days + seconds / 86400, seconds % 86400);
+    br_x509_minimal_set_time(&s->judge, days, seconds);
     br_ssl_engine_set_x509(engine, &s->judge.vtable);
     br_ssl_engine_set_buffer(engine, s->buffer, sizeof s->buffer, 1);
     uint64_t seed[48];

@@ -1,0 +1,13 @@
+<!DOCTYPE html><style>body { margin: 0; width: 600px; font: 16px/20px serif } .box { float: right; width: 150px; height: 60px } .old { display: -webkit-box; position: relative }</style>
+<!-- A high part moves its line down to a float that begins there, so the line has to be made again. -->
+<div style="height: 400px"><div class=box></div><div class=box style="clear: right; width: 400px; height: 200px"></div>
+<p style="margin: 0"><em>some text<br>and this <span style="display: inline-block; width: 40px; height: 120px">x</span> end</em> after</p>
+<p><b><i>one <span style="display: inline-block; width: 20px; height: 70px"></span> two</i> three</b> four</p></div>
+<!-- The old way to say flex. What belongs on a line stays on one. -->
+<div class=old><span>one</span> two <b>three</b><i style="position: absolute; right: 0">four</i></div>
+<h3 class=old style="width: 120px"><a>Title of a story</a></h3>
+<div style="display: -webkit-inline-box"><span style="width: 50px">a</span><span>b</span></div>
+<div class=old style="-webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; width: 100px"><span>these are more words than there are lines for</span></div>
+<!-- What's in a column is never shown. -->
+<style>.grid { display: grid; position: relative }</style><div style="display: table"><div style="display: table-column; width: 90px">no<div class=grid><div style="position: absolute">no</div></div></div>
+<div style="display: table-column-group">no<div class=grid><div style="position: absolute">no</div></div><div style="display: table-column; width: 70px"></div></div><div style="display: table-row"><div style="display: table-cell">a</div><div style="display: table-cell">b</div></div></div>

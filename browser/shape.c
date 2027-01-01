@@ -348,10 +348,34 @@ static int by_size(const void *a, const void *b) {
     return d < 0 ? -1 : d > 0;
 }
 
+static int by_x(const void *a, const void *b) {
+    const float d = ((const struct crossing *)a)->x - ((const struct crossing *)b)->x;
+    return d < 0 ? -1 : d > 0;
+}
+
+#define MOST_CUTS 200
+
+// From left to right. They nearly are, because the strip above had the same lines, so it's quick to move the few that aren't.
+static void put_in_order(struct crossing *all, size_t count) {
+    size_t left = 20 * count;    // and if there are too many, this takes longer than sorting them all
+    for (size_t i = 1; i < count; i++) {
+        const struct crossing one = all[i];
+        size_t at = i;
+        for (; at && all[at - 1].x > one.x && left; at--, left--)
+            all[at] = all[at - 1];
+        all[at] = one;
+        if (!left) {
+            qsort(all, count, sizeof *all, by_x);
+            return;
+        }
+    }
+}
+
 // The same for lines that lie on or across each other. The row is cut into strips where lines start or end, and in a strip
 // they only have to be put in order to find out where the shape starts and ends.
-// shortcut: where lines cross inside of a strip, the cover isn't exact; strips are at most a quarter of a dot high.
-static void add_strips(float *row, int wide, int left, const struct edge *edges, const size_t *active, size_t count, float above, int even_odd) {
+// shortcut: where lines cross inside of a strip, the cover isn't exact; strips are at most a quarter of a dot high. A row with a lot
+// of lines gets 16 strips of the same height, or even 4, because nobody sees the difference there.
+static void add_strips(float *row, int wide, int left, const struct edge *edges, size_t *active, size_t count, float above, int even_odd) {
     float *cuts = malloc((2 * count + 5) * sizeof *cuts);
     struct crossing *all = malloc((count + 1) * sizeof *all);
     size_t cut_count = 0;
@@ -366,7 +390,13 @@ static void add_strips(float *row, int wide, int left, const struct edge *edges,
         if (e->low > above && e->low < above + 1)
             cuts[cut_count++] = e->low;
     }
-    qsort(cuts, cut_count, sizeof *cuts, by_size);
+    const size_t strips = cut_count > 10 * MOST_CUTS ? 4 : 16;
+    if (cut_count > MOST_CUTS)
+        for (cut_count = 0; cut_count <= strips; cut_count++)
+            cuts[cut_count] = above + (float)cut_count / strips;
+    else
+        qsort(cuts, cut_count, sizeof *cuts, by_size);
+    page_steps(cut_count * count / 16);
     for (size_t c = 0; c + 1 < cut_count; c++) {
         const float from = cuts[c], to = cuts[c + 1], middle = (from + to) / 2;
         size_t found = 0;
@@ -376,19 +406,19 @@ static void add_strips(float *row, int wide, int left, const struct edge *edges,
             const struct edge *e = &edges[active[i]];
             if (e->y >= middle || e->low <= middle)
                 continue;
-            const float x = x_at(e, middle);
-            size_t at = found++;
-            for (; at && all[at - 1].x > x; at--)
-                all[at] = all[at - 1];
-            all[at] = (struct crossing){ e, x };
+            all[found++] = (struct crossing){ e, x_at(e, middle) };
         }
+        put_in_order(all, found);
+        for (size_t i = 0, k = 0; k < found; i++)  // the next strip starts with this order
+            if (edges[active[i]].y < middle && edges[active[i]].low > middle)
+                active[i] = all[k++].edge - edges;
         int around = 0;  // how often the shape goes around the place
         for (size_t i = 0; i < found; i++) {
             const struct edge *e = all[i].edge;
             const int before = even_odd ? around & 1 : around != 0, after = even_odd ? !before : (around += e->way) != 0;
             around += even_odd;
             if (before != after)
-                add_edge(row, wide, x_at(e, from) - left, x_at(e, to) - left, after ? to - from : from - to);
+                add_edge(row, wide, x_at(e, max2(from, e->y)) - left, x_at(e, min2(to, e->low)) - left, after ? to - from : from - to);
         }
     }
     free(cuts);

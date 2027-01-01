@@ -97,7 +97,7 @@ static void look_at_file(struct module *m) {
     if (m->read || m->is_broken || !m->file || (m->file->state != HERE && m->file->state != MISSING))
         return;
     const int kind = kind_of(m);
-    if (m->file->state == MISSING || (m->file->type && !is_right(m->file->type, kind))) {
+    if (m->file->state == MISSING || (m->file->type && !is_right(m->file->type, kind)) || (kind != CODE && m->file->is_secret)) {
         m->is_broken = m->is_lost = 1;
         return;
     }

@@ -218,7 +218,7 @@ function runTimers(now) {
             continue;
         nesting = timer.nesting;
         if (timer.repeats)
-            timer.at = Math.max(native.clock(), timer.at + timer.delay);
+            timer.at = Math.max(native.clock(), timer.at + Math.max(timer.delay, 4));
         if (typeof timer.callback === 'function')
             call(timer.callback, window, timer.args);
         else

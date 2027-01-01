@@ -78,7 +78,15 @@ pages = {
     "/clock": """<title>Clock</title><script>
         const july = new Date(Date.UTC(2027, 6, 1, 12)), at = timeZone => july.toLocaleTimeString("en-US", { timeZone });
         document.title = `At ${july.getHours()}, it is ${at()} here and ${at("Asia/Tokyo")} in Tokyo`;</script>""",
-    "/endless": "<title>Endless page</title><script>for (;;);</script>",
+    "/endless": """<title>Endless page</title><script>for (;;) { const wait = new XMLHttpRequest(); wait.open("GET", "ftp://x/", false); try { wait.send(); } catch {} }</script>""",
+    "/leaves": """<title>Leaves</title><script>onpagehide = () => { const last = new XMLHttpRequest(); last.open("GET", "http://203.0.113.2:OTHER/second", false); try { last.send(); } catch {} };
+        setTimeout(() => location.href = "/stays");</script>""",
+    "/stays": """<title>Stays</title><script>document.title = `Still itself: ${document.baseURI === `${location.origin}/stays` && location.port !== "OTHER"}`;</script>""",
+    "/imports": """<title>Imports</title><script type=module>const read = address => import(address, { with: { type: "json" } }).then(all => all.default.number, () => "safe"), other = "http://203.0.113.2:OTHER";
+        document.title = `Its own is ${await read("/own.json")}, a secret one is ${await read(other + "/own.json")}, an open one is ${await read(other + "/open.json")}`;</script>""",
+    "/drawings": """<title>Drawings</title><div style="width: 10px; height: 10px; box-shadow: 0 0 5px -4.9px red"></div><svg width=1200 height=300><clipPath id=c>""" + "<rect width=90 height=90 clip-path=url(#c) />" * 2
+        + "</clipPath><rect width=100 height=100 clip-path=url(#c) /><filter id=f><feMorphology operator=dilate radius=90 /></filter><path filter=url(#f) d=M300,100h50v50z /><polyline fill=none stroke=black points=\""
+        + " ".join(f"{400 + i * 0.15:.2f},{50 + i * 119 % 200}" for i in range(5000)) + """"/></svg><script>requestAnimationFrame(() => setTimeout(() => document.title = "Everything is drawn"));</script>""",
     "/busy": "<title>Busy page</title>" + "<div style=float:right>x" * 200000,
 }
 
@@ -93,7 +101,15 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
     def do_GET(self):
-        if self.path == "/slow":
+        if self.path == "/early":
+            self.wfile.write(b"HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n")
+            time.sleep(0.2)
+            self.answer(200, "text/html", b"<title>Early page</title>")
+        elif self.path.startswith("/keeps?"):
+            self.answer(200, "text/html", b"""<title>Keeps</title><script>document.title = `Had ${(localStorage.big || "").length} letters`; localStorage.big = "x".repeat(location.search.slice(1));</script>""")
+        elif self.path in ("/own.json", "/open.json"):
+            self.answer(200, "application/json", b"{ \"number\": 7 }", *[("Access-Control-Allow-Origin", "*")] * (self.path == "/open.json"))
+        elif self.path == "/slow":
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<title>WRONG</title>")
             time.sleep(60)
         elif self.path == "/again" and not Site.has_time:
@@ -108,7 +124,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             knows_you = self.headers["Cookie"] == "session=7f3a"
             self.answer(200, "text/html", b"<title>Hello Ada</title>" if knows_you else b"<title>Who are you</title>")
         elif self.path in pages:
-            self.answer(200, "text/html; charset=utf-8", pages[self.path].encode())
+            self.answer(200, "text/html; charset=utf-8", pages[self.path].replace("OTHER", str(other.server_port)).encode())
         elif self.path == "/text":
             self.answer(200, "text/plain", b"<title>WRONG</title>")
         elif self.path == "/file":
@@ -159,13 +175,15 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.answer(303, "text/html", b"", ("Location", "home"), ("Set-Cookie", "session=7f3a; Max-Age=999; HttpOnly; SameSite=Strict"))
         else:
             self.answer(403, "text/html", b"<title>WRONG</title>" + data)
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
-print(server.server_port, flush=True)
+server, other = (http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site) for i in range(2))  # another port is another website
+threading.Thread(target=other.serve_forever).start()
+print(server.server_port, other.server_port, flush=True)
 server.serve_forever()' > "$log.1" 2> "$log.2" &
 server=$!
 trap 'kill $server; rm -f "$log" "$log".*' EXIT
 while [ ! -s "$log.1" ]; do sleep 0.1; done
-site="203.0.113.2:$(cat "$log.1")"  # as if it was on the internet, so that this computer's own address stands for one at home
+read -r port other < "$log.1"
+site="203.0.113.2:$port"  # as if it was on the internet, so that this computer's own address stands for one at home
 
 # Whether the dot at this place on the screen has about this color: 1 or 0 for red, green and blue. A slow browser gets time.
 dot() {
@@ -211,7 +229,9 @@ free() {
         line "$site/again" && saw 1 "^Second try$" &&
         line "$site/text" && saw 1 "^http://$site/text$" && line "$site/file" && sleep 1 &&
         line "$site/blue.jpg" && saw 1 "^http://$site/blue.jpg$" && dot 640 64 001 &&
-        line "203.0.113.2:1" && saw 1 "^That didn't work$" &&
+        line "203.0.113.2:1" && saw 1 "^That didn't work$" && line "$site/early" && saw 1 "^Early page$" &&
+        line "$site/leaves" && saw 1 "^Still itself: true$" && line "$site/imports" && saw 1 "^Its own is 7, a secret one is safe, an open one is 7$" &&
+        line "$site/drawings" && saw 1 "^Everything is drawn$" &&
         line "$site/home" && saw 1 "^Who are you$" && line "$site/login" && saw 1 "^Log in$" && sleep 1 &&
         letters "Ada X" && press backspace && letters "B" && press tab && letters "p/w" && press tab a tab spc ret && saw 1 "^Hello Ada$" &&
         click 1260 12 && sleep 0.5 && line "browse $site/home" && saw 2 "^Hello Ada$" && click 1260 12 && sleep 0.5 &&
@@ -225,7 +245,9 @@ free() {
         click 140 167 && sleep 1 && click 136 496 && click 136 496 && saw 1 "^Chose hello.txt with hi there$" &&
         click 140 465 && saw 3 "^Second page$" && sleep 1 && click 1260 12 && sleep 0.5 &&
         click 140 380 && sleep 1 && click 140 280 && saw 1 "^Got it$" && press alt-1 && line "read downloads/film.txt" && saw 2 "^from the website$" &&
-        press alt-4 && sleep 0.5 && press ctrl-l && line "$site/busy" && sleep 3 && click 1260 12 && sleep 0.5 && app 4 && saw 4 "^Browser$" && click 1260 12 && sleep 0.5 &&
+        press alt-4 && sleep 0.5 && press ctrl-l && line "$site/keeps?1500000" && saw 1 "^Had 0 letters$" && line "203.0.113.2:$other/keeps?9" && saw 2 "^Had 0 letters$" &&
+        line "203.0.113.2:$other/keeps?1000000" && saw 1 "^Had 9 letters$" && line "$site/keeps?1" && saw 3 "^Had 0 letters$" && line "203.0.113.2:$other/keeps?1" && saw 1 "^Had 1000000 letters$" &&
+        line "$site/busy" && sleep 3 && click 1260 12 && sleep 0.5 && app 4 && saw 4 "^Browser$" && click 1260 12 && sleep 0.5 &&
         line "mem" && sleep 1 && line "uptime" && saw 1 "running for" && free > "$log.5"
     echo quit 2> /dev/null
 } | vm -nic user,model=e1000,net=203.0.113.0/24

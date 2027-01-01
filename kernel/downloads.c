@@ -37,6 +37,11 @@ static int digit_of(char c) {
     return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
 }
 
+int byte_in(const char *from) {
+    const int high = *from == '%' ? digit_of(from[1]) : -1, low = high < 0 ? -1 : digit_of(from[2]);
+    return low < 0 ? 0 : high * 16 + low;
+}
+
 // Copies a name up to one of these characters, where %20 stands for a space. A name can't lead to another folder, and the terminal takes
 // a space for the end of a name, so both turn into a -. One that's too long loses something in the middle.
 static void read_name(char name[NAME_ROOM], const char *from, const char *ends) {
@@ -48,9 +53,9 @@ static void read_name(char name[NAME_ROOM], const char *from, const char *ends) 
             end++;
         if (*end)
             break;
-        const int high = *from == '%' ? digit_of(from[1]) : -1, low = high < 0 ? -1 : digit_of(from[2]);
-        const char c = low < 0 ? *from : high * 16 + low;
-        from += low < 0 ? 0 : 2;
+        const int code = byte_in(from);
+        const char c = code ? code : *from;
+        from += code ? 2 : 0;
         if (length || (c != '.' && c != ' '))
             all[length++] = (uint8_t)c <= ' ' || c == 127 || c == '/' || c == '\\' || c == '"' ? '-' : c;
     }

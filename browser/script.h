@@ -18,7 +18,7 @@ int scripts_are_busy(void);      // whether something has to run right now
 int scripts_have_plans(void);    // whether that will be so in a moment, because a script has put off some of its work
 int scripts_are_off(void);       // one of them never ended, so none of them runs any more
 double clock_now(void);          // in milliseconds
-void scripts_waited(void);       // for someone who had to answer something, so that doesn't count
+void scripts_waited(double since);  // for someone who had to answer something, so that time doesn't count
 void script_found(struct node *script, int by_page);  // it's on the page now, so it has to run some time
 struct node *script_now(void);   // the one that's running, or NULL
 void scripts_rest(void);         // nothing runs now, so what nobody needs any more can go
@@ -63,6 +63,7 @@ void window_wait(void);          // a moment, while the answers for scripts come
 
 // net.c: what scripts get from the web
 int same_website(const char *a, const char *b);  // with the same way there, the same name and the same port. The standard says "same origin"
+int net_may_read(const char *address, const char *answer);  // whether this page may read such an answer from there, and not only run it
 int net_next(struct wanted *w);  // the next question that has to go out. Returns its number, or 0 if there's none
 int net_waits_for(int number);   // whether someone still wants the answer
 void net_take(int number, uint8_t *data, const struct fetched *f);  // takes over the start of it, or NULL
@@ -172,6 +173,7 @@ void change_looks(struct node *node, int stale);  // it needs a new style: ITS_S
 void change_name(struct node *node, int uses);   // something that rules ask for has come or gone. Then that's who looks different now, from css_uses()
 void change_put(struct node *parent, struct node *before, struct node *node);  // a FRAGMENT puts everything that's in it there
 void change_take_out(struct node *node);
+void change_wait(int more);      // 1 before several moves that belong together and -1 before the last one: until then, no script runs
 void change_place(struct node *old, struct node *new);       // puts one where the other one is, and takes that out
 void change_inside(struct node *node, struct node *inside);  // everything in it goes, and this comes. NULL is nothing
 void change_attribute(struct node *node, word name, const char *value, size_t length);  // NULL takes it away

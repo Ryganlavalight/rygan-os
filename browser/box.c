@@ -758,7 +758,8 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
     box->stays_whole = box->kind == INLINE_BOX && !part && must_stay_whole(n);
     box->kind = box->stays_whole ? FLOW_BOX : box->kind;
     b = place_for(b, box->kind);
-    box->on_line = (is_on_line(s) || is_like_cell) && !box->stays_whole && !is_loose(box) && !holds_items(b->block);
+    const int keeps_lines = !holds_items(b->block) || b->block->style->display == W__webkit_box || b->block->style->display == W__webkit_inline_box;
+    box->on_line = (is_on_line(s) || is_like_cell) && !box->stays_whole && !is_loose(box) && keeps_lines;  // the old way to say flex does
     box->own_flow = has_own_flow(box, holds_items(b->block)) && !box->stays_whole;
     const struct first before = first_letter;
     if (box->kind != INLINE_BOX && (box->on_line || is_loose(box) || box->kind != FLOW_BOX))  // the first letter of what's around it isn't in there
@@ -797,6 +798,8 @@ static void add_box(struct builder *b, struct node *n, const struct style *s, in
 }
 
 static void add_node(struct builder *b, struct node *n) {
+    if (b->block->kind == COLUMN_BOX || (b->block->kind == COLUMNS_BOX && !(n->kind == ELEMENT && n->style && kind_of(n->style) == COLUMN_BOX)))
+        return;                  // a column only says how wide it is
     if (n->kind == TEXT) {
         const struct node *around = shown_parent(n);
         if (around && around->style)
@@ -819,7 +822,7 @@ static void add_node(struct builder *b, struct node *n) {
 struct box *boxes_make(struct node *root) {
     counters = outside = NULL;
     quote_depth = 0;
-    for (struct node *n = root; n; n = node_next(n, root))
+    for (struct node *n = now.page.root; n; n = node_next(n, NULL))
         n->box = NULL;
     first_letter.style = NULL;
     memset(made, 0, sizeof made);

@@ -3,15 +3,18 @@
 #include "script.h"
 
 int is_watched;
-static LIST(struct node *) new_scripts, came;
+static LIST(struct node *) came;
+static LIST(JSValue) new_scripts;  // the objects, because one of them can take another one out before it runs
+static int FLEETING is_moving;   // something is on its way from one place to another, so nobody hears of it yet
 
 // Elements that a page has made itself, like <my-menu>. Each of them wants to know when it comes, goes or changes, once that's
 // complete. js/watch.js does the rest.
 static LIST(word) own_names;     // of all kinds of them
-struct reaction { struct node *node; const char *function; };  // NULL if it has no class yet, because the page was too late
+struct reaction { JSValue element; const char *function; };  // NULL if it has no class yet, because the page was too late
 static LIST(struct reaction) reactions;
 
 void changes_forget(void) { new_scripts.count = came.count = own_names.count = reactions.count = is_watched = svg_waits = 0; }
+void change_wait(int more) { is_moving += more; }
 void change_define(word name) { ADD(&own_names) = name; }
 
 static int needs_class(const struct node *n) {
@@ -25,15 +28,15 @@ static int needs_class(const struct node *n) {
 
 static void react(struct node *n, const char *function) {
     if (n->state & IS_CUSTOM || needs_class(n))
-        ADD(&reactions) = (struct reaction){ n, n->state & IS_CUSTOM ? function : NULL };
+        ADD(&reactions) = (struct reaction){ object_of(scripts, n), n->state & IS_CUSTOM ? function : NULL };
 }
 
 static void tell_elements(void) {
-    while (reactions.count) {        // one of them can change others
+    while (reactions.count && !is_moving) {  // one of them can change others
         LIST(struct reaction) all = { reactions.items, reactions.count, reactions.room };
         reactions.items = NULL, reactions.count = reactions.room = 0;
         for (size_t i = 0; i < all.count; i++)
-            script_tell(HOOK_custom, 2, (JSValue[]){ object_of(scripts, all.items[i].node),
+            script_tell(HOOK_custom, 2, (JSValue[]){ all.items[i].element,
                                                      all.items[i].function ? JS_NewString(scripts, all.items[i].function) : JS_UNDEFINED });
         free(all.items);
     }
@@ -134,7 +137,7 @@ static void enter(struct node *top) {
     for (struct node *n = top; n; n = node_next_whole(n, top)) {
         look_at(n);
         if (n->kind == ELEMENT && n->name == W_script)
-            ADD(&new_scripts) = n;
+            ADD(&new_scripts) = object_of(scripts, n);
         now.wants_keys |= n->kind == ELEMENT && !now.had_first && node_has(n, W_autofocus);
         if ((svg_waits && n->space == SVG && n->id) || (field_is(n) && states_of(checks) & ~ITSELF))
             news |= LOOKS;
@@ -206,11 +209,13 @@ void changes_tell_new(void) {
 }
 
 static void run_new_scripts(void) {
-    while (new_scripts.count) {      // one of them can put others there
-        LIST(struct node *) found = { new_scripts.items, new_scripts.count, new_scripts.room };
+    while (new_scripts.count && !is_moving) {  // one of them can put others there
+        LIST(JSValue) found = { new_scripts.items, new_scripts.count, new_scripts.room };
         new_scripts.items = NULL, new_scripts.count = new_scripts.room = 0;
-        for (size_t i = 0; i < found.count; i++)
-            script_found(found.items[i], 0);
+        for (size_t i = 0; i < found.count; i++) {
+            script_found(node_of(found.items[i]), 0);
+            JS_FreeValue(scripts, found.items[i]);
+        }
         free(found.items);
     }
 }
@@ -234,11 +239,12 @@ static void look_at_parent(struct node *parent) {
     if (node_is(parent, W_textarea) && parent->edit && !parent->edit->is_new)
         field_forget(parent);
     if (node_is(parent, W_script) && node_first(parent))  // it had nothing to run until now
-        ADD(&new_scripts) = parent;
+        ADD(&new_scripts) = object_of(scripts, parent);
 }
 
 // Takes out everything from one part on up to another, and puts the new one there. A FRAGMENT stands for everything that's in it.
 static void replace(struct node *parent, struct node *from, struct node *until, struct node *new) {
+    is_moving++;
     if (new && new->state & IS_SHADOW) {  // it stays where it is, and only what's in it comes
         struct node *inside = node_make(FRAGMENT);
         while (new->first)
@@ -249,6 +255,7 @@ static void replace(struct node *parent, struct node *from, struct node *until, 
         until = until == new ? new->after : until;
         change_take_out(new);
     }
+    is_moving--;
     const int is_shown = is_on_page(parent);
     struct node *before = from ? from->before : parent->last;
     before = before && before->kind == FRAGMENT ? NULL : before;
@@ -322,7 +329,7 @@ static void look_at_attribute(struct node *n, word name, const char *value) {
         load_watch(n);
     }
     if (n->name == W_script && name == W_src && value)
-        ADD(&new_scripts) = n;
+        ADD(&new_scripts) = object_of(scripts, n);
 }
 
 // Attributes that a state of a part can go by, and those that only rules and scripts look at. So are all that the browser doesn't know.

@@ -442,27 +442,34 @@ static void change_strengths(uint32_t *dots, size_t count, const struct node *st
     }
 }
 
+static uint32_t stronger(uint32_t a, uint32_t b, int or_weaker) {
+    uint32_t all = 0;
+    for (int part = 0; part < 32; part += 8) {
+        const uint32_t x = a >> part & 255, y = b >> part & 255;
+        all |= (or_weaker == (y < x) ? y : x) << part;
+    }
+    return all;
+}
+
 // Everything gets thicker, or thinner.
 static void change_thickness(uint32_t *dots, struct dots at, int across, int down, int is_thinner) {
-    uint32_t *row = room_for((at.wide + at.high) * sizeof *row);
+    uint32_t *row = room_for((at.wide + at.high + 200) * sizeof *row);
     for (int way = 0; way < 2; way++) {
         const int reach = way ? down < 100 ? down : 100 : across < 100 ? across : 100, step = way ? at.wide : 1, count = way ? at.high : at.wide;
         for (int line = 0; reach > 0 && line < (way ? at.wide : at.high); line++) {
             uint32_t *first = dots + (way ? (size_t)line : (size_t)line * at.wide);
+            page_steps(count);
+            memset(row, 0, (count + 2 * reach) * sizeof *row);
             for (int i = 0; i < count; i++)
-                row[i] = first[(size_t)i * step];
-            for (int i = 0; i < count; i++) {
-                uint32_t all = 0;
-                for (int part = 0; part < 32; part += 8) {
-                    uint32_t best = is_thinner ? 255 : 0;
-                    for (int k = i - reach; k <= i + reach; k++) {
-                        const uint32_t v = k >= 0 && k < count ? row[k] >> part & 255 : 0;
-                        best = is_thinner == (v < best) ? v : best;
-                    }
-                    all |= best << part;
-                }
-                first[(size_t)i * step] = all;
+                row[reach + i] = first[(size_t)i * step];
+            // Each dot goes by more and more of the ones behind it, until it's all that are in reach.
+            for (int have = 1, more; have < 2 * reach + 1; have += more) {
+                more = min2(have, 2 * reach + 1 - have);
+                for (int i = 0; i + more < count + 2 * reach; i++)
+                    row[i] = stronger(row[i], row[i + more], is_thinner);
             }
+            for (int i = 0; i < count; i++)
+                first[(size_t)i * step] = row[i];
         }
     }
     free(row);

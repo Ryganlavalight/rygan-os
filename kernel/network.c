@@ -17,6 +17,8 @@
 #define DHCP_MAGIC   0x63825363
 #define NEIGHBOURS   16
 #define FORGET       (300 * TICKS_PER_SECOND)
+#define QUESTIONS    32           // names that RYGAN asks for or still knows
+#define KNOWN        (60 * TICKS_PER_SECOND)  // for so long
 
 char network_lock;
 static uint8_t out[PACKET];
@@ -35,9 +37,17 @@ static struct neighbour {
 
 static uint64_t next_dhcp;        // when to ask for an address again
 static uint32_t dhcp_id;
-static uint16_t dns_id, dns_port, ping_id;
-static volatile int dns_state;    // 0 while there is no answer, 1 if the name is known, -1 if it doesn't exist
-static uint32_t dns_address;
+static uint16_t ping_id;
+
+static struct question {          // about a name, for the name server
+    char name[254];
+    uint16_t id, port;
+    volatile int state;           // 0 while there is no answer, 1 if the name is known, -1 if it doesn't exist
+    int users;                    // how many wait for it
+    uint32_t address;
+    uint64_t next, until;         // when to ask again, and how long the answer counts
+} questions[QUESTIONS];
+
 static volatile int ping_answered;
 
 uint16_t get16(const uint8_t *at) {
@@ -216,8 +226,8 @@ static size_t skip_name(const uint8_t *dns, size_t length, size_t at) {
     return at < length ? at : length;
 }
 
-static void receive_dns(const uint8_t *dns, size_t length) {
-    if (dns_state || length < 12 || get16(dns) != dns_id || !(dns[2] & 0x80))
+static void receive_dns(struct question *q, const uint8_t *dns, size_t length) {
+    if (q->state || length < 12 || get16(dns) != q->id || !(dns[2] & 0x80))
         return;
     size_t at = 12;
     for (int left = get16(dns + 4); left && at < length; left--)
@@ -228,13 +238,14 @@ static void receive_dns(const uint8_t *dns, size_t length) {
             break;
         size_t size = get16(dns + at + 8);
         if (get32(dns + at) == 0x00010001 && size == 4 && at + 14 <= length) {  // an address, on the internet
-            dns_address = get32(dns + at + 10);
-            dns_state = 1;
+            q->address = get32(dns + at + 10);
+            q->until = ticks + KNOWN;
+            q->state = q->address ? 1 : -1;  // 0.0.0.0 is how name servers say that a name is blocked
             return;
         }
         at += 10 + size;
     }
-    dns_state = -1;
+    q->state = -1;
 }
 
 static void receive_udp(uint32_t from, const uint8_t *udp, size_t length) {
@@ -245,8 +256,9 @@ static void receive_udp(uint32_t from, const uint8_t *udp, size_t length) {
         return;
     if (get16(udp) == DHCP_SERVER && get16(udp + 2) == DHCP_CLIENT)
         receive_dhcp(udp + UDP, length - UDP);
-    if (from == name_server && get16(udp) == DNS && get16(udp + 2) == dns_port)
-        receive_dns(udp + UDP, length - UDP);
+    for (struct question *q = questions; q < questions + QUESTIONS; q++)
+        if (from == name_server && get16(udp) == DNS && q->port && get16(udp + 2) == q->port)
+            receive_dns(q, udp + UDP, length - UDP);
 }
 
 static void receive_icmp(uint32_t from, const uint8_t *icmp, size_t length) {
@@ -360,48 +372,71 @@ static uint32_t read_address(const char *text) {
     return number;
 }
 
+// Returns why nobody can ask that, or NULL.
+static const char *send_question(const struct question *q) {
+    uint8_t *dns = network_out + UDP, *part = dns + 12, *at = part + 1;
+    memset(dns, 0, 12);
+    put16(dns, q->id);
+    dns[2] = 1;  // the server should ask other servers if it has to
+    dns[5] = 1;  // that's how many questions there are
+    for (const char *c = q->name;; c++) {  // each part of the name comes after its length
+        if (*c && *c != '.') {
+            *at++ = *c;
+            continue;
+        }
+        *part = at - part - 1;
+        if (!*part || *part > 63)
+            return "That isn't the name of a computer.\n";
+        part = at++;
+        if (!*c)
+            break;
+    }
+    *part = 0;
+    put32(at, 0x00010001);
+    send_udp(name_server, q->port, DNS, at + 4 - dns);
+    return NULL;
+}
+
+// The question about this name that someone asks already or that has an answer, or else a new one. NULL if there are too many.
+static struct question *question_about(const char *name) {
+    struct question *free = NULL;
+    for (struct question *q = questions; q < questions + QUESTIONS; q++) {
+        if (same(q->name, name) && (q->state ? q->state == 1 && ticks < q->until : q->users))
+            return q;
+        if (!q->users && (!free || q->until < free->until))
+            free = q;
+    }
+    if (free) {
+        *free = (struct question){ .id = cycles(), .port = 49152 + cycles() / 64 % 16384 };
+        memcpy(free->name, name, strlen(name) + 1);
+    }
+    return free;
+}
+
 const char *network_find(const char *name, uint32_t *found, const volatile int *stop) {
-    static char lock;
     const char *problem = network_problem();
     if (problem || (*found = read_address(name)))
         return problem;
-    HOLD(lock);  // there is never more than one question at a time
+    if (strlen(name) >= sizeof questions->name)
+        return "That name is too long.\n";
+    struct question *q;
     {
         HOLD(network_lock);
-        dns_id = cycles();
-        dns_port = 49152 + cycles() / 64 % 16384;
-        dns_state = 0;
+        if (!(q = question_about(name)))
+            return "RYGAN looks for too many names at once.\n";
+        q->users++;
     }
-    for (int tries = 0; tries < 5 * TICKS_PER_SECOND && !dns_state && !*stop; tries++) {
-        if (tries % TICKS_PER_SECOND == 0 || tries == 10) {  // the first one can get lost while RYGAN looks for the way
-            HOLD(network_lock);
-            uint8_t *dns = network_out + UDP, *part = dns + 12, *at = part + 1;
-            memset(dns, 0, 12);
-            put16(dns, dns_id);
-            dns[2] = 1;  // the server should ask other servers if it has to
-            dns[5] = 1;  // that's how many questions there are
-            for (const char *c = name;; c++) {  // each part of the name comes after its length
-                if (at - dns > 250)
-                    return "That name is too long.\n";
-                if (*c && *c != '.') {
-                    *at++ = *c;
-                    continue;
-                }
-                *part = at - part - 1;
-                if (!*part || *part > 63)
-                    return "That isn't the name of a computer.\n";
-                part = at++;
-                if (!*c)
-                    break;
-            }
-            *part = 0;
-            put32(at, 0x00010001);
-            send_udp(name_server, dns_port, DNS, at + 4 - dns);
+    for (const uint64_t start = ticks; !problem && !q->state && !*stop && ticks < start + 5 * TICKS_PER_SECOND; job_sleep(1)) {
+        HOLD(network_lock);
+        if (ticks >= q->next) {  // the first one can get lost while RYGAN looks for the way
+            q->next = ticks + (q->next ? TICKS_PER_SECOND : 10);
+            problem = send_question(q);
         }
-        job_sleep(1);
     }
-    *found = dns_address;
-    return dns_state == 1 ? NULL : *stop ? "Stopped.\n" : dns_state ? "There is no computer with that name.\n"
+    HOLD(network_lock);
+    q->users--;
+    *found = q->address;
+    return problem ? problem : q->state == 1 ? NULL : *stop ? "Stopped.\n" : q->state ? "There is no computer with that name.\n"
         : "The name server doesn't answer, so RYGAN can't look up names.\n";
 }
 

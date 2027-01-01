@@ -50,7 +50,8 @@ for (const kind of [HTMLIFrameElement, html.HTMLFrameElement])
 function writeInto(page, text) {
     const known = store(page);
     known.written = (known.written ?? '') + text;
-    page.replaceChildren(...native.document(known.written).childNodes);
+    page.replaceChildren();
+    page.append(...native.document(known.written).childNodes);
 }
 function closeWritten(page) {
     const known = store(page), element = known.frame?.window.frameElement;

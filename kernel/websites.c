@@ -33,15 +33,15 @@ static size_t size_of(const char *name) {
 
 // Others have to go if there are too many.
 // shortcut: these are the first ones in the list and not the oldest ones, remember when each one was used if that bothers someone
-static void make_room(size_t length) {
+static void make_room(const char *own, size_t length) {
     char name[NAME_ROOM];
     size_t all = length, count = 1;
     const size_t disk = (size_t)disk_sectors * SECTOR / 4, most = disk < MOST_BYTES ? disk : MOST_BYTES;
     for (size_t place = 0; files_next(&place, name);)
-        if (begins(name, KEPT))
+        if (begins(name, KEPT) && !same(name, own))
             all += size_of(name), count++;
     for (size_t place = 0; (all > most || count > MOST_SITES) && files_next(&place, name);)
-        if (begins(name, KEPT)) {
+        if (begins(name, KEPT) && !same(name, own)) {
             all -= size_of(name), count--;
             file_delete(name, 0);
         }
@@ -67,7 +67,6 @@ void website_keep(const char *address, const char *text, size_t length) {
         file_delete(name, 0);
     if (!length)
         return;
-    if (!file_exists(name))
-        make_room(length);
+    make_room(name, length);
     file_save(name, text, length);
 }

@@ -1033,7 +1033,7 @@ static void lay_away(struct box *b, const struct box *parent, struct around a) {
     float start_x = parent->page_x + b->x + b->move_x - a.x, start_y = parent->page_y + b->y + b->move_y - a.y;
     float end_x = start_x + parent->w - across(parent), end_y = start_y + parent->h - upright(parent);
     b->move_x = b->move_y = 0;
-    if (parent->kind == GRID_BOX && !box_is_above(b) && ((s->position == W_absolute && parent->style->position != W_static) || holds_away(parent->style))) {
+    if (parent->kind == GRID_BOX && parent->grid && !box_is_above(b) && ((s->position == W_absolute && parent->style->position != W_static) || holds_away(parent->style))) {
         const struct area field = grid_field(parent, b);
         a = inside_of(parent);
         a = (struct around){ a.x + field.x, a.y + field.y, field.wide, field.high };

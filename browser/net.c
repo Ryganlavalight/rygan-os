@@ -337,6 +337,16 @@ static int agrees(struct request *r) {
     return r->protocol != NULL;
 }
 
+// Whether a page may read a file that comes from this address, and not only use it.
+// shortcut: "*" is enough, although other parts of the same site get their cookies. Leave those out if a website ever counts on it
+int net_may_read(const char *address, const char *answer) {
+    const char *header = answer + strcspn(answer, "\n");
+    const struct words who = value_of(header + (*header == '\n'), "access-control-allow-origin");
+    char website[ADDRESS_ROOM];
+    website_of(website, now.address);
+    return same_website(address, now.address) || (who.at && (is(who, "*") || is_exactly(who, website)));
+}
+
 // Whether the other website lets this page see its answer.
 static int may_see(const struct request *r) {
     const char *header = header_of(r);
@@ -619,10 +629,10 @@ FUNCTION(request) {
     JS_FreeCString(ctx, lines);
     if (!JS_ToBool(ctx, argv[7]))
         return JS_NewInt32(ctx, r->number);
-    const double end = clock_now() + LONGEST;
-    while (!r->is_done && clock_now() < end)
+    const double start = clock_now();
+    while (!r->is_done && clock_now() < start + LONGEST)
         window_wait();
-    scripts_waited();
+    scripts_waited(start);
     const JSValue answer = r->is_done && !r->is_lost ? answer_of(ctx, r) : JS_NULL;
     forget(r);
     return answer;
@@ -636,7 +646,8 @@ FUNCTION(open_socket) {
     struct request *r = add((struct request){ .mode = BLINDLY, .cookies = ALL_COOKIES, .method = "GET", .socket = socket_new() });
     uint8_t bytes[16];
     const char *problem = "It makes no sense.";
-    if (address && protocols && strlen(address) < sizeof r->address && strlen(protocols) < LINES_ROOM - 1000 && getrandom(bytes, sizeof bytes, 0) == sizeof bytes) {
+    if (address && protocols && strlen(address) < sizeof r->address && strlen(protocols) < LINES_ROOM - 1000
+        && !strpbrk(protocols, "\r\n") && getrandom(bytes, sizeof bytes, 0) == sizeof bytes) {
         write_base64(r->key, bytes, sizeof bytes);
         r->lines = heap_take(r->lines_room = strlen(protocols) + 300);
         sprintf(r->lines, *protocols ? "%s%s\r\nSec-WebSocket-Protocol: %s\r\n" : "%s%s\r\n", start, r->key, protocols);

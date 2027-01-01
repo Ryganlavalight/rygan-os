@@ -546,8 +546,10 @@ static int set_in_list(JSContext *ctx, JSValueConst object, JSAtom name, JSValue
         fill(l);
     }
     struct node *old = index < l->count ? l->nodes[index] : NULL, *new = node_of(value);
+    change_wait(old && new && old != new);
     if (new)
         change_put(old ? old->parent : node_of(l->owner), old, new);
+    change_wait(-(old && new && old != new));
     if (old && old != new)
         change_take_out(old);
     return 1;

@@ -15,6 +15,7 @@ static JSValue hooks[HOOK_COUNT];
 static struct reader *reader;    // the page, as long as something of it is missing
 static struct run {              // a script that still has to wait for something
     struct node *node;
+    JSValue object;              // keeps the node, even if another script takes it out
     struct file *file;           // NULL if its text is on the page
     struct module *module;       // NULL if it's a usual one
     int in_order;                // it also waits for those in front of it
@@ -287,11 +288,11 @@ static void run(struct run r) {
         node_text(r.node, text, length + 1);
         run_text(&r, text, length, now.base);
         heap_give_back(text, length + 1);
-        return;
     }
-    const int is_lost = r.module ? module_is_lost(r.module) : !can_run(r.file);
+    const int is_lost = r.module ? module_is_lost(r.module) : r.file && !can_run(r.file);
     if (r.file || is_lost)
         fire(r.node, is_lost ? "error" : "load");
+    JS_FreeValue(scripts, r.object);
 }
 
 static int is_here(const struct run *r) {
@@ -349,6 +350,7 @@ void script_found(struct node *n, int by_page) {
         r.module = module_inline(text, length);
         heap_give_back(text, length + 1);
     }
+    r.object = object_of(scripts, n);
     r.can_write = by_page;
     const int is_async = node_has(n, W_async) || (!by_page && !(n->state & NOT_ASYNC));
     if (!r.file && !is_module && (!by_page || !page_waits()))
@@ -553,7 +555,7 @@ int scripts_frame(void) {
 
 void scripts_resized(void) { is_resized = 1; }
 
-void scripts_waited(void) { started = clock_now(); }
+void scripts_waited(double since) { started += clock_now() - since; }
 int scripts_are_off(void) { return is_off; }
 int scripts_have_plans(void) { return clock_now() - opened + 5 >= next_tick; }
 

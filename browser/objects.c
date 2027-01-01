@@ -282,8 +282,15 @@ static JSValue set_text(JSContext *ctx, JSValueConst this, JSValueConst value, i
     return JS_UNDEFINED;
 }
 
-// Putting parts somewhere else.
-static int can_put(JSContext *ctx, const struct node *parent, const struct node *node, const struct node *before) {
+static int elements_in(const struct node *parent, const struct node *without) {
+    int count = 0;
+    for (const struct node *n = parent->first; n; n = n->after)
+        count += n->kind == ELEMENT && n != without;
+    return count;
+}
+
+// Putting parts somewhere else. `old` is the one that goes for it, if there's one.
+static int can_put(JSContext *ctx, const struct node *parent, const struct node *node, const struct node *before, const struct node *old) {
     const char *problem = NULL;
     if (is_text(parent) || parent->kind == DOCTYPE)
         problem = "This node type does not support this method.";
@@ -295,6 +302,9 @@ static int can_put(JSContext *ctx, const struct node *parent, const struct node 
     }
     if (!problem && (node->kind == DOCUMENT || (parent->kind == DOCUMENT ? node->kind == TEXT : node->kind == DOCTYPE)))
         problem = "Nodes of this type may not be inserted here.";
+    const int count = node->kind == FRAGMENT ? elements_in(node, NULL) : node->kind == ELEMENT;
+    if (!problem && parent->kind == DOCUMENT && count && count + elements_in(parent, old) > 1)
+        problem = "Only one element on document allowed.";
     if (problem)
         script_error(ctx, "HierarchyRequestError", problem);
     return !problem;
@@ -310,7 +320,7 @@ static struct node *node_argument(JSContext *ctx, int argc, JSValueConst *argv, 
 static JSValue append_child(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
     THIS;
     struct node *node = node_argument(ctx, argc, argv, 0);
-    if (!node || !can_put(ctx, n, node, NULL))
+    if (!node || !can_put(ctx, n, node, NULL, NULL))
         return JS_EXCEPTION;
     change_put(n, NULL, node);
     return JS_DupValue(ctx, argv[0]);
@@ -323,7 +333,7 @@ static JSValue insert_before(JSContext *ctx, JSValueConst this, int argc, JSValu
     struct node *node = node_argument(ctx, argc, argv, 0), *before = node_of(argv[1]);
     if (!node || (!before && !JS_IsNull(argv[1]) && !JS_IsUndefined(argv[1]) && !node_argument(ctx, argc, argv, 1)))
         return JS_EXCEPTION;
-    if (!can_put(ctx, n, node, before))
+    if (!can_put(ctx, n, node, before, NULL))
         return JS_EXCEPTION;
     change_put(n, before == node ? node->after : before, node);
     return JS_DupValue(ctx, argv[0]);
@@ -343,7 +353,7 @@ static JSValue remove_child(JSContext *ctx, JSValueConst this, int argc, JSValue
 static JSValue replace_child(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
     THIS;
     struct node *new = node_argument(ctx, argc, argv, 0), *old = new ? node_argument(ctx, argc, argv, 1) : NULL;
-    if (!old || !can_put(ctx, n, new, old))
+    if (!old || !can_put(ctx, n, new, old, old))
         return JS_EXCEPTION;
     if (new != old)
         change_place(old, new);
@@ -365,23 +375,26 @@ static struct node *part_or_text(JSContext *ctx, JSValueConst value) {
     return n;
 }
 
-static struct node *gather(JSContext *ctx, const struct node *parent, int argc, JSValueConst *argv) {
+static struct node *gather(JSContext *ctx, const struct node *parent, const struct node *old, int argc, JSValueConst *argv) {
     struct node *all = argc == 1 ? part_or_text(ctx, argv[0]) : node_make(FRAGMENT);
+    change_wait(1);
     for (int i = 0; argc != 1 && i < argc; i++) {
         struct node *n = part_or_text(ctx, argv[i]);
-        if (!n || !can_put(ctx, parent, n, NULL)) {
+        if (!n || !can_put(ctx, parent, n, NULL, old)) {
             node_drop(all);
+            change_wait(-1);
             return NULL;
         }
         change_put(all, NULL, n);
     }
-    return all && can_put(ctx, parent, all, NULL) ? all : NULL;
+    change_wait(-1);
+    return all && can_put(ctx, parent, all, NULL, old) ? all : NULL;
 }
 
 enum { APPEND, PREPEND, REPLACE_ALL };
 static JSValue put_inside(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv, int how) {
     THIS;
-    struct node *all = gather(ctx, n, argc, argv);
+    struct node *all = gather(ctx, n, NULL, argc, argv);
     if (!all)
         return JS_EXCEPTION;
     if (how == REPLACE_ALL)
@@ -410,11 +423,13 @@ static JSValue put_beside(JSContext *ctx, JSValueConst this, int argc, JSValueCo
     }
     while (before && is_argument(before, argc, argv))  // that one won't be there any more
         before = before->after;
-    struct node *all = gather(ctx, parent, argc, argv);
+    struct node *all = gather(ctx, parent, how == REPLACE ? n : NULL, argc, argv);
     if (!all)
         return JS_EXCEPTION;
+    change_wait(1);
     if (how == REPLACE && n->parent == parent && !is_argument(n, argc, argv))
         change_take_out(n);
+    change_wait(-1);
     change_put(parent, before && before->parent == parent ? before : NULL, all);
     return JS_UNDEFINED;
 }

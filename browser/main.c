@@ -585,6 +585,7 @@ static void take_file(int order) {
         if (f->kind == SCRIPTS) {
             f->type = pool_copy(&page_pool, type, strcspn(type, " \t;\r\n"));
             f->is_strict = starts(header_line((char *)data, "x-content-type-options:"), "nosniff");
+            f->is_secret = !net_may_read(fetched.address, (char *)data);
         }
         fetched.size -= fetched.body;
         memmove(data, data + fetched.body, fetched.size + 1);
@@ -725,7 +726,9 @@ static void look_after_orders(void) {
 }
 
 void window_wait(void) {
+    const struct fetched before = fetched;  // a script can wait while a new page opens, and that one still needs its own address
     look_after_all();
+    fetched = before;
     ask(ASK_SLEEP, 1, 0, 0, 0);
 }
 

@@ -119,13 +119,17 @@ static struct rest rest_of(const struct fetch *f, int only_start) {
 
 // Finds out whether the start of an answer is complete now. If so, it returns 1, and *more is how much of the rest is behind it already.
 static int find_body(struct fetch *f, size_t *more) {
-    const size_t size = f->size + *more;
-    for (size_t i = f->size > 3 ? f->size - 3 : 0; i + 3 < size; i++)
-        if (starts((const char *)f->data + i, "\r\n\r\n")) {
-            f->body = f->size = i + 4;
-            *more = size - f->size;
+    size_t size = f->size + *more, at = f->size > 3 ? f->size - 3 : 0;
+    while (at + 3 < size) {
+        if (!starts((const char *)f->data + at++, "\r\n\r\n"))
+            continue;
+        f->body = f->size = at += 3;
+        *more = size - at;
+        if (!starts(status_of(f), " 1") || starts(status_of(f), " 101"))
             return 1;
-        }
+        memmove(f->data, f->data + at, *more);  // this only said that the answer comes soon
+        size = *more, at = f->body = 0;
+    }
     f->size = size;
     return 0;
 }
@@ -595,15 +599,15 @@ static void answer(struct connection *c, const char *request) {
         return;
     }
     if (*path == '/' && (starts(request, "head ") || starts(request, "get "))) {
-        while (*path > ' ' && *path != '?' && length < sizeof name - 1)
-            name[length++] = *path++;
+        for (int code; *path > ' ' && *path != '?' && length < sizeof name - 1; path += code ? 3 : 1)
+            name[length++] = (code = byte_in(path)) ? code : *path;  // a blank comes as %20
         if (*path > ' ' && *path != '?')
             length = 0;  // it's longer than any name
         name[length] = 0;
         if (length && name[length - 1] == '/' && length + sizeof "index.html" <= sizeof name)
             add(name + length, "index.html");
     }
-    if (length > sizeof FOLDER - 1 && size_of_file(name))
+    if (length > sizeof FOLDER - 1 && file_exists(name))
         web_answer_file(c, request, type_of(name), name);
     else if (length && starts(name, FOLDER "/index.html") && !name[sizeof FOLDER "/index.html" - 1])
         web_answer_text(c, request, "200 OK", type_of(name), welcome);

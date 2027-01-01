@@ -530,7 +530,8 @@ const char *file_move(const char *from, const char *to, int keep) {
     size_t old_length = strlen(old), new_length = strlen(new), found = 0, free = 0;
     if (begins(new, old) && new[old_length] == '/')
         return "A folder can't go into itself.\n";
-    const char *problem = begins(new, OWN) ? NOT_YOURS : check_new(new);
+    const int is_same = !keep && old_length == new_length && begins(new, old);  // only its capitals change
+    const char *problem = begins(new, OWN) ? NOT_YOURS : is_same ? NULL : check_new(new);
     if (problem)
         return problem;
     for (struct file *file = files; file < files + FILES; file++) {

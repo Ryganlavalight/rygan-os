@@ -3496,19 +3496,3 @@ struct scope *style_start(void) {
     struct sheet *own = css_sheet(browser_css, browser_css_end - browser_css, "", 1);
     return css_scope_of(&own, 1);
 }
-
-// 0 if they look the same, 1 if only colors are different, and 2 if things could change their place.
-int style_differs(const struct style *a, const struct style *b) {
-    struct style x = *a;
-    if (!memcmp(a, b, sizeof x))
-        return 0;
-    x.color = b->color, x.text_fill = b->text_fill, x.caret = b->caret, x.accent = b->accent, x.background_color = b->background_color, x.outline_color = b->outline_color, x.line_color = b->line_color;
-    memcpy(x.border_color, b->border_color, sizeof x.border_color);
-    x.opacity = b->opacity, x.cursor = b->cursor, x.fill = b->fill, x.stroke = b->stroke, x.shadow = b->shadow, x.text_shadow = b->text_shadow;
-    x.underlines = b->underlines, x.line = b->line, x.line_more = b->line_more, x.line_style = b->line_style, x.variables = b->variables;
-    x.visibility = b->visibility, x.outline_style = b->outline_style, x.outline_width = b->outline_width, x.outline_offset = b->outline_offset;
-    x.back.images = b->back.images, x.back.image_count = b->back.image_count, x.back.positions = b->back.positions, x.back.sizes = b->back.sizes, x.back.repeats = b->back.repeats;
-    x.back.clips = b->back.clips, x.back.origins = b->back.origins, x.back.attachments = b->back.attachments, x.column_rule_color = b->column_rule_color;
-    x.stop_color = b->stop_color, x.line_size = b->line_size, x.line_offset = b->line_offset, x.filters = b->filters, x.list_image = b->list_image;
-    return memcmp(&x, b, sizeof x) ? 2 : 1;
-}

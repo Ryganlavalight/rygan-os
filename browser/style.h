@@ -264,7 +264,6 @@ void style_forget(struct node *node);                   // it isn't on the page 
 void style_attributes_changed(struct node *node);       // so what they say about its look has to be read again
 const struct node *picture_sizes(const struct node *n);  // in picture.c: the part of the page that says how big this picture is
 struct scope *page_rules_in(struct node *top);           // in page.c
-int style_differs(const struct style *a, const struct style *b);  // 0 if not, 1 if it only has other colors, 2 if its place changes
 extern float root_font_size;
 
 // faces.c: which font a letter gets.

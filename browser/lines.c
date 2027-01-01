@@ -607,6 +607,7 @@ struct maker {
 };
 // Boxes in lines can have lines themselves. So these are for all lines that are being made, and everyone puts back what it took.
 static LIST(struct level) levels;
+static LIST(struct box *) opened;  // the boxes of those levels at the start of a line, in case it has to be made again
 static LIST(struct group) groups;
 static LIST(struct box *) later; // floats that didn't fit next to their line
 #define MOST_BALANCED 6
@@ -1246,16 +1247,24 @@ float layout_lines(struct box *b, struct flow *f, float x, float y, float w, flo
             free_room(&m);
         }
         later.count = stop.later;
+        const size_t first_opened = opened.count;
+        for (size_t j = m.first_level; j < levels.count; j++)
+            ADD(&opened) = levels.items[j].box;
         const float h = place_line(&m, i, letters, &stop, indent), left = m.left, right = m.right;
         if (f->count && f->count == sides && h > max2(m.high, line_height_of(b->style))) {  // a high line can reach down to a float that begins there
             m.high = h;
             free_room(&m);
             if (m.left > left || m.right < right) {
                 l->piece_count = pieces, l->count = lines, later.count = m.first_later;
+                levels.count = m.first_level;
+                for (size_t j = first_opened; j < opened.count; j++)
+                    ADD(&levels) = (struct level){ .box = opened.items[j] };
+                opened.count = first_opened;
                 number--;
                 continue;
             }
         }
+        opened.count = first_opened;
         m.high = 0;
         if (h)
             indent = 0;
@@ -1284,5 +1293,5 @@ void lines_forget(void) {
         free(l->pieces);
     }
     all_lines = NULL;
-    levels.count = groups.count = later.count = 0;
+    levels.count = opened.count = groups.count = later.count = 0;
 }

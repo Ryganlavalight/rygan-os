@@ -449,6 +449,8 @@ void draw_shadow(struct area area, const float radii[8], float blur, uint32_t co
     if (area.wide <= 0 || area.high <= 0 || !(color >> 24))
         return;
     struct dots at = dots_of(area);
+    if (!at.wide || !at.high)    // it's thinner than a dot
+        return;
     float most = 0;
     for (int i = 0; radii && i < 8; i++)
         most = max2(most, radii[i]);

@@ -28,15 +28,16 @@ filer() {
         enter f o l d e r spc o l d slash t w o slash x && saw 1 "^One of these folders is a file" &&
         enter c l e a r && press w r i t e spc p a s t e d spc && sleep 2 && drag 132 80 164 80 && press ctrl-c ctrl-v ret &&
         saw 1 "^Saved in pasted" && enter r e a d spc p a s t e d && saw 1 "^write$" &&
+        enter r e n a m e spc p a s t e d spc shift-p a s t e d && saw 2 "^Renamed.$" &&
         app 2 && filer 1 3 && filer 1 3 && filer 1 3 && filer 55 1 && filer 1 19 && sleep 1 &&
         app 1 && enter r e b o o t && saw 2 "^Type help" && sleep 1 &&
         app 1 && enter r e a d spc w e b slash i n d e x dot h t m l && saw 2 "^abcabcabc$" &&
-        enter f i l e s && saw 1 "folder  web/$"
+        enter f i l e s && saw 1 "folder  web/$" && saw 1 "bytes  Pasted$"
     echo quit 2> /dev/null
 } | vm
 
 # The reboot and the list are the last things that worked, and the folder that was deleted with everything in it is gone.
-if ! grep -q "folder  web/$" "$log" || grep -q "folder  old/$" "$log"; then
+if ! grep -q "bytes  Pasted$" "$log" || grep -q "folder  old/$" "$log"; then
     echo "FAILED. The log:"
     cat "$log"
     exit 1

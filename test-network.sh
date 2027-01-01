@@ -27,6 +27,9 @@ class Site(http.server.SimpleHTTPRequestHandler):
             self.send_header("Location", "folder/../page?" + "x" * 1500)
             self.send_header("Content-Length", "0")
             return self.end_headers()
+        if self.path == "/early":  # first a short answer that only says that the real one comes soon
+            self.wfile.write(b"HTTP/1.1 103 Early Hints\r\n\r\n" * 3)
+            self.path = "/page"
         if self.path in ("/pieces", "/nonsense"):  # the answer comes in pieces, with the size of each one before it
             self.send_response(200)
             self.send_header("Transfer-Encoding", "chunked")
@@ -76,6 +79,7 @@ head -c 3000000 /dev/urandom > "$site/big.png"
 python3 -c 'print(*("".join(chr(65 + (i + j) % 26) for j in range(0xabc)) for i in range(300)), sep="", end="")' > "$site/pieces"
 cp build/programs/oops "$site/crasher"
 echo "a short page" > "$site/page"
+: > "$site/empty"
 # A store with a newer snake than the one on the ISO, and with one program that isn't what its list says.
 mkdir "$site/store"
 cp build/store/* "$site/store/"
@@ -97,6 +101,7 @@ address="http://10.0.2.2:$port"
         line "network" && saw 1 "^Address:     10.0.2.15$" &&
         line "ping 10.0.2.2" && saw 1 "^10.0.2.2 answered" &&
         line "get $address/page" && saw 1 "^Saved 13 bytes in page.$" &&
+        line "get $address/early early" && saw 1 "^Saved 13 bytes in early.$" &&
         line "read page" && saw 1 "^a short page$" &&
         line "get $address/page" && saw 1 "^You already have a file" &&
         line "get $address/nothing" && saw 1 "^The website answered: 404" &&
@@ -109,6 +114,8 @@ address="http://10.0.2.2:$port"
         line "get https://10.0.2.2:$good/ended ended" && saw 1 "^Saved 5 bytes in ended.$" &&
         line "get https://10.0.2.2:$good/pieces pieces" && saw 1 "^Saved 824400 bytes in pieces.$" &&
         line "copy pieces web/pieces" && saw 1 "^Copied.$" && page /pieces 200 "" && cmp "$answer" "$site/pieces" &&
+        page "/%70ie%63es" 200 "" && page "/%70ie%63" 404 "no page" &&
+        line "get $address/empty web/empty" && saw 1 "^Saved 0 bytes in web/empty.$" && [ "$(curl -s -m 20 -w '%{http_code}' "http://127.0.0.1:$web/empty")" = 200 ] &&
         line "get $address/nonsense" && saw 1 "answer makes no sense" &&
         line "get https://10.0.2.2:$good/cut cut" && saw 2 "^The connection broke before" &&
         line "get https://10.0.2.2:$good/downgrade" && saw 1 "without encryption, so RYGAN stopped" &&

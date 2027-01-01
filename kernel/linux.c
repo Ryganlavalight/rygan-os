@@ -202,15 +202,6 @@ static int may_use(struct program *p, const char *name) {
     return 0;
 }
 
-// shortcut: fine for games, but not for secrets
-static void make_noise(uint8_t *to, size_t size) {
-    static uint64_t random;
-    while (size--) {
-        random = (random ^ cycles()) * 0x9e3779b97f4a7c15;
-        *to++ = random >> 56;
-    }
-}
-
 static int64_t open(struct program *p, uint64_t from, int how) {
     char name[NAME_ROOM];
     struct open_file *file = p->files;
@@ -242,7 +233,7 @@ static int64_t open(struct program *p, uint64_t from, int how) {
     if (!data)
         return ENOMEM;
     if (is_noise) {
-        make_noise(data, size);
+        secure_fill(data, size);
     } else if (size && file_load(name, data, room, &size)) {
         memory_give_back(data);
         return EIO;
@@ -460,7 +451,7 @@ static int64_t delete(struct program *p, uint64_t from) {
 static int64_t fill_with_noise(struct program *p, uint64_t to, size_t size) {
     if (!program_owns(p, to, size))
         return EFAULT;
-    make_noise((uint8_t *)to, size);
+    secure_fill((uint8_t *)to, size);
     return size;
 }
 

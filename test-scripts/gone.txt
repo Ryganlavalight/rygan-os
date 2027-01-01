@@ -1,0 +1,16 @@
+one
+three
+came true a
+went true b
+came true b
+went true a
+came true a
+came true a
+went false 
+2 0
+
+HierarchyRequestError HierarchyRequestError HierarchyRequestError HierarchyRequestError HierarchyRequestError HierarchyRequestError
+HierarchyRequestError fine fine DIV fine HTML 3
+HierarchyRequestError true
+lost false
+often true

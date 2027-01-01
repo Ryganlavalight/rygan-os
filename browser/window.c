@@ -95,8 +95,9 @@ FUNCTION(ask_someone) {          // the kind, a text, and the answer that's ther
     if (text && usual && !JS_ToInt32(ctx, &kind, argv[0])) {
         edit_put(&answer, usual, length);
         answer.mark = 0;
+        const double start = clock_now();
         is_yes = window_ask(kind, text, &answer);
-        scripts_waited();
+        scripts_waited(start);
     }
     const JSValue result = is_yes ? kind == ASK_TEXT ? new_text(ctx, answer.text, answer.length) : JS_TRUE : JS_FALSE;
     heap_give_back(answer.text, answer.room);

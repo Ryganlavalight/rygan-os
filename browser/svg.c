@@ -411,6 +411,17 @@ static void take_room(const struct node *n, struct area area, struct matrix m) {
 
 static void draw_all(const struct node *n, struct matrix m, struct sight in);
 
+// Parts that are drawn for others right now, like a <clipPath>. None of them can be a part of itself.
+struct used { const struct node *node; const struct used *around; };
+static const struct used *FLEETING used;
+
+static int is_used(const struct node *n) {
+    const struct used *u = used;
+    while (u && u->node != n)
+        u = u->around;
+    return u != NULL;
+}
+
 // Small drawings at the start, in the middle and at the end of a line, like the tip of an arrow.
 static void draw_marks(const struct node *n, const struct shape *shape, struct matrix m, struct sight in) {
     static int FLEETING depth;
@@ -425,7 +436,7 @@ static void draw_marks(const struct node *n, const struct shape *shape, struct m
     for (size_t i = 0, last = is_closed ? count : count - 1; i <= last; i++) {
         const int which = i == 0 ? 0 : i == last ? 2 : 1;
         const struct node *mark = s->marks->address[which] && !(which == 1 && has_bends) ? svg_linked(n, s->marks->address[which], s->marks->length[which]) : NULL;
-        if (!mark || mark->name != W_marker || !mark->style)
+        if (!mark || mark->name != W_marker || !mark->style || is_used(mark))
             continue;
         const struct point at = p[i % count];
         float x = 0, y = 0;          // where the line goes here
@@ -454,7 +465,10 @@ static void draw_marks(const struct node *n, const struct shape *shape, struct m
         const int is_cut = mark->style->overflow_x != W_visible;
         const struct clip before = is_cut ? clip_to_shape(&edge, to, SIMPLE) : (struct clip){ 0 };
         shape_free(&edge);
+        const struct used here = { mark, used };
+        used = &here;
         draw_all(mark, matrix_then(view, to), inside);
+        used = here.around;
         if (is_cut)
             clip_back(before);
     }
@@ -715,6 +729,7 @@ static struct mask cut_by(const struct node *from, const struct node *n, const s
     struct clip whole = { 0 };
     struct layer drawn;
     const typeof(job) job_before = job;
+    page_steps((size_t)layer->clip.wide * layer->clip.high / 32);
     layer_start(&drawn, layer->clip);
     if (!is_clip) {                  // a mask has an area, and there's nothing outside of it
         const struct area by = by_all ? all : (struct area){ 0, 0, 1, 1 };
@@ -731,9 +746,12 @@ static struct mask cut_by(const struct node *from, const struct node *n, const s
         m = matrix_then((struct matrix){ box.wide, 0, 0, box.high, box.x, box.y }, m);
         in = (struct sight){ 1, 1 };
     }
+    const struct used here = { from, used };
+    used = &here;
     job = DRAWS;
     only_covers = is_clip;
     draw_all(from, matrix_then(turned_in(from, in), m), in);
+    used = here.around;
     only_covers = before;
     job = job_before;
     if (!is_clip)
@@ -804,6 +822,8 @@ static void draw_part(const struct node *n, struct matrix m, struct sight in) {
     const struct token *link = cut_link(s->clip_path);
     const struct image *by = s->mask ? s->mask->images : NULL;  // shortcut: only a <mask>, and only one. Pictures and gradients once drawings use them
     const struct node *cut = link ? svg_linked(n, link->text, link->length) : NULL, *mask = by && by->kind == FROM_ADDRESS ? svg_linked(n, by->address, by->length) : NULL;
+    cut = is_used(cut) ? NULL : cut, mask = is_used(mask) ? NULL : mask;
+    page_steps(50);
     depth++;
     m = matrix_then(turned_in(n, in), m);
     struct clip before = { 0 };

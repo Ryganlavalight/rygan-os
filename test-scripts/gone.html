@@ -1,0 +1,27 @@
+<!DOCTYPE html><title>gone</title><body><p id=a></p><p id=b></p><script>
+const log = (...all) => console.log(all.join(' ')), put = (text, more = {}) => Object.assign(document.createElement('script'), { textContent: text }, more);
+const attempt = work => { try { work(); return 'fine'; } catch (mistake) { return mistake.name; } };
+// Scripts that take each other, or themselves, out while they wait to run.
+window.big = () => { for (let i = 0; i < 300; i++) document.createElement('div').innerHTML = '<p class=x>text</p>'.repeat(20); };
+const some = document.createDocumentFragment();
+some.append(put("log('one'); document.querySelectorAll('script.two').forEach(s => s.remove()); big();"), put("log('two', document.currentScript?.isConnected);", { className: 'two' }), put("log('three'); document.currentScript.remove(); big();"));
+document.body.append(some);
+const lost = put('', { src: 'nothing.js', onerror() { log('lost', this.isConnected); } }); document.head.append(lost); lost.remove();
+// An element that looks at itself while it moves, and one that takes itself out.
+customElements.define('my-part', class extends HTMLElement {
+    connectedCallback() { log('came', this.isConnected, this.parentNode?.id); if (this.id === 'shy') this.remove(); }
+    disconnectedCallback() { log('went', this.isConnected, this.parentNode?.id); }
+});
+const part = document.createElement('my-part'), shy = Object.assign(document.createElement('my-part'), { id: 'shy' });
+a.append(part); b.append(part); a.replaceChildren(document.createElement('hr'), part); a.append(shy); log(a.childNodes.length, b.childNodes.length);
+customElements.define('my-thief', class extends HTMLElement { disconnectedCallback() { if (this.target) this.target.innerHTML = ''; } });
+const thief = document.createElement('my-thief'); a.append(thief); thief.target = b; b.innerHTML = '<i></i><u></u>'; b.insertBefore(thief, b.lastChild); big(); log(b.innerHTML);
+// There's only one element right in a document.
+const made = document.implementation.createHTMLDocument('x'), root = made.documentElement, other = made.createElement('div'), two = made.createDocumentFragment();
+two.append(made.createElement('b'), made.createElement('i'));
+log(attempt(() => made.appendChild(other)), attempt(() => made.insertBefore(other, root)), attempt(() => made.append(other)), attempt(() => made.replaceChildren(other)), attempt(() => root.before(other)), attempt(() => made.replaceChild(two, root)));
+log(attempt(() => made.appendChild(root)), attempt(() => made.append(made.createComment('c'))), attempt(() => root.replaceWith(other)), made.documentElement.nodeName, attempt(() => made.replaceChild(root, other)), made.documentElement.nodeName, made.childNodes.length);
+log(attempt(() => document.appendChild(document.createElement('div'))), new DOMParser().parseFromString('<a/><b/>', 'text/xml').querySelector('parsererror') !== null);
+// A timer that has nothing to wait for lets others go on.
+let count = 0; const often = setInterval(() => count++, 0); setTimeout(() => { clearInterval(often); log('often', count > 2 && count < 80); }, 200);
+</script>
