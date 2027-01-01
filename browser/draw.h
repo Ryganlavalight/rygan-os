@@ -45,6 +45,8 @@ enum filling { SIMPLE, EVEN_ODD, NOT_ZERO };
 struct mask { struct dots at; uint8_t *cover; uint64_t what; };  // the last one is for the notes below
 struct mask mask_of(const struct shape *shape, struct matrix matrix, enum filling filling, struct dots limit);  // the cover is NULL
                                  // if it's empty. Free it later
+#define MOST_BLUR   532         // stronger ones look like this one. It's the same in Chromium
+#define MOST_SHADOW 256         // and for the blur of a shadow
 void mask_blur(struct mask *mask, float across, float down);  // makes it bigger, too
 int blur_reach(float by);        // by how much
 

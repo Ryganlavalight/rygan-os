@@ -513,6 +513,7 @@ static void blur_rows(const uint8_t *from, uint8_t *to, int wide, int high, int 
 
 // How far something gets when it's blurred.
 int blur_reach(float by) {
+    by = min2(by, MOST_BLUR);
     const int shift = by >= 32 ? 3 : by >= 16 ? 2 : by >= 8 ? 1 : 0, size = (int)(by / (1 << shift) * 3 * sqrtf(2 * (float)M_PI) / 4 + 0.5f) | 1;
     return size < 2 ? 0 : ((size / 2 * 3 + 2) << shift) - 1;
 }
@@ -564,6 +565,7 @@ static void blur_small(struct mask *mask, float across, float down, int shift) {
 
 // Three of them in both directions look almost like the real thing. The radius is that of the bell curve.
 void mask_blur(struct mask *mask, float across, float down) {
+    across = min2(across, MOST_BLUR), down = min2(down, MOST_BLUR);
     const float radius = min2(across, down), by = 3 * sqrtf(2 * (float)M_PI) / 4;
     if (draw_notes && mask->cover) {
         const int more = blur_reach(across), more_down = blur_reach(down);

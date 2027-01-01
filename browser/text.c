@@ -176,9 +176,9 @@ static void text_shadows(const struct box *b, const struct piece *p, float x, fl
             paint_all_as(i->color, b, p, x + i->x, base + i->y, stand + i->y, end + i->x, limit + i->x);
             continue;
         }
-        const float more = p->box->style->font_size / 2 + i->blur * 2;
+        const float blur = min2(i->blur, MOST_SHADOW), more = p->box->style->font_size / 2 + blur * 2;
         const struct dots all = dots_of((struct area){ x - more, base - letters_up(p->box->style) - more, p->w + 2 * more, p->h + 2 * more });
-        const int reach = ceilf(i->blur * 2 + max2(fabsf(i->x), fabsf(i->y)));
+        const int reach = ceilf(blur * 2 + max2(fabsf(i->x), fabsf(i->y)));
         const struct dots c = layer->clip, at = dots_both(all, (struct dots){ c.x - reach, c.y - reach, c.wide + 2 * reach, c.high + 2 * reach });
         if (!at.wide || !at.high)
             continue;
@@ -188,7 +188,7 @@ static void text_shadows(const struct box *b, const struct piece *p, float x, fl
         layer = letters.below;
         struct mask mask = mask_of_layer(&letters, 0);
         free(letters.dots);
-        mask_blur(&mask, i->blur / 2, i->blur / 2);
+        mask_blur(&mask, blur / 2, blur / 2);
         mask.at.x += roundf(i->x), mask.at.y += roundf(i->y);
         const struct paint paint = plain(i->color);
         draw_area(mask.at, &mask, &paint);

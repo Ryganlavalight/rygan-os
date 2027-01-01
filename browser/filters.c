@@ -78,7 +78,7 @@ static int inside(int at, int count) {  // the number of the dot that's there, l
 static void blur_dots(uint32_t *dots, struct dots at, float across, float down, int is_mirrored) {
     const float radius = min2(across, down), size = 3 * sqrtf(2 * (float)M_PI) / 4;
     const int shift = radius >= 32 ? 3 : radius >= 16 ? 2 : radius >= 8 ? 1 : 0, by = 1 << shift;
-    const int size_x = (int)(min2(across, 2000) / by * size + 0.5f) | 1, size_y = (int)(min2(down, 2000) / by * size + 0.5f) | 1;
+    const int size_x = (int)(min2(across, MOST_BLUR) / by * size + 0.5f) | 1, size_y = (int)(min2(down, MOST_BLUR) / by * size + 0.5f) | 1;
     if ((size_x < 2 && size_y < 2) || !at.wide || !at.high)
         return;
     // The squares that become one dot are always in the same places of the window. So a part of a picture looks like all of it.

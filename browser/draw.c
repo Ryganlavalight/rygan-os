@@ -452,6 +452,7 @@ void draw_shadow(struct area area, const float radii[8], float blur, uint32_t co
     float most = 0;
     for (int i = 0; radii && i < 8; i++)
         most = max2(most, radii[i]);
+    blur = min2(blur, MOST_SHADOW);
     const int edge = ceilf(blur * 1.5f + most) + 3, reach = ceilf(blur * 1.5f) + 6;
     const struct dots all = dots_both((struct dots){ at.x - reach, at.y - reach, at.wide + 2 * reach, at.high + 2 * reach }, layer->clip);
     if (!all.wide || !all.high)
@@ -499,6 +500,7 @@ void draw_shadow(struct area area, const float radii[8], float blur, uint32_t co
 // A shadow inside of a box: everything around the hole is dark.
 void draw_inner_shadow(struct area area, const float radii[8], struct area hole, const float hole_radii[8], float blur, uint32_t color) {
     const struct paint paint = plain(color);
+    blur = min2(blur, MOST_SHADOW);
     const int more = ceilf(blur * 1.5f) + 6;
     const struct dots at = dots_of(area), seen = dots_both(at, layer->clip);
     if (!seen.wide || !seen.high || !(color >> 24))
