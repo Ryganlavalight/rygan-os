@@ -4,6 +4,7 @@
 //
 // tcc -build all VERSION CODE HOME LIST TO      builds everything
 // tcc -build kernel VERSION CODE HOME LIST TO   builds only the kernel. The rest stays as it is
+// tcc -build cd VERSION CODE HOME LIST TO       builds everything, and TO is the file for a CD with all of it
 //
 // CODE is the folder with our own code, and the file LIST has the names of all files in there. HOME is the folder of the
 // version that they come from, with libraries.tar, which has the code that others wrote. The new files go to the folder TO.
@@ -16,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 // The files in memory. Tiny C can work with them like with any other file.
@@ -140,10 +142,12 @@ static FILE *memory_fdopen(int number, const char *how) {
 #undef free
 #undef strdup
 
-static const char *base, *code, *home, *to;  // base is the version that all of this comes from
+static const char *base, *code, *home, *to;  // base is the version that all of this comes from, or NULL if it's for a CD
 static const char *parts;                    // the folder with the compiler's headers and libraries
 static char **list;                          // the names of the files with our own code
 static size_t listed;
+static char *libraries;                      // what's in libraries.tar
+static size_t libraries_size;
 
 static const char *join(const char *folder, const char *name) {
     char *path = malloc(strlen(folder) + strlen(name) + 2);
@@ -170,15 +174,14 @@ static char *read_file(const char *name, size_t *size) {
     return data;
 }
 
-// Puts all files from a .tar file into the memory. There, each file has 512 bytes with its name and its size in front of it.
-static void unpack(const char *name) {
+// Puts all files from libraries.tar into the memory. There, each file has 512 bytes with its name and its size in front of it.
+static void unpack(void) {
     enum { BLOCK = 512, SIZE = 124, KIND = 156, FOLDER = 345 };
-    char path[300];
-    size_t left, size;
-    char *at = read_file(name, &left);
+    const char *name = join(home, "libraries.tar");
+    char path[300], *at = libraries = read_file(name, &libraries_size);
     if (!at)
         fail("This file is missing: ", name);
-    for (; left >= BLOCK && *at; at += size, left -= size) {
+    for (size_t left = libraries_size, size; left >= BLOCK && *at; at += size, left -= size) {
         size = strtoul(at + SIZE, NULL, 8);
         if (size > left - BLOCK)
             fail("This file is damaged: ", name);
@@ -313,9 +316,11 @@ static void library(const char *folder, const char *options, const char *result)
 static void build_kernel(const char *result) {
     TCCState *s = start(OURS "-nostdlib -mno-sse -fno-asynchronous-unwind-tables -Wl,-Ttext=0xffffffff80000000 -Wl,-e,start "
                         "-Wl,-z,noexecstack", TCC_OUTPUT_EXE);
-    char text[40];
-    snprintf(text, sizeof text, "\"%s\"", base);
-    tcc_define_symbol(s, "BASE", text);
+    if (base) {
+        char text[40];
+        snprintf(text, sizeof text, "\"%s\"", base);
+        tcc_define_symbol(s, "BASE", text);
+    }
     add_ours(s, "kernel/", ".c");
     add(s, join(parts, "lib/bearssl.a"));
     add(s, join(parts, "lib/libtcc1.a"));
@@ -330,10 +335,21 @@ static void check_size(const struct thing *start) {
         fail("This RYGAN is too big for the bootloader.", "");
 }
 
-// Makes the file that starts RYGAN: the bootloader, the programs that are always there, and the kernel.
+static char *programs;  // the names of those that are always there, for the bootloader
+
+// Makes the file that starts RYGAN: the bootloader, the programs and the kernel. A CD has other first 512 bytes than a disk.
+static void link_start(const char *first, const char *result) {
+    TCCState *s = start(FLAT "-Wl,-Ttext=7c00 -I" MEMORY "start", TCC_OUTPUT_EXE);
+    tcc_define_symbol(s, "PROGRAMS(X)", programs);
+    add(s, join(code, first));
+    add(s, join(code, "bootloader/boot.S"));
+    add(s, join(code, "bootloader/main.c"));
+    finish(s, result);
+    check_size(find(result, 0));
+}
+
 static void build_start(void) {
     const char *folder = join(code, "programs/");
-    char *programs = NULL;
     size_t size;
     FILE *all = open_memstream(&programs, &size);
     for (size_t i = 0; i < listed; i++)
@@ -348,13 +364,7 @@ static void build_start(void) {
         }
     fclose(all);
     build_kernel(MEMORY "start/rygan");
-    TCCState *s = start(FLAT "-Wl,-Ttext=7c00 -I" MEMORY "start", TCC_OUTPUT_EXE);
-    tcc_define_symbol(s, "PROGRAMS(X)", programs);
-    add(s, join(code, "bootloader/disk.S"));
-    add(s, join(code, "bootloader/boot.S"));
-    add(s, join(code, "bootloader/main.c"));
-    finish(s, NEW "start");
-    check_size(find(NEW "start", 0));
+    link_start("bootloader/disk.S", NEW "start");
 }
 
 // Puts a new kernel behind the bootloader that's there already. That's your own one if you have built it before.
@@ -381,12 +391,12 @@ static void replace_kernel(void) {
 
 static void say(const char *what) {
     static int number;
-    printf("%d of 6: %s\n", ++number, what);
+    printf("%d of %d: %s\n", ++number, base ? 6 : 7, what);
     fflush(stdout);
 }
 
 static void build_all(void) {
-    unpack(join(home, "libraries.tar"));
+    unpack();
     parts = NEW "compiler";
     for (size_t i = 0; i < listed; i++)
         if (begins(list[i], join(code, "programs/")) && ends(list[i], ".h")) {  // what programs can ask RYGAN for
@@ -466,17 +476,157 @@ static int save(void) {
     return changed;
 }
 
+// The CD. Two old rules say what has to be on one: ISO 9660 says how to find a file, and El Torito where the BIOS finds a
+// bootloader. Ours has two files. One starts RYGAN, and the BIOS thinks that it's a floppy disk. The other one is a whole disk
+// in RYGAN's own format (kernel/files.c), with the folder that RYGAN copies to its own disk.
+#define BLOCK 2048  // a CD works in these. Every file starts with a new one
+
+static struct {
+    char name[104];
+    uint64_t size, start, changed;
+} entries[4096];                      // the list of files on that disk
+static const char *contents[4096];
+static uint32_t entry_count, blocks;  // how many blocks the disk has
+
+static void put(const char *folder, const char *name, const char *data, size_t size) {
+    const char *path = join(folder, name);
+    if (strlen(path) >= sizeof entries->name || entry_count == sizeof entries / sizeof *entries)
+        fail("This file has no room in the list on the CD: ", path);
+    strcpy(entries[entry_count].name, path);
+    entries[entry_count].size = size;
+    entries[entry_count].start = blocks * (BLOCK / 512);
+    entries[entry_count].changed = time(NULL);
+    contents[entry_count++] = data;
+    blocks += (size + BLOCK - 1) / BLOCK;
+}
+
+// Writes this with zeros behind it, up to a whole block or whatever else its size has to be.
+static void write_whole(FILE *file, const void *data, size_t size, size_t whole) {
+    fwrite(data, 1, size, file);
+    for (; size % whole; size++)
+        fputc(0, file);
+}
+
+static void both(uint8_t *at, uint32_t number, int size) {  // a CD has its numbers twice, also with the big end first
+    for (int i = 0; i < size; i++)
+        at[i] = at[2 * size - 1 - i] = number >> 8 * i;
+}
+
+// Adds a file or a folder to the list of the CD.
+static uint8_t *cd_entry(uint8_t *at, const char *name, int length, uint32_t block, uint32_t size, int is_folder) {
+    at[0] = (33 + length + 1) / 2 * 2;
+    both(at + 2, block, 4);
+    both(at + 10, size, 4);
+    at[25] = is_folder ? 2 : 0;
+    both(at + 28, 1, 2);
+    at[32] = length;
+    memcpy(at + 33, name, length);
+    return at + *at;
+}
+
+// Finds the version in the code. It's also the name of the folder, so the kernel in there has to agree.
+static const char *read_version(void) {
+    static const char define[] = "#define VERSION \"";
+    const char *name = join(code, "kernel/kernel.h");
+    const struct thing *kernel = find(MEMORY "start/rygan", 0);
+    size_t size;
+    for (char *at = read_file(name, &size);;) {
+        at = at ? strstr(at, define) : NULL;
+        if (!at)
+            fail("The version has to be in this file, like this: #define VERSION \"3.0\": ", name);
+        const char *version = at += sizeof define - 1;
+        at += strcspn(at, "\"");
+        if (*at)
+            *at++ = 0;
+        const char *path = join(join("rygan", version), "start");
+        if (memmem(kernel->data, kernel->size, path, strlen(path) + 1))
+            return version;
+    }
+}
+
+static void build_cd(void) {
+    enum { VOLUME = 16, STARTS, END, PATHS, BIG_PATHS, FOLDER, CATALOG, FILES };  // what's in the first blocks
+    enum { FLOPPY = 1440 << 10, LIST = 1 + sizeof entries / BLOCK };
+    static const char label[112] =
+        "This disk belongs to the operating system RYGAN and has files on it, version 2.\n";
+    static uint8_t top[FILES][BLOCK], disk[BLOCK];
+    say("the CD");
+    link_start("bootloader/cd.S", MEMORY "cd");
+
+    const char *folder = join("rygan", read_version());
+    blocks = LIST;
+    for (int i = 1; i <= count; i++)
+        if (begins(things[i].name, NEW))
+            put(folder, things[i].name + sizeof NEW - 1, things[i].data, things[i].size);
+    for (size_t i = 0; i < listed; i++) {
+        size_t size;
+        const char *text = read_file(list[i], &size);
+        if (!text)
+            fail("This file can't be read: ", list[i]);
+        put(join(folder, "code"), list[i] + strlen(code) + 1, text, size);
+    }
+    put(folder, "libraries.tar", libraries, libraries_size);
+    memcpy(disk + 384, label, sizeof label);
+    disk[496] = BLOCK / 512;  // where the list is
+
+    uint8_t *volume = top[VOLUME], *paths = top[PATHS], *big_paths = top[BIG_PATHS], *catalog = top[CATALOG];
+    memset(volume, ' ', 813);
+    memcpy(volume, "\1CD001\1", 8);
+    memcpy(volume + 40, "RYGAN", 5);
+    memset(volume + 72, 0, 190 - 72);
+    both(volume + 80, FILES + FLOPPY / BLOCK + blocks, 4);
+    both(volume + 120, 1, 2);
+    both(volume + 124, 1, 2);
+    both(volume + 128, BLOCK, 2);
+    both(volume + 132, 10, 4);  // the size of the list of folders. It only has the main one
+    volume[140] = PATHS;
+    volume[151] = BIG_PATHS;
+    cd_entry(volume + 156, "", 1, FOLDER, BLOCK, 1);
+    for (int i = 813; i < 881; i++)
+        volume[i] = (i - 813) % 17 < 16 ? '0' : 0;  // four dates that we leave open
+    volume[881] = 1;
+    memcpy(top[STARTS], "\0CD001\1EL TORITO SPECIFICATION", 30);
+    top[STARTS][71] = CATALOG;
+    memcpy(top[END], "\377CD001\1", 7);
+    paths[0] = big_paths[0] = 1;
+    paths[2] = big_paths[5] = FOLDER;
+    paths[6] = big_paths[7] = 1;
+    uint8_t *at = cd_entry(cd_entry(top[FOLDER], "", 1, FOLDER, BLOCK, 1), "\1", 1, FOLDER, BLOCK, 1);
+    at = cd_entry(at, "FILES.IMG;1", 11, FILES + FLOPPY / BLOCK, blocks * BLOCK, 0);
+    cd_entry(at, "START.;1", 8, FILES, FLOPPY, 0);
+    // The BIOS starts from this one, 0x88, as a floppy, 2. Before that is a sum that tells it that all of this is right.
+    memcpy(catalog, (uint8_t[]){ [0] = 1, [28] = 0xaa, 0x55, 0x55, 0xaa, 0x88, 2, [38] = 1, [40] = FILES }, 41);
+
+    FILE *cd = fopen(to, "wb");
+    if (cd) {
+        const struct thing *start = find(MEMORY "cd", 0);
+        fwrite(top, 1, sizeof top, cd);
+        write_whole(cd, start->data, start->size, FLOPPY);
+        fwrite(disk, 1, sizeof disk, cd);
+        fwrite(entries, 1, sizeof entries, cd);
+        for (uint32_t i = 0; i < entry_count; i++)
+            write_whole(cd, contents[i], entries[i].size, BLOCK);
+    }
+    if (!cd || ferror(cd) || fclose(cd))
+        fail("There isn't enough room for the CD, on the disk or in the memory: ", to);
+}
+
 int main(int argc, char **argv) {
     if (argc != 8 || strcmp(argv[1], "-build"))
         return compiler_main(argc, argv);
-    base = argv[3];
+    const int is_cd = !strcmp(argv[2], "cd");
+    base = is_cd ? NULL : argv[3];
     code = argv[4];
     home = argv[5];
     read_list(argv[6]);
     to = argv[7];
-    if (!strcmp(argv[2], "all"))
+    if (is_cd || !strcmp(argv[2], "all"))
         build_all();
     else
         replace_kernel();
+    if (is_cd) {
+        build_cd();
+        return 0;
+    }
     return save() ? 0 : 2;  // 2 means that there's nothing new
 }

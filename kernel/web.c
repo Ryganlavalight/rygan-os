@@ -533,6 +533,7 @@ static const char *type_of(const char *name) {
     static const char *const types[][2] = {
         { ".html", "text/html; charset=utf-8" }, { ".css", "text/css" }, { ".js", "text/javascript" }, { ".png", "image/png" },
         { ".jpg", "image/jpeg" }, { ".gif", "image/gif" }, { ".svg", "image/svg+xml" }, { ".ico", "image/x-icon" },
+        { ".iso", "application/octet-stream" },
     };
     for (; *name; name++)
         for (size_t i = 0; i < sizeof types / sizeof *types; i++)

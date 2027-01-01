@@ -247,9 +247,8 @@ static int64_t open(struct program *p, uint64_t from, int how) {
         memory_give_back(data);
         return EIO;
     }
-    // The builder writes each file in one go. If you stop it before that, the old file stays, and not an empty one.
     *file = (struct open_file){ .data = data, .size = size, .room = room, .may_write = will_write, .appends = how & APPEND,
-                                .changed = (!exists || how & EMPTY) && !compiler_may_write(name) };
+                                .changed = !exists || how & EMPTY };
     memcpy(file->name, name, sizeof name);
     return file - p->files + FIRST_FILE;
 }
@@ -291,8 +290,11 @@ static int64_t close(struct open_file *file) {
 
 void linux_close_files(struct program *p) {
     for (struct open_file *file = p->files; file < p->files + PROGRAM_FILES; file++)
-        if (*file->name)
+        if (*file->name) {
+            if (p->is_compiler)  // it closes what's done, so you have stopped it while it was writing this. The old one stays
+                file->changed = 0;
             close(file);
+        }
 }
 
 static int64_t read(struct program *p, uint64_t number, uint64_t to, size_t size) {

@@ -130,6 +130,7 @@ void compiler_try(const char *file, const char *typed) {
 }
 
 #define LIST SETTINGS "files"  // the names of all files with RYGAN's code, for the builder
+#define CD   "/my-rygan.iso"   // on the website. Proxmox has a rygan.iso already, and doesn't replace a file that it downloads
 
 static int is_building;
 
@@ -156,8 +157,9 @@ static const char *copy_code(size_t *count) {
 }
 
 // Makes a new RYGAN from your copy of the code. The builder is a part of the compiler's program (compiler/build.c). It puts the
-// new files into YOUR_HOME, and there, the one that starts RYGAN comes last. Returns why there is no new RYGAN now, or NULL.
-static const char *build(int all, int *is_same) {
+// new files into the folder `to`, and there, the one that starts RYGAN comes last. A CD is only one file. Returns why there is
+// no new RYGAN now, or NULL.
+static const char *build(const char *what, const char *to, int *is_same) {
     char name[NAME_ROOM], words[WORDS_ROOM] = "", *list = memory_take(FILES * NAME_ROOM);
     size_t length = 0;
     if (!list)
@@ -169,9 +171,13 @@ static const char *build(int all, int *is_same) {
     memory_give_back(list);
     if (problem)
         return problem;
-    length = program_words(words, all ? "-build all" : "-build kernel");
-    length += program_words(words + length, BASE " " CODES BASE " " OWN BASE " " LIST);
-    add_word(words, length, OWN BASE YOURS, "");
+    length = add_word(words, 0, "-build", "");
+    length = add_word(words, length, what, "");
+    length = add_word(words, length, BASE, "");
+    length = add_word(words, length, CODES BASE, "");
+    length = add_word(words, length, OWN BASE, "");
+    length = add_word(words, length, LIST, "");
+    add_word(words, length, to, "");
     is_building = 1;
     const int result = run_compiler(words);
     is_building = 0;
@@ -181,7 +187,7 @@ static const char *build(int all, int *is_same) {
 }
 
 void compiler_build(const char *what) {
-    const int all = same(what, "all");
+    const int cd = same(what, "cd") || same(what, "CD"), all = cd || same(what, "all");
     size_t copied = 0;
     int is_same;
     const char *problem = files_problem();
@@ -192,8 +198,8 @@ void compiler_build(const char *what) {
         return;
     }
     if (*what && !all) {
-        print("Type build to make a new kernel, build all for all of RYGAN, or build undo to go\n"
-              "back to the one from the CD.\n");
+        print("Type build to make a new kernel, build all for all of RYGAN, build cd for a CD\n"
+              "with all of it, or build undo to go back to the one from the last CD.\n");
         return;
     }
     if (!problem && !file_exists(HOME "start"))
@@ -214,9 +220,21 @@ void compiler_build(const char *what) {
         }
     }
     if (!problem)
-        problem = build(all, &is_same);
+        problem = cd ? build("cd", "web" CD, &is_same) : build(all ? "all" : "kernel", OWN BASE YOURS, &is_same);
     if (problem) {
         explain(problem);
+        return;
+    }
+    if (cd) {
+        print("Your CD is ready, with your code on it. It's the file web" CD ".\n");
+        problem = network_problem();
+        if (problem) {
+            print(problem);
+            return;
+        }
+        print("Everyone on your network can download it, until you delete that file:\n");
+        network_print_website();
+        print(CD "\n");
         return;
     }
     print(is_same ? "It's exactly the same RYGAN as the one you had, down to the last byte.\n" : "");
