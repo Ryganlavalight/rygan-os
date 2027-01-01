@@ -14,10 +14,10 @@ vm() {
 }
 
 # Waits until something is in the log this many times, up to a minute or as long as the third word says. A program may write
-# behind the prompt or in the middle of it, so that's left out.
+# behind the prompt or between its > and the space, so both are left out.
 saw() {
     for i in $(seq $((5 * ${3:-60}))); do
-        [ "$(sed 's/^> *//' "$log" | grep -c "$2")" -ge "$1" ] && return
+        [ "$(sed 's/^> *//; s/^ \([^ ]\)/\1/' "$log" | grep -c "$2")" -ge "$1" ] && return
         sleep 0.2
     done
     echo "FAILED: the log doesn't have \"$2\" $1 times" >&2
