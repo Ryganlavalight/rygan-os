@@ -121,7 +121,7 @@ static int lists(const char *header, const char *wanted, struct words word) {  /
 }
 
 // Which website an address belongs to, like https://example.com:8080. Others may know that much about a page.
-static size_t website_of(char to[ADDRESS_ROOM], const char *address) {
+size_t website_of(char to[ADDRESS_ROOM], const char *address) {
     const char *from = address, *end = path_in(address), *port = memchr(from + scheme_of(from), ':', end - from - scheme_of(from));
     size_t length = 0;
     if (port && (port + 1 == end || atoi(port + 1) == (scheme_of(address) == 8 ? 443 : 80)))

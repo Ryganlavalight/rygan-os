@@ -16,6 +16,7 @@ struct file {
     int can_wait;                // it's only needed when someone gets near
     const char *type;            // of a script: what its website calls it, like "text/javascript", or NULL if nobody knows
     int is_strict;               // and the website says that it's never anything else
+    int is_module;               // scripts import it
     int is_secret;               // it comes from another website, which doesn't let this page read it. It can only run
 };
 struct page_state {

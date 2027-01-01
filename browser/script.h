@@ -62,6 +62,7 @@ size_t window_remember(int what, char *text, size_t length);  // ASK_COOKIES, AS
 void window_wait(void);          // a moment, while the answers for scripts come in
 
 // net.c: what scripts get from the web
+size_t website_of(char to[ADDRESS_ROOM], const char *address);  // like https://example.com:8080. Returns how long it is
 int same_website(const char *a, const char *b);  // with the same way there, the same name and the same port. The standard says "same origin"
 int net_may_read(const char *address, const char *answer);  // whether this page may read such an answer from there, and not only run it
 int net_next(struct wanted *w);  // the next question that has to go out. Returns its number, or 0 if there's none
