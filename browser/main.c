@@ -92,14 +92,18 @@ static uint64_t now_is(void) { return ask(ASK_TICKS, 0, 0, 0, 0); }
 static struct dots view(void) { return (struct dots){ 0, BAR, window.at.wide, window.at.high - BAR }; }
 
 // Orders something from the web. `from` is the page that wants it, or nothing if it was you. If it goes to the disk, `save_as` is its name,
-// or nothing if the website should choose one.
-static void order(int number, const char *address, const char *from, const char *save_as) {
+// or nothing if the website should choose one. A module says which website asks, because others may only let some of them read it.
+static void order(int number, const char *address, const char *from, const char *save_as, int is_module) {
     static struct wanted wanted;
+    static char website[ADDRESS_ROOM], lines[ADDRESS_ROOM + 12];
     snprintf(wanted.address, sizeof wanted.address, "%.*s", (int)strcspn(address, "#"), address);
     snprintf(wanted.from, sizeof wanted.from, "%s", from);
     snprintf(wanted.file, sizeof wanted.file, "%s", save_as ? save_as : "");
     wanted.is_page = number < 1 || number >= REQUESTS;
     wanted.is_file = save_as != NULL;
+    website_of(website, from);
+    wanted.lines = (uint64_t)lines;
+    wanted.lines_size = is_module && !same_website(address, from) ? snprintf(lines, sizeof lines, "Origin: %s\r\n", website) : 0;
     ask(ASK_FETCH, number, (uint64_t)&wanted, 0, 0);
 }
 
@@ -157,10 +161,13 @@ static void set_target(void) {   // what :target means in the page's styles
     news |= css_asks_for_target ? LOOKS : 0;
 }
 
-static void show_page(const uint8_t *data, size_t size, const char *address, const char *type) {
+static void leave(void) {       // before the window has the next address, because that's none of the old page's business
     is_leaving = 1;
     scripts_leave();
     is_leaving = 0;
+}
+
+static void show_page(const uint8_t *data, size_t size, const char *address, const char *type) {
     for (int i = 1; i < REQUESTS; i++)  // nobody needs the files of the old page any more
         ask(ASK_FETCH, i, 0, 0, 0);
     ask(ASK_CHOOSE, 0, 0, 0, 0);
@@ -241,7 +248,7 @@ static void go(const char *address, const char *from, int to) {
     goes_to = to;
     set_part(coming);
     is_loading = 1;
-    order(page_order, coming, from, NULL);
+    order(page_order, coming, from, NULL, 0);
 }
 
 // Sends what someone filled in, and shows what the website says to that.
@@ -281,6 +288,8 @@ static void go_to_visit(int to) {
     }
     stop();
     const int before = visit;
+    if (!to)
+        leave();
     visit = to;
     *part = 0;
     if (!to) {
@@ -400,7 +409,7 @@ static void download(const char *address, const char *name) {
         return;
     }
     is_saving[i] = 1;
-    order(i, address, now.address, name);
+    order(i, address, now.address, name, 0);
 }
 
 // Links can also lead to something that's on the page itself, or that a script has made. Returns 0 if this one doesn't.
@@ -536,6 +545,7 @@ static void drop_page_data(void) {
 
 static void take_page(void) {
     uint8_t *data = page_data = take(page_order);
+    leave();
     arrive(fetched.address);
     if (!data || *fetched.problem) {
         *part = 0;
@@ -607,7 +617,7 @@ static void look_after_file(int i) {
         return;
     orders[i] = f;
     f->state = ORDERED;
-    order(i, f->address, now.address, NULL);
+    order(i, f->address, now.address, NULL, f->is_module);
     news |= PAINT;               // the bar shows how many there are
 }
 

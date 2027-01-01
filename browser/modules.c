@@ -31,6 +31,8 @@ struct module *module_of(const char *address) {
     struct module *m = new_module(address);
     m->file = page_file(address, strlen(address), SCRIPTS);
     m->is_broken = !m->file;
+    if (m->file)
+        m->file->is_module = 1;
     return m;
 }
 

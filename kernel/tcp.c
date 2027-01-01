@@ -295,7 +295,10 @@ struct connection *tcp_call(uint32_t address, uint16_t port, const volatile int 
     HOLD(network_lock);
     struct connection *c = new(address, 0, port, CALLING);
     if (c) {
-        c->port = 49152 + cycles() / 64 % (16384 / CONNECTIONS) * CONNECTIONS + (c - connections);  // no other connection has this one
+        // No other connection has this port, and none had it a moment ago: they'd still remember that one, and wouldn't answer.
+        static uint32_t turn;
+        turn = turn ? turn + 1 : cycles() / 64;
+        c->port = 49152 + turn % (16384 / CONNECTIONS) * CONNECTIONS + (c - connections);
         c->reserved = 1;
         c->stop = stop;
         push(c);

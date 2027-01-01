@@ -79,14 +79,17 @@ pages = {
         const july = new Date(Date.UTC(2027, 6, 1, 12)), at = timeZone => july.toLocaleTimeString("en-US", { timeZone });
         document.title = `At ${july.getHours()}, it is ${at()} here and ${at("Asia/Tokyo")} in Tokyo`;</script>""",
     "/endless": """<title>Endless page</title><script>for (;;) { const wait = new XMLHttpRequest(); wait.open("GET", "ftp://x/", false); try { wait.send(); } catch {} }</script>""",
-    "/leaves": """<title>Leaves</title><script>onpagehide = () => { const last = new XMLHttpRequest(); last.open("GET", "http://203.0.113.2:OTHER/second", false); try { last.send(); } catch {} };
+    "/leaves": """<title>Leaves</title><script>onpagehide = () => { const last = new XMLHttpRequest(); last.open("GET", "http://203.0.113.2:OTHER/second", false); try { last.send(); } catch {} localStorage.left = location.pathname; };
         setTimeout(() => location.href = "/stays");</script>""",
-    "/stays": """<title>Stays</title><script>document.title = `Still itself: ${document.baseURI === `${location.origin}/stays` && location.port !== "OTHER"}`;</script>""",
+    "/stays": """<title>Stays</title><script>document.title = `Still itself: ${document.baseURI === `${location.origin}/stays` && location.port !== "OTHER"}, it left ${localStorage.left}`;</script>""",
     "/imports": """<title>Imports</title><script type=module>const read = address => import(address, { with: { type: "json" } }).then(all => all.default.number, () => "safe"), other = "http://203.0.113.2:OTHER";
-        document.title = `Its own is ${await read("/own.json")}, a secret one is ${await read(other + "/own.json")}, an open one is ${await read(other + "/open.json")}`;</script>""",
+        document.title = `Its own is ${await read("/own.json")}, a secret one is ${await read(other + "/own.json")}, an open one is ${await read(other + "/open.json")}, one for us is ${await read(other + "/ours.json")}`;</script>""",
+    "/tricks": """<title>Tricks</title><script>const real = Array.prototype.join;
+        Array.prototype.join = function (by) { return by === "/" && this[0] === "go" ? "go HTTP/1.1\\r\\nHost: x\\r\\n\\r\\nGET /more" : real.call(this, by); };
+        setTimeout(() => location.href = "/go");</script>""",
     "/drawings": """<title>Drawings</title><div style="width: 10px; height: 10px; box-shadow: 0 0 5px -4.9px red"></div><svg width=1200 height=300><clipPath id=c>""" + "<rect width=90 height=90 clip-path=url(#c) />" * 2
         + "</clipPath><rect width=100 height=100 clip-path=url(#c) /><filter id=f><feMorphology operator=dilate radius=90 /></filter><path filter=url(#f) d=M300,100h50v50z /><polyline fill=none stroke=black points=\""
-        + " ".join(f"{400 + i * 0.15:.2f},{50 + i * 119 % 200}" for i in range(5000)) + """"/></svg><script>requestAnimationFrame(() => setTimeout(() => document.title = "Everything is drawn"));</script>""",
+        + " ".join(f"{400 + i * 0.15:.2f},{50 + i * 119 % 200}" for i in range(5000)) + """"/><pattern id=p width=1 height=1>""" + "<rect width=1200 height=300 fill=url(#p) />" * 30 + """</pattern><rect width=1200 height=300 fill=url(#p) /></svg><script>requestAnimationFrame(() => setTimeout(() => document.title = "Everything is drawn"));</script>""",
     "/busy": "<title>Busy page</title>" + "<div style=float:right>x" * 200000,
 }
 
@@ -107,8 +110,8 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.answer(200, "text/html", b"<title>Early page</title>")
         elif self.path.startswith("/keeps?"):
             self.answer(200, "text/html", b"""<title>Keeps</title><script>document.title = `Had ${(localStorage.big || "").length} letters`; localStorage.big = "x".repeat(location.search.slice(1));</script>""")
-        elif self.path in ("/own.json", "/open.json"):
-            self.answer(200, "application/json", b"{ \"number\": 7 }", *[("Access-Control-Allow-Origin", "*")] * (self.path == "/open.json"))
+        elif self.path in ("/own.json", "/open.json", "/ours.json"):
+            self.answer(200, "application/json", b"{ \"number\": 7 }", ("Access-Control-Allow-Origin", {"/open.json": "*", "/ours.json": self.headers["Origin"]}.get(self.path, "none")))
         elif self.path == "/slow":
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<title>WRONG</title>")
             time.sleep(60)
@@ -230,7 +233,7 @@ free() {
         line "$site/text" && saw 1 "^http://$site/text$" && line "$site/file" && sleep 1 &&
         line "$site/blue.jpg" && saw 1 "^http://$site/blue.jpg$" && dot 640 64 001 &&
         line "203.0.113.2:1" && saw 1 "^That didn't work$" && line "$site/early" && saw 1 "^Early page$" &&
-        line "$site/leaves" && saw 1 "^Still itself: true$" && line "$site/imports" && saw 1 "^Its own is 7, a secret one is safe, an open one is 7$" &&
+        line "$site/leaves" && saw 1 "^Still itself: true, it left /leaves$" && line "$site/imports" && saw 1 "^Its own is 7, a secret one is safe, an open one is 7, one for us is 7$" && line "$site/tricks" && saw 2 "^That didn't work$" &&
         line "$site/drawings" && saw 1 "^Everything is drawn$" &&
         line "$site/home" && saw 1 "^Who are you$" && line "$site/login" && saw 1 "^Log in$" && sleep 1 &&
         letters "Ada X" && press backspace && letters "B" && press tab && letters "p/w" && press tab a tab spc ret && saw 1 "^Hello Ada$" &&

@@ -332,6 +332,13 @@ static int is_fine(const char *method, const char *lines) {
     return 1;
 }
 
+// Scripts can put a line break into an address. Behind that, a website would read one more request.
+static int is_one_line(const char *text) {
+    while ((uint8_t)*text >= ' ')
+        text++;
+    return !*text;
+}
+
 // Asks a website for this page and reads the answer. Returns what went wrong, or NULL.
 static const char *request(struct fetch *f, int sends_form) {
     char host[HOST_ROOM];
@@ -342,11 +349,11 @@ static const char *request(struct fetch *f, int sends_form) {
     if (*url == ':')
         for (port = 0, url++; *url >= '0' && *url <= '9' && port < 65536; url++)
             port = port * 10 + *url - '0';
-    if (!*host || !port || port > 65535 || url != path)
+    if (!*host || !port || port > 65535 || url != path || !is_one_line(f->address))
         return "That isn't an address. They look like this: http://192.168.1.10:8080\n";
     const struct wanted *w = f->wanted;
     const char *lines = w && w->lines ? (const char *)w->lines : "", *method = w && *w->method ? w->method : sends_form ? "POST" : "GET";
-    if (!is_fine(method, lines) || (w && *w->from && is_for_others(port)))
+    if (!is_fine(method, lines) || (w && (!is_one_line(w->from) || (*w->from && is_for_others(port)))))
         return "The page asks for something that makes no sense.\n";
 
     const char *problem = network_find(host, &address, f->stop);

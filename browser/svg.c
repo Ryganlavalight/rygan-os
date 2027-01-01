@@ -325,6 +325,17 @@ static int gradient_of(const struct node *g, struct area box, struct matrix m, s
 
 static struct matrix view_of(const struct node *n, struct sight *in);
 
+// Parts that are drawn for others right now, like a <clipPath>. None of them can be a part of itself.
+struct used { const struct node *node; const struct used *around; };
+static const struct used *FLEETING used;
+
+static int is_used(const struct node *n) {
+    const struct used *u = used;
+    while (u && u->node != n)
+        u = u->around;
+    return u != NULL;
+}
+
 // A pattern is a small drawing that repeats. Its dots have to be freed later.
 static int pattern_of(const struct node *p, struct area box, struct matrix m, struct sight in, struct paint *paint) {
     const int is_free = is_said(p, W_patternunits, "userSpaceOnUse"), is_boxed = is_said(p, W_patterncontentunits, "objectBoundingBox");
@@ -333,7 +344,7 @@ static int pattern_of(const struct node *p, struct area box, struct matrix m, st
                          read_size(said(p, W_height), 16, h, 0) * by_y };
     static int FLEETING depth;
     const struct node *from = with_parts(p);
-    if (!from || area.wide <= 0 || area.high <= 0 || depth > 3)
+    if (!from || area.wide <= 0 || area.high <= 0 || depth > 3 || is_used(from))
         return 0;
     if (!is_free)
         area.x += box.x, area.y += box.y;
@@ -346,12 +357,16 @@ static int pattern_of(const struct node *p, struct area box, struct matrix m, st
     if (is_boxed && !node_value(from, W_viewbox))
         own = matrix_then((struct matrix){ box.wide, 0, 0, box.high, 0, 0 }, own);
     struct layer tile;
+    const struct used here = { from, used };
+    used = &here;
     depth++;
+    page_steps((size_t)wide * high / 32);
     layer_start(&tile, (struct dots){ 0, 0, wide, high });
     for (const struct node *c = from->first; c; c = c->after)
         draw_part(c, matrix_then(own, fit), inside);
     layer = tile.below;
     depth--;
+    used = here.around;
     const struct matrix back = matrix_back(matrix_then((struct matrix){ area.wide / wide, 0, 0, area.high / high, area.x, area.y }, m));
     *paint = (struct paint){ .kind = PICTURE, .alpha = 1, .dots = tile.dots, .what = layer_what(&tile), .wide = wide, .high = high, .from_window = back, .repeats_x = 1, .repeats_y = 1,
                              .step_x = wide, .step_y = high };
@@ -410,17 +425,6 @@ static void take_room(const struct node *n, struct area area, struct matrix m) {
 }
 
 static void draw_all(const struct node *n, struct matrix m, struct sight in);
-
-// Parts that are drawn for others right now, like a <clipPath>. None of them can be a part of itself.
-struct used { const struct node *node; const struct used *around; };
-static const struct used *FLEETING used;
-
-static int is_used(const struct node *n) {
-    const struct used *u = used;
-    while (u && u->node != n)
-        u = u->around;
-    return u != NULL;
-}
 
 // Small drawings at the start, in the middle and at the end of a line, like the tip of an arrow.
 static void draw_marks(const struct node *n, const struct shape *shape, struct matrix m, struct sight in) {
