@@ -478,7 +478,8 @@ static int save(void) {
 
 // The CD. Two old rules say what has to be on one: ISO 9660 says how to find a file, and El Torito where the BIOS finds a
 // bootloader. Ours has two files. One starts RYGAN, and the BIOS thinks that it's a floppy disk. The other one is a whole disk
-// in RYGAN's own format (kernel/files.c), with the folder that RYGAN copies to its own disk.
+// in RYGAN's own format (kernel/files.c), with the folder that RYGAN copies to its own disk. Between them is another floppy disk,
+// for PCs with UEFI. If all of this goes to a USB stick, the first 512 bytes say where that one is.
 #define BLOCK 2048  // a CD works in these. Every file starts with a new one
 
 static struct {
@@ -544,14 +545,26 @@ static const char *read_version(void) {
     }
 }
 
+static void link_flat(const char *options, const char *one, const char *two, const char *result) {
+    TCCState *s = start(options, TCC_OUTPUT_EXE);
+    tcc_define_symbol(s, "PROGRAMS(X)", programs);
+    add(s, join(code, one));
+    if (two)
+        add(s, join(code, two));
+    finish(s, result);
+}
+
 static void build_cd(void) {
     enum { VOLUME = 16, STARTS, END, PATHS, BIG_PATHS, FOLDER, CATALOG, FILES };  // what's in the first blocks
-    enum { FLOPPY = 1440 << 10, LIST = 1 + sizeof entries / BLOCK };
+    enum { FLOPPY = 1440 << 10, EFI = FILES + FLOPPY / BLOCK, DISK = EFI + FLOPPY / BLOCK, LIST = 1 + sizeof entries / BLOCK };
     static const char label[112] =
         "This disk belongs to the operating system RYGAN and has files on it, version 2.\n";
     static uint8_t top[FILES][BLOCK], disk[BLOCK];
     say("the CD");
     link_start("bootloader/cd.S", MEMORY "cd");
+    link_flat(FLAT "-Wl,-Ttext=0 -I" MEMORY "start", "bootloader/efi.S", "bootloader/efi.c", MEMORY "start/boot.efi");
+    link_flat(FLAT "-Wl,-Ttext=0 -I" MEMORY "start", "bootloader/fat.S", NULL, MEMORY "efi");
+    link_flat(FLAT "-Wl,-Ttext=7c00", "bootloader/stick.S", NULL, MEMORY "stick");
 
     const char *folder = join("rygan", read_version());
     blocks = LIST;
@@ -574,7 +587,7 @@ static void build_cd(void) {
     memcpy(volume, "\1CD001\1", 8);
     memcpy(volume + 40, "RYGAN", 5);
     memset(volume + 72, 0, 190 - 72);
-    both(volume + 80, FILES + FLOPPY / BLOCK + blocks, 4);
+    both(volume + 80, DISK + blocks, 4);
     both(volume + 120, 1, 2);
     both(volume + 124, 1, 2);
     both(volume + 128, BLOCK, 2);
@@ -592,16 +605,22 @@ static void build_cd(void) {
     paths[2] = big_paths[5] = FOLDER;
     paths[6] = big_paths[7] = 1;
     uint8_t *at = cd_entry(cd_entry(top[FOLDER], "", 1, FOLDER, BLOCK, 1), "\1", 1, FOLDER, BLOCK, 1);
-    at = cd_entry(at, "FILES.IMG;1", 11, FILES + FLOPPY / BLOCK, blocks * BLOCK, 0);
+    at = cd_entry(at, "FILES.IMG;1", 11, DISK, blocks * BLOCK, 0);
     cd_entry(at, "START.;1", 8, FILES, FLOPPY, 0);
     // The BIOS starts from this one, 0x88, as a floppy, 2. Before that is a sum that tells it that all of this is right.
     memcpy(catalog, (uint8_t[]){ [0] = 1, [28] = 0xaa, 0x55, 0x55, 0xaa, 0x88, 2, [38] = 1, [40] = FILES }, 41);
+    // And UEFI, 0xef, takes this one. It has 2880 sectors of 512 bytes, in both lists. On a stick, a block is 4 of them.
+    memcpy(catalog + 64, (uint8_t[]){ [0] = 0x91, 0xef, 1, [32] = 0x88, [38] = 2880 & 255, 2880 >> 8, EFI & 255, EFI >> 8 }, 42);
+    memcpy(top, find(MEMORY "stick", 0)->data, 512);
+    memcpy(top[0] + 446, (uint8_t[]){ 0, 0xfe, 0xff, 0xff, 0xef, 0xfe, 0xff, 0xff, EFI * 4 & 255, EFI * 4 >> 8, 0, 0,
+                                      2880 & 255, 2880 >> 8, 0, 0 }, 16);
 
     FILE *cd = fopen(to, "wb");
     if (cd) {
         const struct thing *start = find(MEMORY "cd", 0);
         fwrite(top, 1, sizeof top, cd);
         write_whole(cd, start->data, start->size, FLOPPY);
+        fwrite(find(MEMORY "efi", 0)->data, 1, FLOPPY, cd);
         fwrite(disk, 1, sizeof disk, cd);
         fwrite(entries, 1, sizeof entries, cd);
         for (uint32_t i = 0; i < entry_count; i++)

@@ -135,10 +135,24 @@ asm("trap:\n"
         "iretq"); \
     __attribute__((used)) static void do_##name(struct frame *frame)
 
+// Tells whoever brings the interrupts that this one has been dealt with.
+static void done(void) {
+    if (uefi_is_here())
+        uefi_done();
+    else
+        outb(PIC1, PIC_DONE);
+}
+
 HANDLE(timer) {
-    ticks++;
+    const uint64_t before = ticks;
+    if (uefi_is_here())
+        uefi_beat();
+    else
+        ticks++;
     secure_noise();
-    outb(PIC1, PIC_DONE);  // first, because the interrupted job may have to wait for its next turn
+    done();  // first, because the interrupted job may have to wait for its next turn
+    if (ticks == before)
+        return;
     job_tick();
     if (frame->segment & 3 && program_stops())
         program_end(NULL);
@@ -146,14 +160,16 @@ HANDLE(timer) {
 
 HANDLE(keyboard) {
     (void)frame;
-    keyboard_interrupt();
+    keyboard_code(inb(0x60));
     secure_noise();
-    outb(PIC1, PIC_DONE);
+    done();
 }
 
-// A controller can signal an interrupt and then find it gone. There is nothing to do then.
+// A controller can signal an interrupt and then find it gone. On a PC with UEFI, a device may also send one that nobody wants.
 HANDLE(ignore) {
     (void)frame;
+    if (uefi_is_here())
+        uefi_done();
 }
 
 // program_enter() leaves RYGAN's registers on the stack and goes to the program, with interrupts on. While that runs, the
@@ -233,7 +249,7 @@ static void segments_start(void) {
                  : : "m"(table), "i"(CODE_SEGMENT), "r"(DATA_SEGMENT), "r"(TASK_SEGMENT) : "rax", "memory");
 }
 
-// shortcut: the classic controllers only reach one processor core, use the APIC if RYGAN ever runs on more
+// From now on, crashes show the crash screen.
 void interrupts_start(void) {
     segments_start();
     for (int i = FIRST_IRQ; i < 256; i++)
@@ -254,7 +270,15 @@ void interrupts_start(void) {
     // Programs may calculate with fractions. The kernel never does.
     asm volatile("mov %%cr0, %%rax\n and $~0xc, %%rax\n or $0x22, %%rax\n mov %%rax, %%cr0\n"
                  "mov %%cr4, %%rax\n or $0x600, %%rax\n mov %%rax, %%cr4" : : : "rax");
+}
 
+// shortcut: the classic controllers only reach one processor core, use the way for UEFI everywhere if RYGAN ever runs on more
+void timer_start(void) {
+    if (uefi_is_here()) {
+        uefi_timer_start(FIRST_IRQ + 0);
+        asm volatile("sti");
+        return;
+    }
     outb(PIC1, 0x11);          // start setting up both controllers
     outb(PIC2, 0x11);
     outb(PIC1 + 1, FIRST_IRQ);
@@ -271,7 +295,7 @@ void interrupts_start(void) {
     outb(0x40, TIMER_HZ / TICKS_PER_SECOND >> 8);
 
     // A key pressed in the boot menu may still be waiting, and the keyboard stays silent until it's read.
-    while (inb(0x64) & 1)
+    for (int i = 0; i < 100 && inb(0x64) & 1; i++)
         inb(0x60);
     asm volatile("sti");
 }

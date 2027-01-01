@@ -3,7 +3,6 @@
 #include "kernel.h"
 
 #define INTEL_E1000   0x100e8086  // how the card introduces itself on the PCI bus
-#define PCI_PLACE     16
 
 // The card's registers, counted in bytes from its place in memory.
 #define CONTROL       0x0000
@@ -59,14 +58,11 @@ static volatile struct place *ring_start(uint32_t which, uint8_t *packets) {
 }
 
 int card_start(uint8_t mac[6]) {
-    uint32_t device = 0;
-    while (device < PCI_DEVICES && pci(device, 0) != INTEL_E1000)
-        device += 8;
-    if (device == PCI_DEVICES)
+    const int found = pci_find(0, -1, INTEL_E1000, 0);
+    if (found < 0)
         return 0;
-    uint32_t command = pci(device, PCI_COMMAND);
-    outl(0xcfc, (command & 0xffff) | PCI_MEMORY | PCI_MASTER);
-    card = memory_device(pci(device, PCI_PLACE) & ~15u, 128 << 10);
+    pci_allow(pci_list[found], PCI_MEMORY | PCI_MASTER);
+    card = memory_device(pci_place(pci_list[found], PCI_PLACE), 128 << 10);
     received = memory_take(COUNT * ROOM);
     sent = memory_take(COUNT * ROOM);
     if (!card || !received || !sent)

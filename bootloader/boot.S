@@ -123,7 +123,6 @@ climb:
     mov $6 * 1024, %ecx
     rep stosl
     movl $TABLES + 0x1003, TABLES      // the 3 means that it's in use, and that we may write there
-    movl $TABLES + 0x1003, TABLES + 256 * 8  // the same again at main.c's WINDOW
     movl $TABLES + 0x2003, TABLES + 0x1000
     movl $TABLES + 0x3003, TABLES + 0x1008
     movl $TABLES + 0x4003, TABLES + 0x1010

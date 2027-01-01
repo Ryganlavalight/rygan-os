@@ -1,6 +1,7 @@
 // Files, kept on the disk in RYGAN's own format. The first sector says that the disk is RYGAN's, and where the list of files
 // is. The files themselves can be anywhere, each in one piece.
 // Folders are a part of the names, like web/index.html. A name that ends with a / is an empty folder, or one that was.
+#include "cd.h"
 #include "kernel.h"
 #include "limine.h"
 
@@ -51,6 +52,7 @@ static const char too_long[] = "That name is too long.\n";
 static const char disk_full[] = "The disk is full. Delete a file first.\n";
 static const char cd_failed[] = "RYGAN's CD isn't in the drive, or it can't be read.\n";
 static const char no_memory[] = "There isn't enough memory for that.\n";
+#define ONLY_IN_MEMORY ".\nYour files are only in the memory, so they're gone when you turn this PC off.\n"
 
 // From now on RYGAN leaves the disk alone. It could still answer late, and that answer mustn't pass for the next one.
 static const char *failed(void) {
@@ -233,6 +235,13 @@ static const char *convert(void) {
 }
 
 static int is_new;  // 1 if the disk was empty when RYGAN started
+static int is_in_memory;  // 1 if RYGAN has no disk, and keeps the files in the memory instead
+
+static int is_vm(void) {
+    uint32_t a = 1, c = 0;
+    asm volatile("cpuid" : "+a"(a), "+c"(c) : : "rbx", "rdx");
+    return c >> 31;
+}
 
 // Reads the list of files. Returns what's wrong with the disk, or NULL.
 static const char *open(void) {
@@ -244,6 +253,8 @@ static const char *open(void) {
     is_new = !is_ours && !is_old;
     if (is_new && !is_empty())
         return "but something else is on it, so RYGAN leaves it alone";
+    if (is_new && !is_vm())  // on a real PC, this could be a mistake that nobody can take back
+        return "but it's empty, and RYGAN only takes empty disks of VMs";
     if (is_new && !write_first_sector(1, NULL, NULL, 0))  // the disk is new, so the list after this sector is empty already
         return "but it can't be written to";
 
@@ -260,10 +271,30 @@ static const char *open(void) {
     return problem;
 }
 
+static uint32_t find_on_cd(uint8_t *sector);
+
+// The bootloader has loaded RYGAN's CD if RYGAN's disk isn't there. The CD has a whole disk in it, and there's free memory behind
+// that. So this can take the place of a real one until someone turns the PC off.
+static int use_memory(void) {
+    uint8_t *sector = memory_cd ? memory_take(CD_SECTOR) : NULL;
+    const uint32_t start = sector ? find_on_cd(sector) : 0;
+    if (sector)
+        memory_give_back(sector);
+    if (!start)
+        return 0;
+    disk_in_memory(start);
+    is_in_memory = !open();
+    if (is_in_memory)
+        programs_start();
+    return is_in_memory;
+}
+
 void files_start(void) {
     print("Disk: ");
     if (!disk_start()) {
-        print("none, so RYGAN can't keep files. It needs an IDE disk.\n");
+        print(use_memory() ? "none" : "none, so RYGAN can't keep files. It needs an IDE disk.\n");
+        if (is_in_memory)
+            print(ONLY_IN_MEMORY);
         return;
     }
     print_number(disk_sectors / ((1 << 20) / SECTOR));
@@ -279,7 +310,7 @@ void files_start(void) {
     if (!problem)
         print_number(count);
     print(problem ? problem : count == 1 ? " file" : " files");
-    print(".\n");
+    print(problem && use_memory() ? ONLY_IN_MEMORY : ".\n");
 }
 
 // Whether the first item comes before the other one in a list: folders first, and otherwise by the alphabet.
@@ -755,7 +786,7 @@ void files_update(void) {
     const char *running = answer ? answer->executable_file->path : NULL;
     const struct first_sector before = first;
     const size_t room = 64 * CD_SECTOR;
-    if (!files)
+    if (!files || is_in_memory)
         return;
     uint8_t *data = memory_take(room + LIST_SECTORS * SECTOR);
     const char *problem = data ? update(running, data, room) : no_memory;
@@ -764,9 +795,15 @@ void files_update(void) {
     if (problem) {
         print("The RYGAN that's on the CD can't move to the disk. ");
         print(problem);
-    } else if (memcmp(&first, &before, sizeof first)) {
+        return;
+    }
+    if (memory_cd) {  // all of it is on the disk now
+        memory_give_back(memory_cd->start);
+        memory_cd = NULL;
+    }
+    if (memcmp(&first, &before, sizeof first)) {
         desktop_terminal();
-        print(running ? "RYGAN restarts now, to start the new version.\n"
+        print(running ? "RYGAN restarts now, to start the new version.\n" : uefi_is_here() ? "RYGAN " VERSION " is on the disk now.\n"
             : "RYGAN " VERSION " is on the disk now, so it also starts without its CD.\n");
         if (running) {
             job_sleep(3 * TICKS_PER_SECOND);  // so you can read it

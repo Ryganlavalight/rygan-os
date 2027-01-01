@@ -34,8 +34,11 @@ void kmain(void) {
     memory_hide(stack);
     if (!memory_test())
         give_up("the memory self-test failed\n");
+    timer_start();
+    pci_start();
 
     const char *problem = desktop_start();
+    usb_start();
     print(GREETING "\n\n");
     if (problem)
         print(problem);

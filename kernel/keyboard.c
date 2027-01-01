@@ -37,9 +37,8 @@ static void add(int to, char key) {
         keys[to][added[to]++ % sizeof keys[to]] = key;
 }
 
-void keyboard_interrupt(void) {
+void keyboard_code(uint8_t code) {
     static int shift, control, alt, caps, two_byte;
-    uint8_t code = inb(0x60);
     int second = two_byte, released = code & 0x80;
     two_byte = code == 0xe0;
     code &= 0x7f;

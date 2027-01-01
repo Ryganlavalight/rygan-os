@@ -1,4 +1,5 @@
 // Memory: knows which parts of the VM's memory are free, hands them out and takes them back.
+#include "cd.h"
 #include "kernel.h"
 #include "limine.h"
 
@@ -15,6 +16,12 @@ static volatile struct limine_hhdm_request window_request = {
     .id = LIMINE_HHDM_REQUEST_ID,
 };
 
+__attribute__((used, section(".limine_requests")))
+static volatile struct cd_request cd_request = {
+    .id = CD_REQUEST_ID,
+};
+
+struct cd_response *memory_cd;
 size_t memory_total, memory_left;
 uint8_t *memory_window;
 static uint8_t *pages;      // what each page in the window is used for
@@ -72,15 +79,14 @@ int memory_start(void) {
     struct limine_memmap_entry *largest = NULL;
     for (size_t i = 0; i < map->entry_count; i++) {
         struct limine_memmap_entry *region = map->entries[i];
-        if (region->type == LIMINE_MEMMAP_USABLE) {
-            page_count = (region->base + region->length) / PAGE;  // the list is in order, so the last one decides
-            if (!largest || region->length > largest->length)
-                largest = region;
-        }
+        if (region->type == LIMINE_MEMMAP_USABLE && (!largest || region->length > largest->length))
+            largest = region;
         // The other types belong to the firmware and the hardware.
         if (region->type == LIMINE_MEMMAP_USABLE || region->type == LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE
-            || region->type == LIMINE_MEMMAP_EXECUTABLE_AND_MODULES)
+            || region->type == LIMINE_MEMMAP_EXECUTABLE_AND_MODULES) {
             memory_total += region->length;
+            page_count = (region->base + region->length) / PAGE;  // the list is in order, so the last one decides
+        }
     }
 
     // The list of pages needs memory too. It gets the start of the largest region.
@@ -98,6 +104,13 @@ int memory_start(void) {
             memset(pages + region->base / PAGE, FREE, region->length / PAGE);
             memory_left += region->length;
         }
+    }
+
+    memory_cd = cd_request.response;
+    if (memory_cd) {  // from now on, that's a block like any other, so someone can give it back
+        const size_t first = (memory_cd->start - memory_window) / PAGE, last = first + (memory_cd->room - 1) / PAGE;
+        memset(pages + first, TAKEN, last - first);
+        pages[last] = LAST;
     }
     return 1;
 }
@@ -179,8 +192,9 @@ void *memory_device(uint64_t place, size_t bytes) {
 }
 
 // Takes all the memory there is, in blocks of 1 MB down to one page, and writes on every page which one it is.
-// If each page still says so afterwards, no two blocks overlap and all of the memory works.
+// If each page still says so afterwards, no two blocks overlap and all of the memory works. On a big PC, 1 GB has to do.
 int memory_test(void) {
+    const size_t enough = 1 << 30;
     struct page {
         struct page *self, *previous;
         size_t count;
@@ -189,14 +203,14 @@ int memory_test(void) {
     size_t before = memory_left;
 
     for (size_t count = 256; count; count /= 2)
-        while ((block = memory_take(count * PAGE))) {
+        while (before - memory_left < enough && (block = memory_take(count * PAGE))) {
             for (size_t i = 0; i < count; i++)
                 block[i].self = &block[i];
             block->previous = last;
             block->count = count;
             last = block;
         }
-    int passed = !memory_left;
+    int passed = !memory_left || before - memory_left >= enough;
     while (passed && (block = last)) {
         for (size_t i = 0; i < block->count; i++)
             passed &= block[i].self == &block[i];

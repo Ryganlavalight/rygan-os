@@ -11,7 +11,7 @@
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "3.2"
+#define VERSION "3.3"
 #ifdef BASE                      // the version from a CD that this one is made from. When RYGAN builds one, it says which
 #define IS_YOURS 1
 #else
@@ -70,6 +70,7 @@ void desktop_files(void);        // or the Files app
 // disk.c
 extern uint32_t disk_sectors;    // how many there are
 int disk_start(void);            // 0 if there is no hard disk
+void disk_in_memory(uint32_t sector);  // takes the disk that starts with this sector of the CD in the memory
 int disk_read(uint32_t sector, void *to, uint32_t count);  // 0 if the disk failed, like the next one
 int disk_write(uint32_t sector, const void *from, uint32_t count);  // it's safely on the disk afterwards
 int cd_read(uint32_t sector, void *to, uint32_t count);  // 0 if there is no CD in the drive, or it can't be read
@@ -148,6 +149,7 @@ void shorten(char *name);        // a folder with /.. behind it leads back to wh
 // interrupts.c
 extern volatile uint64_t ticks;  // timer ticks since the kernel started
 void interrupts_start(void);
+void timer_start(void);          // the keyboard works from then on, too
 const char *uptime(char text[32]);  // writes something like "0:01:23" and returns where it starts
 #define NOT_ITS_MEMORY "It used memory that doesn't belong to it."
 #define UNKNOWN_WISH   "It asked RYGAN for something that doesn't exist."
@@ -171,7 +173,7 @@ void job_let_go(char **lock);
 // keyboard.c
 enum { FOR_TERMINAL, FOR_DESKTOP };  // who a key is for
 extern volatile int keyboard_for;     // who gets those that are typed from now on
-void keyboard_interrupt(void);   // takes in one press or release
+void keyboard_code(uint8_t code);  // for one press or release, with interrupts off. This is a byte that an old keyboard sends then
 char keyboard_read(int whose);   // the next character or arrow key, or 0 if there is none
 void keyboard_type(const char *text);  // as if someone typed this in the terminal
 extern volatile int keyboard_escape;  // 1 after someone pressed Esc in the terminal
@@ -188,6 +190,7 @@ extern uint8_t stack[];          // the kernel's. Nothing is in its first page, 
 // memory.c
 extern uint8_t *memory_window;   // the kernel sees all of the VM's memory from this address on
 extern size_t memory_total, memory_left;  // in bytes
+extern struct cd_response *memory_cd;  // RYGAN's CD if the bootloader has loaded it, see cd.h. NULL once that has been given back
 int memory_start(void);          // 0 if the bootloader didn't say where the memory is
 int memory_test(void);           // 1 if it passes
 void memory_print(void);         // how much there is and how much is free
@@ -205,7 +208,9 @@ size_t strlen(const char *text);
 void monitor_show(struct text *page);  // writes everything anew. Has to be called once a second
 
 // mouse.c
-int mouse_start(void);           // 0 if there is no mouse
+int mouse_start(void);           // 0 if there is no mouse, and there won't be one
+void mouse_moved(int x, int y, int button, int wheel);  // for drivers: so many dots to the right and down
+void mouse_placed(uint32_t x, uint32_t y, int button, int wheel);  // or to this place, counted like in the next one
 int mouse_read(uint32_t *x, uint32_t *y, int *button, int *wheel);  // 1 if there is news. The right and bottom edges are at
                                  // 65536, and the wheel's steps are negative when it turns up
 
@@ -233,6 +238,26 @@ void pc_open(void);              // shows the code for the page where your PC ge
 void pc_close(void);
 void pc_answer(struct connection *c, const char *request);
 
+// pci.c
+#define PCI_COMMAND 4            // this register says what a device may do:
+#define PCI_PORTS   1            // answer at its ports,
+#define PCI_MEMORY  2            // answer at its place in memory,
+#define PCI_MASTER  4            // and use the PC's memory by itself
+#define PCI_KIND    8            // this one says what it is
+#define PCI_PLACE   16           // and from this one on, where it answers
+#define PCI_MOST    128
+extern uint32_t pci_list[PCI_MOST];  // the devices. A chip can be up to 8, and those have numbers next to each other
+extern int pci_count;
+void pci_start(void);            // finds them
+int pci_find(uint32_t what, uint32_t mask, uint32_t value, int from);  // the next one in the list where this register has that
+                                 // value. Only the bits in the mask count. -1 if there is none
+uint32_t pci(uint32_t device, uint32_t what);  // reads a register
+void pci_set(uint32_t device, uint32_t what, uint32_t value);
+void pci_allow(uint32_t device, uint32_t what);
+uint64_t pci_place(uint32_t device, uint32_t what);  // the place in such a register, without the bits that say what kind it is
+void pci_print(void);            // what's in the list
+void print_numbers(uint16_t maker, uint16_t product);  // those that every device has, like 8086:100e
+
 // programs.c
 #define PROGRAM_ENDING " (program)"  // of the names of their files
 void programs_start(void);       // copies the programs from the ISO to a new disk
@@ -259,6 +284,11 @@ void program_pause(struct program *p);  // when another job gets its turn
 void program_go_on(struct program *p);
 int program_stops(void);         // whether the current job's program should end
 uint64_t program_stack_bottom(void);
+
+// ps2.c
+extern int ps2_has_keyboard;
+void ps2_start(int with_mouse);
+int ps2_read(void);              // takes in the next byte from its keyboard or mouse, with interrupts off. 0 if there is none
 
 // screen.c
 #define CHAR_W 8                 // the size of the font's characters
@@ -321,6 +351,7 @@ uint64_t secure_random(void);    // one of them
 // shell.c
 _Noreturn void shell(void);
 void reboot(void);               // only returns if that didn't work
+void hardware(void);             // the command that shows what's in this PC
 // Calls line_suggest() with everything that could be in this line from `part` on. The word starts at `start`, and what's
 // between the two are folders.
 void shell_suggest(const char *line, int start, int part);
@@ -345,6 +376,17 @@ void store_print(void);
 void store_install(const char *name);
 void store_update(void);         // gets the newest of all programs that are on the disk
 void store_remove(const char *name);
+
+// uefi.c
+int uefi_is_here(void);          // whether this PC has started with UEFI, and not with a BIOS
+void uefi_timer_start(int interrupt);  // from now on, the timer sends this interrupt
+void uefi_beat(void);            // for that interrupt: counts the ticks
+void uefi_done(void);            // and this tells that it's over
+void uefi_leave(int off);        // turns the PC off, or restarts it. Only returns if that didn't work
+
+// usb.c
+void usb_start(void);            // from now on, keyboards and mice work as soon as someone plugs them in
+void usb_print(void);            // what's plugged in
 
 // cookies.c
 char *cookies_send(char *to, const char *address, const struct wanted *wanted, int sends_form);  // adds the line with them to a
@@ -433,18 +475,6 @@ static inline uint32_t inl(uint16_t port) {
     uint32_t value;
     asm volatile("inl %1, %0" : "=a"(value) : "Nd"(port));
     return value;
-}
-
-// Reads a register of one of the devices on the PCI bus. After that, outl(0xcfc, ...) changes the same one. A chip can be up to
-// 8 devices, and those have numbers next to each other.
-#define PCI_DEVICES (1 << 16)    // how many places there are for them
-#define PCI_COMMAND 4            // this register says what a device may do:
-#define PCI_PORTS   1            // answer at its ports,
-#define PCI_MEMORY  2            // answer at its place in memory,
-#define PCI_MASTER  4            // and use the VM's memory by itself
-static inline uint32_t pci(uint32_t device, uint32_t what) {
-    outl(0xcf8, 0x80000000 | device << 8 | what);
-    return inl(0xcfc);
 }
 
 static inline uint8_t inb(uint16_t port) {

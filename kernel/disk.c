@@ -1,4 +1,6 @@
-// The disk and the CD. Both are IDE drives, the simplest kind that Proxmox can give a VM.
+// The disk and the CD. Both are IDE drives, the simplest kind that Proxmox can give a VM. But either of them can also be in the
+// memory, if RYGAN comes from something that it has no driver for.
+#include "cd.h"
 #include "kernel.h"
 
 // A drive's registers, counted from its first port.
@@ -25,6 +27,7 @@ struct drive {
 };
 static struct drive disk, cd;
 uint32_t disk_sectors;
+static uint8_t *in_memory;  // what takes the place of the disk, or NULL
 
 // The controller that the drives are on moves whole blocks between a disk and the memory by itself. For a VM, that's a lot
 // quicker than one word after the other. These are its registers for one of the cables, counted from the first port.
@@ -37,7 +40,6 @@ uint32_t disk_sectors;
 #define PLACE    4     // where the list of pieces is
 
 #define IDE      0x0101  // how the controller introduces itself on the PCI bus
-#define PCI_KIND 8
 #define PCI_MOVES 32   // the register with the first port for all this
 #define MOST     128   // sectors at a time
 static struct {
@@ -92,24 +94,27 @@ static struct drive find(uint8_t question, uint16_t facts[SECTOR / 2]) {
 // shortcut: IDE only and 128 GB at most, switch to virtio when that's too small
 int disk_start(void) {
     uint16_t facts[SECTOR / 2];
-    uint32_t device = 0;
+    const int found = pci_find(PCI_KIND, 0xffff0000, (uint32_t)IDE << 16, 0);
     disk = find(IDENTIFY, facts);
-    while (disk.port && device < PCI_DEVICES && pci(device, PCI_KIND) >> 16 != IDE)
-        device++;
     block = memory_take(MOST * SECTOR);
     pieces = memory_take(PAGE);
-    if (!disk.port || device == PCI_DEVICES || !block || !pieces)
+    if (!disk.port || found < 0 || !block || !pieces)
         return 0;
     disk_sectors = facts[60] | (uint32_t)facts[61] << 16;
-    moves = (pci(device, PCI_MOVES) & ~3u) + (disk.port == 0x1f0 ? 0 : 8);
-    const uint32_t may = pci(device, PCI_COMMAND) & 0xffff;
-    outl(0xcfc, may | PCI_PORTS | PCI_MASTER);
+    moves = pci_place(pci_list[found], PCI_MOVES) + (disk.port == 0x1f0 ? 0 : 8);
+    pci_allow(pci_list[found], PCI_PORTS | PCI_MASTER);
     for (int i = 0; i < MOST * SECTOR / PAGE; i++) {
         pieces[i].place = block - memory_window + i * PAGE;
         pieces[i].size = PAGE;
         pieces[i].last = i == MOST * SECTOR / PAGE - 1 ? 0x8000 : 0;
     }
     return 1;
+}
+
+// From now on, the disk is what starts with this sector of the CD in the memory, and it ends with the free memory after that.
+void disk_in_memory(uint32_t sector) {
+    in_memory = memory_cd->start + (size_t)sector * CD_SECTOR;
+    disk_sectors = (memory_cd->room - (size_t)sector * CD_SECTOR) / SECTOR;
 }
 
 // Moves so many sectors between the disk and `block`.
@@ -129,6 +134,10 @@ static int move(uint8_t what, uint32_t sector, uint32_t count) {
 }
 
 int disk_read(uint32_t sector, void *to, uint32_t count) {
+    if (in_memory) {
+        memcpy(to, in_memory + (size_t)sector * SECTOR, (size_t)count * SECTOR);
+        return 1;
+    }
     for (uint32_t some; count; count -= some) {
         some = count < MOST ? count : MOST;
         if (!move(READ, sector, some))
@@ -141,6 +150,10 @@ int disk_read(uint32_t sector, void *to, uint32_t count) {
 }
 
 int disk_write(uint32_t sector, const void *from, uint32_t count) {
+    if (in_memory) {
+        memcpy(in_memory + (size_t)sector * SECTOR, from, (size_t)count * SECTOR);
+        return 1;
+    }
     for (uint32_t some; count; count -= some) {
         some = count < MOST ? count : MOST;
         memcpy(block, from, some * SECTOR);
@@ -172,6 +185,12 @@ static int ask_cd(const uint8_t packet[12], void *to, size_t size) {
 int cd_read(uint32_t sector, void *to, uint32_t count) {
     uint16_t facts[SECTOR / 2];
     uint8_t reason[18];
+    if (memory_cd) {
+        if (((uint64_t)sector + count) * CD_SECTOR > memory_cd->size)
+            return 0;
+        memcpy(to, memory_cd->start + (size_t)sector * CD_SECTOR, (size_t)count * CD_SECTOR);
+        return 1;
+    }
     if (!cd.port)
         cd = find(IDENTIFY_CD, facts);
     if (!cd.port)

@@ -241,17 +241,20 @@ build/compiler/tcc: Makefile $(TCC) $(wildcard compiler/*) $(PROGRAM_HEADERS) bu
 
 # The bootloader, RYGAN and the programs are one file. There are two of them, because the first 512 bytes for the CD (cd.S) and
 # for RYGAN's own disk (disk.S) aren't the same. The CD holds the first one as a floppy disk, because that's when the BIOS starts
-# it like any other disk: with the first 512 bytes.
-# shortcut: needs a classic BIOS, add a second bootloader if RYGAN ever has to start on a PC with UEFI
-build/bootloader/disk/start: Makefile $(wildcard bootloader/*) kernel/limine.h build/rygan $(PROGRAMS)
+# it like any other disk: with the first 512 bytes. A PC with UEFI starts a program from another floppy disk on the CD, which
+# gets RYGAN from wherever it is. On a USB stick, that one is a part of the disk of its own, and stick.S has the list of those.
+START := gcc $(CFLAGS) $(LDFLAGS) '-DPROGRAMS(X)=$(patsubst build/programs/%,X(%),$(PROGRAMS))' -Wa,-Ibuild/programs -Wa,-Ibuild/bootloader
+build/bootloader/disk/start: Makefile $(wildcard bootloader/*) kernel/limine.h kernel/cd.h build/rygan $(PROGRAMS)
 	rm -rf build/bootloader
 	mkdir -p build/bootloader/cd build/bootloader/disk
 	strip -o build/bootloader/rygan build/rygan
 	for place in cd disk; do \
-	    gcc $(CFLAGS) $(LDFLAGS) '-DPROGRAMS(X)=$(patsubst build/programs/%,X(%),$(PROGRAMS))' -T bootloader/boot.ld \
-	        -Wa,-Ibuild/programs -Wa,-Ibuild/bootloader -o build/bootloader/$$place/start \
+	    $(START) -T bootloader/boot.ld -o build/bootloader/$$place/start \
 	        bootloader/$$place.S bootloader/boot.S bootloader/main.c || exit; done
 	truncate -s 1440K build/bootloader/cd/start
+	$(START) -fpie -mcmodel=small -T bootloader/efi.ld -o build/bootloader/boot.efi bootloader/efi.S bootloader/efi.c
+	$(START) -Wl,-Ttext=0,--oformat=binary -o build/bootloader/efi.img bootloader/fat.S
+	$(START) -Wl,-Ttext=0x7c00,--oformat=binary -o build/bootloader/stick bootloader/stick.S
 
 $(MUSL):
 	mkdir -p build
@@ -285,7 +288,8 @@ rygan.iso: build/files.img
 	cat browser/licenses.txt build/engine/LICENSE build/webp/COPYING build/brotli/LICENSE build/fonts/twemoji/LICENSE build/fonts/usr/share/doc/*/copyright > build/bootloader/cd/browser-licenses.txt
 	cat compiler/licenses.txt build/tcc/COPYING > build/bootloader/cd/compiler-licenses.txt
 	cp build/files.img build/bootloader/cd/files.img
-	xorriso -as mkisofs -r -J -b start build/bootloader/cd -o $@
+	xorriso -as mkisofs -r -J -V RYGAN -G build/bootloader/stick -append_partition 1 0xef build/bootloader/efi.img \
+		-b start -eltorito-alt-boot -e --interval:appended_partition_1:all:: -no-emul-boot build/bootloader/cd -o $@
 
 disk.img:
 	truncate -s 256M $@

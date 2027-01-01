@@ -345,6 +345,26 @@ static void print_processor(void) {
     print("\n");
 }
 
+static void print_pc(void) {
+    uint32_t wide, high;
+    print_processor();
+    mem();
+    disk();
+    screen_size(&wide, &high);
+    print("Screen: ");
+    print_number(wide);
+    print(" x ");
+    print_number(high);
+    print(" dots\n");
+}
+
+void hardware(void) {
+    print(uefi_is_here() ? "This PC has started with UEFI.\n" : "This PC has started with a BIOS.\n");
+    print_pc();
+    pci_print();
+    usb_print();
+}
+
 static void about(void) {
     // The name like on the wallpaper. Two rows of dots fit in one row of text, with characters that have only an upper or
     // a lower half.
@@ -360,7 +380,6 @@ static void about(void) {
         " ##  ##     ##     ##  ##  ##   ##  ##   ##  ",
         "###  ##    ####     ### #  ##   ##  ##   ##  ",
     };
-    uint32_t wide, high;
     print("\n");
     for (int row = 0; row < 10; row += 2) {
         for (int i = 0; i < 45; i++)
@@ -368,15 +387,7 @@ static void about(void) {
         print("\n");
     }
     print("\nRYGAN " VERSION ", an operating system made from scratch\n\n");
-    print_processor();
-    mem();
-    disk();
-    screen_size(&wide, &high);
-    print("Screen: ");
-    print_number(wide);
-    print(" x ");
-    print_number(high);
-    print(" dots\n");
+    print_pc();
     show_uptime();
 }
 
@@ -388,19 +399,24 @@ static void busy(void) {
     print("Done.\n");
 }
 
-// By the time this has waited a second, the VM should be off or restarting.
+// By the time this has waited a second, the PC should be off or restarting.
 static void wait_for_the_end(void) {
     job_sleep(TICKS_PER_SECOND);
-    print("That didn't work. Stop the VM in Proxmox instead.\n");
+    print("That didn't work. Stop the VM in Proxmox instead, or hold the power button of a real PC for 5 seconds.\n");
 }
 
 void reboot(void) {
+    uefi_leave(0);
     outb(0x64, 0xfe);  // the keyboard controller can also press the reset button
+    job_sleep(TICKS_PER_SECOND / 10);
+    outb(0xcf9, 6);    // and newer PCs have this one
     wait_for_the_end();
 }
 
-// shortcut: only knows the two places where QEMU puts the power switch, look it up in the ACPI tables if RYGAN ever runs elsewhere
+// shortcut: without UEFI, this only knows the two places where QEMU puts the power switch. Look it up in the ACPI tables when RYGAN
+// runs on real PCs with a BIOS
 static void shutdown(void) {
+    uefi_leave(1);
     outw(0x604, 0x2000);
     outw(0xb004, 0x2000);
     wait_for_the_end();
@@ -484,13 +500,14 @@ static const struct command {
     { .name = "RYGAN" },
     { "build", "make", "", build, "builds RYGAN itself from its code, like: build all, or: build cd" },
     { "about", "uname neofetch", "", about, "shows RYGAN's version and what it runs on" },
+    { "hardware", "lspci lsusb", "", hardware, "shows what's in this PC and what's plugged in" },
     { "mem", "free", "", mem, "shows how much memory there is and how much is free" },
     { "disk", "df", "", disk, "shows how big the disk is and how much is free" },
     { "uptime", "", "", show_uptime, "shows how long RYGAN has been running" },
     { "busy", "", "", busy, "keeps the processor busy for 5 seconds" },
     { "crash", "", "", crash, "crashes RYGAN on purpose" },
     { "reboot", "", "", reboot, "restarts RYGAN" },
-    { "shutdown", "poweroff", "", shutdown, "turns the VM off" },
+    { "shutdown", "poweroff", "", shutdown, "turns the PC or the VM off" },
 };
 #define COMMANDS (sizeof commands / sizeof *commands)
 

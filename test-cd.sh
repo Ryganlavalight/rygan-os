@@ -1,6 +1,6 @@
 #!/bin/sh
 # Lets RYGAN make a CD and downloads it from its website. A new VM has to start from that CD, move to its own disk and make a
-# CD, too. Both have to be exactly the same, apart from the times in them.
+# CD, too. Both have to be exactly the same, apart from the times in them. And a PC with UEFI has to start from that as a USB stick.
 . ./test-tools.sh
 web=$((10000 + $$ % 20000))
 version=$(sed -n 's/^#define VERSION "\(.*\)"$/\1/p' kernel/kernel.h)
@@ -40,4 +40,11 @@ def read(name):
 one, two = map(read, sys.argv[1:])
 sys.exit(one != two)
 END
-echo "RYGAN makes a CD that starts a new VM, and that one makes exactly the same CD again."
+: > "$log" && truncate -s 0 "$log.disk" && truncate -s 8M "$log.disk"
+{
+    saw 1 "^Your files are only in the memory" && saw 1 "^Type help"
+    echo quit
+} | uefi=1 iso=null-co:// vm -cpu max,-hypervisor -device qemu-xhci -device usb-storage,drive=stick \
+    -drive if=none,id=stick,format=raw,readonly=on,file="$log.iso2"
+grep -q "^Type help" "$log" || failed "A PC with UEFI doesn't start from the CD that RYGAN has made."
+echo "RYGAN makes a CD that starts a new VM and a PC with UEFI, and that VM makes exactly the same CD again."

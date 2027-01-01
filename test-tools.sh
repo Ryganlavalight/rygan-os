@@ -3,11 +3,13 @@ log=$(mktemp)
 trap 'rm -f "$log" "$log".*' EXIT
 truncate -s 8M "$log.disk"
 
-# QEMU only moves the exact mouse for commands in JSON, so sed puts the simple ones into JSON as well.
+# QEMU only moves the exact mouse for commands in JSON, so sed puts the simple ones into JSON as well. With uefi=1, the VM has UEFI
+# in place of a BIOS.
 vm() {
     sed -u -e '1i {"execute": "qmp_capabilities"}' \
         -e '/^{/!s/.*/{"execute": "human-monitor-command", "arguments": {"command-line": "&"}}/' |
-        qemu-system-x86_64 -m 512 -cdrom "${iso:-rygan.iso}" -boot d -drive file="$log.disk",format=raw -display none "$@" \
+        qemu-system-x86_64 -m 512 -cdrom "${iso:-rygan.iso}" -boot d -drive file="$log.disk",format=raw -display none \
+            ${uefi:+-bios /usr/share/ovmf/OVMF.fd} "$@" \
             -serial file:"$log" -qmp stdio > /dev/null
 }
 

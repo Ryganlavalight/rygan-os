@@ -11,6 +11,8 @@ static volatile struct limine_framebuffer_request screen_request = {
 };
 
 static struct limine_framebuffer *screen;
+static size_t sharp = 1;   // on a very sharp screen, each of our dots takes so many of its dots next to each other, and as many rows
+static int is_swapped;     // some screens have red and blue the other way round
 static struct text whole;  // everything on the screen, twice as big as in a window
 struct text *terminal = &whole;
 
@@ -178,13 +180,22 @@ int screen_start(void) {
     if (!answer || !answer->framebuffer_count || answer->framebuffers[0]->bpp != 32)
         return 0;
     screen = answer->framebuffers[0];
-    whole = (struct text){ .at = screen->address, .width = screen->pitch / sizeof(uint32_t), .ink = WHITE, .scale = 2, .cursor = 1,
-                           .columns = screen->width / (2 * CHAR_W), .rows = screen->height / (2 * CHAR_H) };
+    is_swapped = !screen->red_mask_shift;
+    while (screen->width / sharp > 1920 || screen->height / sharp > 1280)
+        sharp++;
+    const size_t scale = 2 * sharp;
+    whole = (struct text){ .at = screen->address, .width = screen->pitch / sizeof(uint32_t), .ink = WHITE, .scale = scale, .cursor = 1,
+                           .columns = screen->width / (scale * CHAR_W), .rows = screen->height / (scale * CHAR_H) };
     screen_fill(BLACK);
     return 1;
 }
 
+static uint32_t on_screen(uint32_t color) {
+    return is_swapped ? (color & 0xff00) | (color & 0xff) << 16 | (color >> 16 & 0xff) : color;
+}
+
 void screen_fill(uint32_t color) {
+    color = on_screen(color);
     terminal = &whole;
     whole.paper = color;
     for (size_t y = 0; y < screen->height; y++)
@@ -194,22 +205,37 @@ void screen_fill(uint32_t color) {
 }
 
 void screen_size(uint32_t *width, uint32_t *height) {
-    *width = screen->width;
-    *height = screen->height;
+    *width = screen->width / sharp;
+    *height = screen->height / sharp;
 }
 
 void screen_show(const uint32_t *picture, size_t left, size_t top, size_t wide, size_t high) {
-    if (wide > screen->width - left)
-        wide = screen->width - left;
-    for (size_t y = top; y < top + high && y < screen->height; y++)
-        memcpy((void *)(whole.at + y * whole.width + left), picture + y * screen->width + left, wide * sizeof *picture);
+    const size_t width = screen->width / sharp, height = screen->height / sharp;
+    if (wide > width - left)
+        wide = width - left;
+    for (size_t y = top; y < top + high && y < height; y++) {
+        const uint32_t *from = picture + y * width + left;
+        for (size_t row = y * sharp; row < (y + 1) * sharp; row++) {
+            volatile uint32_t *to = whole.at + row * whole.width + left * sharp;
+            if (sharp == 1 && !is_swapped) {
+                memcpy((void *)to, from, wide * sizeof *from);
+                continue;
+            }
+            for (size_t x = 0; x < wide; x++)
+                for (size_t i = 0; i < sharp; i++)
+                    *to++ = on_screen(from[x]);
+        }
+    }
 }
 
-// shortcut: no baud rate setup, add it if RYGAN ever talks to a serial port outside a VM
+// A VM's port can take the next byte right away. The one of a real PC is so slow that everything would have to wait for the log. So if
+// it isn't ready at once, there is no log.
 static void serial_char(char c) {
-    while (!(inb(COM1 + 5) & 0x20))  // wait until the port can take another byte
-        ;
-    outb(COM1, c);
+    static int is_slow;
+    for (int tries = 0; !is_slow && !(inb(COM1 + 5) & 0x20); tries++)
+        is_slow = tries > 20;
+    if (!is_slow)
+        outb(COM1, c);
 }
 
 void print_to(struct text *text, char c) {
