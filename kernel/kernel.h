@@ -286,8 +286,8 @@ int program_stops(void);         // whether the current job's program should end
 uint64_t program_stack_bottom(void);
 
 // ps2.c
-extern int ps2_has_keyboard;
 void ps2_start(int with_mouse);
+int ps2_has_keyboard(void);      // asks it, and waits for a moment
 int ps2_read(void);              // takes in the next byte from its keyboard or mouse, with interrupts off. 0 if there is none
 
 // screen.c

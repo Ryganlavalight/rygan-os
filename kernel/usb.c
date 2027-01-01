@@ -889,7 +889,7 @@ static void look_for_keyboard(void) {
     for (int i = 0; i < count * 256; i++)
         if (controllers[i / 256].devices[i % 256])
             kinds |= controllers[i / 256].devices[i % 256]->item.kinds;
-    if (ps2_has_keyboard || kinds >> KEYBOARD & 1)
+    if (kinds >> KEYBOARD & 1 || ps2_has_keyboard())
         return;
     desktop_terminal();
     print("\nRYGAN can't find a keyboard that it knows. Show Claude a photo of this list:\n");

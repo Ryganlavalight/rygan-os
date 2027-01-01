@@ -9,8 +9,8 @@
 #define MOUSE  0x20      // the byte is from the mouse
 #define YES    0xfa      // both say this to everything that they understand
 
-int ps2_has_keyboard;
 static int works;        // 1 if the controller is there and ready
+static volatile int has_answered;  // whether the keyboard has said YES
 static int size = 3;     // how many bytes the mouse sends each time. With a wheel, it's one more
 
 static int wait_until(uint8_t bit, int is_set) {  // 0 if that takes too long
@@ -67,7 +67,7 @@ void ps2_start(int with_mouse) {
     static const uint8_t keyboard[] = { 0xed, 0, 0xf4 };  // all its lights are off, and it tells about its keys
     for (size_t i = 0; i < sizeof keyboard; i++) {
         tell(DATA, keyboard[i]);
-        ps2_has_keyboard |= hear() == YES;
+        hear();
     }
     tell(STATE, 0xa8);
     if (with_mouse)
@@ -101,7 +101,18 @@ int ps2_read(void) {
     const uint8_t data = inb(DATA);
     if (state & MOUSE)
         take_from_mouse(data);
+    else if (data == YES)
+        has_answered = 1;
     else
         keyboard_code(data);
     return 1;
+}
+
+// The firmware of many PCs makes a USB keyboard look like an old one at first. So this is only right after usb.c has taken that over.
+int ps2_has_keyboard(void) {
+    has_answered = 0;
+    if (works)
+        tell(DATA, 0xf4);
+    job_sleep(TICKS_PER_SECOND / 10);
+    return has_answered;
 }
