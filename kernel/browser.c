@@ -126,6 +126,8 @@ void browser_end(int number) {
     choose(NULL, number, 0);
     for (int i = 0; i < FETCHES; i++)
         drop(&orders[number][i]);
+    if (!program_is_browser(number))  // it was only there for a picture
+        return;
     for (int i = 0; i < PROGRAMS; i++)
         if (i != number && program_is_browser(i))
             return;
@@ -327,7 +329,9 @@ uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, 
     case ASK_DRAW:
         if ((uint32_t)b > MOST_WIDE || b >> 32 > MOST_WIDE || !program_owns(p, a, (b >> 32) * (uint32_t)b * sizeof(uint32_t)))
             program_end(NOT_ITS_MEMORY);
-        if ((uint32_t)c + (c >> 32) <= b >> 32)
+        if (p->is_painter)
+            settings_get_picture((const uint32_t *)a, (uint32_t)b, b >> 32);
+        else if ((uint32_t)c + (c >> 32) <= b >> 32)
             text_picture(p->text, (const uint32_t *)a, (uint32_t)b, b >> 32, (uint32_t)c, c >> 32);
         break;
     case ASK_FETCH:

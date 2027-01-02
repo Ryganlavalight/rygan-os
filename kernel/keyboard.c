@@ -93,7 +93,7 @@ void keyboard_code(uint8_t code) {
         return;
     }
     if (alt) {
-        if ((plain[code] >= '1' && plain[code] <= '9') || plain[code] == 'x')
+        if ((plain[code] >= '0' && plain[code] <= '9') || plain[code] == 'x')
             add(FOR_DESKTOP, plain[code] | KEY_SHIFT);
         else if (is_letter && keyboard_for == FOR_DESKTOP)
             add(FOR_DESKTOP, (plain[code] - 32) | KEY_SHIFT);

@@ -42,6 +42,9 @@ void clock_print(void);          // with the date
 void clock_print_calendar(const char *month, int year);  // the month is a name or a number, or empty for the current one
 void clock_set_zone(const char *name);  // prints them all if the name is empty
 const char *clock_zone(size_t number);  // the name of this time zone, or NULL after the last one
+int clock_is_zone(size_t number);  // whether it's yours
+const char *clock_zone_time(size_t number, char text[9]);  // like clock_time(), but there
+const char *clock_use_zone(size_t number);  // makes it yours. Returns why RYGAN can't remember that, or NULL
 uint64_t clock_now(void);        // how many seconds it is since 1970 in UTC, like Linux counts them
 uint64_t clock_of(int year, int month, int day);  // the same for the start of any day from then on
 #define CLOCK_SETTING 24
@@ -67,6 +70,12 @@ void desktop_size(int number, size_t columns, size_t rows);  // gives the window
 void desktop_edit(void);         // brings the editor to the front
 void desktop_terminal(void);     // or the terminal
 void desktop_files(void);        // or the Files app
+struct look {                    // colors for the desktop:
+    uint32_t panel, name, lit;   // the dark dots of the wallpaper, those of RYGAN's name on it, and the icons
+};
+void desktop_colors(const struct look *look, uint32_t window);  // that one is for the window at the front, the taskbar and the menu
+void desktop_background(uint32_t *dots);  // a picture as big as the screen, in a block of memory that belongs to the desktop from
+                                 // then on. NULL is RYGAN's name
 
 // disk.c
 extern uint32_t disk_sectors;    // how many there are
@@ -101,8 +110,9 @@ int filer_click(size_t column, size_t row);  // returns one of these, like the n
 int filer_key(char key);
 void filer_scroll(int rows);
 void filer_show(void);
-void filer_ask(int program);     // lets someone choose a file for this program, or for none any more if it's -1
-int filer_is_asked(void);
+void filer_ask(int program);     // lets someone choose a file for this program, or for none any more if it's -1. Or for this app:
+#define FOR_SETTINGS PROGRAMS
+const char *filer_title(void);   // of its window
 
 // files.c
 #define FILES     4096           // the most there can be
@@ -276,6 +286,8 @@ size_t program_words(char *to, const char *typed);  // makes a list like that wh
 int program_compiler(const char *file, const char words[WORDS_ROOM]);  // runs RYGAN's compiler, which is in this file, in the
                                  // terminal. Returns its result, or -1 if it didn't get to its end
 const char *program_browse(const char *address);  // opens a window of the web browser. Returns why that didn't work, or NULL
+const char *program_picture(const char *file, uint32_t width, uint32_t height, int *number);  // lets a program without a window turn
+                                 // a picture into dots, for settings_get_picture(). Returns why that didn't work, or NULL
 void program_key(int number, char key);
 void program_point(int number, int key, uint32_t x, uint32_t y);  // for the browser and for apps, see calls.h. The key is
                                  // KEY_CLICK, KEY_DRAG, KEY_MOVE, KEY_WHEEL_UP or KEY_WHEEL_DOWN
@@ -365,6 +377,15 @@ void hardware(void);             // the command that shows what's in this PC
 // Calls line_suggest() with everything that could be in this line from `part` on. The word starts at `start`, and what's
 // between the two are folders.
 void shell_suggest(const char *line, int start, int part);
+
+// settings.c
+extern struct text *settings_page;
+void settings_start(void);       // gets the background and the colors from the disk
+int settings_click(size_t column, size_t row);  // returns 1 if the Files app should come to the front, like the next one
+int settings_key(char key);
+void settings_show(void);
+void settings_get_file(const char *name);  // the picture that someone has chosen, or NULL if it's none
+void settings_get_picture(const uint32_t *dots, uint32_t wide, uint32_t high);
 
 // tcp.c
 #define WEB_PORT 80

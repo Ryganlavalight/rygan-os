@@ -47,6 +47,7 @@ void kmain(void) {
     files_start();
     files_update();
     clock_start();
+    settings_start();
     line_start();
     editor_start();
     network_start();
