@@ -976,6 +976,12 @@ const char *tree_forget(void) {
     return NULL;
 }
 
+const char *tree_rest(void) {
+    if (tree_root && !processes_in_tree() && tree_save())
+        return "RYGAN can't save the folder linux.\n";
+    return tree_forget();
+}
+
 // Paths.
 
 void place_end(struct place *place) {

@@ -31,9 +31,10 @@ static const char two_byte_keys[] = {
 // Filled by the interrupt, emptied by keyboard_read(). One queue is for the terminal, the other for the rest of the desktop.
 static volatile char keys[2][128];  // a command with the longest name for a file fits in there
 static volatile uint8_t added[2], taken[2];
-volatile int keyboard_for, keyboard_escape;
+volatile int keyboard_for, keyboard_escape, keyboard_used;
 
 static void add(int to, char key) {
+    keyboard_used = 1;
     if (to == FOR_TERMINAL && terminal->back)
         text_scroll(terminal, -(int)terminal->back);  // back to where you type
     if ((uint8_t)(added[to] - taken[to]) < sizeof keys[to])  // if nobody has read the keys for a while, new ones get lost
@@ -41,8 +42,9 @@ static void add(int to, char key) {
 }
 
 // Games want to know which keys are down. Those that send two bytes are 128 places behind the others. If a key goes down and up again
-// before anyone asks, that still counts once.
-static volatile uint8_t held[256], was_held[256];
+// before anyone asks, that still counts once, for a fifth of a second. What was typed somewhere else before that doesn't.
+static volatile uint8_t held[256];
+static volatile uint64_t was_held[256];  // since when, counted from 1, or 0
 
 int keyboard_held(uint8_t key) {
     static const uint8_t others[][2] = {
@@ -56,7 +58,7 @@ int keyboard_held(uint8_t key) {
         for (size_t i = 0; i < sizeof others / sizeof *others; i++)
             fits |= others[i][0] == key && others[i][1] == code;
         if (fits) {
-            is_held |= held[code] | was_held[code];
+            is_held |= held[code] || (was_held[code] && ticks + 1 - was_held[code] < TICKS_PER_SECOND / 5);
             was_held[code] = 0;
         }
     }
@@ -71,7 +73,8 @@ void keyboard_code(uint8_t code) {
     if (two_byte)
         return;
     held[code | (second ? 0x80 : 0)] = !released;
-    was_held[code | (second ? 0x80 : 0)] |= !released;
+    if (!released)
+        was_held[code | (second ? 0x80 : 0)] = ticks + 1;
     if (second) {
         char key = code < sizeof two_byte_keys ? two_byte_keys[code] : 0;
         if (code == CONTROL)
@@ -80,6 +83,10 @@ void keyboard_code(uint8_t code) {
             alt = !released;
         if (released || !key)
             return;
+        if (alt && key >= KEY_UP && key <= KEY_RIGHT) {
+            add(FOR_DESKTOP, "^_<>"[key - KEY_UP] | KEY_SHIFT);  // for the window at the front
+            return;
+        }
         if (keyboard_for == FOR_DESKTOP)
             add(FOR_DESKTOP, shift && key != '\n' && key != '/' && key != KEY_DELETE ? key | KEY_SHIFT : key);
         else if (key == KEY_PAGE_UP || key == KEY_PAGE_DOWN)

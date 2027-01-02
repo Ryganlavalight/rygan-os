@@ -898,7 +898,7 @@ const char *linux_load(struct program *p, struct regs *regs) {
         clock_setting(zone, p->is_browser);
         add_word(&words, zone);
         words.settings++;
-        const int64_t wrong = make_space(file, &words, path, p->is_linux ? (size_t)-1 : PROGRAM_PAGES, &p->space, regs);
+        const int64_t wrong = make_space(file, &words, path, program_pages(p), &p->space, regs);
         problem = !wrong ? NULL : wrong == ENOMEM ? too_little : broken;
     }
     if (!problem) {

@@ -47,7 +47,7 @@ struct hidden {
     struct text text;      // it may ask how big its window is, so this is as big as others. Nothing ever writes there
     struct program *program;  // the one that it has become
 };
-enum { NO_KIND, SONGS, KINDS };
+enum { NO_KIND, SONGS, PICTURES, KINDS };
 
 struct program {
     char name[NAME_ROOM], words[WORDS_ROOM];  // the words are what was typed after its name, see program_words()
@@ -99,6 +99,7 @@ struct program {
     struct hidden hidden;                    // and then this is what it has instead
 };
 
+size_t program_pages(const struct program *p);
 int program_owns(struct program *p, uint64_t address, size_t bytes);    // whether all of this is its own memory
 void program_check(struct program *p);                                  // doesn't return if it should stop
 void program_title(struct program *p, const char *title, size_t length);

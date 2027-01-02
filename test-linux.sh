@@ -45,6 +45,24 @@ trap 'kill $server; rm -rf "$site" "$log" "$log".*' EXIT
 while [ ! -s "$log.1" ]; do sleep 0.1; done
 address="http://10.0.2.2:$(cat "$log.1")"
 
+web=$((20000 + $$ % 10000))
+
+# Asks the page for files from your PC for something, with a file. The answer goes into another one.
+pc() {
+    curl -s -m 60 -H Expect: -H "code: $(sed -n 's/^It asks for this code: //p' "$log" | tail -n 1)" -H "do: $1" -H "name: $2" --data-binary "@$3" -o "$4" \
+        "http://127.0.0.1:$web/pc"
+}
+
+# Gets a backup of all files and puts the Linux folder back.
+back_up() {
+    pc backup "" /dev/null "$log.zip" && unzip -q -o -d "$site/back" "$log.zip"
+}
+put_back() {
+    for part in "$site"/back/linux/part-*; do
+        pc replace "linux/${part##*/}" "$part" "$log.answer" && grep -q "^Saved" "$log.answer" || return
+    done
+}
+
 for uefi in "" 1; do
     rm -f "$log.disk" && truncate -s 256M "$log.disk" && : > "$log"
     {
@@ -54,13 +72,17 @@ for uefi in "" 1; do
             line "sleep 1000" && sleep 1 && press ctrl-z && saw 1 "Stopped" && sleep 0.5 && line "fg" && sleep 1 && press ctrl-c && sleep 1 &&
             line "vi note" && sleep 1 && press i && letters "from vi" && press esc && sleep 1 && line ":wq" && sleep 1 &&
             line "cat no*" && saw 1 "^from vi$" &&
+            line "stty size" && saw 1 "^25 80$" && press alt-up && sleep 1 && line "stty size" && saw 1 "^46 158$" && press alt-down && sleep 1 &&
             line "trap 'echo saved > saved; exit' HUP; while :; do sleep 1; done" && sleep 8 && click 737 91 && sleep 4 &&
-            app 7 && saw 2 "^window, type exit" && app 7 && saw 3 "^window, type exit" && sleep 1 && line "cat saved" && saw 1 "^saved$" &&
-            line "exit" && sleep 1 && app 1 && line "read linux/root/saved" && saw 2 "^saved$" &&
-            line "reboot" && saw 2 "^Type help" && sleep 2 && app 7 && saw 4 "^window, type exit" && sleep 1 &&
+            app 7 && saw 2 "^window, type exit" && app 7 && saw 3 "^window, type exit" && sleep 1 && line "exit" && sleep 1 &&
+            line "cat saved" && saw 1 "^saved$" && app 1 && line "read linux/root/saved" && saw 2 "^saved$" &&
+            line "pc" && saw 1 "^It asks for this code" && ! back_up 2> /dev/null && grep -q "^Close the Linux window" "$log.zip" &&
+            press alt-6 && sleep 0.5 && line "exit" && sleep 2 && back_up && app 7 && saw 4 "^window, type exit" && sleep 1 &&
+            line "rm note; exit" && sleep 2 && put_back &&
+            app 1 && line "reboot" && saw 2 "^Type help" && sleep 2 && app 7 && saw 5 "^window, type exit" && sleep 1 &&
             line "cat no* work/later" && saw 1 "^late$"
         echo quit
-    } | vm -nic user,model=e1000
-    grep -q "^30 answers were right" "$log" && [ "$(tail -n 2 "$log" | head -n 1)" = "late" ] && ! grep -q "WRONG" "$log" || failed
+    } | vm -nic user,model=e1000,hostfwd=tcp:127.0.0.1:$web-:80
+    grep -q "^29 answers were right" "$log" && [ "$(tail -n 2 "$log" | head -n 1)" = "late" ] && ! grep -q "WRONG" "$log" || failed
 done
 echo "Linux's programs work in their window, with a BIOS and with UEFI, and only see their own folder."

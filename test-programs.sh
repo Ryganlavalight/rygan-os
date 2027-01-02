@@ -42,6 +42,7 @@ free() {
     grep -a "MB free.$" "$log" | tail -n 1
 }
 
+# The first program makes RYGAN take a little memory that it keeps for the next ones, so one runs before the first mem.
 {
     saw 1 "^Network: on" && saw 1 "^Type help" && sleep 4 && app 1 &&
         line "timezone central" && line "write store-address $address" && saw 1 "^Saved in store-address" &&
@@ -50,6 +51,7 @@ free() {
         line "install $address/test" && saw 1 "type: run test$" && line "install $address/damaged" && saw 1 "type: run damaged$" &&
         for name in python js adventure; do line "install $name" && saw 1 "type: run $name$" || exit; done &&
         for name in lua py js; do line "get $address/hello.$name" && saw 1 "in hello.$name.$" || exit; done &&
+        line "run life" && sleep 2 && press esc && sleep 0.5 &&
         line "mem" && saw 1 "MB, .*MB free.$" && sleep 1 && free > "$log.2" &&
         line "run lua hello.lua" && saw 1 "hello from Lua 5.4  *0.25  *0$" &&
         saw 1 "^private stays private  *12 PM on 04 July$" && saw 1 "^your name" &&

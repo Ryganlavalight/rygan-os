@@ -32,6 +32,16 @@ NANO         := build/nano-$(NANO_VERSION).tar.xz
 NCURSES_SHA256 := 37a12a0f8ae2605012c9a164dd286b0cfa02b51b5055836d09eb3d597fc351b1
 NCURSES        := build/ncurses-6.4.tar.gz
 
+# Doom: the game as doomgeneric has it, which is easy to bring to other systems, Chocolate Doom for the music, and Freedoom's levels.
+# Those that came with the game aren't free, but everyone may pass these on.
+DOOM_COMMIT      := e257a09527062bfb986b6e5e0780839b6cbd5b71
+DOOM_SHA256      := 26f8f60daa6c6e4d3c01e5eac9fb700d592dede803d13ac848154ff356b2a2e7
+DOOM             := build/doomgeneric.tar.gz
+CHOCOLATE_SHA256 := f923dfd6415dd8b5167d5d75567ee010fbdd7368541a23d1022e8e3cf09047d6
+CHOCOLATE        := build/chocolate-doom.tar.gz
+FREEDOOM_SHA256  := b7dd84233d088c2089f06764f2546ca68d663054799cc0df97ac1195eafa77ae
+FREEDOOM         := build/freedoom-0.13.0.deb
+
 # Pictures in web pages come as PNG, JPEG or GIF files, which Sean Barrett's library reads for the browser, or as WebP files.
 # Those are Google's, and so is the library for them.
 STB_SHA256  := dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020
@@ -84,7 +94,7 @@ LDFLAGS := -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x
 # Every .c file in programs/ is a program for the store. These ones are on the ISO, too.
 PROGRAMS := build/programs/oops build/programs/snake build/programs/ai
 VERSION  := $(shell sed -n 's/^\#define VERSION "\(.*\)"$$/\1/p' kernel/kernel.h)
-STORE    := $(patsubst programs/%.c,%,$(wildcard programs/*.c)) lua python adventure nano
+STORE    := $(patsubst programs/%.c,%,$(wildcard programs/*.c)) lua python adventure nano doom
 
 .PHONY: all run store test clean
 .DELETE_ON_ERROR:
@@ -176,6 +186,37 @@ build/programs/nano: Makefile $(NANO) $(NCURSES)
 		CPPFLAGS="-I$(CURDIR)/build/ncurses/out/include -I$(CURDIR)/build/ncurses/out/include/ncursesw" \
 		NCURSESW_LIBS="-L$(CURDIR)/build/ncurses/out/lib -lncursesw" && $(MAKE) -s
 	cp build/nano/src/nano $@
+
+$(DOOM):
+	mkdir -p build
+	curl -fL -o $@ https://codeload.github.com/ozkl/doomgeneric/tar.gz/$(DOOM_COMMIT)
+	echo "$(DOOM_SHA256)  $@" | sha256sum -c -
+
+$(CHOCOLATE):
+	mkdir -p build
+	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/universe/c/chocolate-doom/chocolate-doom_3.0.1%2breally3.0.0%2bgit1548.orig.tar.gz
+	echo "$(CHOCOLATE_SHA256)  $@" | sha256sum -c -
+
+$(FREEDOOM):
+	mkdir -p build
+	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/universe/f/freedoom/freedoom_0.13.0-1_all.deb
+	echo "$(FREEDOOM_SHA256)  $@" | sha256sum -c -
+
+# doom.c and the headers next to it have what's different on RYGAN, so the code of others stays as it is. Only m_config.c gets its old
+# code back, which keeps the settings. The parts that doomgeneric has for other systems stay out.
+DOOM_CC := musl-gcc -O2 -w -c -D_DEFAULT_SOURCE -DNORMALUNIX -DLINUX -DFEATURE_SOUND -DDG_music_module=music_opl_module \
+	-DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 -I../doomgeneric -I../../../doom -I../chocolate -I../../../programs
+build/programs/doom: Makefile $(DOOM) $(CHOCOLATE) $(FREEDOOM) $(wildcard doom/*) $(wildcard programs/*.h)
+	mkdir -p build/programs build/doom/chocolate build/doom/levels build/doom/objects
+	tar -xzf $(DOOM) --strip-components=1 -C build/doom
+	tar -xzf $(CHOCOLATE) --strip-components=2 -C build/doom/chocolate --wildcards '*/opl/opl*' '*/src/midifile.*' '*/src/i_oplmusic.c'
+	dpkg-deb -x $(FREEDOOM) build/doom/levels
+	cd build/doom/objects && \
+	    ls ../doomgeneric/*.c | grep -v '/doomgeneric_\|/w_file_stdc\|/i_sdl\|/i_allegro\|/gusconf\|/m_config' | xargs -P 4 -n 8 $(DOOM_CC) && \
+	    sed 's/^#if ORIGCODE/#if 1/' ../doomgeneric/m_config.c > m_config.c && $(DOOM_CC) m_config.c && \
+	    $(DOOM_CC) -include music.h $(patsubst %,../chocolate/%.c,opl opl3 opl_queue opl_sdl midifile i_oplmusic) && \
+	    $(DOOM_CC) -Wall -Wextra -Wa,-I../levels/usr/share/games/doom ../../../doom/doom.c ../../../doom/levels.S
+	musl-gcc -static -no-pie -s -Wl,--wrap=M_FileExists,--wrap=M_SetConfigDir -o $@ build/doom/objects/*.o -lm
 
 $(QUICKJS):
 	mkdir -p build
@@ -367,11 +408,14 @@ rygan.iso: build/files.img
 	xorriso -as mkisofs -r -J -V RYGAN -G build/bootloader/stick -append_partition 1 0xef build/bootloader/efi.img \
 		-b start -eltorito-alt-boot -e --interval:appended_partition_1:all:: -no-emul-boot build/bootloader/cd -o $@
 
-# The disk comes before the CD, so a version that came over the internet starts here, too.
+# The disk comes before the CD, so a version that came over the internet starts here, too. In Ubuntu on Windows, the sound goes to a
+# server that Windows has, and its address is in PULSE_SERVER. Everywhere else, QEMU finds the way on its own.
+comma := ,
+SOUND := $(if $(PULSE_SERVER),-audiodev pa$(comma)id=sound$(comma)server=$(PULSE_SERVER) -device hda-output$(comma)audiodev=sound,-device hda-output)
 run: rygan.iso
 	truncate -s '>256M' disk.img
 	qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot order=cd -drive file=disk.img,format=raw \
-		-nic user,model=e1000,hostfwd=tcp:127.0.0.1:8080-:80
+		-nic user,model=e1000,hostfwd=tcp:127.0.0.1:8080-:80 -device intel-hda $(SOUND)
 
 test: rygan.iso store
 	for test in $(filter-out test-tools.sh,$(wildcard test*.sh)); do sh $$test & all="$$all $$!"; done; \

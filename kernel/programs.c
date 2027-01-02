@@ -31,6 +31,11 @@ const char *program_save(const char *file, const char *data, size_t size) {
     return size > PROGRAM_PAGES * PAGE / 2 ? "That's too big for a program.\n" : file_save(file, data, size);
 }
 
+// How many pages of memory it can have. The photos of new phones are big.
+size_t program_pages(const struct program *p) {
+    return p->is_linux ? (size_t)-1 : p->is_painter || p->opens == PICTURES ? 4 * PROGRAM_PAGES : PROGRAM_PAGES;
+}
+
 int program_owns(struct program *p, uint64_t address, size_t bytes) {
     const int before = job_stay(1);
     const int is_its_own = space_ready(p->space, address, bytes, -1);
@@ -99,7 +104,7 @@ static const char *load(struct program *p) {
         return linux_load(p, &p->regs);
     if (p->size > PROGRAM_MEMORY + PROGRAM_MEMORY_SIZE - PROGRAM_START)
         return "It's too big.";
-    p->space = space_new(p->is_painter ? 4 * PROGRAM_PAGES : PROGRAM_PAGES);
+    p->space = space_new(program_pages(p));
     if (!p->space || space_map(p->space, PROGRAM_MEMORY, PROGRAM_MEMORY_SIZE, MAY_READ | MAY_WRITE | MAY_RUN, 0, NULL, 0) < 0
         || !program_owns(p, PROGRAM_MEMORY, PROGRAM_MEMORY_SIZE))
         return "There isn't enough memory for it.";
@@ -333,6 +338,7 @@ struct program *program_hidden(int number) {
 static int kind_of(const char *name) {
     static const struct { const char *ending; int kind; } endings[] = {
         { ".mp3", SONGS }, { ".flac", SONGS }, { ".wav", SONGS },
+        { ".jpg", PICTURES }, { ".jpeg", PICTURES }, { ".png", PICTURES }, { ".gif", PICTURES }, { ".webp", PICTURES }, { ".bmp", PICTURES },
     };
     const size_t length = strlen(name);
     for (size_t i = 0; i < sizeof endings / sizeof *endings; i++) {
@@ -344,8 +350,10 @@ static int kind_of(const char *name) {
 }
 
 int program_open(const char *name) {
-    static const char *const names[KINDS] = { [SONGS] = "player" };
-    static const char *const files[KINDS][2] = { [SONGS] = { HOME "player", YOUR_HOME "player" } };
+    static const char *const names[KINDS] = { [SONGS] = "player", [PICTURES] = "picture" };
+    static const char *const files[KINDS][2] = {
+        [SONGS] = { HOME "player", YOUR_HOME "player" }, [PICTURES] = { HOME "browser", YOUR_BROWSER },  // it can do that, too
+    };
     const int kind = kind_of(name);
     if (!kind)
         return 0;

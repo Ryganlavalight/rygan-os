@@ -162,6 +162,30 @@ const char *clock_time(char text[9]) {
     return write_time(text, now_in(here));
 }
 
+static struct moment moment_of(uint64_t when) {
+    const int64_t utc = (int64_t)DAYS_TO_1970 * A_DAY + when / 60;
+    return moment_at(utc + (here ? minutes_ahead(here, utc) : 0));
+}
+
+void clock_say(char text[CLOCK_DAY], uint64_t when) {
+    const struct moment m = moment_of(when);
+    char number[5] = { 0 }, time[9];
+    const int is_now = m.year == now_in(here).year;
+    const char *day = digits(number + 2, m.day, 10), *end = is_now ? write_time(time, m) : digits(time + 4, m.year, 10);
+    memset(text, 0, CLOCK_DAY);
+    memcpy(text, months[m.month - 1], 3);
+    text[3] = ' ';
+    memcpy(text + 4, day, strlen(day));
+    memcpy(text + strlen(text), ", ", 2);
+    memcpy(text + strlen(text), end, is_now ? strlen(end) : 4);
+}
+
+uint32_t clock_for_zip(uint64_t when) {
+    const struct moment m = moment_of(when);
+    return m.year < 1980 ? 1 << 21 | 1 << 16  // the first day that they know
+        : (uint32_t)(m.year - 1980) << 25 | m.month << 21 | m.day << 16 | m.hour << 11 | m.minute << 5 | when % 60 / 2;
+}
+
 // Reads something like +5:45. Returns 0 if it isn't that.
 static int read_minutes(const char *text, int *minutes) {
     const int sign = *text == '-' ? -1 : 1;

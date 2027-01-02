@@ -63,6 +63,9 @@ uint64_t clock_now(void);        // how many seconds it is since 1970 in UTC, li
 uint64_t time_now(void);         // the same in billionths of a second
 int64_t clock_minutes(void);     // since the year 0, where you are
 uint64_t clock_of(int year, int month, int day);  // the same for the start of any day from then on
+#define CLOCK_DAY 20
+void clock_say(char text[CLOCK_DAY], uint64_t when);  // writes something like "Jan 2, 5:08 AM", or "Jan 2, 2026" for other years
+uint32_t clock_for_zip(uint64_t when);  // how ZIP files have it
 #define CLOCK_SETTING 24
 void clock_setting(char text[CLOCK_SETTING], int is_browser);  // the time zone, for standard programs
 
@@ -85,8 +88,8 @@ const char *desktop_start(void); // from now on print() writes in a window. Retu
 // desktop, that's the terminal. If `fills` is 1, the window fills the screen until someone wants it to be this small.
 struct text *desktop_open(int number, const char *name, size_t columns, size_t rows, int fills);
 void desktop_size(int number, size_t columns, size_t rows);  // gives the window of the current job's program another size
-#define DESKTOP_TEXT(rows) ((rows) * 81)
-size_t desktop_text(char *to, size_t rows);  // what the terminal's last rows say, with room for that many. Returns how long it is
+#define DESKTOP_TEXT(rows) ((rows) * 81)  // 80 characters and the end of the line
+size_t desktop_text(char *to, size_t rows);  // what the terminal's last rows say, with room for that many of 80 characters. Returns how long it is
 int desktop_is_front(int number);  // whether the window of this program is the one at the front
 void desktop_edit(void);         // brings the editor to the front
 void desktop_terminal(void);     // or the terminal
@@ -98,12 +101,14 @@ void desktop_colors(const struct look *look, uint32_t window);  // that one is f
 void desktop_background(uint32_t *dots);  // a picture as big as the screen, in a block of memory that belongs to the desktop from
                                  // then on. NULL is RYGAN's name
 
+void desktop_ready(void);        // the colors and the background are there, so RYGAN can show how it starts
+
 // disk.c
 extern uint32_t disk_sectors;    // how many there are
 int disk_start(void);            // 0 if there is no hard disk
 void disk_in_memory(uint32_t sector);  // takes the disk that starts with this sector of the CD in the memory
-int disk_read(uint32_t sector, void *to, uint32_t count);  // 0 if the disk failed, like the next one
-int disk_write(uint32_t sector, const void *from, uint32_t count);  // it's safely on the disk afterwards
+int disk_read_plain(uint32_t sector, void *to, uint32_t count);  // as it is on the disk. 0 if the disk failed, like the next one
+int disk_write_plain(uint32_t sector, const void *from, uint32_t count);  // it's safely on the disk afterwards
 int cd_read(uint32_t sector, void *to, uint32_t count);  // 0 if there is no CD in the drive, or it can't be read
 
 // editor.c
@@ -147,6 +152,7 @@ const char *filer_title(void);   // of its window
 struct item {                    // in a folder
     char name[NAME_ROOM];        // with a / at the end if it's a folder itself
     uint64_t size;
+    uint64_t when;               // it went into the trash, or something else took its place. Only for the lists of those
 };
 void files_start(void);          // also prints what it found
 void files_update(void);         // copies RYGAN to the disk if there's another CD than the last time
@@ -154,13 +160,25 @@ void files_print(const char *folder);  // the outermost one if the name is empty
 size_t folder_list(const char *folder, struct item items[FILES]);  // returns how many there are. The folder ends with a /
 int files_next(size_t *place, char name[NAME_ROOM]);  // goes through all files, from place 0 on. 0 after the last one
 int file_exists(const char *name);
+const char *files_lock(void);    // puts what lock_make() made on the disk, and encrypts everything if the disk had no lock
+const char *files_unlock(void);
 const char *files_problem(void);  // why there are no files, or NULL
 int files_stay(void);            // 0 if they're only in the memory, or nowhere
 const char *file_add(const char *name, const char *text, size_t length);  // these return what went wrong, or NULL
 const char *file_save(const char *name, const char *text, size_t length);  // in place of what was in the file
+const char *file_replace(const char *name, const char *text, size_t length);  // the same, but what was in there always stays as an
+                                 // older version, and not only once every few minutes
 const char *file_print(const char *name);
 const char *file_new(const char *name);  // an empty one
-const char *file_delete(const char *name, int with_contents);  // or a folder, and everything in it if that's 1
+const char *file_delete(const char *name, int with_contents);  // for good. Or a folder, and everything in it if that's 1
+const char *file_trash(const char *name, int with_contents);  // the same, but it can come back if it's one of your own files
+int file_is_yours(const char *name);  // and not one that RYGAN or a program from Linux works with
+size_t trash_list(struct item items[FILES]);  // what has been deleted, with the newest first. Returns how many there are
+const char *trash_restore(uint64_t when);  // brings back what was deleted then. There's only one thing for each time
+const char *trash_delete(uint64_t when);  // deletes it for good, or everything in the trash if that's 0
+size_t older_list(const char *name, struct item items[FILES]);  // what was in this file before, also with the newest first
+const char *older_restore(const char *name, uint64_t when);  // what's in the file now becomes an older version
+uint64_t file_changed(const char *name);  // when, like clock_now(). 0 if nobody knows
 const char *file_move(const char *from, const char *to, int keep);  // gives it a new name, or makes a copy if keep is 1
 const char *folder_add(const char *name);
 const char *folder_from_cd(const char *folder);  // makes it the same as on RYGAN's CD
@@ -213,6 +231,13 @@ _Noreturn void program_end(const char *problem);           // makes program_ente
 uint64_t interrupts_swap_stack(uint64_t stack);  // sets where the processor goes when it interrupts a program
 void set_register(uint32_t number, uint64_t value);  // one of the processor's special ones
 
+// intro.c
+int intro_show(uint32_t *canvas, const uint32_t *desktop, const struct look *look, int age);  // what belongs on the screen so many ticks
+                                 // after the start. Both pictures are as big as the screen, and the first one is empty before the first
+                                 // call. Returns 0 if it's over
+int intro_is_name(uint32_t column, uint32_t row, uint32_t rows);  // whether this dot of the wallpaper is a part of RYGAN's name. There
+                                 // are so many rows
+
 // jobs.c
 int job_start(void (*work)(void), struct program *program);  // work() runs next to the other jobs from now on, and must never
                                  // return. 0 if there isn't enough memory
@@ -236,6 +261,7 @@ void keyboard_code(uint8_t code);  // for one press or release, with interrupts 
 char keyboard_read(int whose);   // the next character or arrow key, or 0 if there is none
 void keyboard_type(const char *text);  // as if someone typed this in the terminal
 int keyboard_held(uint8_t key);  // whether it's down, or was since the last time that someone asked
+extern volatile int keyboard_used;    // 1 after the first key
 extern volatile int keyboard_escape;  // 1 after someone pressed Esc in the terminal
 
 // line.c
@@ -252,6 +278,24 @@ const char *list_add(const char *file, const char *first, const char *rest);  //
 const char *list_remove(const char *file, int number);  // the first one is 1
 int list_next(const char **at, char line[LINE_SIZE]);  // the next line in that text. 0 after the last one
 void list_print(const char *file, const char *if_empty);
+
+// lock.c. Only files.c uses most of this, and it has to hold its own lock for that
+int disk_read(uint32_t sector, void *to, uint32_t count);  // like those in disk.c, but encrypted if the disk has a lock. Everything
+int disk_write(uint32_t sector, const void *from, uint32_t count);  // goes through these, except for what the bootloader reads
+#ifndef LOCK_SECTORS             // test-safe.c takes fewer
+#define LOCK_SECTORS 2050        // what the lock needs for itself
+#endif
+const char *lock_open(uint64_t place);  // asks for the password until it's right. Returns what's wrong with the disk, or NULL
+int lock_make(const char *password);  // makes the key for a disk, or encrypts the one it has with a new password. 0 if there isn't
+                                 // enough memory. It isn't on the disk yet
+int lock_put(uint64_t place);    // puts it there. These return 0 if the disk failed
+int lock_take_away(void);        // from now on, lock_go_on() decrypts
+int lock_go_on(uint64_t end);    // encrypts the next sectors, but none from `end` on
+int lock_skip(uint64_t end);     // leaves those before this one as they are
+uint64_t lock_place(void);       // up to where it's done
+int lock_opens(void);            // whether the lock is on its way out
+void lock_forget(void);          // once it's gone
+void lock_command(const char *word);
 
 // main.c
 extern uint8_t stack[];          // the kernel's. Nothing is in its first page, and a full stack crashes RYGAN there
@@ -403,8 +447,10 @@ struct text {                    // something to write on: the whole screen, or 
     size_t back;                 // how many rows someone has scrolled back
     volatile int changed;        // for the desktop: 1 if there is something new, or 2 if that's only a part of a picture,
     size_t first, end;           // from this row of pixels up to the one before that
+    char *goes_on;               // for each row, 1 if its line goes on in the next one. Only the terminal knows that, others have NULL
     char part[4];                // the first bytes of a character, until print_to() has the rest
     size_t parts;
+    char lock;                   // whoever draws on it or gives it another size holds this
 };
 extern struct text *terminal;    // where print() writes. That's the whole screen until the desktop starts
 int screen_start(void);          // 0 if there is no usable screen
@@ -429,6 +475,8 @@ void text_cursor(struct text *text, int shows);
 void text_copy(struct text *text, size_t from_column, size_t from_row, size_t column, size_t row, size_t columns, size_t rows);  // a part
                                  // of it to another place. The two may overlap
 void text_wipe(struct text *text, size_t column, size_t row, size_t columns, size_t rows, uint32_t color);
+void text_resize(struct text *text, struct text *new, size_t most);  // writes what's in the first one into the other one, which is
+                                 // empty and has another size, and memory for so many rows. Only for windows, by who holds the lock
 int text_whole(struct text *text, char *c);  // 0 if this is only the first part of a character. After the last one, *c is how it looks
 void print(const char *string);  // these also write to the log
 void print_to(struct text *text, char c);  // also to the log, like the others
@@ -518,6 +566,7 @@ const char *tree_put(const char *name, uint64_t kept, const char *text, size_t l
 const char *tree_delete(const char *name, int with_contents);
 const char *tree_folder(const char *name);
 const char *tree_rename(const char *from, const char *to);
+const char *tree_rest(void);     // saves it and forgets it until someone needs it again, so that a backup can read or replace its parts
 const char *tree_forget(void);   // for when someone deletes all of it
 
 // uefi.c

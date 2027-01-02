@@ -7,6 +7,8 @@
 #define TICK        (1000000000 / TICKS_PER_SECOND)  // in billionths of a second
 #define HERE        -100              // in place of a folder's number: where the process is
 
+#define SAVES "saves/"
+
 struct pipe {
     uint8_t *data;
     size_t at, size;                  // what's in there starts at `at`
@@ -753,10 +755,12 @@ static int copy_name(struct program *p, char to[NAME_ROOM], uint64_t from) {
 
 // Whether you typed this file's name: behind the program's own, or as the last thing in its window. That may also be a new end
 // for a name that it knows already. An editor whose window goes away can save what you wrote under the same name with .save
-// behind it.
+// behind it. Each program also has a folder of its own, like saves/doom/, for what it wants to keep.
 static int may_use(struct program *p, const char *name) {
     if (p->is_browser)  // what you type there are addresses, and web pages can be nasty
         return 0;
+    if (starts(name, SAVES) && starts(name + sizeof SAVES - 1, p->name) && name[sizeof SAVES - 1 + strlen(p->name)] == '/')
+        return 1;
     const char *typed = p->console.entered;
     const size_t length = strlen(name), cut = p->console.entered_cut;
     int is_known = length && ends_with(typed, name);
