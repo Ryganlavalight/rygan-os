@@ -55,7 +55,7 @@ struct hidden {
     struct text text;      // it may ask how big its window is, so this is as big as others. Nothing ever writes there
     struct program *program;  // the one that it has become
 };
-enum { NO_KIND, SONGS, KINDS };
+enum { NO_KIND, SONGS, PICTURES, KINDS };
 
 struct program {
     char name[NAME_ROOM], words[WORDS_ROOM];  // the words are what was typed after its name, see program_words()

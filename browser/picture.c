@@ -399,11 +399,20 @@ static uint32_t *read_dots(const struct file *f, int *w, int *h) {
 }
 
 // A photo can be so big that there's only room for it once. So it's cut and made smaller first, and turned at the end.
-uint32_t *picture_of_file(const uint8_t *data, size_t size, int wide, int high) {
-    const int way = way_up(data, size);
-    int w, h, new_w = way > 4 ? high : wide, new_h = way > 4 ? wide : high;
+uint32_t *picture_of_file(const uint8_t *data, size_t size, int *wide, int *high, int *real_w, int *real_h) {
+    const int way = way_up(data, size), is_turned = way > 4;
+    int w, h;
     uint32_t *all = decode(data, size, WebPGetInfo(data, size, &w, &h), &w, &h);
-    uint32_t *dots = all ? malloc((size_t)wide * high * 4) : NULL;
+    if (all && real_w) {  // all of it should be there. If it's small, it stays as it is
+        *real_w = is_turned ? h : w;
+        *real_h = is_turned ? w : h;
+        const int is_wide = (int64_t)*real_w * *high > (int64_t)*real_h * *wide, fits = *real_w <= *wide && *real_h <= *high;
+        const int new_wide = fits ? *real_w : is_wide ? *wide : max2(1, (int64_t)*real_w * *high / *real_h);
+        *high = fits ? *real_h : is_wide ? max2(1, (int64_t)*real_h * *wide / *real_w) : *high;
+        *wide = new_wide;
+    }
+    int new_w = is_turned ? *high : *wide, new_h = is_turned ? *wide : *high;
+    uint32_t *dots = all ? malloc((size_t)new_w * new_h * 4) : NULL;
     if (dots) {
         const int is_wide = (int64_t)w * new_h > (int64_t)h * new_w;  // for the screen, so its left and right edges go
         const int part_w = is_wide ? max2(1, (int64_t)h * new_w / new_h) : w, part_h = is_wide ? h : max2(1, (int64_t)w * new_h / new_w);

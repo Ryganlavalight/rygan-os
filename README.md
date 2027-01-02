@@ -28,13 +28,13 @@ make run
 explorer.exe .
 ```
 
-`git pull` gets the newest version, `make` builds `rygan.iso` and `make run` boots it in a window, with `disk.img` as its disk. Each new build moves to that disk first, and then RYGAN restarts once. RYGAN's website is at http://localhost:8080 then. `explorer.exe .` opens the folder in Windows, so you can get at the ISO.
+`git pull` gets the newest version, `make` builds `rygan.iso` and `make run` boots it in a window, with `disk.img` as its disk and with sound. Each new build moves to that disk first, and then RYGAN restarts once. RYGAN's website is at http://localhost:8080 then. `explorer.exe .` opens the folder in Windows, so you can get at the ISO.
 
 ## Write a program on the PC
 
 Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a short example, and `programs/rygan.h` has everything a program can ask RYGAN for. Its first line says what it does, for the store. Three of the programs, snake, oops and ai, are also on the ISO, and RYGAN copies them to a new disk.
 
-RYGAN also runs programs that weren't made for it, as long as they only need a C library and the command line. Build them for Linux with `musl-gcc -static -no-pie`. They can also fill their window and use every key, like the editor nano does. RYGAN's own browser, in `browser/`, is a program like that. The rules for `lua`, `python`, `adventure` and `nano` in the `Makefile` are more examples, and `kernel/linux.c` says what's still missing: folders, threads and programs that start others.
+RYGAN also runs programs that weren't made for it, as long as they only need a C library and the command line. Build them for Linux with `musl-gcc -static -no-pie`. They can also fill their window and use every key, like the editor nano does, or draw and play sound like Doom, which `doom/doom.c` connects to RYGAN. RYGAN's own browser, in `browser/`, is a program like that. The rules for `lua`, `python`, `adventure`, `nano` and `doom` in the `Makefile` are more examples, and `kernel/linux.c` says what's still missing: folders, threads and programs that start others.
 
 ## Set up the test VM on Proxmox (once)
 
@@ -91,6 +91,7 @@ The same `rygan.iso` also starts from a USB stick, on 64-bit PCs with UEFI. That
 - `hardware` shows what's in the PC and what's plugged in. That's what Claude needs to know to write the next drivers. If RYGAN doesn't find a keyboard, it shows that list by itself after a few seconds.
 - On a very sharp screen, everything is two or three times as big, so that you can still read it.
 - Windows sets the PC's clock to your own time and not to UTC. So on a PC that also has Windows, RYGAN's clock is right without a time zone.
+- Sound comes out of the PC's own plugs and speakers, if it has the usual kind of sound chip, Intel HD Audio. It doesn't come out of a screen or a USB headset yet.
 - `shutdown` turns the PC off. If something hangs, hold the power button for 5 seconds. That can't damage anything.
 
 ## Use the terminal
@@ -112,10 +113,14 @@ These keys work everywhere:
 | Alt+0 | Open **Settings** |
 | Alt+6 to Alt+9 | Bring a program to the front |
 | Alt+X | Close the window |
+| Alt+Left, Alt+Right | Let the window fill the left or the right half of the screen |
+| Alt+Up, Alt+Down | Let it fill the whole screen, or put it back to where it was |
 
 In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all shortcuts. Alt+Tab, Alt+F4 and Ctrl+W are missing because your own PC keeps those for itself.
 
 ## Make it yours
+
+![RYGAN's desktop with someone's own picture, and icons in new places](screenshots/desktop.png)
 
 **Settings** changes how RYGAN looks, and its clock. Click on what you want, or use Tab, the arrow keys and Enter. RYGAN remembers all of it.
 
@@ -124,12 +129,20 @@ In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all
 - **Colors:** one is for the desktop, with RYGAN's name and the icons. The other one is for the window at the front, the taskbar and the menu.
 - **Time zone:** click on the line with your time. `timezone` in the terminal does the same, and also takes what isn't in the list, like `timezone +5:45`.
 
+- **Windows of any size:** drag a window by one of its edges or corners. The pointer shows two arrows there. That works for the terminal, **Files**, the editor, the browser and programs that print text. **Settings**, the system monitor and games keep their size.
+- **Two windows side by side:** drag a window by its bar to the left or right edge of the screen, and it fills that half. At the top edge, it fills the whole screen, like with **[ ]**. Drag it away from there, and it's as big as before.
+- **Icons:** drag them to where you want them. They stay there, also after a restart, and a new program takes the first free place. If you drop one on another one, the two swap. To get the usual order back, delete the file `settings/icons` and restart.
+- Any key or click skips what RYGAN shows when it starts.
+
 A picture can be broken on purpose, to get at the computer that opens it. So the browser's program reads it, without a window and walled off from everything else, and the kernel only gets the finished dots.
 
 ## Use your files
 
 - **Files** shows what's on RYGAN's disk. Click on something to pick it, and click again to open it: a folder, a text in the editor, or a program. The buttons at the top make, rename, copy, move (**Cut**, then **Paste** in another folder) and delete.
-- **Editor** changes text files up to 64 KB, and saves by itself. It starts with your notes, in the file `notes`. Drag over text to select it. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+A selects everything and Ctrl+Z takes the last change back. C code has colors, and [F5 runs it](#write-a-program-in-ry).
+- **Editor** changes text files up to 64 KB, and saves by itself. It starts with your notes, in the file `notes`. Drag over text to select it. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+A selects everything and Ctrl+Z takes the last change back. Code has colors, and [F5 runs it](#write-a-program-in-ry).
+- **Photos:** click twice on a JPEG, PNG, GIF, WebP or BMP file. The arrow keys, or the buttons below the picture, go through all pictures in that folder. Photos from a phone are the right way up.
+- **Songs:** click twice on an MP3, FLAC or WAV file. Space stops the song and goes on with it, **Up** and **Down** change how loud it is, and **Left** and **Right** go to the other songs in that folder. After a song comes the next one. You can do something else in the meantime, and several programs can play at once. In a VM on Proxmox you don't hear anything, because its console in the browser has no sound. `make run` has it.
+- In the terminal, `open photos/cat.jpg` does the same as two clicks. To get photos and songs onto RYGAN, [send them from your PC](#send-code-and-files-from-your-pc).
 - RYGAN's font is the one from the first PCs. It has letters like é, and characters like ½ and →, but not all that there are. The others look like a `?`, and stay in the file as they are.
 - In the terminal and in the browser, drag over text and press Ctrl+C to copy it. In the terminal, Ctrl+V pastes one line.
 - A name can have about 100 characters, together with the folders it's in. There can be 4096 files and folders. What you delete is gone for good.
@@ -139,10 +152,11 @@ A picture can be broken on purpose, to get at the computer that opens it. So the
 ## Run programs
 
 - **Apps** shows all programs that are on the disk, also those that you wrote. In the terminal, `run snake` opens one, and `snake` alone does, too. Up to 4 can run at once. **[X]** ends a program. Esc does too, or Ctrl+C for programs like Lua that may need Esc themselves. Programs that fill their window, like nano, say which key ends them.
-- **Play:** the store has `snake`, `blocks`, `2048`, `guess` and `adventure`, and [`chat`](#talk-to-other-rygans) has a game for two RYGANs. The adventure keeps your game if you give it a name, like `run adventure -a mygame`. The same line goes on with it later.
+- **Play:** the store has `doom`, `snake`, `blocks`, `2048`, `guess` and `adventure`, and [`chat`](#talk-to-other-rygans) has a game for two RYGANs. The adventure keeps your game if you give it a name, like `run adventure -a mygame`. The same line goes on with it later.
+- **Doom:** `install doom`, then `run doom`. The arrow keys walk and turn, Ctrl shoots, the space bar opens doors, Shift runs, `,` and `.` go sideways, 1 to 7 choose a weapon and Tab shows the map. Esc opens the menu, where you save and load your game and change how loud it is. The levels are those of [Freedoom](https://freedoom.github.io), because everyone may pass them on. If you have the game from 1993, copy its file to RYGAN and type `run doom doom.wad`.
 - **Write your own:** `install python`, then make a file like `hello.py` in the Files app and type `print("Hello, I'm", 6 * 7)` in the editor. `run python hello.py` runs it. `run python` alone lets you try things line by line. `js` for JavaScript and `lua` work the same way. The Python is a small one, [MicroPython](https://docs.micropython.org/en/latest/), so it doesn't have all the modules of the big one.
 - **Use the editor of most Linux PCs:** `install nano`, and then `nano hello` opens the file `hello` or starts a new one. Ctrl+O and Enter save it, and Ctrl+X closes nano. At the bottom, you see more keys. There, `^` means Ctrl, and `M-` means Alt, or Esc before the key. Ctrl+Shift+V pastes. In Proxmox's console, Ctrl+W closes your browser's tab, so search with Ctrl+Q there. Save before you close the window with **[X]** or Alt+X, because nano doesn't notice that and can't ask you.
-- A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others. A name that you type in its window counts, too, like when nano asks you where to save.
+- A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others, except for what it keeps in a folder of its own, like `saves/lua`. Doom's saved games are in `saves/doom`. A name that you type in its window counts, too, like when nano asks you where to save.
 
 ## Run programs without a window
 
@@ -181,6 +195,26 @@ A picture can be broken on purpose, to get at the computer that opens it. So the
 - The page stays open until RYGAN restarts, or until you type `pc off`. After 10 wrong codes it closes by itself, and `pc` shows a new code then.
 - What you send isn't encrypted. So someone who listens in on your network could read it, and the code as well. Use the page at home, not in a public network.
 - With `make run`, the address is http://localhost:8080/pc.
+
+## Get files back
+
+- **The trash:** what you delete goes there first. In the Files app, click on **Trash**, on what you want, and on **Get it back**. In the terminal, `trash` shows what's in there, and `restore shopping` gets something back. **Empty the trash**, or `trash empty`, deletes it for good.
+- **Older versions:** when a file changes, RYGAN keeps what was in it before. Click on a file in the Files app, and then on **Older versions**. In the terminal, `older shopping` lists them, and `older shopping 1` brings back the newest one. What's in the file now becomes an older version then, so you can also change your mind.
+- RYGAN keeps up to 10 versions of each file. While you type, it only keeps one every 10 minutes. Programs, RYGAN's own settings and files with very long names (more than 79 letters with their folders) have none.
+- If the disk gets full, the oldest versions make way, and then what has been in the trash for the longest time. So it's no place for something that you need. An older RYGAN, which you can still start, doesn't know the trash and deletes for good.
+- **A backup on your PC:** type `pc`, or click on **Save everything on your PC** in the Files app, and open that page on your PC. **Save all files on this PC** gets one ZIP file with all of them. To put them back, also on another RYGAN, pick that ZIP on the same page. Your logins on websites aren't in it, because whoever has those can be you there.
+
+## Lock the disk with a password
+
+1. Save your files on your PC first, because nobody can get them back if you forget the password. Write it down, too.
+2. Type `lock` in the terminal, and a password with at least 8 letters, twice. A few words that you can remember are best.
+3. Go on with your work. RYGAN encrypts the disk in the background, and `lock` shows how far it is. If you turn RYGAN off meanwhile, or the power goes off, it goes on the next time.
+
+- From then on, RYGAN asks for the password each time it starts. After a new version moves to the disk, it restarts and asks once more.
+- Someone who takes the disk, or the VM's disk file, only sees noise. What they can still see is RYGAN itself, because the PC has to start that before you can type anything, and how big the disk is. Until all of the disk is done, the rest is readable, too.
+- The lock is for when RYGAN is off. While it runs, whoever sits in front of it can open your files.
+- `lock new` changes the password, and `lock off` takes the lock away.
+- RYGAN 4.2 and older ones don't know the lock. If you start one of those from the list, it says that something else is on the disk, and leaves it alone.
 
 ## Write a program in Ry
 
@@ -299,9 +333,12 @@ int main(void) {
 - `window` takes a name, and how many characters fit next to each other and below each other.
 - `button` takes its place, its size, its text, a key and a color. A click on it is the same as pressing that key. The place at the top left is `0, 0`.
 - After a click anywhere else, `wait_key()` returns `KEY_CLICK`, and `mouse_column` and `mouse_row` say where it was. While someone drags the mouse, it returns `KEY_DRAG`.
+- `draw_dots(x, y, dots, 100, 50)` draws a picture that is 100 dots wide and 50 high. `dots` is a list of colors like `0xff8800`, row by row. A character is 8 dots wide and 16 high.
+- `is_held(KEY_LEFT)` tells whether a key is down right now, for games. After that, Esc is a key like all others for your program.
+- `play_sound(samples, count)` plays sound: two numbers from -32768 to 32767 for each sample, one for the left and one for the right, and 44,100 samples a second. It returns how many of them there was room for, so that you can send the others later.
 - The file `rygan.h` has the rest. On RYGAN, it's in the compiler's folder, like `rygan/4.2/compiler/include/rygan.h`. If you use other `#include` lines, that one has to be the last.
 - [A calculator](compiler/calculator.c) is a bigger example. `programs/` has the games from the store. They work without the C library, so they are much smaller.
-- To take an app out of the menu, delete its program in the Files app.
+- To take an app out of the menu, delete its program in the Files app. It goes into the trash.
 
 ## Ask the AI, and let it write apps
 
@@ -391,7 +428,7 @@ Or write `my-rygan.iso` to a USB stick, and [start a real PC from it](#start-it-
 - To send a file to a website, click on its button for that, like **Choose File** or **Upload**. The Files app opens, and there you click twice on the file. The website only gets that one, and doesn't get to know what else is on the disk. One file can be up to 32 MB.
 - What isn't a page, like a ZIP file, goes into the folder `downloads`, and never over another file: a second `film.zip` becomes `film-2.zip`. At the bottom, you see how much of it is there, and a click on its ✕ stops it. Ctrl+S saves the page, text or picture that you see. A file has to fit into the VM's memory. Nothing gets saved without a click or a key from you.
 - Websites use cookies to know that it's still you. RYGAN keeps those that should last in the file `settings/cookies`, and a website only gets its own. `delete settings/cookies` logs you out everywhere. What else a website wants to remember, like your settings there, is in a file of its own in `settings/websites`.
-- Videos, sound, 3D and games that draw their own pictures don't work yet. Nothing slides or fades either: a menu that would slide open is just there. Some websites first check whether you're a robot, and they may turn away a browser that they don't know.
+- Videos, sound in web pages, 3D and games that draw their own pictures don't work yet. Nothing slides or fades either: a menu that would slide open is just there. Some websites first check whether you're a robot, and they may turn away a browser that they don't know.
 
 The browser is a program of its own. RYGAN keeps it away from your files and from everything else, because nobody knows what's in a web page. What runs the scripts, what reads the pictures and the fonts themselves come from others, `browser/licenses.txt` says from whom.
 

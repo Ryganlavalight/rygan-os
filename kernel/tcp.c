@@ -17,7 +17,7 @@ enum { UNUSED, CALLING, ANSWERING, OPEN, FAILED };
 struct connection {
     int state;
     int reserved;            // someone outside this file uses it, so it mustn't disappear
-    const volatile int *stop;  // turns 1 once they don't want it any more
+    const volatile int *stop;  // turns 1 once they don't want it any more. NULL if someone called us
     uint32_t address;        // theirs
     uint16_t port, their_port;
     uint32_t start;          // the number of the first byte of the data below
@@ -309,7 +309,7 @@ struct connection *tcp_call(uint32_t address, uint16_t port, const volatile int 
 int tcp_write(struct connection *c, const uint8_t *data, size_t length) {
     for (int sent = 0;; job_sleep(1)) {
         HOLD(network_lock);
-        if (c->state == FAILED || *c->stop)
+        if (c->state == FAILED || tcp_stopped(c))
             return 0;
         if (c->state != OPEN)
             continue;
@@ -346,7 +346,7 @@ uint32_t tcp_address(struct connection *c) {
 }
 
 int tcp_stopped(struct connection *c) {
-    return *c->stop;
+    return c->stop && *c->stop;
 }
 
 void tcp_close(struct connection *c) {
@@ -392,6 +392,7 @@ struct connection *tcp_request(char *header, size_t room) {
 void tcp_answer(struct connection *c, void *block, const uint8_t *data, size_t length) {
     HOLD(network_lock);
     c->reserved = 0;
+    c->start = c->next;  // tcp_write() may have sent something before this
     c->block = block;
     c->data = data;
     c->length = length;

@@ -41,7 +41,7 @@ static void use_tables(uint64_t tables) {
 }
 
 static void *take_page(struct program *p) {
-    if (p->pages == (p->is_painter ? MOST_FOR_PHOTO : MOST_PAGES) || memory_left < KEPT_FREE)
+    if (p->pages == (p->is_painter || p->opens == PICTURES ? MOST_FOR_PHOTO : MOST_PAGES) || memory_left < KEPT_FREE)
         return NULL;
     void *page = memory_take(PAGE);
     p->pages += page != NULL;
@@ -430,6 +430,7 @@ struct program *program_hidden(int number) {
 static int kind_of(const char *name) {
     static const struct { const char *ending; int kind; } endings[] = {
         { ".mp3", SONGS }, { ".flac", SONGS }, { ".wav", SONGS },
+        { ".jpg", PICTURES }, { ".jpeg", PICTURES }, { ".png", PICTURES }, { ".gif", PICTURES }, { ".webp", PICTURES }, { ".bmp", PICTURES },
     };
     const size_t length = strlen(name);
     for (size_t i = 0; i < sizeof endings / sizeof *endings; i++) {
@@ -441,8 +442,10 @@ static int kind_of(const char *name) {
 }
 
 int program_open(const char *name) {
-    static const char *const names[KINDS] = { [SONGS] = "player" };
-    static const char *const files[KINDS][2] = { [SONGS] = { HOME "player", YOUR_HOME "player" } };
+    static const char *const names[KINDS] = { [SONGS] = "player", [PICTURES] = "picture" };
+    static const char *const files[KINDS][2] = {
+        [SONGS] = { HOME "player", YOUR_HOME "player" }, [PICTURES] = { HOME "browser", YOUR_BROWSER },  // it can do that, too
+    };
     const int kind = kind_of(name);
     if (!kind)
         return 0;

@@ -1357,7 +1357,7 @@ static int make_background(int wide, int high) {
         return 1;
     const size_t room = (fetched.size + 511) / 512 * 512;
     if (!room || !(data = malloc(room)) || ask(ASK_CHOSEN, (uint64_t)&fetched, (uint64_t)data, room, 0) != 1 || *fetched.problem
-        || !(dots = picture_of_file(data, fetched.size, wide, high)))
+        || !(dots = picture_of_file(data, fetched.size, &wide, &high, NULL, NULL)))
         return 1;
     ask(ASK_DRAW, (uint64_t)dots, (uint64_t)high << 32 | wide, (uint64_t)high << 32, 0);
     return 0;
@@ -1366,6 +1366,8 @@ static int make_background(int wide, int high) {
 int main(int count, char **words) {
     if (count == 3 && !strcmp(words[0], "picture"))
         return make_background(atoi(words[1]), atoi(words[2]));
+    if (count == 2 && !strcmp(words[0], "picture") && !setjmp(gave_up))
+        view_pictures(words[1]);
     words_start();
     fonts_start();
     letters.fonts = fonts_of(&(struct wish){ .families = (word[]){ W_sans_serif, 0 }, .weight = 400, .wide = 100 });
