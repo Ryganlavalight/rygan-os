@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. What comes next is in [RYGAN OS plan 2.0](https://claude.ai/artifact/MQpmmAwdt7rsURfH6325MA), and [the first plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL) tells how RYGAN got to 4.0.
 
-**Where we are:** RYGAN 4.2. It runs in a VM, and also [on a real PC](#start-it-on-a-real-pc), from a USB stick. It starts with its own bootloaders, and shows its desktop. It builds all of itself, so you can [change RYGAN on RYGAN](#change-rygan-on-rygan), and then it [makes its own CD](#make-your-own-cd). It [gets its next version](#get-the-next-version) over the internet. It has a web browser of its own that shows websites the way they're meant to look, runs their JavaScript and logs in to them, also to your server's GUI, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. The icons on the desktop open the terminal, your files, the editor, the browser, the system monitor, the [settings](#make-it-yours) and your programs with a double-click. **Apps**, at the bottom left, has all of them, too. Drag a window by its bar, and close it with **[X]**.
+**Where we are:** RYGAN 4.2. It runs in a VM, and also [on a real PC](#start-it-on-a-real-pc), from a USB stick. It starts with its own bootloaders, and shows its desktop. It builds all of itself, so you can [change RYGAN on RYGAN](#change-rygan-on-rygan), and then it [makes its own CD](#make-your-own-cd). It [gets its next version](#get-the-next-version) over the internet. It has a web browser of its own that shows websites the way they're meant to look, runs their JavaScript and logs in to them, also to your server's GUI, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns code into programs with one key, in C or in [RYGAN's own language, Ry](#write-a-program-in-ry), so you can write your own apps right on RYGAN, or paste them from your PC. The icons on the desktop open the terminal, your files, the editor, the browser, the system monitor, the [settings](#make-it-yours) and your programs with a double-click. **Apps**, at the bottom left, has all of them, too. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -129,7 +129,7 @@ A picture can be broken on purpose, to get at the computer that opens it. So the
 ## Use your files
 
 - **Files** shows what's on RYGAN's disk. Click on something to pick it, and click again to open it: a folder, a text in the editor, or a program. The buttons at the top make, rename, copy, move (**Cut**, then **Paste** in another folder) and delete.
-- **Editor** changes text files up to 64 KB, and saves by itself. It starts with your notes, in the file `notes`. Drag over text to select it. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+A selects everything and Ctrl+Z takes the last change back. C code has colors, and [F5 runs it](#write-a-program-on-rygan).
+- **Editor** changes text files up to 64 KB, and saves by itself. It starts with your notes, in the file `notes`. Drag over text to select it. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+A selects everything and Ctrl+Z takes the last change back. C code has colors, and [F5 runs it](#write-a-program-in-ry).
 - RYGAN's font is the one from the first PCs. It has letters like é, and characters like ½ and →, but not all that there are. The others look like a `?`, and stay in the file as they are.
 - In the terminal and in the browser, drag over text and press Ctrl+C to copy it. In the terminal, Ctrl+V pastes one line.
 - A name can have about 100 characters, together with the folders it's in. There can be 4096 files and folders. What you delete is gone for good.
@@ -182,9 +182,75 @@ A picture can be broken on purpose, to get at the computer that opens it. So the
 - What you send isn't encrypted. So someone who listens in on your network could read it, and the code as well. Use the page at home, not in a public network.
 - With `make run`, the address is http://localhost:8080/pc.
 
-## Write a program on RYGAN
+## Write a program in Ry
 
-RYGAN can turn C code into programs. C is the language that RYGAN itself is written in.
+Ry is RYGAN's own programming language. It's made of plain English words, so it's the easiest way to write a program. Type `learn` in the terminal: the first of six short lessons opens in the editor, and **F5** runs it. `learn 2` opens the next one. They go from saying hello to an app with buttons and a game, and you can change everything in them. Delete one, and `learn` brings back the original.
+
+To start your own, make a file with a name that ends with `.ry`, like `hello.ry`:
+
+```
+name = ask("What's your name? ")
+repeat 3 times
+    say "Hello, {name}!"
+end
+```
+
+F5 in the editor or `run hello.ry` in the terminal turns it into a program and starts it. From then on, it's in **Apps**, too. If something is wrong, Ry says in plain words what it is, and the editor goes to that line.
+
+**What each line can do**
+
+| You write | What it does |
+| --- | --- |
+| `say "Hi", 6 * 7` | Prints something. What's between `{` and `}` in a text gets filled in, like `"Hello, {name}"`. |
+| `score = 5` | Gives something a name. To change it, do the same again, like `score = score + 1`. |
+| `if score > 10` ... `else if score = 5` ... `else` ... `end` | Decides. You can leave out both parts with `else`. |
+| `repeat 5 times` ... `end` | Does something again. `repeat while lives > 0` goes on as long as that's true, and `repeat` alone goes on forever. |
+| `for i from 1 to 10` ... `end` | Counts. `for i from 10 to 1 by -1` counts down. |
+| `for each name in names` ... `end` | Goes through a list, or through the letters of a text. |
+| `stop`, `skip` | Leaves a loop, or goes on with its next round. |
+| `function double(x)` ... `return x * 2` ... `end` | Teaches Ry a new word. After that, `double(4)` is 8. |
+| `add "milk" to shopping` | Puts something at the end of a list. |
+| `remove item 2 from shopping` | Takes something out of a list. |
+| `# like this` | Is only for people. Ry skips it. |
+
+**What it can work with**
+
+- Numbers like `5` or `2.5`, texts like `"milk"`, lists like `["milk", "bread"]`, `yes` and `no`, and `nothing`.
+- `+ - * /` calculate, and `7 mod 2` is what's left after dividing. `+` also puts texts together, and lists.
+- `= != < > <= >=` compare, and so do `is` and `is not`. `"milk" in shopping` finds out whether it's in there. `and`, `or` and `not` combine all that.
+- `shopping[1]` is the first thing in a list, and `shopping[1] = "tea"` changes it. `name[1]` is the first letter of a text.
+- Capitals don't matter in Ry's words and in your names. The spaces at the start of a line don't matter either.
+- A name that gets its value outside of all functions is there for the whole program. All others in a function are only for that function.
+
+**The words that Ry knows**
+
+Behind these, the values go in `( )`. If the word is at the start of a line, you can leave those out, like `wait 2`.
+
+| For | Words |
+| --- | --- |
+| Talking | `say`, `ask("Name? ")`, `ask_number("Age? ")`, which asks again until it gets a number, and `words()`, a list of what you typed behind the program's name |
+| Numbers | `round(x)`, `round(x, 2)`, `round_up(x)`, `round_down(x)`, `decimals(7.5, 2)`, which is the text `7.50`, `random(1, 6)`, `min(a, b)`, `max(a, b)`, `abs(x)`, `root(x)`, `power(2, 10)`, and `sin(x)` and `cos(x)` of degrees |
+| Texts | `length(t)`, `upper(t)`, `lower(t)`, `trim(t)`, `part(t, 2, 4)`, `find(t, "a")`, `replace(t, "a", "b")`, `split(t, ",")`, `reverse(t)`, `text(5)`, and `number("5")`, which is `nothing` if that's no number |
+| Lists | `length(l)`, `sort(l)`, `reverse(l)`, `join(l, ", ")`, `part(l, 2, 4)`, `find(l, "milk")`, `random(l)`, `min(l)`, `max(l)`, `copy(l)` |
+| Time | `wait 0.5`, `time()`, `date()`, `weekday()`, and `seconds()` to measure how long something takes |
+| Files | `read_file("diary")`, which is `nothing` if there's no such file, `write_file "diary", t`, `add_to_file "diary", t` |
+| Windows | `window "My app", 40, 12` opens one that's 40 letters wide and 12 lines high. `columns()` and `rows()` are its size, and `clear` empties it. |
+| Drawing | `put 3, 2, "Hi", yellow` writes at column 3 in line 2, and another color behind that is for the background. `fill 1, 1, 10, 3, blue` colors a part that's 10 wide and 3 high. |
+| Buttons | `button 3, 4, 12, 3, "More", green` puts one at column 3 and line 4 that's 12 wide and 3 high. |
+| Keys and the mouse | `wait_key()` waits for a key, and `key()` doesn't: it's `nothing` if there's none. Both give you a letter, a name like `"up"`, `"enter"`, `"space"` or `"esc"`, or the words on a button that someone has clicked on. Anywhere else, it's `"click"`, and `mouse_column()` and `mouse_row()` say where. `held("left")` finds out whether a key is down right now. |
+| Sound | `sound 440, 0.5` plays a tone for half a second. 880 is higher, and 220 is lower. |
+| Colors | `black`, `dark`, `dim`, `grey`, `white`, `green`, `lit`, `red`, `yellow`, `blue`, `purple`, `cyan`, `orange`, `pink`, `brown`, or your own with `color(255, 128, 0)` |
+
+- A list has only one place in the memory, also with two names: after `b = a`, a change in `b` is in `a`, too. `b = copy(a)` makes a second one.
+- Like all programs, one in Ry only gets at the files that you name behind it, like `run diary.ry diary`.
+- Esc ends a program, except if it uses `held()`. Those need a way out of their own, or **[X]**.
+- A program in Ry is one file, and there are no folders, no network and no single dots to draw yet.
+
+RYGAN's compiler turns Ry into C first, in `compiler/ry.c`, and then into a real program. What's in `programs/ry.h` goes into each one. `test-ry.sh` tries all of it.
+
+## Write a program in C
+
+RYGAN also turns C code into programs. C is the language that RYGAN itself is written in.
 
 1. Make a file like `hello.c` in the Files app, and type this in the editor. Or copy it, and paste it on the page for your PC:
 

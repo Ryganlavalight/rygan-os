@@ -1,0 +1,4 @@
+# Gets the name of its file behind its own, or not
+say "before:", read_file("diary")
+add_to_file "diary", ", more"
+say "after:", read_file("diary")

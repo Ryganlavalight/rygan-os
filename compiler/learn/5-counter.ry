@@ -1,0 +1,34 @@
+# Lesson 5: an app with a window and buttons.
+
+# Its name, and how many letters fit next to each other, and how
+# many lines below each other.
+window "Counter", 30, 11
+
+count = 0
+
+repeat
+    # Where it starts, from the left and the top, and the text.
+    # The spaces cover what's left of a longer number.
+    put 3, 2, "Count: {count}     ", yellow
+
+    # Where it starts, its width and height, its words, color.
+    button 3, 4, 12, 3, "More", green
+    button 17, 4, 12, 3, "Less", red
+    button 3, 8, 26, 3, "Start again", blue
+
+    # A click on a button gives you the words on it. A key gives
+    # you its letter, or a name like "up", "enter" or "space".
+    pressed = wait_key()
+    if pressed = "More" or pressed = "up"
+        count = count + 1
+        sound 880, 0.05
+    else if pressed = "Less" or pressed = "down"
+        count = count - 1
+        sound 440, 0.05
+    else if pressed = "Start again"
+        count = 0
+    end
+end
+
+# Try it: add a button that doubles the number.
+# The next lesson: learn 6

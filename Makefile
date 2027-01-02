@@ -277,14 +277,14 @@ $(TCC):
 # The patch makes it name the line where something is missing, and not the next one that has code in it. It also lets Tiny C
 # build the bootloader. compiler/build.c makes Tiny C one program with what builds all of RYGAN.
 # For RYGAN's own kernel, there's also the encryption.
-PROGRAM_HEADERS := $(addprefix programs/,rygan.h ask.h calls.h colors.h)
+PROGRAM_HEADERS := $(addprefix programs/,rygan.h ask.h calls.h colors.h ry.h)
 build/compiler/tcc: Makefile $(TCC) $(wildcard compiler/*) $(PROGRAM_HEADERS) build/bearssl/bearssl.a
 	rm -rf build/tcc build/compiler
 	mkdir -p build/tcc build/compiler/lib
 	tar -xzf $(TCC) --strip-components=1 -C build/tcc
 	patch -d build/tcc -p1 < compiler/tcc.patch
 	cd build/tcc && gcc -DC2STR -o c2str conftest.c && ./c2str include/tccdefs.h tccdefs_.h
-	musl-gcc -O2 -static -no-pie -s -isystem build/tcc -Icompiler -o build/tcc/tcc compiler/build.c
+	musl-gcc -O2 -static -no-pie -s -isystem build/tcc -Icompiler -o build/tcc/tcc compiler/build.c compiler/ry.c
 	cp -r /usr/include/x86_64-linux-musl build/compiler/include
 	cp build/tcc/include/*.h $(PROGRAM_HEADERS) build/bearssl/inc/*.h build/compiler/include/
 	strip --strip-debug -o build/compiler/lib/bearssl.a build/bearssl/bearssl.a

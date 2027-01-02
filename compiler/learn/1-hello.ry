@@ -1,0 +1,16 @@
+# Lesson 1: your first program in Ry. Press F5 to run it.
+# Lines that start with # are only for people. Ry skips them.
+
+say "Hello! I'm a program."
+
+# A name can stand for something. Here, it's what you type.
+name = ask("What's your name? ")
+say "Nice to meet you, {name}."
+
+# Ry calculates, too: + - * / and ( ).
+year = ask_number("In which year were you born? ")
+say "In 2050, you turn {2050 - year}."
+
+# Try it: change the words between the "quotes", and press F5.
+# Leave out a quote to see what Ry says about mistakes.
+# The next lesson: type this in the terminal: learn 2

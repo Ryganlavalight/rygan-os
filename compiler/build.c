@@ -2,6 +2,8 @@
 // Tiny C, because it compiles almost 2,000 files, and starting a program for each of them would take much longer. All of that
 // happens in memory. Only what's done goes to the disk, and only if it's different from what's there already.
 //
+// It also turns programs in RYGAN's own language, Ry, into C code (ry.c) before Tiny C gets them.
+//
 // tcc -build all VERSION CODE HOME LIST TO      builds everything
 // tcc -build kernel VERSION CODE HOME LIST TO   builds only the kernel. The rest stays as it is
 // tcc -build cd VERSION CODE HOME LIST TO       builds everything, and TO is the file for a CD with all of it
@@ -420,6 +422,7 @@ static void build_all(void) {
     TCCState *s = start("-I" MEMORY "tcc", TCC_OUTPUT_EXE);
     tcc_add_include_path(s, join(code, "compiler"));  // for config.h
     add(s, join(code, "compiler/build.c"));
+    add(s, join(code, "compiler/ry.c"));
     finish(s, NEW "compiler/tcc");
 
     say("the encryption");
@@ -635,9 +638,27 @@ static void build_cd(void) {
         fail("There isn't enough room for the CD, on the disk or in the memory: ", to);
 }
 
+// Programs in RYGAN's own language become C code in the memory first.
+char *ry_translate(const char *name, const char *code, size_t *size);
+static char *translate(const char *name) {
+    size_t size;
+    const char *text = read_file(name, &size);
+    if (!text)
+        fail("This file is missing: ", name);
+    if (strlen(text) != size)
+        fail(name, ":1: error: This isn't a text, so it can't be a program.");
+    struct thing *file = find(MEMORY "ry.c", 1);
+    file->data = ry_translate(name, text, &file->size);
+    return file->name;
+}
+
 int main(int argc, char **argv) {
-    if (argc != 8 || strcmp(argv[1], "-build"))
+    if (argc != 8 || strcmp(argv[1], "-build")) {
+        for (int i = 1; i < argc; i++)
+            if (ends(argv[i], ".ry"))
+                argv[i] = translate(argv[i]);
         return compiler_main(argc, argv);
+    }
     const int is_cd = !strcmp(argv[2], "cd");
     base = is_cd ? NULL : argv[3];
     code = argv[4];

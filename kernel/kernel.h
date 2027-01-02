@@ -66,7 +66,9 @@ uint64_t clock_of(int year, int month, int day);  // the same for the start of a
 void clock_setting(char text[CLOCK_SETTING], int is_browser);  // the time zone, for standard programs
 
 // compiler.c
-void compiler_run(const char *files);  // turns C code into a program
+size_t compiler_ending(const char *name);  // how long the .c or .ry at its end is, or 0 if this isn't code that can run
+void compiler_learn(const char *number);   // opens this lesson about Ry in the editor
+void compiler_run(const char *files);  // turns C code or Ry into a program
 void compiler_try(const char *file, const char *typed);  // and starts it, too. If there's a mistake, the editor shows it
 int compiler_make(const char *file, struct ai_made *made);  // the same for the AI. Returns what ASK_MAKE does
 extern volatile int compiler_is_quiet;  // what it prints is only for the AI

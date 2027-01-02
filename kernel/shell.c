@@ -204,7 +204,7 @@ static void delete(void) {
 
 static void run_program(void) {
     const char *name = take_word();
-    if (ends_with(name, ".c"))
+    if (compiler_ending(name))
         compiler_try(name, words);
     else if (!program_run(name, words))
         print(NO_PROGRAM);
@@ -234,6 +234,10 @@ static void phone(void) {
 
 static void compile(void) {
     compiler_run(words);
+}
+
+static void learn(void) {
+    compiler_learn(take_word());
 }
 
 static void build(void) {
@@ -484,7 +488,7 @@ static void keys(void) {
           "Alt+X               closes the window\n"
           "\nIn the editor:\n"
           "Ctrl+X, Ctrl+Z      cuts what you selected, and takes the last change back\n"
-          "F5                  runs C code or builds RYGAN, or shows where a mistake is\n"
+          "F5                  runs code or builds RYGAN, or shows where a mistake is\n"
           "\nIn the browser:\n"
           "Ctrl+L              lets you type a new address\n"
           "Backspace, F5       goes back to the last page, and loads this one again\n"
@@ -515,12 +519,13 @@ static const struct command {
     { "delete", "rm", "f", delete, "deletes a file or an empty folder, like: delete shopping" },
     { "folder", "mkdir", "f", folder, "makes a folder, like: folder pictures" },
     { .name = "Programs" },
-    { "run", "", "pf", run_program, "starts a program or C code in its own window, like: run snake" },
+    { "run", "", "pf", run_program, "starts a program or code in its own window, like: run snake" },
     { "running", "ps", "", programs_print, "shows which programs are running" },
     { "stop", "kill", "p", stop, "ends a program, like: stop snake" },
     { "background", "", "pfff", background, "starts a program without a window, like: background python log.py" },
     { "schedule", "crontab", "-pff", schedule, "starts one by itself, like: schedule hour python log.py" },
-    { "compile", "cc gcc", "fffff", compile, "turns C code into a program, like: compile hello.c" },
+    { "compile", "cc gcc", "fffff", compile, "turns code into a program, like: compile hello.ry" },
+    { "learn", "", "", learn, "teaches you to write programs in Ry, like: learn, or: learn 2" },
     { "store", "", "", store_print, "lists the programs that you can install" },
     { "install", "", "", install, "gets a program from the store, like: install guess" },
     { "update", "", "", update, "gets the newest version of RYGAN and of your programs" },

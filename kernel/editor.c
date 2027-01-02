@@ -1,5 +1,5 @@
 // The editor: shows a text file, lets you change it and saves it by itself. It starts with your notes, in the file "notes".
-// C code has colors, and F5 compiles and runs it, or builds RYGAN if it's a part of that. The editor also keeps the clipboard:
+// Code has colors, and F5 compiles and runs it, or builds RYGAN if it's a part of that. The editor also keeps the clipboard:
 // the text that was copied last.
 // shortcut: only one file at a time, open more windows when that's not enough
 #include "kernel.h"
@@ -138,28 +138,39 @@ static int is_digit(char c) {
     return c >= '0' && c <= '9';
 }
 
-// Whether this word belongs to the language C itself.
+static int is_ry(void) {
+    return ends_with(name, ".ry");
+}
+
+// Whether this word belongs to the language itself, C or Ry. In Ry, capitals don't matter.
 static int is_keyword(const char *word, size_t size) {
-    static const char words[] = " auto bool break case char const continue default do double else enum extern false float for "
+    static const char c[] = " auto bool break case char const continue default do double else enum extern false float for "
         "goto if inline int long register restrict return short signed sizeof static struct switch true typedef union unsigned "
         "void volatile while ";
-    for (size_t i = 0; i + size + 1 < sizeof words; i++)
-        if (words[i] == ' ' && words[i + 1 + size] == ' ' && !memcmp(words + i + 1, word, size))
+    static const char ry[] = " if then else end repeat times while for each in from to by function return stop skip and or not mod is "
+        "yes no nothing add remove item ";
+    const char *words = is_ry() ? ry : c;
+    for (size_t i = 0, last = strlen(words) - size; size < strlen(words) && i < last; i++) {
+        size_t same = 0;
+        while (same < size && (word[same] | (is_ry() ? 0x20 : 0)) == words[i + 1 + same])
+            same++;
+        if (words[i] == ' ' && same == size && words[i + 1 + size] == ' ')
             return 1;
+    }
     return 0;
 }
 
-// Finds the end of the piece of C code that starts here, and the color for it. That's a comment, a text, a word, a number or
+// Finds the end of the piece of code that starts here, and the color for it. That's a comment, a text, a word, a number or
 // just one character.
 static size_t next_piece(size_t at, uint32_t *ink) {
     const size_t start = at;
     const char first = text[at++];
     *ink = GREY;
-    if (first == '/' && at < length && text[at] == '/') {
+    if (is_ry() ? first == '#' : first == '/' && at < length && text[at] == '/') {
         while (at < length && text[at] != '\n')
             at++;
         *ink = DIM;
-    } else if (first == '/' && at < length && text[at] == '*') {
+    } else if (!is_ry() && first == '/' && at < length && text[at] == '*') {
         for (at++; at < length && (at < start + 4 || text[at - 2] != '*' || text[at - 1] != '/');)
             at++;
         *ink = DIM;
@@ -208,13 +219,13 @@ static int is_rygan(void) {
 
 // The button at the bottom right, or an empty text if there is none.
 static const char *button(void) {
-    return is_rygan() ? " Build (F5) " : ends_with(name, ".c") ? " Run (F5) " : "";
+    return is_rygan() ? " Build (F5) " : compiler_ending(name) ? " Run (F5) " : "";
 }
 
 // Compiles and runs the code by typing that in the terminal, like the Files app does it for programs.
 static void run(void) {
     if (!*button()) {
-        set_note(0, "F5 runs C code. Give the file a name that ends with .c, like hello.c.");
+        set_note(0, "F5 runs code. Give the file a name that ends with .ry or .c, like hello.ry.");
     } else if (is_rygan() && !begins(name, CODE)) {
         set_note(0, "This is from another version. The code of this one is in " CODE ".");
     } else if (!compiles) {
@@ -354,7 +365,7 @@ void editor_show(void) {
     if (editor_page->cursor)  // before anything else, because a line with a mistake has another color behind the cursor
         text_move(editor_page, (row - first_row) * editor_page->columns + GUTTER + column);
     start = find_place(first_row, 0);
-    const int is_code = ends_with(name, ".c") || ends_with(name, ".h");
+    const int is_code = compiler_ending(name) || ends_with(name, ".h");
     size_t line = 1, piece = 0;  // the piece of code that starts there hasn't been read yet
     uint32_t ink = GREY;         // of the one before it
     for (size_t i = 0; i < start; i++)

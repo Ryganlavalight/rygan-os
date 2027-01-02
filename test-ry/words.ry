@@ -1,0 +1,94 @@
+# Everything in Ry that works without a window
+Say "Hello, {upper("ry")}!", 1 + 2 * 3, (1 + 2) * 3
+say (1 + 2) * 3
+say 7 mod 3, -7 mod 3, 7 / 2, 0.1 + 0.2, 1000000 * 1000000, 2 - -3, -2 * 3
+say 10 / 4 = 2.5, "a" < "B", 5 = "5", "x" is not "y", not yes, 1 < 2 and 2 < 1 or yes
+names = ["Ann", "Bob",
+         "Zoë"]
+add "Cy" to names
+say names, length(names), names[3][3], length(names[3])
+remove item 1 from names
+names[1] = "Bobby"
+for each name in names
+    if name = "Cy"
+        skip
+    end
+    say "- {name}"
+end
+grid = [[1, 2], [3, 4]]
+grid[2][1] = 9
+say grid, grid = [[1, 2], [9, 4]], 9 in grid[2], 5 not in grid[2]
+for i from 10 to 1 by -3
+    say i
+end
+for x from 0 to 1 by 0.25
+    say x
+end
+count = 0
+repeat while count < 3
+    count = count + 1
+end
+repeat 2 times
+    say "count is {count} and {{this}} isn't"
+end
+
+function double(x)
+    return x * 2
+end
+
+function fib(n)
+    if n < 2
+        return n
+    end
+    return fib(n - 1) + fib(n - 2)
+end
+
+function tell(what, who)
+    told = told + 1
+    i = "only here? no, shared"
+    private = what + " " + who
+    say private
+end
+
+told = 0
+tell "hi", "you"
+tell("bye", "you")
+say double(21), fib(15), told, i, later(2)
+
+function later(n)
+    sum = 0
+    for i from 1 to n
+        for each i in "ab"
+            sum = sum + 1
+        end
+    end
+    return sum
+end
+say split("a,b,,c", ","), split("a b"), join(["x", "y"], "-"), replace("banana", "an", "AN"), part("Zoë!", 2, 3), part([1, 2, 3], 2)
+say find("Zoë!", "!"), find([5, 6], 6), find("abc", "x"), sort([3, 1, 2]), sort(["b", "A", "c"]), reverse("abc"), reverse([1, 2])
+say round(2.567, 1), round(2.5), round_down(-1.5), round_up(1.2), abs(-3), root(16), power(2, 10), sin(90), min(2, 1), max([4, 9, 2])
+say number("12.5") + 1, number("abc"), number("") is nothing, number(" 7 "), text(5) + 5, trim("  a b ") + "!", lower("ABC")
+say "tab\\n \"quoted\"\nnext line", “fancy quotes”, color(255, 0, 0), red
+a = [1]
+add a to a
+say length("{a}") > 10
+b = copy(a)
+a[1] = 5
+say b[1], a[1]
+time = "a name like a word of Ry"
+say time, length(time())
+stop_it = no
+if stop_it is no
+    say "done", nothing, [], [] = []
+else
+    say "WRONG"
+end
+say words()
+say
+for each w in words()
+    write_file w, "one\n"
+    add_to_file w, "two"
+    say read_file(w)
+end
+say read_file("isn't there")
+say decimals(7.5, 2), decimals(2, 0)

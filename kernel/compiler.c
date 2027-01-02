@@ -1,5 +1,5 @@
-// Turns C code into programs. The compiler is Fabrice Bellard's Tiny C (tinycc.org), a standard program that comes with RYGAN,
-// together with musl, the C library. It runs in the terminal, so that's where it says what's wrong with your code.
+// Turns code into programs, in C or in RYGAN's own language, Ry. The compiler is Fabrice Bellard's Tiny C (tinycc.org), a standard
+// program that comes with RYGAN, together with musl, the C library. It runs in the terminal, so that's where it says what's wrong with your code.
 #include "kernel.h"
 
 static struct {
@@ -64,7 +64,12 @@ static int run_compiler(const char words[WORDS_ROOM]) {
     return program_compiler(file, words);
 }
 
-// Makes a program from these files, with the name of the first one, but without its folders and the .c at the end. If it starts
+// How long the ending of a file with code is, or 0 if it's another kind of file. Ry is RYGAN's own language (compiler/ry.c).
+size_t compiler_ending(const char *name) {
+    return ends_with(name, ".c") ? 2 : ends_with(name, ".ry") ? 3 : 0;
+}
+
+// Makes a program from these files, with the name of the first one, but without its folders and the .c or .ry at the end. If it starts
 // afterwards, the windows of older versions close first. Returns why there is no program now, or NULL.
 static const char *compile(const char *files, char name[NAME_ROOM], int starts) {
     char file[NAME_ROOM] = "", words[WORDS_ROOM] = "";
@@ -75,11 +80,12 @@ static const char *compile(const char *files, char name[NAME_ROOM], int starts) 
         if (files[length] == '/')
             start = length + 1;
     }
-    if (length < start + 3 || !ends_with(file, ".c"))
-        return "Type compile and the name of a file with C code, like: compile hello.c\n";
+    const size_t ending = compiler_ending(file);
+    if (!ending || length <= start + ending)
+        return "Type compile and the name of a file with code, like: compile hello.ry\n";
     if (!file_exists(file))
         return "There is no file with that name. Type files to see them all.\n";
-    length -= start + 2;
+    length -= start + ending;
     memcpy(name, file + start, length);
     name[length] = 0;
     while (starts && program_close_all(name))
@@ -98,13 +104,47 @@ static const char *compile(const char *files, char name[NAME_ROOM], int starts) 
     at = add_word(words, at, file, "");
     program_words(words + at, files);
     if (run_compiler(words))
-        return mistake.line ? "The number is the line. The AI explains it if you type: ai explain\n" : "";  // it's in the terminal already why
+        return !mistake.line ? ""  // it's in the terminal already why
+            : ends_with(mistake.file, ".ry") ? "The number is the line.\n"  // the AI doesn't know Ry, and Ry explains its mistakes itself
+            : "The number is the line. The AI explains it if you type: ai explain\n";
     return file_exists(file) ? NULL : "The program can't be saved. The disk may be full.\n";
 }
 
 // Tells the AI about the mistake, in case someone asks it.
 static void remember(const char *problem) {
     ai_problem(mistake.file, mistake.line, *mistake.what ? mistake.what : problem);
+}
+
+#define LESSONS HOME "code/compiler/learn/"  // programs in Ry that explain themselves. Their names start with their numbers
+
+void compiler_learn(const char *number) {
+    char name[NAME_ROOM], copy[NAME_ROOM], first[NAME_ROOM] = "";
+    const char *problem = files_problem();
+    if (!problem && !file_exists(LESSONS "1-hello.ry"))  // the disk is too small for all of RYGAN
+        problem = folder_from_cd(LESSONS);
+    for (size_t place = 0; !problem && files_next(&place, name);) {
+        const char *rest = name + sizeof LESSONS - 1;
+        if (!begins(name, LESSONS))
+            continue;
+        add_word(copy, 0, "learn/", rest);
+        if (begins(rest, *number ? number : "1") && rest[*number ? strlen(number) : 1] == '-')
+            memcpy(first, copy, sizeof first);
+        if (!file_exists(copy))  // what you've changed stays
+            problem = file_move(name, copy, 1);
+    }
+    if (!problem && !*first)
+        problem = "There's no lesson with that number. Type learn for the first one.\n";
+    if (problem) {
+        print(problem);
+        return;
+    }
+    print("The lessons are in the folder learn. This one is ");
+    print(first);
+    print("\n");
+    if (editor_page) {
+        editor_open(first);
+        desktop_edit();
+    }
 }
 
 void compiler_run(const char *files) {

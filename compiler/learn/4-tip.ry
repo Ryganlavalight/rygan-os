@@ -1,0 +1,26 @@
+# Lesson 4: functions. With them, you teach Ry new words.
+
+# It gets a number, and returns it with $ and cents.
+function dollars(amount)
+    return "$" + decimals(amount, 2)
+end
+
+# This one returns nothing. It just does something.
+function line(name, amount)
+    say "{name}: {dollars(amount)}"
+end
+
+bill = ask_number("How much is the bill? ")
+percent = ask_number("How many percent for the tip? ")
+people = ask_number("How many people pay? ")
+if people < 1
+    people = 1
+end
+
+tip = bill * percent / 100
+line "Tip", tip
+line "All of it", bill + tip
+line "Each of you", (bill + tip) / people
+
+# Try it: write a function that says hello to someone.
+# The next lesson: learn 5

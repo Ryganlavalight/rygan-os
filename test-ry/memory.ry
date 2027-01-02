@@ -1,0 +1,16 @@
+# Makes far more things than fit into the memory, and keeps some of them.
+kept = []
+for i from 1 to 600000
+    text = "number {i}"
+    pair = [i, [text]]
+    if i mod 1000 = 0
+        add pair to kept
+    end
+end
+for i from 1 to length(kept)
+    if kept[i] = [i * 1000, ["number {i * 1000}"]]
+        skip
+    end
+    say "WRONG", i, kept[i]
+end
+say length(kept), kept[600]
