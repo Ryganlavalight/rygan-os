@@ -4,7 +4,7 @@
 // it for a list and looks for a way from the plugs to something that turns numbers into sound.
 // shortcut: a plug for headphones doesn't make the speakers silent, and there's no sound through HDMI. Add both when RYGAN runs on
 // laptops and screens where that matters
-#include "kernel.h"
+#include "program.h"
 
 #define HD_AUDIO     0x0403      // how such a card introduces itself on the PCI bus
 
@@ -72,7 +72,7 @@ static volatile int is_on;
 static struct voice {              // what a program wants to play
     int16_t *volatile samples;     // or NULL if it's silent
     volatile size_t added, taken;
-} voices[PROGRAMS];
+} voices[PROGRAMS + HIDDEN];
 
 static volatile uint8_t *reg8(uint32_t which) { return card + which; }
 static volatile uint16_t *reg16(uint32_t which) { return (volatile uint16_t *)(card + which); }
@@ -294,7 +294,7 @@ void sound_tick(void) {
     }
     for (; ready < AHEAD; ready++, written = (written + 1) % RING) {
         int left = 0, right = 0;
-        for (struct voice *v = voices; v < voices + PROGRAMS; v++)
+        for (struct voice *v = voices; v < voices + PROGRAMS + HIDDEN; v++)
             if (v->samples && v->taken != v->added) {
                 const int16_t *sample = v->samples + 2 * (v->taken++ % SOUND_ROOM);
                 left += sample[0];

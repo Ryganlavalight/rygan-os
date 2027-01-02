@@ -32,7 +32,8 @@ address="http://10.0.2.2:$(cat "$log.1")"
         line "open songs/a.wav" && saw 1 "^a.wav$" && app 1 && line "run note" && saw 1 "^there is a sound card$" &&
         saw 1 "^b.mp3$" && saw 1 "^c.flac$" && saw 1 "^the note is over$" && saw 1 "^note crashed. It used memory" && sleep 2 &&
         echo "screendump $log.2" && sleep 0.5 && press esc && sleep 1 && line "open broken.mp3" && saw 1 "^broken.mp3$" && sleep 1 &&
-        echo "screendump $log.3" && sleep 0.5 && press esc && sleep 0.5 && app 1 && line "uptime" && saw 1 "running for"
+        echo "screendump $log.3" && sleep 0.5 && press esc && sleep 0.5 && app 1 &&
+        line "background note" && sleep 8 && line "read output/note" && saw 2 "^the note is over$" && line "uptime" && saw 1 "running for"
     echo quit 2> /dev/null
 } | vm -nic user,model=e1000 -audiodev wav,id=sound,path="$log.wav" -device "${card:-intel-hda}" -device "${codec:-hda-output},audiodev=sound"
 [ -n "$KEEP" ] && mkdir -p "$KEEP" && cp "$log" "$log".[123w]* "$KEEP"
@@ -62,7 +63,7 @@ for side, notes in NOTES.items():
         found[side, "clear"] = found.get((side, "clear"), 0) + (clear > 0.97 * power)
         found[side, "all"] = found.get((side, "all"), 0) + 1
 print(found)
-for side, note, least, most in (0, 440, 19, 21), (0, 880, 14, 17), (0, 1320, 9, 12), (1, 880, 14, 17), (1, 1320, 9, 12), (1, 3000, 39, 41):
+for side, note, least, most in (0, 440, 19, 21), (0, 880, 14, 17), (0, 1320, 9, 12), (1, 880, 14, 17), (1, 1320, 9, 12), (1, 3000, 78, 83):  # that one plays twice
     assert least <= found.get((side, note), 0) <= most, f"the note {note} on side {side}"
 assert (1, 440) not in found
 for side in 0, 1:  # where a note starts or ends in the middle of such a part, it isn't clear

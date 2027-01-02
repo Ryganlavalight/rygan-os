@@ -61,16 +61,28 @@ static void draw(void) {
     read(0, &key, 1);
 }
 
+// The same in a window of another size: the last rows have to scroll there, too, and nothing may be drawn below it.
+static void draw_small(void) {
+    char key;
+    ask(ASK_WINDOW, (uint64_t)"small", 5, 20, 5);
+    for (int i = 1; i <= 9; i++)
+        dprintf(1, "%d\n", i);
+    dprintf(1, "ready\33[2H\33[20M\33[20Lsecond\33[5Hlasty");
+    read(0, &key, 1);
+    dprintf(1, "\33[2J\33[H6\33[2Hsecond\33[5Hlasty");
+    read(0, &key, 1);
+}
+
 int main(int count, char **words) {
     char text[100] = "";
-    if (count > 1 && (!strcmp(words[1], "keys") || !strcmp(words[1], "draw"))) {
+    if (count > 1 && (!strcmp(words[1], "keys") || !strcmp(words[1], "draw") || !strcmp(words[1], "small"))) {
         struct termios before, now;
         CHECK(!tcgetattr(0, &before) && before.c_lflag & ICANON);
         now = before;
         cfmakeraw(&now);
         now.c_oflag = before.c_oflag;
         tcsetattr(0, TCSANOW, &now);
-        *words[1] == 'k' ? show_keys() : draw();
+        *words[1] == 'k' ? show_keys() : *words[1] == 'd' ? draw() : draw_small();
         tcsetattr(0, TCSAFLUSH, &before);
         return 0;
     }

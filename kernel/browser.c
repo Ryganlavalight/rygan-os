@@ -29,15 +29,8 @@ static int change(struct order *order, int from, int to) {
 
 static volatile uint64_t save_at;  // when it's time to save the cookies. Some pages change them all the time
 
-// Without this, a page could fill up the disk, or open the Files app again and again.
-static int may_use_file(struct program *p) {
-    const int may = p->may_use_files > 0;
-    p->may_use_files -= may;
-    return may;
-}
-
 static const char *save(struct program *p, char name[NAME_ROOM], const void *data, size_t size) {
-    return may_use_file(p) ? download_save(name, data, size) : "The page wants to save it, but nobody has clicked on anything.\n";
+    return program_may_use_file(p) ? download_save(name, data, size) : "The page wants to save it, but nobody has clicked on anything.\n";
 }
 
 static void save_soon(void) { save_at = save_at ? save_at : ticks + 2 * TICKS_PER_SECOND; }
@@ -106,10 +99,8 @@ static int choose(struct program *p, int number, int wants) {
     if (choices[number].state == ASKING)
         filer_ask(-1);
     choices[number].state = NOBODY_ASKS;
-    if (!wants || !may_use_file(p))
+    if (!wants || !program_may_use_file(p))
         return 0;
-    for (int i = 0; i < PROGRAMS; i++)  // the Files app can only ask for one of them
-        choices[i].state = choices[i].state == ASKING ? REFUSED : choices[i].state;
     choices[number].state = ASKING;
     filer_ask(number);
     desktop_files();
@@ -161,7 +152,7 @@ static int take(struct program *p, struct order *order, const struct wanted *fro
         w->body = (uint64_t)copy;
         w->lines = (uint64_t)copy + w->size + 1;
     }
-    order->fetch = (struct fetch){ .stop = &order->stop, .most = MOST, .wanted = w };
+    order->fetch = (struct fetch){ .stop = &order->stop, .most = MOST, .wanted = w, .only_home = p->is_ai };
     memcpy(order->fetch.address, w->address, sizeof w->address);
     return 1;
 }
@@ -264,7 +255,7 @@ static void open_window(struct program *p, struct fetched *fetched) {
     address[length] = 0;
     // shortcut: longer addresses can't be opened like that, until a website needs one.
     const char *problem = fetched->address[length] ? "The page wants to open a window with an address that's too long.\n"
-        : may_use_file(p) ? program_browse(address) : "The page wants to open a window, but nobody has clicked on anything.\n";
+        : program_may_use_file(p) ? program_browse(address) : "The page wants to open a window, but nobody has clicked on anything.\n";
     memset(fetched, 0, sizeof *fetched);
     if (problem)
         memcpy(fetched->problem, problem, strlen(problem));

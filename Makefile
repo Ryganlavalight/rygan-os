@@ -87,7 +87,7 @@ CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -f
 LDFLAGS := -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x1000
 
 # Every .c file in programs/ is a program for the store. These ones are on the ISO, too.
-PROGRAMS := build/programs/oops build/programs/snake
+PROGRAMS := build/programs/oops build/programs/snake build/programs/ai
 VERSION  := $(shell sed -n 's/^\#define VERSION "\(.*\)"$$/\1/p' kernel/kernel.h)
 STORE    := $(patsubst programs/%.c,%,$(wildcard programs/*.c)) lua python adventure nano doom
 
@@ -224,6 +224,11 @@ build/programs/js: Makefile $(QUICKJS) programs/js.c
 	tar -xzf $(QUICKJS) --strip-components=1 -C build/quickjs
 	musl-gcc -static -no-pie -O2 -s -D_GNU_SOURCE '-DCONFIG_VERSION="$(QUICKJS_VERSION)"' -isystem build/quickjs -o $@ \
 		programs/js.c $(patsubst %,build/quickjs/%.c,quickjs quickjs-libc libregexp libunicode cutils dtoa) -lm
+
+# This one is ours, but it needs files, so it has the C library.
+build/programs/guestbook: Makefile programs/guestbook.c
+	mkdir -p build/programs
+	musl-gcc -static -no-pie -O2 -s -Wall -Wextra -o $@ programs/guestbook.c
 
 $(STB):
 	mkdir -p build

@@ -25,6 +25,20 @@ struct connection;               // see tcp.c below
 struct program;                  // see program.h
 struct secure;                   // see secure.c below
 
+// ai.c: for the app with the AI, which is the program AI
+#define AI "ai"
+struct ai_made;
+void ai_start(void);             // puts the app on disks from before there was one
+void ai_problem(const char *file, size_t line, const char *what);  // remembers what went wrong, so that the AI can explain it. The line
+                                 // is 0 if nobody knows it, and the file may be empty
+void ai_crash(const char *program, const char *what);  // the same for a program. Its code may be on the disk
+uint64_t ai_asks(struct program *p, int number, uint64_t what, uint64_t a, uint64_t b, uint64_t c);
+
+// background.c
+void background_start(void);     // from now on, programs start at the times in the list
+void background_run(const char *line);  // starts this one right now, without a window
+void background_schedule(const char *when, const char *line);  // puts it into the list. Without a time, it shows the list
+
 // calc.c
 void calc_print(const char *question);  // the answer to something like 3 * (4 + 5.5)
 
@@ -46,6 +60,7 @@ int clock_is_zone(size_t number);  // whether it's yours
 const char *clock_zone_time(size_t number, char text[9]);  // like clock_time(), but there
 const char *clock_use_zone(size_t number);  // makes it yours. Returns why RYGAN can't remember that, or NULL
 uint64_t clock_now(void);        // how many seconds it is since 1970 in UTC, like Linux counts them
+int64_t clock_minutes(void);     // since the year 0, where you are
 uint64_t clock_of(int year, int month, int day);  // the same for the start of any day from then on
 #define CLOCK_SETTING 24
 void clock_setting(char text[CLOCK_SETTING], int is_browser);  // the time zone, for standard programs
@@ -53,6 +68,8 @@ void clock_setting(char text[CLOCK_SETTING], int is_browser);  // the time zone,
 // compiler.c
 void compiler_run(const char *files);  // turns C code into a program
 void compiler_try(const char *file, const char *typed);  // and starts it, too. If there's a mistake, the editor shows it
+int compiler_make(const char *file, struct ai_made *made);  // the same for the AI. Returns what ASK_MAKE does
+extern volatile int compiler_is_quiet;  // what it prints is only for the AI
 void compiler_says(char c);      // for everything that the compiler prints
 int compiler_may_write(const char *name);  // whether it may put this file into the folder with your own RYGAN
 #define CODES "code/"            // the folder with your own copy of RYGAN's code. Each version has a folder in there, too
@@ -67,6 +84,8 @@ const char *desktop_start(void); // from now on print() writes in a window. Retu
 // desktop, that's the terminal. If `fills` is 1, the window fills the screen until someone wants it to be this small.
 struct text *desktop_open(int number, const char *name, size_t columns, size_t rows, int fills);
 void desktop_size(int number, size_t columns, size_t rows);  // gives the window of the current job's program another size
+#define DESKTOP_TEXT(rows) ((rows) * 81)
+size_t desktop_text(char *to, size_t rows);  // what the terminal's last rows say, with room for that many. Returns how long it is
 int desktop_is_front(int number);  // whether the window of this program is the one at the front
 void desktop_edit(void);         // brings the editor to the front
 void desktop_terminal(void);     // or the terminal
@@ -160,6 +179,19 @@ int ends_with(const char *text, const char *end);  // here they do, like in the 
 int same(const char *a, const char *b);
 void shorten(char *name);        // a folder with /.. behind it leads back to where that folder is, so this takes out both
 
+// friends.c
+void friends_start(void);        // finds out this RYGAN's name
+void friends_name(const char *name);  // gives it another one, or shows it if that's empty
+void friends_print(void);        // the other RYGANs on this network
+const char *friends_news(void);  // who wrote something that no program has read yet, or nothing
+#define FRIENDS_PORT 7469        // where they listen. The next two are for network.c, which holds network_lock
+void friends_receive(uint32_t from, const uint8_t *data, size_t length);
+void friends_tick(void);
+void friends_answer(struct connection *c, const char *request);  // to another RYGAN
+uint64_t friends_asks(struct program *p, int number, uint64_t what, uint64_t a, uint64_t b, uint64_t c);
+void friends_get_file(int program, const char *name);  // what someone has chosen for it, or NULL if it's nothing
+void friends_end(int program);   // it has ended
+
 // interrupts.c
 extern volatile uint64_t ticks;  // timer ticks since the kernel started
 void interrupts_start(void);
@@ -195,9 +227,18 @@ extern volatile int keyboard_escape;  // 1 after someone pressed Esc in the term
 
 // line.c
 void line_start(void);           // finds out what you typed the last time
+int line_secret(const char *question, char *to, size_t room);  // lets you type a password. 0 if you pressed Esc
 char *line_read(void);           // lets you type a line and change it, until you press Enter
 void line_print_history(void);
 void line_suggest(const char *word);  // for shell_suggest(): this may be the whole word
+
+// lists.c
+#define LIST_ROOM (9 * SECTOR)
+const char *list_load(const char *file, char text[LIST_ROOM]);  // these return what went wrong, or NULL. An empty list is fine
+const char *list_add(const char *file, const char *first, const char *rest);  // one more line, made of these two
+const char *list_remove(const char *file, int number);  // the first one is 1
+int list_next(const char **at, char line[LINE_SIZE]);  // the next line in that text. 0 after the last one
+void list_print(const char *file, const char *if_empty);
 
 // main.c
 extern uint8_t stack[];          // the kernel's. Nothing is in its first page, and a full stack crashes RYGAN there
@@ -239,6 +280,10 @@ void put16(uint8_t *at, uint16_t number);
 void put32(uint8_t *at, uint32_t number);
 uint16_t network_checksum(uint32_t other, int kind, const uint8_t *data, size_t length);  // 0 if it's right already
 int network_send(uint32_t to, int kind, size_t length);  // 0 if it isn't on its way, so write it again soon
+void network_shout(uint16_t port, const void *data, size_t length);  // to everyone on this network
+uint32_t network_number(void);  // the end of the card's own address, which hardly any other one at home has
+uint32_t network_address(void);  // RYGAN's own, or 0
+int network_is_near(uint32_t other);  // whether that's another computer on this network
 void network_start(void);        // also prints whether there is a network card
 void network_print(void);
 void network_print_address(uint32_t number);
@@ -275,11 +320,14 @@ void print_numbers(uint16_t maker, uint16_t product);  // those that every devic
 
 // programs.c
 #define PROGRAM_ENDING " (program)"  // of the names of their files
-void programs_start(void);       // copies the programs from the ISO to a new disk
+void programs_start(const char *only);  // copies the programs from the ISO to a new disk, or only this one if it isn't NULL
 const char *program_save(const char *file, const char *data, size_t size);  // like file_save()
 #define PROGRAMS 4               // how many can run at the same time
 int program_run(const char *name, const char *typed);  // starts it, in a window of its own. Returns 0 if there is none, and -1
                                  // if that didn't work and it printed why
+int program_is_there(const char *line);  // whether it starts with the name of a program on the disk
+#define NO_PROGRAM "There is no program with that name. Type files to see them all.\n"
+void programs_end(void);         // stops those without a window, and waits until their files are on the disk
 int program_open(const char *name);  // the same for a file that RYGAN has a program of its own for, like a song. 0 if it's another kind
 void programs_print(void);       // those that are running
 void program_stop(const char *name);
@@ -295,6 +343,7 @@ void program_key(int number, char key);
 void program_point(int number, int key, uint32_t x, uint32_t y);  // for the browser and for apps, see calls.h. The key is
                                  // KEY_CLICK, KEY_DRAG, KEY_MOVE, KEY_WHEEL_UP or KEY_WHEEL_DOWN
 int program_is_browser(int number);  // whether it's one that still runs
+int program_may_use_file(struct program *p);  // whether someone has clicked or pressed a key for that. It only counts once
 int program_wants_all(int number);  // whether it gets every key, also those with Ctrl that do something in other programs
 void program_close(int number);  // makes it stop
 int program_is_over(int number); // 1 if it has ended and nobody wants to see what it wrote any more
@@ -397,6 +446,7 @@ void settings_get_picture(const uint32_t *dots, uint32_t wide, uint32_t high);
 void tcp_receive(uint32_t from, const uint8_t *tcp, size_t length);  // these two are for network.c
 void tcp_tick(void);
 struct connection *tcp_call(uint32_t address, uint16_t port, const volatile int *stop);  // NULL if there are too many already
+uint32_t tcp_address(struct connection *c);  // of the other side
 int tcp_stopped(struct connection *c);  // whether *stop has turned 1 since then
 int tcp_write(struct connection *c, const uint8_t *data, size_t length);  // waits until it has arrived. 0 if it didn't
 enum { TCP_GOES_ON, TCP_ENDED, TCP_FAILED };
@@ -465,6 +515,7 @@ struct fetch {                   // something that RYGAN gets from the web
     size_t out_size;
     size_t dots;                 // for commands: the terminal shows one for each MB, and this is the next one. Otherwise 0
     char file[NAME_ROOM];        // its name on the disk, if it goes there and not to the browser
+    int only_home;               // it mustn't come from the internet
     int is_plain;                // the website mustn't compress it, because only the browser can read that
 };
 int web_fetch(struct fetch *f);  // 0 if there was a problem
@@ -477,6 +528,20 @@ const char *line_in(const char *header, const char *name);  // the value of this
 void web_answer(struct connection *c, const char *request, const char *status, const char *type, uint8_t *block, size_t size);
 void web_answer_text(struct connection *c, const char *request, const char *status, const char *type, const char *text);
 void web_answer_file(struct connection *c, const char *request, const char *type, const char *name);
+
+uint64_t web_number(const char *request, const char *name);  // the same for one with a number in it, or 0
+char *web_body(struct connection *c, size_t size, uint64_t end);  // what comes after the header, with a 0 behind it. It has to be given
+                                 // back. NULL if it isn't here by this tick, or if there isn't enough memory for it
+
+// pages.c
+void pages_start(void);
+int pages_find(const char *name, char line[LINE_SIZE]);  // whether a program makes this page. Then it's in the line
+void pages_answer(struct connection *c, const char *request, const char *line);  // does that soon
+void pages_command(const char *name, const char *line);  // from now on, this program makes that page. Without a name, it shows them all
+
+// phone.c
+void phone_command(const char *what);  // opens the page, and asks for a password if there is none or if it's "new". "off" closes it
+void phone_answer(struct connection *c, const char *request);
 
 // browser.c, see also program.h
 void browser_gets_file(int program, const char *name);  // what someone has chosen for it, or NULL if it's nothing

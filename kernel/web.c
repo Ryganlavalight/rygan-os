@@ -368,6 +368,8 @@ static const char *request(struct fetch *f, int sends_form) {
         return problem;
     if (is_intruder(w, address))
         return "Pages from the internet can't do anything with the computers at your home.\n";
+    if (f->only_home && !is_at_home(address))
+        return "That computer isn't in your home, so RYGAN doesn't send it anything.\n";
     if (w && w->is_page)
         place_of(host, is_at_home(address) ? AT_HOME : OUTSIDE);
     const size_t sent = sends_form ? w->size : 0, joined = sent < FIRST_ROOM ? sent : 0;  // something big goes out on its own
@@ -568,6 +570,27 @@ static const char welcome[] =
     "<p>To put your own page here, type this in RYGAN's terminal:</p><p>write web/index.html &lt;h1&gt;My page&lt;/h1&gt;</p>"
     "<p>To send files to RYGAN or get them, <a style='color:#4c4' href=/pc>go to this page</a>.</p>";
 
+uint64_t web_number(const char *request, const char *name) {
+    const char *text = line_in(request, name);
+    uint64_t number = 0;
+    for (; text && *text >= '0' && *text <= '9' && number < 1ull << 40; text++)
+        number = number * 10 + *text - '0';
+    return number;
+}
+
+char *web_body(struct connection *c, size_t size, uint64_t end) {
+    uint8_t *data = memory_take(size + 1);
+    for (size_t at = 0, more; data && at < size; at += more) {
+        if (tcp_read(c, data + at, size - at, &more) != TCP_GOES_ON || ticks > end) {
+            memory_give_back(data);
+            return NULL;
+        }
+        if (!more)
+            job_sleep(1);
+    }
+    return (char *)data;
+}
+
 void web_answer(struct connection *c, const char *request, const char *status, const char *type, uint8_t *block, size_t size) {
     char header[WEB_HEADER], number[21] = { 0 }, *end = add(header, "HTTP/1.1 ");
     end = add(end, status);
@@ -607,6 +630,7 @@ void web_answer_file(struct connection *c, const char *request, const char *type
 }
 
 static void answer(struct connection *c, const char *request) {
+    static char line[LINE_SIZE];
     char name[NAME_ROOM] = FOLDER;
     size_t length = sizeof FOLDER - 1;
     const char *path = request + (starts(request, "head ") || starts(request, "post ") ? 5 : 4);
@@ -614,7 +638,16 @@ static void answer(struct connection *c, const char *request) {
         pc_answer(c, request);
         return;
     }
-    if (*path == '/' && (starts(request, "head ") || starts(request, "get "))) {
+    if (starts(path, "/phone ")) {
+        phone_answer(c, request);
+        return;
+    }
+    if (starts(path, "/rygan ")) {
+        friends_answer(c, request);
+        return;
+    }
+    const int is_form = starts(request, "post ");
+    if (*path == '/' && (is_form || starts(request, "head ") || starts(request, "get "))) {
         for (int code; *path > ' ' && *path != '?' && length < sizeof name - 1; path += code ? 3 : 1)
             name[length++] = (code = byte_in(path)) ? code : *path;  // a blank comes as %20
         if (*path > ' ' && *path != '?')
@@ -623,6 +656,11 @@ static void answer(struct connection *c, const char *request) {
         if (length && name[length - 1] == '/' && length + sizeof "index.html" <= sizeof name)
             add(name + length, "index.html");
     }
+    if (length > sizeof FOLDER && pages_find(name + sizeof FOLDER, line)) {
+        pages_answer(c, request, line);
+        return;
+    }
+    length = is_form ? 0 : length;  // files don't take any
     if (length > sizeof FOLDER - 1 && file_exists(name))
         web_answer_file(c, request, type_of(name), name);
     else if (length && starts(name, FOLDER "/index.html") && !name[sizeof FOLDER "/index.html" - 1])
@@ -640,4 +678,5 @@ static void work(void) {
 
 void website_start(void) {
     job_start(work, NULL);
+    pages_start();
 }

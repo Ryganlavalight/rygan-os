@@ -106,7 +106,8 @@ static int selecting;              // 1 while the pointer selects text in the wi
 static int has_selection;          // 1 if some of the terminal's text is selected, from one of these characters to the other
 static size_t select_from, select_to;  // They're counted from the oldest one that it remembers
 static volatile int wanted_app = -1;  // if something wants this app to come to the front
-static int filer_goes;             // the Files app is only there because the browser wants a file
+static int filer_goes;             // the Files app is only there because a program wants a file
+static uint32_t news_x;            // where the taskbar says who wrote something
 
 static uint32_t smaller(uint32_t a, uint32_t b) {
     return a < b ? a : b;
@@ -231,6 +232,14 @@ static void draw_taskbar(void) {
     char text[9];
     const char *time = clock_time(text);
     write(&taskbar, width - MARGIN - (text + 8 - time) * CHAR_W, 0, time, GREY, SHADE);
+    const char *name = friends_news(), *what = " wrote to you";
+    news_x = width - MARGIN - (sizeof text + 1 + strlen(name) + strlen(what)) * CHAR_W;
+    if (*name) {
+        write(&taskbar, news_x, 0, name, LIT, SHADE);
+        write(&taskbar, news_x + strlen(name) * CHAR_W, 0, what, LIT, SHADE);
+    } else {
+        news_x = width;
+    }
 }
 
 static void draw_menu(void) {
@@ -242,7 +251,7 @@ static void draw_menu(void) {
         fill(&menu, 1, top, menu.width - 2, BAR, paper);
         write(&menu, MARGIN, top, name, ink, paper);
         if (*name >= 'a' && *name <= 'z')  // it looks better with a capital
-            write(&menu, MARGIN, top, (const char[]){ *name + 'A' - 'a', 0 }, ink, paper);
+            write(&menu, MARGIN, top, same(name, AI) ? "AI" : (const char[]){ *name + 'A' - 'a', 0 }, ink, paper);
         const char key[] = { 'A', 'l', 't', '+', app == CHOICES ? '0' : '1' + app, 0 };
         if (app >= 0)
             write(&menu, TAB, top, key, line == chosen ? DARK : DIM, paper);
@@ -292,6 +301,8 @@ static void draw_icon(int number) {
         at += font_char(at, NAME_ROOM, &name[length]);
     if (*name >= 'a' && *name <= 'z')  // it looks better with a capital
         *name += 'A' - 'a';
+    if (length == 2 && !memcmp(name, "Ai", 2))
+        name[1] = 'I';
 
     uint32_t *at = wallpaper.picture + top * width + left;
     for (uint32_t y = 0; y <= 16 * DOT; y++)
@@ -477,6 +488,26 @@ static char read_char(size_t place) {
     return ' ';
 }
 
+size_t desktop_text(char *to, size_t rows) {
+    const struct text *text = &apps[TERMINAL].text;
+    if (terminal != text)
+        return 0;
+    const size_t columns = text->columns, last = text->above + text->row, column = text->column;
+    size_t size = 0;
+    for (size_t row = last < rows ? 0 : last - rows + 1; row <= last; row++) {
+        const size_t end = row < last ? columns : column;  // after the cursor, there's only RYGAN's guess
+        for (size_t i = 0; i < end; i++)
+            to[size++] = read_char(row * columns + i);
+        if (row < last && to[size - 1] != ' ')
+            continue;  // a line that was too long for one row goes on in the next one
+        while (row < last && size && to[size - 1] == ' ')
+            size--;
+        if (row < last)
+            to[size++] = '\n';
+    }
+    return size;
+}
+
 static void copy_selection(void) {
     static char copy[(80 + 1) * ROWS];
     const size_t columns = apps[TERMINAL].text.columns, last = select_from < select_to ? select_to : select_from;
@@ -613,6 +644,15 @@ static int open_app(int number) {
     return TERMINAL;
 }
 
+// Someone clicked on the news that another RYGAN has written. Returns the same as open_app().
+static int open_chat(void) {
+    const int worked = program_run("chat", "");
+    if (worked > 0)
+        return -1;
+    print(worked ? "> " : "To read that, type: install chat\n> ");
+    return TERMINAL;
+}
+
 // Alt and a number bring an app to the front, in the order of the menu, and after those the programs. Settings has the 0. Alt+X
 // closes a window.
 static void press_alt(char key) {
@@ -737,6 +777,8 @@ static void press(void) {
     } else if (is_over(&taskbar)) {
         if (pointer_x < TAB)
             open_menu();
+        else if (pointer_x >= news_x)
+            app = open_chat();
         else
             app = app_at(pointer_x / TAB);
     } else if (under_pointer() < 0) {

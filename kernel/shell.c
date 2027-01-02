@@ -1,7 +1,7 @@
 // The command line: runs the commands that you type.
 #include "kernel.h"
 
-#define WIDE 10  // how much room a command's name gets in lists
+#define WIDE 12  // how much room a command's name gets in lists
 
 static char *words;  // what comes after the command's name
 
@@ -207,11 +207,29 @@ static void run_program(void) {
     if (ends_with(name, ".c"))
         compiler_try(name, words);
     else if (!program_run(name, words))
-        print("There is no program with that name. Type files to see them all.\n");
+        print(NO_PROGRAM);
 }
 
 static void stop(void) {
     program_stop(take_word());
+}
+
+static void background(void) {
+    background_run(words);
+}
+
+static void schedule(void) {
+    const char *when = take_word();
+    background_schedule(when, words);
+}
+
+static void page(void) {
+    const char *name = take_word();
+    pages_command(name, words);
+}
+
+static void phone(void) {
+    phone_command(take_word());
 }
 
 static void compile(void) {
@@ -219,7 +237,15 @@ static void compile(void) {
 }
 
 static void build(void) {
-    compiler_build(take_word());
+    char wish[LINE_SIZE + sizeof "make me "] = "make me ";
+    const char *what = take_word();
+    if (!same(what, "me")) {
+        compiler_build(what);
+        return;
+    }
+    memcpy(wish + strlen(wish), words, strlen(words) + 1);  // like "make me a calculator", and that's something for the AI
+    if (!program_run(AI, wish))
+        print("The app with the AI isn't on the disk any more. To get it back, type: install " AI "\n");
 }
 
 static void install(void) {
@@ -263,6 +289,10 @@ static void pc(void) {
         pc_close();
     else
         pc_open();
+}
+
+static void name(void) {
+    friends_name(words);
 }
 
 static void lookup(void) {
@@ -415,6 +445,7 @@ static void wait_for_the_end(void) {
 }
 
 void reboot(void) {
+    programs_end();
     uefi_leave(0);
     outb(0x64, 0xfe);  // the keyboard controller can also press the reset button
     job_sleep(TICKS_PER_SECOND / 10);
@@ -425,6 +456,7 @@ void reboot(void) {
 // shortcut: without UEFI, this only knows the two places where QEMU puts the power switch. Look it up in the ACPI tables when RYGAN
 // runs on real PCs with a BIOS
 static void shutdown(void) {
+    programs_end();
     uefi_leave(1);
     outw(0x604, 0x2000);
     outw(0xb004, 0x2000);
@@ -486,6 +518,8 @@ static const struct command {
     { "run", "", "pf", run_program, "starts a program or C code in its own window, like: run snake" },
     { "running", "ps", "", programs_print, "shows which programs are running" },
     { "stop", "kill", "p", stop, "ends a program, like: stop snake" },
+    { "background", "", "pfff", background, "starts a program without a window, like: background python log.py" },
+    { "schedule", "crontab", "-pff", schedule, "starts one by itself, like: schedule hour python log.py" },
     { "compile", "cc gcc", "fffff", compile, "turns C code into a program, like: compile hello.c" },
     { "store", "", "", store_print, "lists the programs that you can install" },
     { "install", "", "", install, "gets a program from the store, like: install guess" },
@@ -496,7 +530,10 @@ static const struct command {
     { "browse", "", "", browse, "opens the web browser, like: browse en.wikipedia.org" },
     { "get", "wget curl", "", get, "downloads a file, like: get http://example.com page" },
     { "pc", "", "", pc, "lets your PC send files to RYGAN and get them back, like: pc" },
-    { "network", "ip ifconfig", "", network_print, "shows RYGAN's address and its website" },
+    { "phone", "", "", phone, "opens this terminal on your phone, behind a password" },
+    { "page", "", "-pff", page, "lets a program make a page of your website, like: page hi hello" },
+    { "network", "ip ifconfig", "", network_print, "shows RYGAN's address, its website and other RYGANs" },
+    { "name", "hostname", "", name, "gives this RYGAN a name for the others at home, like: name kitchen" },
     { "ping", "", "", ping, "checks whether a computer answers, like: ping example.com" },
     { "lookup", "nslookup", "", lookup, "finds a computer's address, like: lookup example.com" },
     { .name = "Tools" },

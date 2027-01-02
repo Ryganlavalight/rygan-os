@@ -5,6 +5,7 @@
 
 int main(void) {
     static int16_t samples[2 * SOUND_RATE];
+    draw_dots(0, 0, (const uint32_t[]){ WHITE }, 1, 1);  // does nothing without a window
     for (int i = 0; i < SOUND_RATE; i++)
         samples[2 * i + 1] = 6000 * sin(i * 2 * 3.14159265358979 * 3000 / SOUND_RATE);  // only on the right
     printf("%s\n", play_sound(samples, 0) ? "WRONG, or there's no sound card" : "there is a sound card");

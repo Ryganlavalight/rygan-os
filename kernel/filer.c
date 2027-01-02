@@ -80,7 +80,12 @@ static void go_up(void) {
     enter(outer);
 }
 
-// Tells the program which file someone has chosen, or NULL if it's none. Then that one comes to the front again.
+// Tells the program which file someone has chosen, or NULL if it's none.
+static void tell(int program, const char *name) {
+    (program_is_browser(program) ? browser_gets_file : friends_get_file)(program, name);
+}
+
+// The same, and then that one comes to the front again.
 static int give(const char *name) {
     const int program = asker;
     asker = -1;
@@ -88,7 +93,7 @@ static int give(const char *name) {
     if (program == FOR_SETTINGS)
         settings_get_file(name);
     else
-        browser_gets_file(program, name);
+        tell(program, name);
     return FILER_PROGRAM + program;
 }
 
@@ -334,7 +339,7 @@ void filer_show(void) {
         put(0, last, problem ? problem : message, WHITE);
     } else if (asker >= 0) {
         put(0, last - 1, asker == FOR_SETTINGS ? "It can be a JPEG, PNG, GIF or WebP picture. Esc stops."
-            : "The website only gets the file that you choose. Esc stops.", DIM);
+            : "Only the file that you choose gets sent. Esc stops.", DIM);
         put(0, last, !*chosen ? "Click on a file." : ends_with(chosen, "/") || same(chosen, "..") ? "Click on it again to open it."
             : "Click on it again to choose it.", DIM);
     } else {
@@ -343,14 +348,15 @@ void filer_show(void) {
 }
 
 void filer_ask(int program) {
-    if (program >= 0 && asker >= 0 && asker != FOR_SETTINGS)
-        browser_gets_file(asker, NULL);  // someone else wants one now
+    const int before = asker;
     asks = NOTHING;
     message = "";
     asker = program;
     changed = 1;
+    if (before >= 0 && before != FOR_SETTINGS && before != program)  // only one can wait for a file at a time
+        tell(before, NULL);
 }
 
 const char *filer_title(void) {
-    return asker == FOR_SETTINGS ? "Choose a picture" : asker >= 0 ? "Choose a file for the browser" : "Files";
+    return asker == FOR_SETTINGS ? "Choose a picture" : asker >= 0 ? "Choose a file" : "Files";
 }

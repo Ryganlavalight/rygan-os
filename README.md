@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. What comes next is in [RYGAN OS plan 2.0](https://claude.ai/artifact/MQpmmAwdt7rsURfH6325MA), and [the first plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL) tells how RYGAN got to 4.0.
 
-**Where we are:** RYGAN 4.2. It runs in a VM, and also [on a real PC](#start-it-on-a-real-pc), from a USB stick. It starts with its own bootloaders, and shows its desktop. It builds all of itself, so you can [change RYGAN on RYGAN](#change-rygan-on-rygan), and then it [makes its own CD](#make-your-own-cd). It [gets its next version](#get-the-next-version) over the internet. It has a web browser of its own that shows websites the way they're meant to look, runs their JavaScript and logs in to them, also to your server's GUI, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. The icons on the desktop open the terminal, your files, the editor, the browser, the system monitor and your programs with a double-click. **Apps**, at the bottom left, has all of them, too. Drag a window by its bar, and close it with **[X]**.
+**Where we are:** RYGAN 4.2. It runs in a VM, and also [on a real PC](#start-it-on-a-real-pc), from a USB stick. It starts with its own bootloaders, and shows its desktop. It builds all of itself, so you can [change RYGAN on RYGAN](#change-rygan-on-rygan), and then it [makes its own CD](#make-your-own-cd). It [gets its next version](#get-the-next-version) over the internet. It has a web browser of its own that shows websites the way they're meant to look, runs their JavaScript and logs in to them, also to your server's GUI, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. The icons on the desktop open the terminal, your files, the editor, the browser, the system monitor, the [settings](#make-it-yours) and your programs with a double-click. **Apps**, at the bottom left, has all of them, too. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -32,7 +32,7 @@ explorer.exe .
 
 ## Write a program on the PC
 
-Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a short example, and `programs/rygan.h` has everything a program can ask RYGAN for. Its first line says what it does, for the store. Two of the programs, snake and oops, are also on the ISO, and RYGAN copies them to a new disk.
+Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a short example, and `programs/rygan.h` has everything a program can ask RYGAN for. Its first line says what it does, for the store. Three of the programs, snake, oops and ai, are also on the ISO, and RYGAN copies them to a new disk.
 
 RYGAN also runs programs that weren't made for it, as long as they only need a C library and the command line. Build them for Linux with `musl-gcc -static -no-pie`. They can also fill their window and use every key, like the editor nano does, or draw and play sound like Doom, which `doom/doom.c` connects to RYGAN. RYGAN's own browser, in `browser/`, is a program like that. The rules for `lua`, `python`, `adventure`, `nano` and `doom` in the `Makefile` are more examples, and `kernel/linux.c` says what's still missing: folders, threads and programs that start others.
 
@@ -110,10 +110,22 @@ These keys work everywhere:
 | Ctrl+A | Select everything |
 | Ctrl+C, Ctrl+V | Copy what's selected, and paste it |
 | Alt+1 to Alt+5 | Open an app from the menu, or bring it to the front |
+| Alt+0 | Open **Settings** |
 | Alt+6 to Alt+9 | Bring a program to the front |
 | Alt+X | Close the window |
 
 In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all shortcuts. Alt+Tab, Alt+F4 and Ctrl+W are missing because your own PC keeps those for itself.
+
+## Make it yours
+
+**Settings** changes how RYGAN looks, and its clock. Click on what you want, or use Tab, the arrow keys and Enter. RYGAN remembers all of it.
+
+- **Your own picture as the background:** get a picture onto RYGAN first, [from your PC](#send-code-and-files-from-your-pc) or with the browser. Then click on **Your own picture...**, and click twice on it in the list. It can be a JPEG, PNG, GIF or WebP file. iPhones often take photos as HEIC, and RYGAN can't read those, so turn them into JPEG before.
+- The picture fills the screen, and what doesn't fit is cut off at the edges. RYGAN keeps a copy in the size of your screen, in the file `settings/background`. So you can delete the picture, and the background stays. **RYGAN's name** brings back the usual one.
+- **Colors:** one is for the desktop, with RYGAN's name and the icons. The other one is for the window at the front, the taskbar and the menu.
+- **Time zone:** click on the line with your time. `timezone` in the terminal does the same, and also takes what isn't in the list, like `timezone +5:45`.
+
+A picture can be broken on purpose, to get at the computer that opens it. So the browser's program reads it, without a window and walled off from everything else, and the kernel only gets the finished dots.
 
 ## Use your files
 
@@ -131,11 +143,38 @@ In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all
 ## Run programs
 
 - **Apps** shows all programs that are on the disk, also those that you wrote. In the terminal, `run snake` opens one, and `snake` alone does, too. Up to 4 can run at once. **[X]** ends a program. Esc does too, or Ctrl+C for programs like Lua that may need Esc themselves. Programs that fill their window, like nano, say which key ends them.
-- **Play:** the store has `doom`, `snake`, `blocks`, `2048`, `guess` and `adventure`. The adventure keeps your game if you give it a name, like `run adventure -a mygame`. The same line goes on with it later.
+- **Play:** the store has `doom`, `snake`, `blocks`, `2048`, `guess` and `adventure`, and [`chat`](#talk-to-other-rygans) has a game for two RYGANs. The adventure keeps your game if you give it a name, like `run adventure -a mygame`. The same line goes on with it later.
 - **Doom:** `install doom`, then `run doom`. The arrow keys walk and turn, Ctrl shoots, the space bar opens doors, Shift runs, `,` and `.` go sideways, 1 to 7 choose a weapon and Tab shows the map. Esc opens the menu, where you save and load your game and change how loud it is. The levels are those of [Freedoom](https://freedoom.github.io), because everyone may pass them on. If you have the game from 1993, copy its file to RYGAN and type `run doom doom.wad`.
 - **Write your own:** `install python`, then make a file like `hello.py` in the Files app and type `print("Hello, I'm", 6 * 7)` in the editor. `run python hello.py` runs it. `run python` alone lets you try things line by line. `js` for JavaScript and `lua` work the same way. The Python is a small one, [MicroPython](https://docs.micropython.org/en/latest/), so it doesn't have all the modules of the big one.
 - **Use the editor of most Linux PCs:** `install nano`, and then `nano hello` opens the file `hello` or starts a new one. Ctrl+O and Enter save it, and Ctrl+X closes nano. At the bottom, you see more keys. There, `^` means Ctrl, and `M-` means Alt, or Esc before the key. Ctrl+Shift+V pastes. In Proxmox's console, Ctrl+W closes your browser's tab, so search with Ctrl+Q there. Save before you close the window with **[X]** or Alt+X, because nano doesn't notice that and can't ask you.
 - A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others, except for what it keeps in a folder of its own, like `saves/lua`. Doom's saved games are in `saves/doom`. A name that you type in its window counts, too, like when nano asks you where to save.
+
+## Run programs without a window
+
+`background python log.py diary` starts a program without a window, and the terminal goes on right away. Nobody can type into it. What it prints goes into a file in the folder `output`, and RYGAN says which one.
+
+`schedule` starts programs by itself, as long as RYGAN is running:
+
+| You type | When it starts |
+| --- | --- |
+| `schedule hour python log.py diary` | At the start of every hour |
+| `schedule 10min python log.py diary` | Every 10 minutes |
+| `schedule 7:30pm python log.py diary` | Every day at that time |
+| `schedule start python log.py diary` | Each time that RYGAN starts |
+
+- To try it, put these three lines into the file `log.py`. They write the time into the file that you name behind it:
+
+  ```python
+  import sys, time
+  with open(sys.argv[1], "a") as file:
+      file.write("It's %02d:%02d\n" % time.localtime()[3:5])
+  ```
+
+- `schedule` alone lists them with their numbers, and `schedule remove 2` takes out number 2. The list is in the file `settings/schedule`.
+- `running` shows these programs, too, and `stop python` ends one. Up to 11 can run like this at once, next to the 4 with a window.
+- If a program is still running when its time comes again, RYGAN lets it finish and doesn't start a second one.
+- The file in `output` has what the program printed the last time, and RYGAN saves it every 10 seconds while the program runs. If it's more than 1 MB, the oldest part goes.
+- The times are those of RYGAN's clock. So set your time zone first, with `timezone`.
 
 ## Send code and files from your PC
 
@@ -205,6 +244,36 @@ int main(void) {
 - The file `rygan.h` has the rest. On RYGAN, it's in the compiler's folder, like `rygan/4.2/compiler/include/rygan.h`. If you use other `#include` lines, that one has to be the last.
 - [A calculator](compiler/calculator.c) is a bigger example. `programs/` has the games from the store. They work without the C library, so they are much smaller.
 - To take an app out of the menu, delete its program in the Files app.
+
+## Ask the AI, and let it write apps
+
+The app **AI** answers questions, explains errors and writes apps for you. The AI itself runs on your own server, in the free program [Ollama](https://ollama.com). RYGAN only lets this app reach computers at your home, so what you type stays there.
+
+Set up your server once. In Proxmox, a container or a VM of its own with Ubuntu or Debian is a good place, with 4 CPU cores or more, 10 GB of memory and 20 GB of disk. In its console, as root:
+
+```bash
+apt update && apt install -y curl zstd
+curl -fsSL https://ollama.com/install.sh | sh
+mkdir -p /etc/systemd/system/ollama.service.d
+printf '[Service]\nEnvironment="OLLAMA_HOST=0.0.0.0"\n' > /etc/systemd/system/ollama.service.d/home.conf
+systemctl daemon-reload && systemctl restart ollama
+ollama pull qwen2.5-coder:7b
+hostname -I
+```
+
+The two lines in the middle let other computers in your home talk to Ollama. It has no password, so everyone on your network can use it then. Don't open its port to the internet. `ollama pull` gets an AI model, and the last line shows the server's address.
+
+Then open **AI** on RYGAN and type that address, like `192.168.1.50`. RYGAN remembers it.
+
+- **Ask:** type a question and press Enter. In the terminal, `ai why is the sky blue` does the same. The AI remembers what you said before, until you click on **New chat**.
+- **Make an app:** type `make me a tip calculator`, in the app or in the terminal. The AI writes the code, and RYGAN's compiler makes a program from it. If there's a mistake in it, or if it crashes right away, the AI tries again, up to 5 times. Then the app opens in a window of its own. It's in **Apps** from then on, and its code is in a file like `tip-calculator.c`. It never takes the place of a file or a program that you have already.
+- **Change it:** `make the buttons blue`, `change the title` or `fix it` is about the app that the AI made last, with what you've changed in its code yourself.
+- **Explain an error:** if your C code has a mistake, or a program has crashed, click on **Explain error**, or type `ai explain` in the terminal. The AI gets the code around the mistake, too.
+- **Take another model:** a click on the green name takes the next one that your server has. Bigger models write better apps, but they need more memory and take longer. `qwen2.5-coder:7b` is made for code. It's a download of 4.7 GB and needs about 7 GB of memory. With less, `qwen2.5-coder:3b` is the smaller one. Without a graphics card, an app can take several minutes.
+- Ctrl+C copies the last answer. **Stop** ends one that takes too long. To use another server, type `server` and its address.
+- The AI can be wrong. What it writes runs like any other program, so it can't get at your files.
+
+`test-ai.sh` tries all of this with a stand-in for Ollama.
 
 ## Change RYGAN on RYGAN
 
@@ -278,9 +347,52 @@ RYGAN gets its address from your router. Type `network` to see it.
 - **Use the store:** `store` lists its programs, `install guess` gets one, and `run guess` starts it. `update` gets the newest version of those you have, and [of RYGAN itself](#get-the-next-version). `remove guess` deletes one. The store is the public repository [rygan-apps](https://github.com/Ryganlavalight/rygan-apps). To put in what's new, run `make store`, copy everything from `build/store` there, delete the RYGAN from before and push it to `main`. GitHub can take 5 minutes to pass it on.
 - **Make a store of your own:** put the files from `build/store` on any website, and type `write store-address http://192.168.1.10:8000/` with its address. `delete store-address` goes back to the usual one.
 - **Install a program from anywhere else:** `install http://192.168.1.10:8000/snake` downloads it. If the store has another program with that name, `update` replaces it. Only install programs from people you trust. RYGAN keeps them away from the files that you don't name, but only https protects them on their way to you.
-- **Show a website:** open RYGAN's address in a browser. To put your own page there, make a folder `web` with a file `index.html` in it, and open that in the editor. Or save it from your PC with the name `web/index.html`. Everyone on your network can see the files in `web`, and no others.
+- **Show a website:** open RYGAN's address in a browser. To put your own page there, make a folder `web` with a file `index.html` in it, and open that in the editor. Or save it from your PC with the name `web/index.html`. Everyone on your network can see the files in `web`, and no others. A page can also [come from a program](#let-your-website-run-programs).
+
+### Let your website run programs
+
+A program can make a page of your website, each time that someone opens it. The store has one: a guest book.
+
+1. Type `install guestbook`.
+2. Type `page guestbook guestbook guests`. The first word is the page's name, then comes the program, and then its file for the entries.
+3. Open the address that RYGAN shows, on your phone or PC in the same network, and sign. What everyone wrote is also in the file `guests`.
+
+- Your own program only has to print the page. What someone typed into a form, or what's behind a `?` in the address, comes in as if it was typed, like `name=Ann&text=Hi`. This one, in the file `hello.py`, is a page after `page hello python hello.py`:
+
+  ```python
+  import time
+  print("<h1>Hello!</h1> It's %02d:%02d on RYGAN." % time.localtime()[3:5])
+  ```
+
+- If what it prints starts with `<`, it's a web page, and else it's plain text.
+- Someone else's words can be a part of a web page, or a script. So change each `<` in them to `&lt;` before you print them, as `programs/guestbook.c` does.
+- `page` alone lists the pages, and `page remove hello` takes one off.
+- These programs run one after the other, and RYGAN ends one that takes longer than 10 seconds. Someone can send up to 64 KB.
+
+### Use the terminal on your phone
+
+1. Type `phone` in RYGAN's terminal, and choose a password with at least 8 characters.
+2. Open the address that it shows on your phone, which has to be in the same network, and type the password.
+
+- The page shows the same terminal as RYGAN's own screen. **Stop** stops a command, like Esc. Letters like é are missing there, and programs that open a window only show it on RYGAN's own screen.
+- It stays open, also after a restart. `phone off` closes it, and `phone new` is for another password. Both also lock out whoever is in there.
+- After 10 wrong passwords, everyone has to wait for a minute.
+- Whoever knows the password can do everything on RYGAN, and what you type isn't encrypted. So only use it at home, take a password that you don't use anywhere else, and never make it reachable from the internet.
 
 The encryption is the one part of the kernel that isn't ours: it's [BearSSL](https://bearssl.org), because home-made encryption is rarely safe. `kernel/roots.h` lists the authorities that vouch for websites. The top of `roots.py` says how to renew it, about once a year.
+
+## Talk to other RYGANs
+
+RYGANs in the same home find each other by themselves, like two VMs on your Proxmox. `network` lists the others, and `name kitchen` gives the one that you're at a name.
+
+Type `install chat` on both, and open **Chat** from **Apps**. Click on another RYGAN at the left, type something and press Enter.
+
+- **Send a file:** click on **Send a file**, and then twice on the file. The other RYGAN shows its name and a button to get it. It goes into the folder `downloads` there, and never over another file.
+- **Play four in a row:** click on **Play**. The other one begins. Click on a column to drop a piece in there. Whoever has four next to each other first, in any direction, wins.
+- **Without the mouse:** the Up and Down keys pick a RYGAN, and `/send`, `/get` and `/play` do the same as the buttons. In the game, Left and Right pick a column, and Tab drops a piece.
+- If Chat isn't open when someone writes, the taskbar says who it was, and a click on that opens it. RYGAN remembers the last 200 messages until it restarts.
+- What you send isn't encrypted, so don't use it in a public network. Only computers in the same network can write to you, and nobody can put a file on your disk before you click.
+- Your own programs can talk to other RYGANs, too. `programs/calls.h` says how, and `programs/chat.c` is an example.
 
 ## How RYGAN starts
 
