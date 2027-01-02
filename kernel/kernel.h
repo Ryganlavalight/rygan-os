@@ -25,6 +25,15 @@ struct connection;               // see tcp.c below
 struct program;                  // see program.h
 struct secure;                   // see secure.c below
 
+// ai.c: for the app with the AI, which is the program AI
+#define AI "ai"
+struct ai_made;
+void ai_start(void);             // puts the app on disks from before there was one
+void ai_problem(const char *file, size_t line, const char *what);  // remembers what went wrong, so that the AI can explain it. The line
+                                 // is 0 if nobody knows it, and the file may be empty
+void ai_crash(const char *program, const char *what);  // the same for a program. Its code may be on the disk
+uint64_t ai_asks(struct program *p, int number, uint64_t what, uint64_t a, uint64_t b, uint64_t c);
+
 // calc.c
 void calc_print(const char *question);  // the answer to something like 3 * (4 + 5.5)
 
@@ -50,6 +59,8 @@ void clock_setting(char text[CLOCK_SETTING], int is_browser);  // the time zone,
 // compiler.c
 void compiler_run(const char *files);  // turns C code into a program
 void compiler_try(const char *file, const char *typed);  // and starts it, too. If there's a mistake, the editor shows it
+int compiler_make(const char *file, struct ai_made *made);  // the same for the AI. Returns what ASK_MAKE does
+extern volatile int compiler_is_quiet;  // what it prints is only for the AI
 void compiler_says(char c);      // for everything that the compiler prints
 int compiler_may_write(const char *name);  // whether it may put this file into the folder with your own RYGAN
 #define CODES "code/"            // the folder with your own copy of RYGAN's code. Each version has a folder in there, too
@@ -263,7 +274,7 @@ void print_numbers(uint16_t maker, uint16_t product);  // those that every devic
 
 // programs.c
 #define PROGRAM_ENDING " (program)"  // of the names of their files
-void programs_start(void);       // copies the programs from the ISO to a new disk
+void programs_start(const char *only);  // copies the programs from the ISO to a new disk, or only this one if it isn't NULL
 const char *program_save(const char *file, const char *data, size_t size);  // like file_save()
 #define PROGRAMS 4               // how many can run at the same time
 int program_run(const char *name, const char *typed);  // starts it, in a window of its own. Returns 0 if there is none, and -1
@@ -432,6 +443,7 @@ struct fetch {                   // something that RYGAN gets from the web
     size_t out_size;
     size_t dots;                 // for commands: the terminal shows one for each MB, and this is the next one. Otherwise 0
     char file[NAME_ROOM];        // its name on the disk, if it goes there and not to the browser
+    int only_home;               // it mustn't come from the internet
     int is_plain;                // the website mustn't compress it, because only the browser can read that
 };
 int web_fetch(struct fetch *f);  // 0 if there was a problem

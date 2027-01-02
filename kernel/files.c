@@ -285,7 +285,7 @@ static int use_memory(void) {
     disk_in_memory(start);
     is_in_memory = !open();
     if (is_in_memory)
-        programs_start();
+        programs_start(NULL);
     return is_in_memory;
 }
 
@@ -301,7 +301,7 @@ void files_start(void) {
     print(" MB, ");
     const char *problem = open();
     if (!problem && is_new)
-        programs_start();
+        programs_start(NULL);
     if (!problem && !files)
         problem = "but it failed";
     int count = 0;

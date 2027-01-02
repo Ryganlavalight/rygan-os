@@ -214,7 +214,15 @@ static void compile(void) {
 }
 
 static void build(void) {
-    compiler_build(take_word());
+    char wish[LINE_SIZE + sizeof "make me "] = "make me ";
+    const char *what = take_word();
+    if (!same(what, "me")) {
+        compiler_build(what);
+        return;
+    }
+    memcpy(wish + strlen(wish), words, strlen(words) + 1);  // like "make me a calculator", and that's something for the AI
+    if (!program_run(AI, wish))
+        print("The app with the AI isn't on the disk any more. To get it back, type: install " AI "\n");
 }
 
 static void install(void) {

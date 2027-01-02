@@ -301,7 +301,8 @@ static int64_t write(struct program *p, uint64_t number, uint64_t from, size_t s
         return EFAULT;
     if (file && file == p->files) {
         for (size_t i = 0; i < size; i++) {
-            console_print(p, ((const char *)from)[i]);
+            if (!p->is_compiler || !compiler_is_quiet)
+                console_print(p, ((const char *)from)[i]);
             if (p->is_compiler)
                 compiler_says(((const char *)from)[i]);
             program_check(p);
