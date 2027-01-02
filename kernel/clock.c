@@ -203,6 +203,26 @@ const char *clock_zone(size_t number) {
     return number < ZONES ? zones[number].name : NULL;
 }
 
+int clock_is_zone(size_t number) {
+    return here == &zones[number];
+}
+
+const char *clock_zone_time(size_t number, char text[9]) {
+    return write_time(text, now_in(&zones[number]));
+}
+
+static const char *save_zone(void) {
+    char line[sizeof here->name + 1];
+    memcpy(line, here->name, sizeof here->name);
+    line[strlen(line)] = '\n';
+    return file_save(ZONE_FILE, line, strlen(here->name) + 1);
+}
+
+const char *clock_use_zone(size_t number) {
+    here = &zones[number];
+    return save_zone();
+}
+
 void clock_start(void) {
     char name[SECTOR + 1] = "";
     size_t size, length = 0;
@@ -249,7 +269,7 @@ static void print_zones(void) {
 }
 
 void clock_set_zone(const char *name) {
-    char line[sizeof here->name + 1], text[9];
+    char text[9];
     if (!*name) {
         print_zones();
         return;
@@ -261,9 +281,7 @@ void clock_set_zone(const char *name) {
     print("It's ");
     print(clock_time(text));
     print(" here now.\n");
-    memcpy(line, here->name, sizeof here->name);
-    line[strlen(line)] = '\n';
-    const char *problem = file_save(ZONE_FILE, line, strlen(here->name) + 1);
+    const char *problem = save_zone();
     if (problem) {
         print("RYGAN can't remember that. ");
         print(problem);

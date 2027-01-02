@@ -3,7 +3,6 @@
 #include "font.h"
 #include "kernel.h"
 
-#define PANEL  0x0b140b       // the wallpaper's dark dots
 #define SHADE  0x222222       // the taskbar
 #define BAR    24             // how high the taskbar, the windows' bars and the lines of the menu are, in pixels
 #define MARGIN 8              // the space around the text in most windows
@@ -50,14 +49,15 @@ struct window {
     uint32_t *picture;             // what's in it, even where another window covers it
 };
 
-enum { TERMINAL, FILER, EDITOR, BROWSER, MONITOR, LINUX_WINDOW, APPS, WINDOWS = APPS + PROGRAMS };  // programs come after the apps
+enum { TERMINAL, FILER, EDITOR, BROWSER, MONITOR, CHOICES, LINUX_WINDOW, APPS, WINDOWS = APPS + PROGRAMS };  // programs come after the apps
 static struct window apps[WINDOWS] = {
     { .name = "Terminal", .text = { .columns = 80, .rows = 25, .cursor = 1 } },
     { .name = "Files", .text = { .columns = 64, .rows = 20 } },
     { .name = "Editor", .text = { .columns = 70, .rows = 26, .cursor = 1 } },
     { .name = "Browser" },         // this only stands for it in the menu, because it's a program
     { .name = "System monitor", .text = { .columns = 39, .rows = 7 } },
-    { .name = "Linux" },           // the same goes for this one
+    { .name = "Settings", .text = { .columns = 64, .rows = 20 } },
+    { .name = "Linux" },           // like the browser
 };
 static int open[WINDOWS], count;   // the apps that are open, from the back to the front
 static volatile uint64_t is_new[PROGRAMS];  // since when a program has a window that isn't open yet, or 0
@@ -74,22 +74,30 @@ static int marked = -1;            // the icon that someone clicked on, or -1
 // The icons of the apps, next to each other. Those of programs show the first letter of their name.
 static const char icons[16][APPS * 17] = {
     "                |                |                |                |                |                ",
-    " XXXXXXXXXXXXXX |                |  XXXXXXXX      |     XXXXXX     |            XX  |      XXXX      ",
-    " X            X |  XXXXX         |  X      XX     |   XX  XX  XX   |            XX  |     XXXXXX     ",
-    " XXXXXXXXXXXXXX |  X    X        |  X      X X    |  X   X  X   X  |            XX  |     X XX X     ",
-    " X            X |  X     XXXXXX  |  X      XXXX   |  X  X    X  X  |        XX  XX  |     XXXXXX     ",
-    " X XX         X |  X          X  |  X         X   | XXXXXXXXXXXXXX |        XX  XX  |     XX  XX     ",
-    " X  XX        X |  XXXXXXXXXXXX  |  X XXXXXXX X   | X   X    X   X |        XX  XX  |    XXXXXXXX    ",
-    " X   XX       X |  X          X  |  X         X   | X   X    X   X |    XX  XX  XX  |   XXX    XXX   ",
-    " X  XX        X |  X          X  |  X XXXXXXX X   | X   X    X   X |    XX  XX  XX  |  XXX      XXX  ",
-    " X XX   XXXX  X |  X          X  |  X         X   | X   X    X   X | XX XX  XX  XX  |  XX        XX  ",
-    " X            X |  X          X  |  X XXXXX   X   | XXXXXXXXXXXXXX | XX XX  XX  XX  | XXX        XXX ",
-    " X            X |  X          X  |  X         X   |  X  X    X  X  | XX XX  XX  XX  | XXX        XXX ",
-    " X            X |  XXXXXXXXXXXX  |  X         X   |  X   X  X   X  | XX XX  XX  XX  |  XXX      XXX  ",
-    " XXXXXXXXXXXXXX |                |  XXXXXXXXXXX   |   XX  XX  XX   | XXXXXXXXXXXXXX | XXXXX    XXXXX ",
-    "                |                |                |     XXXXXX     |                |  XXXXX  XXXXX  ",
+    " XXXXXXXXXXXXXX |                |  XXXXXXXX      |     XXXXXX     |            XX  |       XX       |      XXXX      ",
+    " X            X |  XXXXX         |  X      XX     |   XX  XX  XX   |            XX  |   X   XX   X   |     XXXXXX     ",
+    " XXXXXXXXXXXXXX |  X    X        |  X      X X    |  X   X  X   X  |            XX  |  XXX XXXX XXX  |     X XX X     ",
+    " X            X |  X     XXXXXX  |  X      XXXX   |  X  X    X  X  |        XX  XX  |   XXXXXXXXXX   |     XXXXXX     ",
+    " X XX         X |  X          X  |  X         X   | XXXXXXXXXXXXXX |        XX  XX  |    XXX  XXX    |     XX  XX     ",
+    " X  XX        X |  XXXXXXXXXXXX  |  X XXXXXXX X   | X   X    X   X |        XX  XX  |   XXX    XXX   |    XXXXXXXX    ",
+    " X   XX       X |  X          X  |  X         X   | X   X    X   X |    XX  XX  XX  | XXXX      XXXX |   XXX    XXX   ",
+    " X  XX        X |  X          X  |  X XXXXXXX X   | X   X    X   X |    XX  XX  XX  | XXXX      XXXX |  XXX      XXX  ",
+    " X XX   XXXX  X |  X          X  |  X         X   | X   X    X   X | XX XX  XX  XX  |   XXX    XXX   |  XX        XX  ",
+    " X            X |  X          X  |  X XXXXX   X   | XXXXXXXXXXXXXX | XX XX  XX  XX  |    XXX  XXX    | XXX        XXX ",
+    " X            X |  X          X  |  X         X   |  X  X    X  X  | XX XX  XX  XX  |   XXXXXXXXXX   | XXX        XXX ",
+    " X            X |  XXXXXXXXXXXX  |  X         X   |  X   X  X   X  | XX XX  XX  XX  |  XXX XXXX XXX  |  XXX      XXX  ",
+    " XXXXXXXXXXXXXX |                |  XXXXXXXXXXX   |   XX  XX  XX   | XXXXXXXXXXXXXX |   X   XX   X   | XXXXX    XXXXX ",
+    "                |                |                |     XXXXXX     |                |       XX       |  XXXXX  XXXXX  ",
     "                |                |                |                |                |                ",
 };
+
+static struct look look = { 0x0b140b, GREEN, LIT };
+static uint32_t front_color = GREY;  // of the window at the front, and of what's picked in the menu and on the taskbar
+static uint32_t *background;       // someone's own picture, or NULL
+static uint32_t *volatile next_background;  // they come from other jobs, so this waits until the desktop has time
+static struct look next_look;
+static uint32_t next_front;
+static volatile int has_news;      // there is a next one: 1 for the background, 2 for the colors, or both
 
 static uint32_t *picture;          // what belongs on the screen
 static uint32_t width, height;
@@ -100,7 +108,8 @@ static int selecting;              // 1 while the pointer selects text in the wi
 static int has_selection;          // 1 if some of the terminal's text is selected, from one of these characters to the other
 static size_t select_from, select_to;  // They're counted from the oldest one that it remembers
 static volatile int wanted_app = -1;  // if something wants this app to come to the front
-static int filer_goes;             // the Files app is only there because the browser wants a file
+static int filer_goes;             // the Files app is only there because a program wants a file
+static uint32_t news_x;            // where the taskbar says who wrote something
 
 static uint32_t smaller(uint32_t a, uint32_t b) {
     return a < b ? a : b;
@@ -182,14 +191,14 @@ static void write(struct window *window, uint32_t x, uint32_t top, const char *t
 
 // The window at the front has a brighter frame than the others.
 static void draw_frame(struct window *window, int front) {
-    uint32_t ink = front ? BLACK : GREY, paper = front ? GREY : DARK;
+    uint32_t ink = front ? BLACK : GREY, paper = front ? front_color : DARK;
     fill(window, 0, 0, window->width, BAR, paper);
     if (window->margin) {
         fill(window, 0, BAR, 1, window->height - BAR, paper);
         fill(window, window->width - 1, BAR, 1, window->height - BAR, paper);
         fill(window, 0, window->height - 1, window->width, 1, paper);
     }
-    write(window, MARGIN, 0, window == &apps[FILER] && filer_is_asked() ? "Choose a file for the browser" : window->name, ink, paper);
+    write(window, MARGIN, 0, window == &apps[FILER] ? filer_title() : window->name, ink, paper);
     if (window == &apps[EDITOR])
         write(window, MARGIN + 7 * CHAR_W, 0, editor_name(), ink, paper);
     if (window->columns)
@@ -213,8 +222,8 @@ static void draw_button(uint32_t place, const char *name, char number, int lit) 
         start[i] = *name++;
     if ((place + 1) * TAB > width)
         return;
-    fill(&taskbar, place * TAB, 0, TAB, BAR, lit ? GREY : SHADE);
-    write(&taskbar, place * TAB + MARGIN, 0, start, lit ? BLACK : GREY, lit ? GREY : SHADE);
+    fill(&taskbar, place * TAB, 0, TAB, BAR, lit ? front_color : SHADE);
+    write(&taskbar, place * TAB + MARGIN, 0, start, lit ? BLACK : GREY, lit ? front_color : SHADE);
 }
 
 static void draw_taskbar(void) {
@@ -225,25 +234,33 @@ static void draw_taskbar(void) {
     char text[9];
     const char *time = clock_time(text);
     write(&taskbar, width - MARGIN - (text + 8 - time) * CHAR_W, 0, time, GREY, SHADE);
+    const char *name = friends_news(), *what = " wrote to you";
+    news_x = width - MARGIN - (sizeof text + 1 + strlen(name) + strlen(what)) * CHAR_W;
+    if (*name) {
+        write(&taskbar, news_x, 0, name, LIT, SHADE);
+        write(&taskbar, news_x + strlen(name) * CHAR_W, 0, what, LIT, SHADE);
+    } else {
+        news_x = width;
+    }
 }
 
 static void draw_menu(void) {
-    fill(&menu, 0, 0, menu.width, menu.height, GREY);
+    fill(&menu, 0, 0, menu.width, menu.height, front_color);
     for (int line = 0; line < in_menu + APPS; line++) {
         const int app = line - in_menu;
-        const uint32_t top = 1 + line * BAR, ink = line == chosen ? BLACK : GREY, paper = line == chosen ? GREY : BLACK;
+        const uint32_t top = 1 + line * BAR, ink = line == chosen ? BLACK : GREY, paper = line == chosen ? front_color : BLACK;
         const char *name = app < 0 ? listed[line].name : apps[app].name;
         fill(&menu, 1, top, menu.width - 2, BAR, paper);
         write(&menu, MARGIN, top, name, ink, paper);
         if (*name >= 'a' && *name <= 'z')  // it looks better with a capital
-            write(&menu, MARGIN, top, (const char[]){ *name + 'A' - 'a', 0 }, ink, paper);
-        const char key[] = { 'A', 'l', 't', '+', '1' + app, 0 };
+            write(&menu, MARGIN, top, same(name, AI) ? "AI" : (const char[]){ *name + 'A' - 'a', 0 }, ink, paper);
+        const char key[] = { 'A', 'l', 't', '+', app == CHOICES ? '0' : '1' + app, 0 };
         if (app >= 0 && app < LINUX_WINDOW)
             write(&menu, TAB, top, key, line == chosen ? DARK : DIM, paper);
     }
     if (in_menu)
         fill(&menu, 1, 1 + in_menu * BAR, menu.width - 2, 1, DARK);
-    fill(&menu, menu.width - 1, 0, 1, menu.height, GREY);  // once more, because of long names
+    fill(&menu, menu.width - 1, 0, 1, menu.height, front_color);  // once more, because of long names
 }
 
 // A panel of dots, 64 of them next to each other. Those that make up the name are lit.
@@ -252,7 +269,11 @@ static uint32_t dot(uint32_t x, uint32_t y) {
     if (x % size < 2 || y % size < 2)
         return BLACK;
     // A letter is 8 dots wide, and every ninth column stays dark.
-    return column < 45 && row < 16 && font[(uint8_t)"RYGAN"[column / 9]][row] & (0x80 >> column % 9) ? GREEN : PANEL;
+    return column < 45 && row < 16 && font[(uint8_t)"RYGAN"[column / 9]][row] & (0x80 >> column % 9) ? look.name : look.panel;
+}
+
+static uint32_t behind(uint32_t x, uint32_t y) {  // the icons
+    return background ? background[y * width + x] : dot(x, y);
 }
 
 static int icon_rows(void) {
@@ -272,7 +293,7 @@ static void draw_icon(int number) {
     const uint32_t left = number / icon_rows() * ICON, top = MARGIN + number % icon_rows() * ICON_HIGH;
     for (uint32_t y = top; number >= 0 && y < top + ICON_HIGH; y++)
         for (uint32_t x = left; x < left + ICON; x++)
-            wallpaper.picture[y * width + x] = dot(x, y);
+            wallpaper.picture[y * width + x] = behind(x, y);
     if (number < 0 || number >= icon_count())
         return;
 
@@ -282,14 +303,16 @@ static void draw_icon(int number) {
         at += font_char(at, NAME_ROOM, &name[length]);
     if (*name >= 'a' && *name <= 'z')  // it looks better with a capital
         *name += 'A' - 'a';
+    if (length == 2 && !memcmp(name, "Ai", 2))
+        name[1] = 'I';
 
     uint32_t *at = wallpaper.picture + top * width + left;
     for (uint32_t y = 0; y <= 16 * DOT; y++)
         for (uint32_t x = 0; x <= 16 * DOT; x++) {
-            const uint32_t row = y / DOT, column = x / DOT, color = number == marked ? DARK : PANEL;
+            const uint32_t row = y / DOT, column = x / DOT, color = number == marked ? DARK : look.panel;
             const int is_dot = x % DOT && y % DOT, is_lit = is_dot && (number < APPS ? icons[row][number * 17 + column] == 'X'
                 : column - 4 < CHAR_W && font[(uint8_t)*name][row] & (0x80 >> (column - 4)));
-            at[y * width + (ICON - 16 * DOT) / 2 + x] = is_lit ? LIT : is_dot ? color : BLACK;
+            at[y * width + (ICON - 16 * DOT) / 2 + x] = is_lit ? look.lit : is_dot ? color : BLACK;
         }
 
     // A name that's too long for one line goes on in the second one, with its next word if there is a space.
@@ -355,6 +378,33 @@ static void show_all(void) {
 // Another app may be at the front now.
 static void show_front(void) {
     keyboard_for = count && open[count - 1] == TERMINAL ? FOR_TERMINAL : FOR_DESKTOP;
+    show_all();
+}
+
+static void draw_wallpaper(void) {
+    for (uint32_t y = 0; y < height; y++)
+        for (uint32_t x = 0; x < width; x++)
+            wallpaper.picture[y * width + x] = behind(x, y);
+    for (int i = 0; i < icon_count(); i++)
+        draw_icon(i);
+}
+
+static void take_news(void) {
+    if (!has_news)
+        return;
+    uint64_t flags = interrupts_off();
+    uint32_t *old = has_news & 1 ? background : NULL;
+    if (has_news & 1)
+        background = next_background;
+    if (has_news & 2) {
+        look = next_look;
+        front_color = next_front;
+    }
+    has_news = 0;
+    interrupts_restore(flags);
+    if (old)
+        memory_give_back(old);
+    draw_wallpaper();
     show_all();
 }
 
@@ -450,6 +500,8 @@ size_t desktop_text(char *to, size_t rows) {
         const size_t end = row < last ? columns : column;  // after the cursor, there's only RYGAN's guess
         for (size_t i = 0; i < end; i++)
             to[size++] = read_char(row * columns + i);
+        if (row < last && to[size - 1] != ' ')
+            continue;  // a line that was too long for one row goes on in the next one
         while (row < last && size && to[size - 1] == ' ')
             size--;
         if (row < last)
@@ -553,7 +605,7 @@ static void after_filer(int wants) {
     if (wants >= FILER_PROGRAM && filer_goes)
         close(FILER);
     if (wants != FILER_STAYS)
-        raise(wants >= FILER_PROGRAM ? APPS + wants - FILER_PROGRAM : wants == FILER_EDITOR ? EDITOR : TERMINAL);
+        raise(wants == FILER_PROGRAM + FOR_SETTINGS ? CHOICES : wants >= FILER_PROGRAM ? APPS + wants - FILER_PROGRAM : wants == FILER_EDITOR ? EDITOR : TERMINAL);
 }
 
 static void close_window(int app) {
@@ -563,6 +615,14 @@ static void close_window(int app) {
     keyboard_escape |= app == TERMINAL;  // stops what's going on in there
     if (app >= APPS)
         program_close(app - APPS);
+}
+
+// The Settings app may want someone to choose a picture.
+static void after_settings(int wants) {
+    if (wants) {
+        filer_goes = !is_open(FILER);
+        raise(FILER);
+    }
 }
 
 // Opens another window of the browser or of Linux. It comes on its own, and if not, the terminal says why. Returns which app
@@ -586,9 +646,19 @@ static int open_app(int number) {
     return TERMINAL;
 }
 
-// Alt and a number bring an app to the front, in the order of the menu, and after those the programs. Alt+X closes a window.
+// Someone clicked on the news that another RYGAN has written. Returns the same as open_app().
+static int open_chat(void) {
+    const int worked = program_run("chat", "");
+    if (worked > 0)
+        return -1;
+    print(worked ? "> " : "To read that, type: install chat\n> ");
+    return TERMINAL;
+}
+
+// Alt and a number bring an app to the front, in the order of the menu, and after those the programs. Settings has the 0. Alt+X
+// closes a window.
 static void press_alt(char key) {
-    int app = key < FIRST_PROGRAM ? key - '1' : key - FIRST_PROGRAM + APPS;
+    int app = key == '0' ? CHOICES : key < FIRST_PROGRAM ? key - '1' : key - FIRST_PROGRAM + APPS;
     if (key == 'x') {
         if (count)
             close_window(open[count - 1]);
@@ -607,7 +677,7 @@ static void press_alt(char key) {
 
 static void press_key(char key) {
     const int app = count ? open[count - 1] : -1, kind = key & 0x7f;
-    if (key & KEY_SHIFT && ((kind >= '1' && kind <= '9') || kind == 'x')) {
+    if (key & KEY_SHIFT && ((kind >= '0' && kind <= '9') || kind == 'x')) {
         press_alt((char)kind);
         return;
     }
@@ -632,11 +702,12 @@ static void press_key(char key) {
         keyboard_escape = 1;
         keyboard_type((char[]){ KEY_ESCAPE, 0 });
     }
-    if (app == FILER) {
+    if (app == FILER)
         after_filer(filer_key(key));
-        if (open[count - 1] != FILER)
-            show_front();
-    }
+    if (app == CHOICES)
+        after_settings(settings_key(key));
+    if (count && open[count - 1] != app)
+        show_front();
 }
 
 // Works out how big a window is and where in its picture the text goes, from the size of the text and the space around it.
@@ -700,7 +771,7 @@ static void hover(void) {
 
 // Someone pressed the button. If that's about an app, its window comes to the front.
 static void press(void) {
-    int app = -1, wants = FILER_STAYS;
+    int app = -1, wants = FILER_STAYS, asks = 0;
     if (menu_open) {
         menu_open = 0;
         if (chosen >= 0)
@@ -708,6 +779,8 @@ static void press(void) {
     } else if (is_over(&taskbar)) {
         if (pointer_x < TAB)
             open_menu();
+        else if (pointer_x >= news_x)
+            app = open_chat();
         else
             app = app_at(pointer_x / TAB);
     } else if (under_pointer() < 0) {
@@ -720,11 +793,13 @@ static void press(void) {
         if (grab_y >= BAR) {
             size_t column, row;
             find_character(window, &column, &row);
-            selecting = app != FILER;  // a click in there may bring another app to the front
+            selecting = app != FILER && app != CHOICES;  // a click in there may bring another app to the front
             if (app == EDITOR)
                 editor_click(column, row, 0);
             if (app == FILER)
                 wants = filer_click(column, row);
+            if (app == CHOICES)
+                asks = settings_click(column, row);
             if (app >= APPS)
                 point(app, KEY_CLICK);
             if (app == TERMINAL) {
@@ -744,6 +819,7 @@ static void press(void) {
     if (app >= 0)
         raise(app);
     after_filer(wants);
+    after_settings(asks);
     show_front();
 }
 
@@ -830,6 +906,8 @@ static void work(void) {
         }
         editor_show();
         filer_show();
+        settings_show();
+        take_news();
         find_programs();
         look_after_programs();
         if (ticks >= next_second) {
@@ -896,6 +974,11 @@ void desktop_size(int number, size_t columns, size_t rows) {
         job_sleep(1);
 }
 
+int desktop_is_front(int number) {
+    const int at = count - 1;  // the desktop may close a window at any time
+    return at >= 0 && open[at] == APPS + number;
+}
+
 void desktop_edit(void) {
     wanted_app = EDITOR;
 }
@@ -906,6 +989,24 @@ void desktop_terminal(void) {
 
 void desktop_files(void) {
     wanted_app = FILER;
+}
+
+void desktop_colors(const struct look *new, uint32_t window) {
+    uint64_t flags = interrupts_off();
+    next_look = *new;
+    next_front = window;
+    has_news |= 2;
+    interrupts_restore(flags);
+}
+
+void desktop_background(uint32_t *dots) {
+    uint64_t flags = interrupts_off();
+    uint32_t *old = has_news & 1 ? next_background : NULL;  // nobody has seen that one
+    next_background = dots;
+    has_news |= 1;
+    interrupts_restore(flags);
+    if (old)
+        memory_give_back(old);
 }
 
 const char *desktop_start(void) {
@@ -952,11 +1053,7 @@ const char *desktop_start(void) {
         }
         text_clear(text);
     }
-    for (uint32_t y = 0; y < height; y++)
-        for (uint32_t x = 0; x < width; x++)
-            wallpaper.picture[y * width + x] = dot(x, y);
-    for (int app = 0; app < APPS; app++)
-        draw_icon(app);
+    draw_wallpaper();
 
     pointer_x = width / 2;
     pointer_y = height / 2;
@@ -964,6 +1061,7 @@ const char *desktop_start(void) {
     terminal = &apps[TERMINAL].text;
     editor_page = &apps[EDITOR].text;
     filer_page = &apps[FILER].text;
+    settings_page = &apps[CHOICES].text;
     keyboard_for = FOR_DESKTOP;
     show_all();
     job_start(work, NULL);

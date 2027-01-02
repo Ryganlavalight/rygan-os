@@ -4,6 +4,7 @@
 #include "linux.h"
 
 #define KEYS           (64 << 10)      // so many can wait for a program, because pasted text comes as keys, too
+#define MOST_WIDE      65536           // no picture that one draws can be wider than this, or higher
 #define MOST_CLICKS    10              // so many of them count for the files that the browser saves
 #define THREAD_ADDRESS 0xc0000100      // one of the processor's special registers
 #define YOUR_BROWSER   YOUR_HOME "browser"  // it's only there if you have built all of RYGAN
@@ -19,10 +20,11 @@ static volatile uint32_t keys[PROGRAMS][KEYS];
 static int last_result;  // of a program that ran in the terminal
 
 // Copies the programs from the ISO to a new disk. After that, their updates come from the store, and removed ones stay away.
-void programs_start(void) {
+void programs_start(const char *only) {
     struct limine_module_response *answer = programs_request.response;
     for (uint64_t i = 0; answer && i < answer->module_count; i++)
-        file_save(answer->modules[i]->string, answer->modules[i]->address, answer->modules[i]->size);
+        if (!only || same(answer->modules[i]->string, only))
+            file_save(answer->modules[i]->string, answer->modules[i]->address, answer->modules[i]->size);
 }
 
 const char *program_save(const char *file, const char *data, size_t size) {
@@ -97,7 +99,7 @@ static const char *load(struct program *p) {
         return linux_load(p, &p->regs);
     if (p->size > PROGRAM_MEMORY + PROGRAM_MEMORY_SIZE - PROGRAM_START)
         return "It's too big.";
-    p->space = space_new(PROGRAM_PAGES);
+    p->space = space_new(p->is_painter ? 4 * PROGRAM_PAGES : PROGRAM_PAGES);
     if (!p->space || space_map(p->space, PROGRAM_MEMORY, PROGRAM_MEMORY_SIZE, MAY_READ | MAY_WRITE | MAY_RUN, 0, NULL, 0) < 0
         || !program_owns(p, PROGRAM_MEMORY, PROGRAM_MEMORY_SIZE))
         return "There isn't enough memory for it.";
@@ -120,8 +122,10 @@ static void work(void) {
     }
     linux_end(p);
     job_stay(0);
-    if (p->is_browser)
+    sound_end(p - programs);
+    if (p->is_browser || p->is_ai)
         browser_end(p - programs);
+    friends_end(p - programs);
     struct space *space = p->space;
     p->space = NULL;
     space_use(NULL);
@@ -129,7 +133,7 @@ static void work(void) {
 
     if (p->is_browser || p->is_app || (p->drew && p->text == terminal))
         text_clear(p->text);
-    if (!problem && (p->is_app || p->is_linux || (p->is_standard && p->drew && !p->result)))
+    if (!problem && (p->is_app || p->is_painter || p->is_linux || (p->is_standard && p->drew && !p->result)))
         p->stop = 1;  // closes its window
     if (!p->stop) {
         if (p->text->column || (p->hidden.size && p->hidden.output[p->hidden.size - 1] != '\n'))
@@ -139,10 +143,12 @@ static void work(void) {
             say(p, " crashed. ");
             say(p, problem);
             say(p, "\n");
+            ai_crash(p->name, problem);
         }
         if (p->text != terminal && !p->is_hidden)
             say(p, "This program has ended. Esc closes its window.\n");
     }
+    p->stop |= p->is_painter;
     p->ended = 1;
     job_end();
 }
@@ -157,10 +163,10 @@ size_t program_words(char *to, const char *typed) {
     return length && to[length - 1] ? length + 1 : length;
 }
 
-enum { ORDINARY, THE_BROWSER, THE_COMPILER, THE_LINUX };
+enum { ORDINARY, THE_BROWSER, THE_COMPILER, THE_LINUX, THE_PAINTER };  // behind these come the kinds of files that someone opens
 
-// Gets everything ready for a program, with a window of its own unless it's the compiler, or `hidden` says what it has instead.
-// Returns why that doesn't work, or NULL.
+// Gets everything ready for a program, with a window of its own unless it's the compiler, only reads a picture, or `hidden` says
+// what it has instead. Returns why that doesn't work, or NULL.
 static const char *prepare(struct program **ready, const char *name, const char words[WORDS_ROOM], uint8_t *file, size_t size,
                            int kind, struct hidden *hidden) {
     static char lock;
@@ -175,9 +181,13 @@ static const char *prepare(struct program **ready, const char *name, const char 
         return "Too many programs are running. Close the window of one first.\n";
 
     struct program *p = *ready = &programs[number];
-    const int is_browser = kind == THE_BROWSER;
+    const int is_browser = kind == THE_BROWSER || kind == THE_PAINTER;
+    static uint32_t dots[CHAR_W * CHAR_H];
+    static struct text nowhere = { .at = dots, .width = CHAR_W, .columns = 1, .rows = 1, .scale = 1 };
     *p = (struct program){ .file = file, .size = size, .is_browser = is_browser, .may_use_files = 1, .is_compiler = kind == THE_COMPILER,
-                           .title = "Browser", .result = -1, .is_hidden = hidden != NULL, .is_linux = kind == THE_LINUX };
+                           .is_painter = kind == THE_PAINTER, .opens = kind > THE_PAINTER ? kind - THE_PAINTER : NO_KIND,
+                           .is_ai = kind == ORDINARY && !hidden && same(name, AI), .title = "Browser", .result = -1,
+                           .is_linux = kind == THE_LINUX, .is_hidden = hidden != NULL };
     p->window = p;
     memcpy(p->name, name, strlen(name));
     if (!is_browser)
@@ -193,7 +203,7 @@ static const char *prepare(struct program **ready, const char *name, const char 
         p->hidden = *hidden;
         p->hidden.text = (struct text){ .columns = 80, .rows = 25, .ink = GREY };
     }
-    struct text *text = hidden ? &p->hidden.text : p->is_compiler ? terminal
+    struct text *text = hidden ? &p->hidden.text : p->is_compiler ? terminal : p->is_painter ? &nowhere
         : is_browser ? desktop_open(number, p->title, 104, 44, 1) : desktop_open(number, p->title, 80, 25, 0);
     if (!text)
         return "There isn't enough memory for its window.\n";
@@ -319,6 +329,67 @@ struct program *program_hidden(int number) {
     return programs[PROGRAMS + number].text ? &programs[PROGRAMS + number] : NULL;
 }
 
+// Finds out from the end of a file's name whether RYGAN opens it with a program of its own.
+static int kind_of(const char *name) {
+    static const struct { const char *ending; int kind; } endings[] = {
+        { ".mp3", SONGS }, { ".flac", SONGS }, { ".wav", SONGS },
+    };
+    const size_t length = strlen(name);
+    for (size_t i = 0; i < sizeof endings / sizeof *endings; i++) {
+        const size_t size = strlen(endings[i].ending);
+        if (length > size && begins(name + length - size, endings[i].ending))
+            return endings[i].kind;
+    }
+    return NO_KIND;
+}
+
+int program_open(const char *name) {
+    static const char *const names[KINDS] = { [SONGS] = "player" };
+    static const char *const files[KINDS][2] = { [SONGS] = { HOME "player", YOUR_HOME "player" } };
+    const int kind = kind_of(name);
+    if (!kind)
+        return 0;
+    char words[WORDS_ROOM] = "";
+    memcpy(words, name, strlen(name));  // that's one word, even with a space in it
+    uint8_t *data = NULL;
+    size_t size;
+    const char *problem = !file_exists(name) ? "There is no file with that name. Type files to see them all.\n"
+        : file_of_rygan(files[kind][IS_YOURS && file_exists(files[kind][1])], &data, &size);
+    if (!problem && (problem = start(names[kind], words, data, size, kind + THE_PAINTER, NULL)))
+        memory_give_back(data);
+    if (problem)
+        print(problem);
+    return problem ? -1 : 1;
+}
+
+// Gives a program the next file of its kind in the folder, or the one before. From then on, it may use that one.
+static int give_next(struct program *p, uint64_t to, int forward) {
+    char folder[NAME_ROOM] = "";
+    size_t start = strlen(p->words), count, at = 0;
+    if (!program_owns(p, to, NAME_ROOM))
+        program_end(NOT_ITS_MEMORY);
+    struct item *items = p->opens ? memory_take(FILES * sizeof *items) : NULL;
+    if (!items)
+        return 0;
+    while (start && p->words[start - 1] != '/')
+        start--;
+    memcpy(folder, p->words, start);
+    count = folder_list(folder, items);
+    while (at < count && !same(items[at].name, p->words + start))
+        at++;
+    do
+        at += forward ? 1 : -1;  // before the first one, that's a huge number
+    while (at < count && kind_of(items[at].name) != p->opens);
+    const int is_there = at < count && start + strlen(items[at].name) < NAME_ROOM;
+    if (is_there) {
+        memset(p->words + start, 0, sizeof p->words - start);
+        memcpy(p->words + start, items[at].name, strlen(items[at].name));
+        memcpy((void *)to, p->words, NAME_ROOM);
+    }
+    memory_give_back(items);
+    return is_there;
+}
+
 void programs_print(void) {
     int count = 0;
     for (int i = 0; i < PROGRAMS + HIDDEN; i++) {
@@ -366,9 +437,33 @@ const char *program_linux(void) {
     return start("Linux", words, NULL, 0, THE_LINUX, NULL);  // its file is in the Linux folder
 }
 
+const char *program_picture(const char *file, uint32_t width, uint32_t height, int *number) {
+    char size[24] = "", words[WORDS_ROOM] = "", *at = digits(size + sizeof size - 1, height, 10);
+    *--at = ' ';
+    program_words(words, digits(at, width, 10));
+    struct program *p;
+    const char *problem = prepare(&p, "picture", words, NULL, 0, THE_PAINTER, NULL);
+    if (problem)
+        return problem;
+    browser_gets_file(p - programs, file);
+    if (job_start(work, p)) {
+        *number = p - programs;
+        return NULL;
+    }
+    p->text = NULL;
+    return "There isn't enough memory for a program.\n";
+}
+
 void program_add_key(struct program *p, uint32_t key) {
     if (p->added - p->taken < KEYS)  // if it hasn't read its keys for a while, new ones get lost
         keys[p - programs][p->added++ % KEYS] = key;
+}
+
+// Without this, a page or a program could fill up the disk, or open the Files app again and again.
+int program_may_use_file(struct program *p) {
+    const int may = p->may_use_files > 0;
+    p->may_use_files -= may;
+    return may;
 }
 
 static void allow_file(struct program *p) {
@@ -389,6 +484,8 @@ void program_key(int number, char key) {
         return;
     if (p->ended)
         p->stop |= kind == KEY_ESCAPE || kind == '\n';
+    else if (p->is_game)
+        program_add_key(p, kind);
     else if (p->is_standard)
         console_key(p, key);
     else if (kind == KEY_ESCAPE)
@@ -396,8 +493,10 @@ void program_key(int number, char key) {
     else if (kind == KEY_PASTE)
         for (size_t i = 0; i < clipboard_length; i++)
             program_add_key(p, (uint8_t)clipboard[i]);
-    else
+    else {
+        allow_file(p);
         program_add_key(p, kind);
+    }
 }
 
 void program_point(int number, int key, uint32_t x, uint32_t y) {
@@ -414,7 +513,7 @@ void program_point(int number, int key, uint32_t x, uint32_t y) {
 }
 
 int program_is_browser(int number) {
-    return programs[number].is_browser && !programs[number].ended;
+    return programs[number].is_browser && !programs[number].is_painter && !programs[number].ended;
 }
 
 int program_wants_all(int number) {
@@ -478,7 +577,7 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         break;
     case ASK_KEY:
         answer = program_read_key(p);
-        p->stop |= answer == KEY_ESCAPE && !p->is_browser;  // it ends programs that are made for RYGAN
+        p->stop |= answer == KEY_ESCAPE && !p->is_browser && !p->is_game;  // it ends programs that are made for RYGAN
         break;
     case ASK_SLEEP:
         for (uint64_t end = ticks + a; ticks < end && !stops(p);)
@@ -503,7 +602,51 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         if (!p->is_hidden)
             text_write(p->text, (uint32_t)c, c >> 32, (const char *)a, b, (uint32_t)d, d >> 32);
         break;
+    case ASK_DOTS: {
+        const uint64_t wide = (uint32_t)b, high = b >> 32;
+        if (wide > MOST_WIDE || high > MOST_WIDE || !program_owns(p, a, wide * high * sizeof(uint32_t)))
+            program_end(NOT_ITS_MEMORY);
+        p->drew = 1;
+        if (!p->is_hidden)
+            text_dots(p->text, (int32_t)c, (int32_t)(c >> 32), (const uint32_t *)a, wide, high);
+        break;
+    }
+    case ASK_HELD:
+        p->is_game = 1;
+        answer = keyboard_held(a);
+        answer = answer && desktop_is_front(p - programs);
+        break;
+    case ASK_SOUND:
+        if (b > SOUND_ROOM || !program_owns(p, a, b * 2 * sizeof(int16_t)))
+            program_end(NOT_ITS_MEMORY);
+        answer = sound_play(p - programs, (const int16_t *)a, b);
+        break;
+    case ASK_NEXT:
+        answer = give_next(p, a, b != 0);
+        break;
+    case ASK_WAITING:
+        answer = sound_waiting(p - programs);
+        break;
+    case ASK_RYGANS: case ASK_TELL: case ASK_HEAR: case ASK_OFFER: case ASK_TAKE:
+        answer = friends_asks(p, p - programs, what, a, b, c);
+        break;
+    case ASK_WORDS:
+        if (!program_owns(p, a, b))
+            program_end(NOT_ITS_MEMORY);
+        for (const char *word = p->words; b && answer < b - 1 && *word; word += strlen(word) + 1) {
+            for (size_t i = 0; word[i] && answer < b - 1; i++)
+                ((char *)a)[answer++] = word[i];
+            if (word[strlen(word) + 1] && answer < b - 1)
+                ((char *)a)[answer++] = ' ';
+        }
+        if (b)
+            ((char *)a)[answer] = 0;
+        break;
     default:
+        if (p->is_ai) {
+            answer = ai_asks(p, p - programs, what, a, b, c);
+            break;
+        }
         if (!p->is_browser)
             program_end(UNKNOWN_WISH);
         answer = browser_asks(p, p - programs, what, a, b, c);

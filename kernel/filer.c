@@ -80,12 +80,20 @@ static void go_up(void) {
     enter(outer);
 }
 
-// Tells the program which file someone has chosen, or NULL if it's none. Then that one comes to the front again.
+// Tells the program which file someone has chosen, or NULL if it's none.
+static void tell(int program, const char *name) {
+    (program_is_browser(program) ? browser_gets_file : friends_get_file)(program, name);
+}
+
+// The same, and then that one comes to the front again.
 static int give(const char *name) {
     const int program = asker;
     asker = -1;
     message = "";
-    browser_gets_file(program, name);
+    if (program == FOR_SETTINGS)
+        settings_get_file(name);
+    else
+        tell(program, name);
     return FILER_PROGRAM + program;
 }
 
@@ -105,6 +113,9 @@ static int open_chosen(void) {
             keyboard_type("\n");
             return FILER_TERMINAL;
         } else {
+            const int opens = program_open(name);
+            if (opens)
+                return opens > 0 ? FILER_STAYS : FILER_TERMINAL;
             editor_open(name);
             return FILER_EDITOR;
         }
@@ -327,7 +338,8 @@ void filer_show(void) {
     } else if (problem || *message) {
         put(0, last, problem ? problem : message, WHITE);
     } else if (asker >= 0) {
-        put(0, last - 1, "The website only gets the file that you choose. Esc stops.", DIM);
+        put(0, last - 1, asker == FOR_SETTINGS ? "It can be a JPEG, PNG, GIF or WebP picture. Esc stops."
+            : "Only the file that you choose gets sent. Esc stops.", DIM);
         put(0, last, !*chosen ? "Click on a file." : ends_with(chosen, "/") || same(chosen, "..") ? "Click on it again to open it."
             : "Click on it again to choose it.", DIM);
     } else {
@@ -336,12 +348,15 @@ void filer_show(void) {
 }
 
 void filer_ask(int program) {
+    const int before = asker;
     asks = NOTHING;
     message = "";
     asker = program;
     changed = 1;
+    if (before >= 0 && before != FOR_SETTINGS && before != program)  // only one can wait for a file at a time
+        tell(before, NULL);
 }
 
-int filer_is_asked(void) {
-    return asker >= 0;
+const char *filer_title(void) {
+    return asker == FOR_SETTINGS ? "Choose a picture" : asker >= 0 ? "Choose a file" : "Files";
 }

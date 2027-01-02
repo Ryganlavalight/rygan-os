@@ -329,7 +329,8 @@ static int64_t write_window(struct program *p, struct handle *h, const void *fro
     if (w->is_hidden)
         return hidden_write(w, from, size);
     for (size_t i = 0; i < size; i++) {
-        console_print(w, ((const char *)from)[i]);
+        if (!p->is_compiler || !compiler_is_quiet)
+            console_print(w, ((const char *)from)[i]);
         if (p->is_compiler)
             compiler_says(((const char *)from)[i]);
     }

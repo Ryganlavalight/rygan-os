@@ -862,7 +862,7 @@ static const char *make_new(void) {
     } devices[] = {
         { "/dev/null", 0666, DEVICE(1, 3) }, { "/dev/zero", 0666, DEVICE(1, 5) }, { "/dev/full", 0666, DEVICE(1, 7) },
         { "/dev/random", 0666, DEVICE(1, 8) }, { "/dev/urandom", 0666, DEVICE(1, 9) }, { "/dev/tty", 0666, TTY },
-        { "/dev/console", 0600, TTY }, { "/dev/tty1", 0620, TTY },
+        { "/dev/console", 0600, TTY }, { "/dev/tty1", 0620, TTY }, { "/dev/shm", 01777, 0 },  // the last one is a folder
     };
     static const char *const links[][2] = {
         { "/dev/fd", "/proc/self/fd" }, { "/dev/stdin", "/proc/self/fd/0" }, { "/dev/stdout", "/proc/self/fd/1" },
@@ -887,7 +887,7 @@ static const char *make_new(void) {
     struct node *node;
     for (size_t i = 0; !worked && i < sizeof devices / sizeof *devices; i++) {
         worked = tree_find(root, devices[i].path, NEEDS_PARENT, &place);
-        if (!worked && !place.node && !(worked = node_make(&place, LETTERS | devices[i].mode, &node))) {
+        if (!worked && !place.node && !(worked = node_make(&place, (devices[i].device ? LETTERS : FOLDER) | devices[i].mode, &node))) {
             node->device = devices[i].device;
             node_drop(node);
         }

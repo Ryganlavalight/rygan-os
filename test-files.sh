@@ -8,16 +8,16 @@ filer() {
 }
 
 # 1 is the row with the buttons: New folder at column 1, New file 14, Rename 25, Copy 34, Cut 41, Paste 47 and Delete 55.
-# 3 is the first row of the list, and 19 the one that takes an answer. A second click on something opens it. As soon as
-# someone types a command, the list also has the folder with RYGAN's settings.
+# 3 is the first row of the list, and 19 the one that takes an answer. A second click on something opens it. The
+# folder with RYGAN's settings is in the list, too.
 {
-    saw 1 "^Type help" && sleep 1 && app 2 && filer 1 1 && press w e b && sleep 0.5 && filer 1 19 && filer 1 3 && filer 1 3 &&
+    saw 1 "^Type help" && sleep 1 && app 2 && filer 1 1 && press w e b && sleep 0.5 && filer 1 19 && filer 1 4 && filer 1 4 &&
         filer 14 1 && enter i n d e x dot h t m l && sleep 1 &&
         press a b c && sleep 0.3 && drag 752 80 782 80 && press ctrl-c end ctrl-v ctrl-v ctrl-z ctrl-z ret x y z &&
         press shift-left shift-left ctrl-x ctrl-v home q delete && sleep 2 &&
         app 1 && enter r e a d spc w e b slash i n d e x dot h t m l && saw 1 "^abcabcabc$" && saw 1 "^qyz$" &&
         enter w r i t e spc o n e spc f i r s t && saw 1 "^Saved in one" &&
-        app 2 && sleep 0.3 && filer 1 3 && filer 1 3 && filer 1 5 && filer 34 1 && filer 1 4 && filer 1 4 && filer 47 1 &&
+        app 2 && sleep 0.3 && filer 1 3 && filer 1 3 && filer 1 6 && filer 34 1 && filer 1 4 && filer 1 4 && filer 47 1 &&
         filer 25 1 && enter s && sleep 0.5 && app 1 && enter r e a d spc w e b slash o n e s && saw 1 "^first$" &&
         enter c o p y spc w e b spc o l d && saw 1 "^Copied.$" &&
         enter r e n a m e spc o n e spc o l d slash t w o && saw 1 "^Renamed.$" &&

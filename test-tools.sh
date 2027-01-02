@@ -108,10 +108,10 @@ click() {
 
 # Clicks on the app in this line of the menu.
 app() {
-    click 60 788 && click 60 $((618 + 24 * $1))
+    click 60 788 && click 60 $((594 + 24 * $1))
 }
 
-# Double-clicks on this icon of the desktop. 1 to 6 are the apps, and the programs come after them.
+# Double-clicks on this icon of the desktop. 1 to 7 are the apps, and the programs come after them.
 icon() {
     click 48 $((84 * $1 - 54)) && click 48 $((84 * $1 - 54))
 }

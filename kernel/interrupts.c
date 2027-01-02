@@ -92,6 +92,7 @@ __attribute__((used)) static void trapped(struct regs *regs) {
     static int crashed;
     if (!crashed++) {  // if the crash screen itself crashes, just stop
         char text[32];
+        sound_off();  // or it would play the same moment over and over
         screen_fill(DARK_RED);
         print("RYGAN crashed after ");
         print(uptime(text));
@@ -165,6 +166,7 @@ HANDLE(timer) {
     done();  // first, because the interrupted job may have to wait for its next turn
     if (ticks == before)
         return;
+    sound_tick();
     job_tick();
     if (regs->segment & 3 && program_stops())
         program_end(NULL);

@@ -1,0 +1,10 @@
+RYGAN's player for songs is made with software by others, without any change:
+
+dr_mp3, dr_flac and dr_wav, https://github.com/mackron/dr_libs
+Copyright (c) David Reid. dr_mp3 is based on minimp3 by lieff, https://github.com/lieff/minimp3
+
+musl, the C library, https://musl.libc.org
+Copyright (C) 2005-2020 Rich Felker and many others. browser-licenses.txt has its license.
+
+This is the license of the first three:
+

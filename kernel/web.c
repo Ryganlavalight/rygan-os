@@ -368,6 +368,8 @@ static const char *request(struct fetch *f, int sends_form) {
         return problem;
     if (is_intruder(w, address))
         return "Pages from the internet can't do anything with the computers at your home.\n";
+    if (f->only_home && !is_at_home(address))
+        return "That computer isn't in your home, so RYGAN doesn't send it anything.\n";
     if (w && w->is_page)
         place_of(host, is_at_home(address) ? AT_HOME : OUTSIDE);
     const size_t sent = sends_form ? w->size : 0, joined = sent < FIRST_ROOM ? sent : 0;  // something big goes out on its own
@@ -638,6 +640,10 @@ static void answer(struct connection *c, const char *request) {
     }
     if (starts(path, "/phone ")) {
         phone_answer(c, request);
+        return;
+    }
+    if (starts(path, "/rygan ")) {
+        friends_answer(c, request);
         return;
     }
     const int is_form = starts(request, "post ");

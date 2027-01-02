@@ -567,7 +567,7 @@ static int64_t tell_option(struct program *p, struct socket *s, const uint64_t *
     return give(p, a[3], answer, size);
 }
 
-struct message {
+struct parcel {
     uint64_t name;
     uint32_t name_size, unused;
     uint64_t pieces, count, more, more_size;
@@ -577,9 +577,9 @@ struct message {
 // Sends or receives a message that's in several pieces.
 // shortcut: programs can't give each other open files that way
 static int64_t message(struct program *p, struct socket *s, uint64_t at, int flags, int sends) {
-    if (!sets(p, at, sizeof(struct message)))
+    if (!sets(p, at, sizeof(struct parcel)))
         return EFAULT;
-    struct message *m = (struct message *)at;
+    struct parcel *m = (struct parcel *)at;
     const struct {
         uint64_t at, size;
     } *piece = (const void *)m->pieces;
@@ -626,13 +626,13 @@ static int64_t message(struct program *p, struct socket *s, uint64_t at, int fla
 }
 
 static int64_t messages(struct program *p, struct socket *s, uint64_t list, uint64_t count, int flags, int sends) {
-    enum { SIZE = sizeof(struct message) + 8 };
+    enum { SIZE = sizeof(struct parcel) + 8 };
     for (uint64_t i = 0; i < count; i++) {
         const int64_t answer = message(p, s, list + i * SIZE, i && !sends ? flags | DONT_WAIT : flags, sends);
         if (answer < 0)
             return i ? (int64_t)i : answer;
         const uint32_t size = answer;
-        give(p, list + i * SIZE + sizeof(struct message), &size, 4);
+        give(p, list + i * SIZE + sizeof(struct parcel), &size, 4);
     }
     return count;
 }

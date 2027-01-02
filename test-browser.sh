@@ -245,7 +245,7 @@ free() {
         line "$site/open" && saw 1 "^Parts one and two, the socket says hi there, home is safe$" && press ctrl-k && saw 1 "^Quick search$" &&
         press alt-1 && line "read downloads/file" && saw 1 "^from the website$" && line "write hello.txt hi there" && press alt-4 && sleep 0.5 &&
         press ctrl-l && line "$site/files" && saw 1 "^Files$" && sleep 1 && click 140 167 && sleep 1 && press esc && saw 1 "^Nothing chosen$" &&
-        click 140 167 && sleep 1 && click 136 496 && click 136 496 && saw 1 "^Chose hello.txt with hi there$" &&
+        click 140 167 && sleep 1 && click 136 512 && click 136 512 && saw 1 "^Chose hello.txt with hi there$" &&
         click 140 465 && saw 3 "^Second page$" && sleep 1 && click 1260 12 && sleep 0.5 &&
         click 140 380 && sleep 1 && click 140 280 && saw 1 "^Got it$" && press alt-1 && line "read downloads/film.txt" && saw 2 "^from the website$" &&
         press alt-4 && sleep 0.5 && press ctrl-l && line "$site/keeps?1500000" && saw 1 "^Had 0 letters$" && line "203.0.113.2:$other/keeps?9" && saw 2 "^Had 0 letters$" &&

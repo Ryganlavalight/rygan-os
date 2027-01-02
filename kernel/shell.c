@@ -102,6 +102,11 @@ static void edit(void) {
     desktop_edit();
 }
 
+static void open(void) {
+    if (!program_open(words))
+        edit();
+}
+
 // Prints the lines of a file that have these words in them. Returns how many there are.
 static int find_in(const char *name) {
     size_t size;
@@ -232,7 +237,15 @@ static void compile(void) {
 }
 
 static void build(void) {
-    compiler_build(take_word());
+    char wish[LINE_SIZE + sizeof "make me "] = "make me ";
+    const char *what = take_word();
+    if (!same(what, "me")) {
+        compiler_build(what);
+        return;
+    }
+    memcpy(wish + strlen(wish), words, strlen(words) + 1);  // like "make me a calculator", and that's something for the AI
+    if (!program_run(AI, wish))
+        print("The app with the AI isn't on the disk any more. To get it back, type: install " AI "\n");
 }
 
 static void install(void) {
@@ -276,6 +289,10 @@ static void pc(void) {
         pc_close();
     else
         pc_open();
+}
+
+static void name(void) {
+    friends_name(words);
 }
 
 static void lookup(void) {
@@ -462,6 +479,7 @@ static void keys(void) {
           "Ctrl+A              selects everything\n"
           "Ctrl+C, Ctrl+V      copies what you selected, and pastes it\n"
           "Alt+1 to Alt+5      opens an app from the menu, or brings it to the front\n"
+          "Alt+0               opens Settings\n"
           "Alt+6 to Alt+9      brings a program to the front\n"
           "Alt+X               closes the window\n"
           "\nIn the editor:\n"
@@ -489,6 +507,7 @@ static const struct command {
     { "read", "cat less", "f", read, "shows a file, like: read shopping" },
     { "write", "", "f", write, "adds a line to a file, like: write shopping milk" },
     { "edit", "nano vi", "f", edit, "opens a file in the editor, like: edit shopping" },
+    { "open", "xdg-open", "f", open, "opens a file like the Files app does, like: open song.mp3" },
     { "find", "grep", "", find, "finds words in all your files, like: find milk" },
     { "count", "wc", "f", count, "counts a file's lines, words and bytes, like: count shopping" },
     { "copy", "cp", "ff", copy, "copies a file or a folder, like: copy shopping old" },
@@ -513,7 +532,8 @@ static const struct command {
     { "pc", "", "", pc, "lets your PC send files to RYGAN and get them back, like: pc" },
     { "phone", "", "", phone, "opens this terminal on your phone, behind a password" },
     { "page", "", "-pff", page, "lets a program make a page of your website, like: page hi hello" },
-    { "network", "ip ifconfig", "", network_print, "shows RYGAN's address and its website" },
+    { "network", "ip ifconfig", "", network_print, "shows RYGAN's address, its website and other RYGANs" },
+    { "name", "hostname", "", name, "gives this RYGAN a name for the others at home, like: name kitchen" },
     { "ping", "", "", ping, "checks whether a computer answers, like: ping example.com" },
     { "lookup", "nslookup", "", lookup, "finds a computer's address, like: lookup example.com" },
     { .name = "Tools" },

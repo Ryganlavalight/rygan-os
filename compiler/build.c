@@ -391,7 +391,7 @@ static void replace_kernel(void) {
 
 static void say(const char *what) {
     static int number;
-    printf("%d of %d: %s\n", ++number, base ? 6 : 7, what);
+    printf("%d of %d: %s\n", ++number, base ? 7 : 8, what);
     fflush(stdout);
 }
 
@@ -428,6 +428,11 @@ static void build_all(void) {
 
     say("the kernel and the bootloader");
     build_start();
+
+    say("the player for songs");
+    s = start(OURS "-I" MEMORY "songs", TCC_OUTPUT_EXE);
+    add_ours(s, "player/", ".c");
+    finish(s, NEW "player");
 
     say("what the browser needs for scripts, pictures and fonts");
     // shortcut: Tiny C has no numbers with 128 bits. Only Temporal needs them, the newest way for scripts to calculate with
