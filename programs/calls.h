@@ -107,6 +107,9 @@ struct fetched {
 #define IS_COMING      2
 #define NOTHING_CHOSEN 2
 
+// With the name "picture", the browser has no window. Then it only makes the background for the desktop: it gets the file with
+// ASK_CHOSEN, and gives back the picture with ASK_DRAW, in the size that's in its words.
+
 // Websites can remember things in the browser. For all of these, the first number is where the address of the page is, which has
 // ADDRESS_ROOM characters. ASK_COOKIES puts the cookies that its scripts may see at the second one, like "name=value; other=value".
 // The third one is how much room there is. Without enough of it, some are missing. ASK_COOKIE takes a new one, like

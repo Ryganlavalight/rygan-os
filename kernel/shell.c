@@ -447,6 +447,7 @@ static void keys(void) {
           "Ctrl+A              selects everything\n"
           "Ctrl+C, Ctrl+V      copies what you selected, and pastes it\n"
           "Alt+1 to Alt+5      opens an app from the menu, or brings it to the front\n"
+          "Alt+0               opens Settings\n"
           "Alt+6 to Alt+9      brings a program to the front\n"
           "Alt+X               closes the window\n"
           "\nIn the editor:\n"

@@ -367,14 +367,9 @@ void pictures_close(void) {
             forget_dots(f->picture);
 }
 
-static uint32_t *read_dots(const struct file *f, int *w, int *h) {
-    int parts;
-    uint32_t *dots = (uint32_t *)(f->picture->is_webp ? WebPDecodeRGBA(f->data, f->size, w, h) : stbi_load_from_memory(f->data, f->size, w, h, &parts, 4));
-    for (size_t i = 0; dots && i < (size_t)*w * *h; i++) {  // red and blue change places, and the colors are multiplied by alpha
-        const uint32_t c = dots[i];
-        dots[i] = multiplied((c & 0xff00ff00) | (c & 255) << 16 | (c >> 16 & 255));
-    }
-    const int way = f->picture->way_up, from_right = way == 2 || way == 3 || way == 7 || way == 8, from_below = way == 3 || way == 4 || way == 6 || way == 7;
+// Turns a picture so that the right side is up. It may come back in another block of memory.
+static uint32_t *turn(uint32_t *dots, int way, int *w, int *h) {
+    const int from_right = way == 2 || way == 3 || way == 7 || way == 8, from_below = way == 3 || way == 4 || way == 6 || way == 7;
     if (!dots || way < 2)
         return dots;
     const int from_w = *w, from_h = *h, is_turned = way > 4;
@@ -387,6 +382,46 @@ static uint32_t *read_dots(const struct file *f, int *w, int *h) {
     free(dots);
     *w = is_turned ? from_h : from_w, *h = is_turned ? from_w : from_h;
     return right;
+}
+
+static uint32_t *decode(const uint8_t *data, size_t size, int is_webp, int *w, int *h) {
+    int parts;
+    uint32_t *dots = (uint32_t *)(is_webp ? WebPDecodeRGBA(data, size, w, h) : stbi_load_from_memory(data, size, w, h, &parts, 4));
+    for (size_t i = 0; dots && i < (size_t)*w * *h; i++) {  // red and blue change places, and the colors are multiplied by alpha
+        const uint32_t c = dots[i];
+        dots[i] = multiplied((c & 0xff00ff00) | (c & 255) << 16 | (c >> 16 & 255));
+    }
+    return dots;
+}
+
+static uint32_t *read_dots(const struct file *f, int *w, int *h) {
+    return turn(decode(f->data, f->size, f->picture->is_webp, w, h), f->picture->way_up, w, h);
+}
+
+// A photo can be so big that there's only room for it once. So it's cut and made smaller first, and turned at the end.
+uint32_t *picture_of_file(const uint8_t *data, size_t size, int *wide, int *high, int *real_w, int *real_h) {
+    const int way = way_up(data, size), is_turned = way > 4;
+    int w, h;
+    uint32_t *all = decode(data, size, WebPGetInfo(data, size, &w, &h), &w, &h);
+    if (all && real_w) {  // all of it should be there. If it's small, it stays as it is
+        *real_w = is_turned ? h : w;
+        *real_h = is_turned ? w : h;
+        const int is_wide = (int64_t)*real_w * *high > (int64_t)*real_h * *wide, fits = *real_w <= *wide && *real_h <= *high;
+        const int new_wide = fits ? *real_w : is_wide ? *wide : max2(1, (int64_t)*real_w * *high / *real_h);
+        *high = fits ? *real_h : is_wide ? max2(1, (int64_t)*real_h * *wide / *real_w) : *high;
+        *wide = new_wide;
+    }
+    int new_w = is_turned ? *high : *wide, new_h = is_turned ? *wide : *high;
+    uint32_t *dots = all ? malloc((size_t)new_w * new_h * 4) : NULL;
+    if (dots) {
+        const int is_wide = (int64_t)w * new_h > (int64_t)h * new_w;  // for the screen, so its left and right edges go
+        const int part_w = is_wide ? max2(1, (int64_t)h * new_w / new_h) : w, part_h = is_wide ? h : max2(1, (int64_t)w * new_h / new_w);
+        for (int y = 0; y < part_h; y++)
+            memmove(all + (size_t)y * part_w, all + (size_t)(y + (h - part_h) / 2) * w + (w - part_w) / 2, (size_t)part_w * 4);
+        scale(all, part_w, part_h, dots, new_w, new_h);
+    }
+    free(all);
+    return turn(dots, way, &new_w, &new_h);
 }
 
 static const uint32_t *picture_dots(struct file *f, int w, int h) {

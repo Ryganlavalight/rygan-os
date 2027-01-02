@@ -5,6 +5,7 @@
 
 #define FOR_PROGRAMS   7               // the flags in the tables below for memory that a program may read and write
 #define MOST_PAGES     ((128 << 20) / PAGE)  // that a program can have
+#define MOST_FOR_PHOTO (4 * MOST_PAGES)      // or what reads a photo, because those of new phones are that big
 #define KEPT_FREE      (32 << 20)      // so many bytes stay free for RYGAN itself
 #define KEYS           (64 << 10)      // so many can wait for a program, because pasted text comes as keys, too
 #define MOST_WIDE      65536           // no picture that one draws can be wider than this, or higher
@@ -39,7 +40,7 @@ static void use_tables(uint64_t tables) {
 }
 
 static void *take_page(struct program *p) {
-    if (p->pages == MOST_PAGES || memory_left < KEPT_FREE)
+    if (p->pages == (p->is_painter || p->opens == PICTURES ? MOST_FOR_PHOTO : MOST_PAGES) || memory_left < KEPT_FREE)
         return NULL;
     void *page = memory_take(PAGE);
     p->pages += page != NULL;
@@ -229,7 +230,7 @@ static void work(void) {
 
     if (p->is_browser || p->is_app || (p->drew && p->text == terminal))
         text_clear(p->text);
-    if (!problem && (p->is_app || (p->is_standard && p->drew && !p->result)))
+    if (!problem && (p->is_app || p->is_painter || (p->is_standard && p->drew && !p->result)))
         p->stop = 1;  // closes its window
     if (!p->stop) {
         if (p->text->column)
@@ -243,6 +244,7 @@ static void work(void) {
         if (p->text != terminal)
             say(p, "This program has ended. Esc closes its window.\n");
     }
+    p->stop |= p->is_painter;
     p->ended = 1;
     job_end();
 }
@@ -257,10 +259,10 @@ size_t program_words(char *to, const char *typed) {
     return length && to[length - 1] ? length + 1 : length;
 }
 
-enum { ORDINARY, THE_BROWSER, THE_COMPILER };  // behind these come the kinds of files that someone opens
+enum { ORDINARY, THE_BROWSER, THE_COMPILER, THE_PAINTER };  // behind these come the kinds of files that someone opens
 
-// Gets everything ready for a program, with a window of its own unless it's the compiler. Returns why that doesn't work, or
-// NULL.
+// Gets everything ready for a program, with a window of its own unless it's the compiler or only reads a picture. Returns why
+// that doesn't work, or NULL.
 static const char *prepare(struct program **ready, const char *name, const char words[WORDS_ROOM], uint8_t *file, size_t size,
                            int kind) {
     static char lock;
@@ -274,10 +276,12 @@ static const char *prepare(struct program **ready, const char *name, const char 
         asm volatile("mov %%cr3, %0" : "=r"(kernel_tables));
 
     struct program *p = *ready = &programs[number];
-    const int is_browser = kind == THE_BROWSER;
+    const int is_browser = kind == THE_BROWSER || kind == THE_PAINTER;
+    static uint32_t dots[CHAR_W * CHAR_H];
+    static struct text nowhere = { .at = dots, .width = CHAR_W, .columns = 1, .rows = 1, .scale = 1 };
     *p = (struct program){ .file = file, .size = size, .is_browser = is_browser, .may_use_files = 1, .is_compiler = kind == THE_COMPILER,
-                           .opens = kind > THE_COMPILER ? kind - THE_COMPILER : NO_KIND,
-                           .title = "Browser", .result = -1 };
+                           .opens = kind > THE_PAINTER ? kind - THE_PAINTER : NO_KIND,
+                           .is_painter = kind == THE_PAINTER, .title = "Browser", .result = -1 };
     memcpy(p->name, name, strlen(name));
     if (!is_browser)
         memcpy(p->title, p->name, sizeof p->title);
@@ -287,7 +291,7 @@ static const char *prepare(struct program **ready, const char *name, const char 
     p->numbers[1] = 0x03;
     p->numbers[24] = 0x80;
     p->numbers[25] = 0x1f;
-    struct text *text = p->is_compiler ? terminal
+    struct text *text = p->is_compiler ? terminal : p->is_painter ? &nowhere
         : is_browser ? desktop_open(number, p->title, 104, 44, 1) : desktop_open(number, p->title, 80, 25, 0);
     if (!text)
         return "There isn't enough memory for its window.\n";
@@ -365,6 +369,7 @@ int program_run(const char *name, const char *typed) {
 static int kind_of(const char *name) {
     static const struct { const char *ending; int kind; } endings[] = {
         { ".mp3", SONGS }, { ".flac", SONGS }, { ".wav", SONGS },
+        { ".jpg", PICTURES }, { ".jpeg", PICTURES }, { ".png", PICTURES }, { ".gif", PICTURES }, { ".webp", PICTURES }, { ".bmp", PICTURES },
     };
     const size_t length = strlen(name);
     for (size_t i = 0; i < sizeof endings / sizeof *endings; i++) {
@@ -376,8 +381,10 @@ static int kind_of(const char *name) {
 }
 
 int program_open(const char *name) {
-    static const char *const names[KINDS] = { [SONGS] = "player" };
-    static const char *const files[KINDS][2] = { [SONGS] = { HOME "player", YOUR_HOME "player" } };
+    static const char *const names[KINDS] = { [SONGS] = "player", [PICTURES] = "picture" };
+    static const char *const files[KINDS][2] = {
+        [SONGS] = { HOME "player", YOUR_HOME "player" }, [PICTURES] = { HOME "browser", YOUR_BROWSER },  // it can do that, too
+    };
     const int kind = kind_of(name);
     if (!kind)
         return 0;
@@ -387,7 +394,7 @@ int program_open(const char *name) {
     size_t size;
     const char *problem = !file_exists(name) ? "There is no file with that name. Type files to see them all.\n"
         : file_of_rygan(files[kind][IS_YOURS && file_exists(files[kind][1])], &data, &size);
-    if (!problem && (problem = start(names[kind], words, data, size, kind + THE_COMPILER)))
+    if (!problem && (problem = start(names[kind], words, data, size, kind + THE_PAINTER)))
         memory_give_back(data);
     if (problem)
         print(problem);
@@ -463,6 +470,23 @@ const char *program_browse(const char *address) {
     return start("browser", words, NULL, 0, THE_BROWSER);  // it gets its file later
 }
 
+const char *program_picture(const char *file, uint32_t width, uint32_t height, int *number) {
+    char size[24] = "", words[WORDS_ROOM] = "", *at = digits(size + sizeof size - 1, height, 10);
+    *--at = ' ';
+    program_words(words, digits(at, width, 10));
+    struct program *p;
+    const char *problem = prepare(&p, "picture", words, NULL, 0, THE_PAINTER);
+    if (problem)
+        return problem;
+    browser_gets_file(p - programs, file);
+    if (job_start(work, p)) {
+        *number = p - programs;
+        return NULL;
+    }
+    p->text = NULL;
+    return "There isn't enough memory for a program.\n";
+}
+
 void program_add_key(struct program *p, uint32_t key) {
     if (p->added - p->taken < KEYS)  // if it hasn't read its keys for a while, new ones get lost
         keys[p - programs][p->added++ % KEYS] = key;
@@ -513,7 +537,7 @@ void program_point(int number, int key, uint32_t x, uint32_t y) {
 }
 
 int program_is_browser(int number) {
-    return programs[number].is_browser && !programs[number].ended;
+    return programs[number].is_browser && !programs[number].is_painter && !programs[number].ended;
 }
 
 int program_wants_all(int number) {
