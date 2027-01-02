@@ -15,6 +15,7 @@
 #define CLOSE  (4 * CHAR_W)   // this much of a window's bar, at its right end, closes it. As much before that changes its size
 #define ICON   96             // how wide an icon on the wallpaper is with the space around it. This is room for names of 12
 #define ICON_HIGH 84          // letters in a line, and there are two lines
+#define FIRST_PROGRAM '6'     // the key for the window of a program
 #define DOT    3              // an icon is a picture of 16 x 16 dots, and each one takes this many pixels
 
 static const char pointer[18][13] = {
@@ -49,13 +50,14 @@ struct window {
     uint32_t *picture;             // what's in it, even where another window covers it
 };
 
-enum { TERMINAL, FILER, EDITOR, BROWSER, MONITOR, APPS, WINDOWS = APPS + PROGRAMS };  // programs come after the apps
+enum { TERMINAL, FILER, EDITOR, BROWSER, MONITOR, LINUX_WINDOW, APPS, WINDOWS = APPS + PROGRAMS };  // programs come after the apps
 static struct window apps[WINDOWS] = {
     { .name = "Terminal", .text = { .columns = 80, .rows = 25, .cursor = 1 } },
     { .name = "Files", .text = { .columns = 64, .rows = 20 } },
     { .name = "Editor", .text = { .columns = 70, .rows = 26, .cursor = 1 } },
     { .name = "Browser" },         // this only stands for it in the menu, because it's a program
     { .name = "System monitor", .text = { .columns = 39, .rows = 7 } },
+    { .name = "Linux" },           // the same goes for this one
 };
 static int open[WINDOWS], count;   // the apps that are open, from the back to the front
 static volatile uint64_t is_new[PROGRAMS];  // since when a program has a window that isn't open yet, or 0
@@ -71,22 +73,22 @@ static int marked = -1;            // the icon that someone clicked on, or -1
 
 // The icons of the apps, next to each other. Those of programs show the first letter of their name.
 static const char icons[16][APPS * 17] = {
-    "                |                |                |                |                ",
-    " XXXXXXXXXXXXXX |                |  XXXXXXXX      |     XXXXXX     |            XX  ",
-    " X            X |  XXXXX         |  X      XX     |   XX  XX  XX   |            XX  ",
-    " XXXXXXXXXXXXXX |  X    X        |  X      X X    |  X   X  X   X  |            XX  ",
-    " X            X |  X     XXXXXX  |  X      XXXX   |  X  X    X  X  |        XX  XX  ",
-    " X XX         X |  X          X  |  X         X   | XXXXXXXXXXXXXX |        XX  XX  ",
-    " X  XX        X |  XXXXXXXXXXXX  |  X XXXXXXX X   | X   X    X   X |        XX  XX  ",
-    " X   XX       X |  X          X  |  X         X   | X   X    X   X |    XX  XX  XX  ",
-    " X  XX        X |  X          X  |  X XXXXXXX X   | X   X    X   X |    XX  XX  XX  ",
-    " X XX   XXXX  X |  X          X  |  X         X   | X   X    X   X | XX XX  XX  XX  ",
-    " X            X |  X          X  |  X XXXXX   X   | XXXXXXXXXXXXXX | XX XX  XX  XX  ",
-    " X            X |  X          X  |  X         X   |  X  X    X  X  | XX XX  XX  XX  ",
-    " X            X |  XXXXXXXXXXXX  |  X         X   |  X   X  X   X  | XX XX  XX  XX  ",
-    " XXXXXXXXXXXXXX |                |  XXXXXXXXXXX   |   XX  XX  XX   | XXXXXXXXXXXXXX ",
-    "                |                |                |     XXXXXX     |                ",
-    "                |                |                |                |                ",
+    "                |                |                |                |                |                ",
+    " XXXXXXXXXXXXXX |                |  XXXXXXXX      |     XXXXXX     |            XX  |      XXXX      ",
+    " X            X |  XXXXX         |  X      XX     |   XX  XX  XX   |            XX  |     XXXXXX     ",
+    " XXXXXXXXXXXXXX |  X    X        |  X      X X    |  X   X  X   X  |            XX  |     X XX X     ",
+    " X            X |  X     XXXXXX  |  X      XXXX   |  X  X    X  X  |        XX  XX  |     XXXXXX     ",
+    " X XX         X |  X          X  |  X         X   | XXXXXXXXXXXXXX |        XX  XX  |     XX  XX     ",
+    " X  XX        X |  XXXXXXXXXXXX  |  X XXXXXXX X   | X   X    X   X |        XX  XX  |    XXXXXXXX    ",
+    " X   XX       X |  X          X  |  X         X   | X   X    X   X |    XX  XX  XX  |   XXX    XXX   ",
+    " X  XX        X |  X          X  |  X XXXXXXX X   | X   X    X   X |    XX  XX  XX  |  XXX      XXX  ",
+    " X XX   XXXX  X |  X          X  |  X         X   | X   X    X   X | XX XX  XX  XX  |  XX        XX  ",
+    " X            X |  X          X  |  X XXXXX   X   | XXXXXXXXXXXXXX | XX XX  XX  XX  | XXX        XXX ",
+    " X            X |  X          X  |  X         X   |  X  X    X  X  | XX XX  XX  XX  | XXX        XXX ",
+    " X            X |  XXXXXXXXXXXX  |  X         X   |  X   X  X   X  | XX XX  XX  XX  |  XXX      XXX  ",
+    " XXXXXXXXXXXXXX |                |  XXXXXXXXXXX   |   XX  XX  XX   | XXXXXXXXXXXXXX | XXXXX    XXXXX ",
+    "                |                |                |     XXXXXX     |                |  XXXXX  XXXXX  ",
+    "                |                |                |                |                |                ",
 };
 
 static uint32_t *picture;          // what belongs on the screen
@@ -219,7 +221,7 @@ static void draw_taskbar(void) {
     fill(&taskbar, 0, 0, width, BAR, SHADE);
     draw_button(0, "Apps", 0, menu_open);
     for (int place = 1, app; (app = app_at(place)) >= 0; place++)
-        draw_button(place, apps[app].name, app < APPS ? 0 : '1' + app, app == open[count - 1]);
+        draw_button(place, apps[app].name, app < APPS ? 0 : FIRST_PROGRAM + app - APPS, app == open[count - 1]);
     char text[9];
     const char *time = clock_time(text);
     write(&taskbar, width - MARGIN - (text + 8 - time) * CHAR_W, 0, time, GREY, SHADE);
@@ -236,7 +238,7 @@ static void draw_menu(void) {
         if (*name >= 'a' && *name <= 'z')  // it looks better with a capital
             write(&menu, MARGIN, top, (const char[]){ *name + 'A' - 'a', 0 }, ink, paper);
         const char key[] = { 'A', 'l', 't', '+', '1' + app, 0 };
-        if (app >= 0)
+        if (app >= 0 && app < LINUX_WINDOW)
             write(&menu, TAB, top, key, line == chosen ? DARK : DIM, paper);
     }
     if (in_menu)
@@ -563,10 +565,10 @@ static void close_window(int app) {
         program_close(app - APPS);
 }
 
-// Opens another browser. Its window comes on its own, and if not, the terminal says why. Returns which app should come to
-// the front now, or -1.
-static int open_browser(void) {
-    const char *problem = program_browse("");
+// Opens another window of the browser or of Linux. It comes on its own, and if not, the terminal says why. Returns which app
+// should come to the front now, or -1.
+static int open_window(int app) {
+    const char *problem = app == LINUX_WINDOW ? program_linux() : program_browse("");
     if (!problem)
         return -1;
     print(problem);
@@ -577,7 +579,7 @@ static int open_browser(void) {
 // The same for any app, or from APPS on, for a program from the disk.
 static int open_app(int number) {
     if (number < APPS)
-        return number == BROWSER ? open_browser() : number;
+        return number == BROWSER || number == LINUX_WINDOW ? open_window(number) : number;
     if (program_run(listed[number - APPS].name, "") > 0)
         return -1;
     print("> ");
@@ -586,7 +588,7 @@ static int open_app(int number) {
 
 // Alt and a number bring an app to the front, in the order of the menu, and after those the programs. Alt+X closes a window.
 static void press_alt(char key) {
-    int app = key - '1';
+    int app = key < FIRST_PROGRAM ? key - '1' : key - FIRST_PROGRAM + APPS;
     if (key == 'x') {
         if (count)
             close_window(open[count - 1]);
@@ -597,7 +599,7 @@ static void press_alt(char key) {
         if (app == BROWSER && open[i] >= APPS && program_is_browser(open[i] - APPS))
             app = open[i];
     if (app == BROWSER)
-        app = open_browser();
+        app = open_window(BROWSER);
     if (app >= 0 && (app < APPS || is_open(app)))
         raise(app);
     show_front();

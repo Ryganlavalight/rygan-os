@@ -1,0 +1,23 @@
+The folder linux starts with the files of Alpine Linux 3.25.1, without any
+change: https://alpinelinux.org. It's made of software by many others. Most
+programs in there are BusyBox, and these are all parts with their licenses:
+
+alpine-baselayout, apk-tools, busybox, scanelf, ssl_client:
+  GNU General Public License, version 2
+alpine-keys, alpine-release, musl: MIT
+ca-certificates-bundle: Mozilla Public License 2.0 and MIT
+libcrypto3, libssl3 (OpenSSL): Apache License 2.0
+musl-utils: MIT, BSD-2-Clause, and GNU General Public License, version 2
+zlib: zlib license
+
+The file etc/apk/world and the folder lib/apk/db in there say exactly which
+versions these are. The code of each one, and how it's built, is here:
+https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.25-stable/main
+https://distfiles.alpinelinux.org/distfiles/v3.25/
+
+What you get from Alpine's store later has licenses of its own. "apk info -L"
+and the name of a program show its files, and "apk info --license" shows its
+license.
+
+Below is the GNU General Public License, version 2.
+

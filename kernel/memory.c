@@ -4,6 +4,7 @@
 #include "limine.h"
 
 // What each page is used for. A block that was handed out is TAKEN, TAKEN, and so on up to its LAST page.
+// If a block is only one page, several can use it, and then it's LAST plus how many more there are.
 enum { OFF_LIMITS, FREE, TAKEN, LAST };
 
 __attribute__((used, section(".limine_requests")))
@@ -115,7 +116,6 @@ int memory_start(void) {
     return 1;
 }
 
-// shortcut: even a tiny block takes a whole page, split pages up when RYGAN keeps many small things
 void *memory_take(size_t bytes) {
     size_t wanted = bytes / PAGE + (bytes % PAGE != 0), found = 0;
     void *block = NULL;
@@ -141,6 +141,11 @@ void memory_give_back(void *block) {
     uint64_t flags = interrupts_off();
     if (offset % PAGE || page >= page_count || pages[page] < TAKEN || (page && pages[page - 1] == TAKEN))
         asm volatile("ud2");  // nobody took this block, so the kernel has a bug: show the crash screen
+    if (pages[page] > LAST) {  // someone else still uses it
+        pages[page]--;
+        interrupts_restore(flags);
+        return;
+    }
     if (page < first_free)
         first_free = page;
     int last;
@@ -149,6 +154,62 @@ void memory_give_back(void *block) {
         pages[page++] = FREE;
         memory_left += PAGE;
     } while (!last);
+    interrupts_restore(flags);
+}
+
+int memory_share(void *page) {
+    uint8_t *users = &pages[((uint8_t *)page - memory_window) / PAGE];
+    uint64_t flags = interrupts_off();
+    const int works = *users >= LAST && *users < 255;
+    *users += works;
+    interrupts_restore(flags);
+    return works;
+}
+
+int memory_users(const void *page) {
+    return pages[((const uint8_t *)page - memory_window) / PAGE] - LAST + 1;
+}
+
+// Small blocks share a page, if they have the same size. What's at its start says which one that is.
+// shortcut: such a page never goes back, so after many small blocks, RYGAN keeps some memory for more of them
+static const uint16_t sizes[] = { 32, 64, 128, 256, 512, 1008, 2032 };
+static void *free_blocks[sizeof sizes / sizeof *sizes];  // each one starts with where the next one is
+#define SMALL_START 32
+
+void *memory_take_small(size_t bytes) {
+    size_t kind = 0;
+    while (kind < sizeof sizes / sizeof *sizes && sizes[kind] < bytes)
+        kind++;
+    if (kind == sizeof sizes / sizeof *sizes)
+        return memory_take(bytes);
+    uint64_t flags = interrupts_off();
+    if (!free_blocks[kind]) {
+        uint8_t *page = memory_take(PAGE);
+        for (size_t at = SMALL_START; page && at + sizes[kind] <= PAGE; at += sizes[kind]) {
+            *(void **)(page + at) = free_blocks[kind];
+            free_blocks[kind] = page + at;
+        }
+        if (page)
+            *(size_t *)page = kind;
+    }
+    void **block = free_blocks[kind];
+    if (block)
+        free_blocks[kind] = *block;
+    interrupts_restore(flags);
+    return block ? memset(block, 0, sizes[kind]) : NULL;
+}
+
+void memory_give_back_small(void *block) {
+    if (!block)
+        return;
+    if ((uint64_t)block % PAGE == 0) {
+        memory_give_back(block);
+        return;
+    }
+    const size_t kind = *(size_t *)((uint64_t)block / PAGE * PAGE);
+    uint64_t flags = interrupts_off();
+    *(void **)block = free_blocks[kind];
+    free_blocks[kind] = block;
     interrupts_restore(flags);
 }
 

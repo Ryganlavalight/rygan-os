@@ -149,6 +149,10 @@ const char *file_build(const char *name, const char *data, size_t size);  // sav
                                  // one is the file that starts it. From then on, the one from the CD is number 2 in the menu
 const char *file_unbuild(void);  // deletes all of that again
 extern volatile uint64_t file_changes;  // how many there have been
+const char *file_room(const char *name, uint64_t size);  // a new file of this size. What's in there is left over from older ones
+int file_piece(const char *name, uint64_t at, void *data, size_t size, int writes);  // reads or writes whole sectors of a file, without
+                                 // making a new one. 0 if that didn't work
+uint64_t files_left(void);       // how many bytes of the disk nobody uses
 int files_are_busy(void);        // whether you'd have to wait for them right now
 uint64_t files_size(uint64_t *count);  // how many bytes all the files have together
 char small(char c);              // if it's a capital, this is the small letter
@@ -164,7 +168,11 @@ void timer_start(void);          // the keyboard works from then on, too
 const char *uptime(char text[32]);  // writes something like "0:01:23" and returns where it starts
 #define NOT_ITS_MEMORY "It used memory that doesn't belong to it."
 #define UNKNOWN_WISH   "It asked RYGAN for something that doesn't exist."
-const char *program_enter(uint64_t code, uint64_t stack);  // runs a program, and returns why it crashed or NULL
+struct regs {                    // what the processor was working with when it left a program. The last five are where it goes on
+    uint64_t r15, r14, r13, r12, rbp, rbx, r11, r10, r9, r8, rdi, rsi, rdx, rcx, rax, number, error, code, segment, flags, stack, stack_segment;
+};
+void regs_start(struct regs *regs, uint64_t code, uint64_t stack);  // for a program that starts there
+const char *program_enter(const struct regs *regs);  // runs a program, and returns why it crashed or NULL
 _Noreturn void program_end(const char *problem);           // makes program_enter() return this
 uint64_t interrupts_swap_stack(uint64_t stack);  // sets where the processor goes when it interrupts a program
 void set_register(uint32_t number, uint64_t value);  // one of the processor's special ones
@@ -176,6 +184,9 @@ struct program *job_program(void);  // the one that the current job was started 
 _Noreturn void job_end(void);
 void job_sleep(uint64_t count);  // lets the other jobs run for this many ticks
 void job_tick(void);             // for the timer: gives the next job its turn
+int job_stay(int stays);         // if it's 1, the timer doesn't do that to the current job. Returns what it was before
+void job_wait(void);             // lets the other jobs run until one of them calls job_wake(), or for a tick
+void job_wake(void);
 extern uint64_t idle_cycles;     // how long the processor had nothing to do
 char *job_hold(char *lock);      // waits until no other job has it
 void job_let_go(char **lock);
@@ -216,6 +227,10 @@ int memory_test(void);           // 1 if it passes
 void memory_print(void);         // how much there is and how much is free
 void *memory_take(size_t bytes); // a block filled with zeros, or NULL if there isn't enough left
 void memory_give_back(void *block);
+int memory_share(void *page);    // now someone else uses this block of one page, too, and has to give it back. 0 if there are too many
+int memory_users(const void *page);  // how many that are
+void *memory_take_small(size_t bytes);  // these two are for blocks that are smaller than a page, but bigger ones work, too
+void memory_give_back_small(void *block);  // or NULL
 void *memory_device(uint64_t place, size_t bytes);  // makes a device's memory visible, or returns NULL
 void memory_hide(void *page);    // from now on, RYGAN crashes if it uses this page of its own
 void *memset(void *to, int value, size_t count);
@@ -296,6 +311,7 @@ size_t program_words(char *to, const char *typed);  // makes a list like that wh
 int program_compiler(const char *file, const char words[WORDS_ROOM]);  // runs RYGAN's compiler, which is in this file, in the
                                  // terminal. Returns its result, or -1 if it didn't get to its end
 const char *program_browse(const char *address);  // opens a window of the web browser. Returns why that didn't work, or NULL
+const char *program_linux(void);  // the same for a window where Linux runs
 void program_key(int number, char key);
 void program_point(int number, int key, uint32_t x, uint32_t y);  // for the browser and for apps, see calls.h. The key is
                                  // KEY_CLICK, KEY_DRAG, KEY_MOVE, KEY_WHEEL_UP or KEY_WHEEL_DOWN
@@ -308,6 +324,11 @@ void program_pause(struct program *p);  // when another job gets its turn
 void program_go_on(struct program *p);
 int program_stops(void);         // whether the current job's program should end
 uint64_t program_stack_bottom(void);
+
+// linux.c
+int linux_trapped(struct regs *regs, uint64_t memory);  // 1 if the current program can go on. `memory` is the address that was wrong, or 0
+void linux_returns(struct regs *regs, int64_t asked);  // before a program goes on: it may have to do something about a signal, or end. It
+                                 // asked this question of Linux's, or the timer interrupted it if that's -1
 
 // ps2.c
 void ps2_start(int with_mouse);
@@ -407,6 +428,18 @@ void store_install(const char *name);
 void store_update(const char *from);  // gets the newest of all programs that are on the disk, and the newest RYGAN. That may come from
                                  // another address
 void store_remove(const char *name);
+
+// tree.c: what's in the Linux folder. files.c asks it about all of these names
+#define LINUX "linux/"
+int tree_has(const char *name);  // whether it's about something in there. Then these do what the functions in files.c do:
+int tree_file_exists(const char *name);
+size_t tree_list(const char *folder, struct item items[FILES]);
+const char *tree_load(const char *name, void *to, size_t room, size_t *size);
+const char *tree_put(const char *name, uint64_t kept, const char *text, size_t length, int must_be_new);
+const char *tree_delete(const char *name, int with_contents);
+const char *tree_folder(const char *name);
+const char *tree_rename(const char *from, const char *to);
+const char *tree_forget(void);   // for when someone deletes all of it
 
 // uefi.c
 int uefi_is_here(void);          // whether this PC has started with UEFI, and not with a BIOS

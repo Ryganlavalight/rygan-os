@@ -1,19 +1,10 @@
-// What programs.c and linux.c know about a program that runs.
+// What programs.c and the files about standard programs know about a program that runs.
 #pragma once
 #include "kernel.h"
 
-#define PROGRAM_FILES 35             // so many numbers for its files
 #define PROGRAM_TOP   0x7fff00000000  // the end of a standard program's memory, with the stack just before it
 #define MAP_START     0x100000000     // where it gets more memory
-
-struct open_file {
-    int numbers;           // so many of the program's numbers stand for it. 0 if this one is free
-    int never_waits;       // reading tells at once if there is nothing yet
-    char name[NAME_ROOM];
-    uint8_t *data;
-    size_t size, room, at;
-    int may_write, appends, changed;
-};
+#define PROGRAM_PAGES ((128 << 20) / PAGE)  // that a program can have if it isn't from the Linux folder
 
 // For console.c: what a standard program can choose about its window, the way Linux keeps it.
 struct choices {
@@ -29,6 +20,7 @@ struct console {
     struct choices choices;
     char line[LINE_SIZE];  // the last one that was typed
     size_t line_length, line_at;
+    int is_done;           // the line is whole, and the program can have it
     char typed[NAME_ROOM], entered[NAME_ROOM];  // the end of what you type, and of the last that you ended with Enter. That may be
     size_t cut, entered_cut;                    // the name of a file, after you took out so many letters of another one
     int code[CONSOLE_CODES], codes, mark, state;  // the code that it's printing
@@ -73,27 +65,41 @@ struct program {
 
     uint8_t *file;                           // what's in its file, until it's in its own memory
     size_t size;
-    uint64_t tables;                         // tell the processor where its memory is, or 0 for the kernel's own
-    size_t pages;                            // how many it has, with those for the tables
-    uint64_t stack_bottom, heap_start, heap_end, map_next;
+    struct space *space;                     // its memory, see linux.h. NULL before it starts, and once it's over
+    uint64_t stack_bottom;
 
     uint64_t kernel_stack, thread;           // two of the processor's registers while it's another job's turn,
     uint8_t numbers[512] __attribute__((aligned(16)));  // and those for calculating with fractions
 
-    struct open_file files[PROGRAM_FILES + 1], *open[PROGRAM_FILES];  // it knows its files by numbers. The first file is its window
+    // A standard program can start others, and have several threads. Each of them has one of these structs, but only the first one
+    // has a window, which is then here. The others don't use most of what's above.
+    struct program *window;
+    struct process *process;                 // see linux.h. NULL if it was made for RYGAN
+    int tid, is_linux;                       // the thread's number; is_linux is 1 if it can only see the Linux folder
+    uint64_t signals, holds, held_before;    // those that wait for this thread, and those that it doesn't want now
+    int has_held;                            // 1 if held_before should count again after the next signal
+    uint64_t clears, tells;                  // the word at the first address gets a 0 when the thread ends, and the other one its number now
+    uint64_t wrong_address;                  // the last one that wasn't its own
+    uint64_t signal_stack, signal_stack_size;
+    uint64_t waits_for;                      // the place of a word that it waits for, see futex()
+    struct program *next;                    // all threads that there are
+    struct regs regs;                        // what it starts with
+    // And this is for the one with the window:
+    size_t columns, rows;                    // as the programs know it
+    int group;                               // the processes that get the keys
+    uint64_t closes_at;                      // someone closed the window, and when this tick comes, they all have to go
     struct console console;
     int is_hidden;                           // 1 if it has no window,
     struct hidden hidden;                    // and then this is what it has instead
 };
 
-int program_map(struct program *p, uint64_t address, size_t bytes);     // 0 if there isn't enough memory
-void program_unmap(struct program *p, uint64_t address, size_t bytes);
 int program_owns(struct program *p, uint64_t address, size_t bytes);    // whether all of this is its own memory
 void program_check(struct program *p);                                  // doesn't return if it should stop
 void program_title(struct program *p, const char *title, size_t length);
 uint32_t program_read_key(struct program *p);                           // 0 if there is none
 int program_has_key(struct program *p);
 void program_add_key(struct program *p, uint32_t key);
+const char *program_find_browser(struct program *p);                    // reads its file
 
 // hidden.c
 #define HIDDEN 12                            // how many programs without a window can run at the same time. The last one is for the website
@@ -107,14 +113,10 @@ void browser_start(void);
 void browser_end(int number);
 uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, uint64_t b, uint64_t c);
 
-const char *linux_load(struct program *p, uint64_t *code, uint64_t *stack);  // returns what's wrong with the file, or NULL
-void linux_end(struct program *p);
-
 void console_start(struct program *p);
 void console_end(struct program *p);
 void console_print(struct program *p, char c);
-int console_wants_all(const struct program *p);                        // whether it gets every key right away
 void console_key(struct program *p, uint8_t key);
 int console_has_keys(struct program *p);
-int64_t console_read(struct program *p, uint8_t *to, size_t room, int waits);
-int64_t console_asks(struct program *p, uint64_t what, uint64_t at);
+int64_t console_read(struct program *p, uint8_t *to, size_t room, int waits);  // these two take the program that asks, which may
+int64_t console_asks(struct program *p, uint64_t what, uint64_t at);           // not be the one with the window

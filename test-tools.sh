@@ -108,10 +108,10 @@ click() {
 
 # Clicks on the app in this line of the menu.
 app() {
-    click 60 788 && click 60 $((642 + 24 * $1))
+    click 60 788 && click 60 $((618 + 24 * $1))
 }
 
-# Double-clicks on this icon of the desktop. 1 to 5 are the apps, and the programs come after them.
+# Double-clicks on this icon of the desktop. 1 to 6 are the apps, and the programs come after them.
 icon() {
     click 48 $((84 * $1 - 54)) && click 48 $((84 * $1 - 54))
 }
@@ -144,6 +144,14 @@ letters() {
             ",") press comma ;;
             ";") press semicolon ;;
             '"') press shift-apostrophe ;;
+            "'") press apostrophe ;;
+            "|") press shift-backslash ;;
+            "\\") press backslash ;;
+            "&") press shift-7 ;;
+            "$") press shift-4 ;;
+            "_") press shift-minus ;;
+            "@") press shift-2 ;;
+            "~") press shift-grave_accent ;;
             [[:upper:]]) press "shift-$(echo "$key" | tr A-Z a-z)" ;;
             *) press "$key" ;;
         esac

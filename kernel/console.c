@@ -1,16 +1,14 @@
 // Standard programs take their window for Linux's console. They move the cursor, clear and scroll parts of the window and choose
 // colors with codes that start with Esc. And they can ask for every key right away, where the arrows and the like are codes, too.
-#include "program.h"
+#include "linux.h"
 
-#define EAGAIN -11                  // Linux's numbers for what can go wrong
-#define EFAULT -14
-#define ENOTTY -25
 #define PLAIN  -1                   // in place of a color: the usual one
 #define MIXED  (1 << 24)            // added to one that isn't from Linux's list
 
 enum { ENTER_ENDS_LINE = 0400 };                                   // the bits in choices.in that matter here,
 enum { CHANGES = 1, LINE_GOES_BACK = 4 };                          // in choices.out
-enum { STOPS = 1, WAITS_FOR_ENTER = 2, SHOWS_KEYS = 8 };           // and in choices.local
+enum { STOPS = 1, WAITS_FOR_ENTER = 2, SHOWS_KEYS = 8 };           // and in choices.local.
+enum { INTERRUPTS, QUITS, ERASES, CLEARS, ENDS_INPUT, TIME, LEAST, PAUSES = 10 };  // And these are places in choices.special
 
 void console_start(struct program *p) {
     const struct looks plain = { .ink = PLAIN, .paper = PLAIN };
@@ -306,10 +304,6 @@ void console_print(struct program *p, char c) {
     }
 }
 
-int console_wants_all(const struct program *p) {
-    return !(p->console.choices.local & WAITS_FOR_ENTER);
-}
-
 // Remembers what you type, for the names of files.
 static void note(struct console *k, uint8_t key) {
     size_t length = strlen(k->typed);
@@ -332,15 +326,21 @@ static void note(struct console *k, uint8_t key) {
     }
 }
 
+static int console_wants_all(const struct program *p) {
+    return !(p->console.choices.local & WAITS_FOR_ENTER);
+}
+
 // Someone pressed a key. As long as the program waits for whole lines, only text matters. Otherwise it gets what Linux's console
 // sends for this key.
 void console_key(struct program *p, uint8_t key) {
     static const char *const codes[] = {
         [KEY_UP] = "\x1b[A", [KEY_DOWN] = "\x1b[B", [KEY_RIGHT] = "\x1b[C", [KEY_LEFT] = "\x1b[D", [KEY_HOME] = "\x1b[1~",
         [KEY_DELETE] = "\x1b[3~", [KEY_END] = "\x1b[4~", [KEY_PAGE_UP] = "\x1b[5~", [KEY_PAGE_DOWN] = "\x1b[6~", [KEY_F5] = "\x1b[[E",
+        [KEY_F6] = "\x1b[17~",
         ['\b'] = "\x7f", [KEY_ALL] = "\x01", [KEY_COPY] = "\x03", [KEY_LINE] = "\x0c", [KEY_PASTE] = "\x16", [KEY_CUT] = "\x18",
         [KEY_UNDO] = "\x1a",
     };
+    const uint8_t *special = p->console.choices.special;
     const int wants_all = console_wants_all(p), kind = key & ~KEY_SHIFT, is_marked = key != kind;
     if (kind == KEY_PASTE && (is_marked || !wants_all)) {
         for (size_t i = 0; i < clipboard_length; i++) {
@@ -350,10 +350,16 @@ void console_key(struct program *p, uint8_t key) {
         return;
     }
     note(&p->console, is_marked ? 0 : kind);
-    if (kind == KEY_COPY && p->console.choices.local & STOPS) {
-        p->stop = 1;
+    const int signal = kind == KEY_COPY && special[INTERRUPTS] == 3 ? SIGINT : key == ('\\' | KEY_SHIFT) && special[QUITS] == 28 ? SIGQUIT
+        : kind == KEY_UNDO && special[PAUSES] == 26 && p->is_linux ? SIGTSTP : 0;  // nobody could let other programs go on
+    if (signal && p->console.choices.local & STOPS) {
+        p->taken = p->added;
+        p->console.line_length = p->console.line_at = p->console.is_done = 0;
+        signal_group(p->group, signal, p);
+        p->stop |= !p->process;       // it has only just started
     } else if (!wants_all) {
-        program_add_key(p, kind);
+        if (kind >= ' ' || kind == '\n' || kind == '\b')  // the arrows and the like have no use here
+            program_add_key(p, is_marked && kind > ' ' ? kind & 31 : kind);
     } else if (is_marked && kind > ' ') {
         if (kind >= 'A' && kind <= 'Z')    // with Alt
             program_add_key(p, KEY_ESCAPE);
@@ -366,75 +372,96 @@ void console_key(struct program *p, uint8_t key) {
     }
 }
 
-// Lets you type a line.
-static void read_line(struct program *p) {
-    struct console *k = &p->console;
+// Takes what was typed, up to the end of a line. The program only gets that once it's whole.
+static void read_line(struct program *w) {
+    struct console *k = &w->console;
     const int shows = k->choices.local & SHOWS_KEYS;
-    k->line_at = k->line_length = 0;
-    for (uint8_t key = 0; key != '\n'; program_check(p)) {
-        key = program_read_key(p);
-        if (!key) {
-            job_sleep(1);
-        } else if (key == '\b' && k->line_length) {
-            k->line_length--;
-            if (shows) {
-                text_move(p->text, -1);
-                text_put(p->text, p->text->column, p->text->row, ' ', GREY);
+    for (uint8_t key; !k->is_done && (key = program_read_key(w));) {
+        key = key == '\r' ? '\n' : key == k->choices.special[ERASES] ? '\b' : key;  // from when it still wanted every key
+        do {
+            if ((key == '\b' || key == k->choices.special[CLEARS]) && k->line_length) {
+                k->line_length--;
+                if (shows) {
+                    text_move(w->text, -1);
+                    text_put(w->text, w->text->column, w->text->row, ' ', GREY);
+                }
+            } else if (key == k->choices.special[ENDS_INPUT]) {
+                k->is_done = 1;
+            } else if (key == '\n' || (key >= ' ' && k->line_length < sizeof k->line - 1)) {
+                k->line[k->line_length++] = key;
+                k->is_done = key == '\n';
+                if (shows || key == '\n')
+                    print_to(w->text, key);
             }
-        } else if (key == '\n' || (key >= ' ' && k->line_length < sizeof k->line - 1)) {
-            k->line[k->line_length++] = key;
-            if (shows || key == '\n')
-                print_to(p->text, key);
-        }
+        } while (key == k->choices.special[CLEARS] && k->line_length);  // that's Ctrl+U, which takes all of it away
     }
 }
 
-int console_has_keys(struct program *p) {
-    return p->console.line_at < p->console.line_length || program_has_key(p);
+int console_has_keys(struct program *w) {
+    struct console *k = &w->console;
+    if (console_wants_all(w))
+        return k->line_at < k->line_length || program_has_key(w);
+    read_line(w);
+    return k->is_done;
 }
 
 // Gives the program what was typed, or as much of it as it wants.
 int64_t console_read(struct program *p, uint8_t *to, size_t room, int waits) {
-    struct console *k = &p->console;
-    if (!console_wants_all(p) && k->line_at == k->line_length)
-        read_line(p);
-    if (k->line_at < k->line_length) {
-        const size_t left = k->line_length - k->line_at, size = left < room ? left : room;
-        memcpy(to, k->line + k->line_at, size);
-        k->line_at += size;
-        return size;
-    }
-    const uint64_t end = ticks + k->choices.special[5] * (TICKS_PER_SECOND / 10);  // a program may not want to wait for longer
-    size_t size = 0;
-    for (; !program_has_key(p); program_check(p)) {
+    struct program *w = p->window;
+    struct console *k = &w->console;
+    const uint64_t end = console_wants_all(w) && !k->choices.special[LEAST] ? ticks + k->choices.special[TIME] * (TICKS_PER_SECOND / 10) : FOREVER;
+    while (!console_has_keys(w)) {
         if (!waits)
             return EAGAIN;
-        if (!k->choices.special[6] && ticks >= end)
-            return 0;
-        job_sleep(1);
+        const int64_t problem = wait_step(p, end);
+        if (problem)
+            return problem == EINTR ? EINTR : 0;  // it may not want to wait for longer
     }
-    while (size < room && program_has_key(p))
-        to[size++] = program_read_key(p);
+    size_t size = 0;
+    if (k->is_done || k->line_at < k->line_length) {
+        const size_t left = k->line_length - k->line_at;
+        size = left < room ? left : room;
+        memcpy(to, k->line + k->line_at, size);
+        k->line_at += size;
+        if (k->line_at == k->line_length)
+            k->line_at = k->line_length = k->is_done = 0;
+        return size;
+    }
+    while (size < room && program_has_key(w))
+        to[size++] = program_read_key(w);
     return size;
 }
 
 // The size of the window, and what the program chooses about it. The numbers are Linux's, like everything here.
 int64_t console_asks(struct program *p, uint64_t what, uint64_t at) {
-    enum { GET = 0x5401, SET, SET_AFTER_TEXT, SET_WITHOUT_KEYS, SIZE = 0x5413 };
-    struct choices *choices = &p->console.choices;
-    if (what != SIZE && (what < GET || what > SET_WITHOUT_KEYS))
-        return ENOTTY;
-    if (!program_owns(p, at, what == SIZE ? 8 : sizeof *choices))
-        return EFAULT;
-    if (what == SIZE) {
-        memcpy((void *)at, (uint16_t[]){ p->text->rows, p->text->columns, 0, 0 }, 8);
-    } else if (what == GET) {
-        memcpy((void *)at, choices, sizeof *choices);
-    } else {
+    enum { GET = 0x5401, SET, SET_AFTER_TEXT, SET_WITHOUT_KEYS, EMPTY = 0x540b, TAKE = 0x540e, GROUP, SET_GROUP, SIZE = 0x5413, SET_SIZE,
+           LET_GO = 0x5422, SESSION = 0x5429 };
+    struct program *w = p->window;
+    struct choices *choices = &w->console.choices;
+    const uint16_t size[4] = { w->text->rows, w->text->columns };
+    switch (what) {
+    case SIZE: return give(p, at, size, sizeof size);
+    case GET: return give(p, at, choices, sizeof *choices);
+    case GROUP: return give(p, at, &w->group, 4);
+    case SESSION: return give(p, at, &p->process->session, 4);
+    case SET_GROUP:
+        if (!gets(p, at, 4))
+            return EFAULT;
+        w->group = *(const int *)at;
+        return 0;
+    case SET: case SET_AFTER_TEXT: case SET_WITHOUT_KEYS:
+        if (!gets(p, at, sizeof *choices))
+            return EFAULT;
         memcpy(choices, (const void *)at, sizeof *choices);
-        p->drew |= console_wants_all(p);
+        w->drew |= console_wants_all(w);
         if (what == SET_WITHOUT_KEYS)
-            p->taken = p->added;
+            w->taken = w->added;
+        return 0;
+    case EMPTY:
+        if (at != 1)
+            w->taken = w->added;
+        return 0;
+    case TAKE: case LET_GO: case SET_SIZE: return 0;
     }
-    return 0;
+    return ENOTTY;
 }

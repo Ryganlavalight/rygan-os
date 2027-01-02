@@ -63,6 +63,11 @@ TCC        := build/tinycc.tar.gz
 MUSL_SHA256 := 7a35eae33d5372a7c0da1188de798726f68825513b7ae3ebe97aaaa52114f039
 MUSL        := build/musl-1.2.4.tar.gz
 
+# What the Linux window starts with: the folder linux of a small Linux, with BusyBox and the store apk.
+ALPINE_VERSION := 3.25.1
+ALPINE_SHA256  := b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53
+ALPINE         := build/alpine-minirootfs-$(ALPINE_VERSION)-x86_64.tar.gz
+
 # The kernel has no C library (so the compiler mustn't replace loops with calls to one)
 # and no floating point, and lives in the top 2 GiB.
 CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fcf-protection=none \
@@ -303,14 +308,24 @@ build/libraries/libraries.tar: libraries.py $(MUSL) build/compiler/tcc build/bro
 	mkdir -p build/libraries
 	python3 libraries.py $(MUSL) $@
 
-# A folder with all of this version, which RYGAN copies to its disk: how it starts, the browser, the compiler, its own code and
-# the code that others wrote. The CD has it as a disk in RYGAN's own format.
-build/files.img: files.py build/bootloader/disk/start build/compiler/tcc build/browser/cd/browser build/libraries/libraries.tar
+$(ALPINE):
+	mkdir -p build
+	curl -fL -o $@ https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/$(notdir $@)
+	echo "$(ALPINE_SHA256)  $@" | sha256sum -c -
+
+# It's unpacked already, because the kernel doesn't know how to do that.
+build/linux/linux.tar: $(ALPINE)
+	mkdir -p build/linux
+	gunzip -c $(ALPINE) > $@
+
+# A folder with all of this version, which RYGAN copies to its disk: how it starts, the browser, the compiler, its own code,
+# the code that others wrote, and Linux. The CD has it as a disk in RYGAN's own format.
+build/files.img: files.py build/bootloader/disk/start build/compiler/tcc build/browser/cd/browser build/libraries/libraries.tar build/linux/linux.tar
 	rm -rf build/headers
 	mkdir build/headers
 	cp $(PROGRAM_HEADERS) programs/address.h $(patsubst build/%,%.c,$(PROGRAMS)) build/headers/
 	python3 files.py $@ rygan/$(VERSION)/compiler=build/compiler rygan/$(VERSION)=build/browser/cd \
-		rygan/$(VERSION)=build/bootloader/disk rygan/$(VERSION)=build/libraries rygan/$(VERSION)/code/programs=build/headers \
+		rygan/$(VERSION)=build/bootloader/disk rygan/$(VERSION)=build/libraries rygan/$(VERSION)=build/linux rygan/$(VERSION)/code/programs=build/headers \
 		$(foreach part,kernel bootloader browser compiler,rygan/$(VERSION)/code/$(part)=$(part))
 
 # The website for the store: all programs, and a list with what the first line of each one says about it. RYGAN itself is there, too.
@@ -329,6 +344,7 @@ rygan.iso: build/files.img
 	cp build/bearssl/LICENSE.txt build/bootloader/cd/bearssl-license.txt
 	cat browser/licenses.txt build/engine/LICENSE build/webp/COPYING build/brotli/LICENSE build/fonts/twemoji/LICENSE build/fonts/usr/share/doc/*/copyright > build/bootloader/cd/browser-licenses.txt
 	cat compiler/licenses.txt build/tcc/COPYING > build/bootloader/cd/compiler-licenses.txt
+	cat programs/linux-licenses.txt /usr/share/common-licenses/GPL-2 > build/bootloader/cd/linux-licenses.txt
 	cp build/files.img build/bootloader/cd/files.img
 	xorriso -as mkisofs -r -J -V RYGAN -G build/bootloader/stick -append_partition 1 0xef build/bootloader/efi.img \
 		-b start -eltorito-alt-boot -e --interval:appended_partition_1:all:: -no-emul-boot build/bootloader/cd -o $@

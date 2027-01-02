@@ -18,11 +18,6 @@
 
 volatile uint64_t ticks;
 
-// What the processor saves when it interrupts the kernel or a program. The segment's lowest two bits are only set for programs.
-struct frame {
-    uint64_t code, segment, flags, stack, stack_segment;
-};
-
 // How the processor wants to hear where a table is.
 struct table {
     uint16_t last_byte;
@@ -44,6 +39,12 @@ static struct {
 
 // Nothing, 64-bit code, data, the two halves of a pointer to the task above, and code and data again for programs.
 static uint64_t segments[] = { 0, 0x00209a0000000000, 0x0000920000000000, 0, 0, 0x0020fa0000000000, 0x0000f20000000000 };
+
+// These two are for struct regs.
+#define PUSH_ALL "push %rax\n push %rcx\n push %rdx\n push %rsi\n push %rdi\n push %r8\n push %r9\n push %r10\n push %r11\n" \
+                 "push %rbx\n push %rbp\n push %r12\n push %r13\n push %r14\n push %r15\n"
+#define POP_ALL  "pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rbp\n pop %rbx\n" \
+                 "pop %r11\n pop %r10\n pop %r9\n pop %r8\n pop %rdi\n pop %rsi\n pop %rdx\n pop %rcx\n pop %rax\n"
 
 // One entry in the table that tells the processor which function handles which interrupt.
 struct gate {
@@ -67,7 +68,9 @@ const char *uptime(char text[32]) {
     return digits(start, left, 10);
 }
 
-__attribute__((used)) _Noreturn static void crash(int trap, uint64_t error, struct frame *frame) {
+// A program or the kernel has done something that the processor doesn't allow. A standard program can go on after some of that.
+__attribute__((used)) static void trapped(struct regs *regs) {
+    const int trap = regs->number;
     static const char *const reasons[32] = {
         [0] = "It divided by zero.",
         [6] = "It noticed a bug in itself, or ran an instruction that doesn't exist.",
@@ -76,9 +79,11 @@ __attribute__((used)) _Noreturn static void crash(int trap, uint64_t error, stru
         [14] = NOT_ITS_MEMORY,
     };
     const char *reason = reasons[trap] ? reasons[trap] : "It hit a trap we didn't expect.";
-    int by_program = frame->segment & 3;
+    const int by_program = regs->segment & 3;  // the lowest two bits are only set for programs
     uint64_t memory;
     asm volatile("mov %%cr2, %0" : "=r"(memory));
+    if (linux_trapped(regs, trap == 14 ? memory : 0))
+        return;
     if (trap == 14 && memory - (by_program ? program_stack_bottom() - PAGE : (uint64_t)stack) < PAGE)
         reason = "It ran out of stack space.";
     if (by_program)
@@ -95,11 +100,11 @@ __attribute__((used)) _Noreturn static void crash(int trap, uint64_t error, stru
         print("\n\nTrap:   ");
         print_hex(trap);
         print("\nError:  ");
-        print_hex(error);
+        print_hex(regs->error);
         print("\nCode:   ");
-        print_hex(frame->code);
+        print_hex(regs->code);
         print("\nStack:  ");
-        print_hex(frame->stack);
+        print_hex(regs->stack);
         if (trap == 14) {
             print("\nMemory: ");
             print_hex(memory);
@@ -110,7 +115,8 @@ __attribute__((used)) _Noreturn static void crash(int trap, uint64_t error, stru
         asm volatile("hlt");
 }
 
-// The processor's own traps. Those in the second list come with an error code. They all lead to crash(), which never returns.
+// The processor's own traps. Those in the second list come with an error code. They all lead to trapped(). If that
+// was a program, everything moves from the stack for crashes to the program's own one in the kernel, so that it can wait there.
 #define TRAPS(X)            X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(16) X(18) X(19)
 #define TRAPS_WITH_ERROR(X) X(8) X(10) X(11) X(12) X(13) X(14) X(17)
 
@@ -119,21 +125,27 @@ __attribute__((used)) _Noreturn static void crash(int trap, uint64_t error, stru
 TRAPS(DEFINE)
 TRAPS_WITH_ERROR(DEFINE_WITH_ERROR)
 asm("trap:\n"
-    "pop %rdi\n pop %rsi\n mov %rsp, %rdx\n"
+    PUSH_ALL
+    "mov %rsp, %rdi\n"
     "cld\n"
-    "call crash");
+    "testb $3, 144(%rsp)\n"  // the segment
+    "jz 1f\n"
+    "mov %rsp, %rsi\n mov task+4(%rip), %rdi\n sub $176, %rdi\n mov %rdi, %rax\n mov $22, %ecx\n rep movsq\n"
+    "mov %rax, %rsp\n mov %rax, %rdi\n"
+    "1: call trapped\n"
+    "jmp leave");
 
 // Starts a function for an interrupt. Whatever that interrupts needs its registers again, so they wait on the stack.
 #define HANDLE(name) \
     void name(void); \
     asm(#name ":\n" \
-        "push %rax\n push %rcx\n push %rdx\n push %rsi\n push %rdi\n push %r8\n push %r9\n push %r10\n push %r11\n" \
-        "lea 72(%rsp), %rdi\n" \
+        "push $0\n push $0\n" \
+        PUSH_ALL \
+        "mov %rsp, %rdi\n" \
         "cld\n" \
         "call do_" #name "\n" \
-        "pop %r11\n pop %r10\n pop %r9\n pop %r8\n pop %rdi\n pop %rsi\n pop %rdx\n pop %rcx\n pop %rax\n" \
-        "iretq"); \
-    __attribute__((used)) static void do_##name(struct frame *frame)
+        "jmp leave"); \
+    __attribute__((used)) static void do_##name(struct regs *regs)
 
 // Tells whoever brings the interrupts that this one has been dealt with.
 static void done(void) {
@@ -154,12 +166,14 @@ HANDLE(timer) {
     if (ticks == before)
         return;
     job_tick();
-    if (frame->segment & 3 && program_stops())
+    if (regs->segment & 3 && program_stops())
         program_end(NULL);
+    if (regs->segment & 3)
+        linux_returns(regs, -1);
 }
 
 HANDLE(keyboard) {
-    (void)frame;
+    (void)regs;
     keyboard_code(inb(0x60));
     secure_noise();
     done();
@@ -167,7 +181,7 @@ HANDLE(keyboard) {
 
 // A controller can signal an interrupt and then find it gone. On a PC with UEFI, a device may also send one that nobody wants.
 HANDLE(ignore) {
-    (void)frame;
+    (void)regs;
     if (uefi_is_here())
         uefi_done();
 }
@@ -178,11 +192,12 @@ HANDLE(ignore) {
 asm(".globl program_enter, program_end\n"
     "program_enter:\n"
     "push %rbx\n push %rbp\n push %r12\n push %r13\n push %r14\n push %r15\n"
+    "cli\n"
     "mov %rsp, task+4(%rip)\n"
-    "push $0x33\n push %rsi\n push $0x202\n push $0x2b\n push %rdi\n"
-    "xor %eax, %eax\n xor %ebx, %ebx\n xor %ecx, %ecx\n xor %edx, %edx\n xor %esi, %esi\n xor %edi, %edi\n xor %ebp, %ebp\n"
-    "xor %r8, %r8\n xor %r9, %r9\n xor %r10, %r10\n xor %r11, %r11\n"
-    "xor %r12, %r12\n xor %r13, %r13\n xor %r14, %r14\n xor %r15, %r15\n"
+    "mov %rdi, %rsp\n"  // the registers that it starts with are in there
+    "leave:\n"  // and from here on, it's how all interrupts end
+    POP_ALL
+    "add $16, %rsp\n"
     "iretq\n"
     "program_end:\n"
     "mov task+4(%rip), %rsp\n"
@@ -208,13 +223,16 @@ __attribute__((used)) static uint64_t program_stack;
 asm("linux_entry:\n"
     "mov %rsp, program_stack(%rip)\n"
     "mov task+4(%rip), %rsp\n"
-    "push $0x33\n push program_stack(%rip)\n push %r11\n push $0x2b\n push %rcx\n"
-    "push %rdi\n push %rsi\n push %rdx\n push %r10\n push %r8\n push %r9\n"
-    "mov %rsp, %rdi\n mov %rax, %rsi\n"
+    "push $0x33\n push program_stack(%rip)\n push %r11\n push $0x2b\n push %rcx\n push $0\n push %rax\n"
+    PUSH_ALL
+    "mov %rsp, %rdi\n"
     "sti\n"
     "call linux_asks\n"
-    "pop %r9\n pop %r8\n pop %r10\n pop %rdx\n pop %rsi\n pop %rdi\n"
-    "iretq");
+    "jmp leave");
+
+void regs_start(struct regs *regs, uint64_t code, uint64_t stack) {
+    *regs = (struct regs){ .code = code, .segment = 0x2b, .flags = 0x202, .stack = stack, .stack_segment = 0x33 };
+}
 
 uint64_t interrupts_swap_stack(uint64_t stack) {
     uint64_t old = task.kernel_stack;
@@ -267,8 +285,9 @@ void interrupts_start(void) {
     set_register(SYSCALL_ADDRESS, (uint64_t)linux_entry);
     set_register(SYSCALL_FLAGS, 0x44700);  // these get switched off: interrupts and everything that would confuse the kernel
     asm volatile("rdmsr\n or $1, %%eax\n wrmsr" : : "c"(SYSCALL_SWITCH) : "rax", "rdx");
-    // Programs may calculate with fractions. The kernel never does.
-    asm volatile("mov %%cr0, %%rax\n and $~0xc, %%rax\n or $0x22, %%rax\n mov %%rax, %%cr0\n"
+    // Programs may calculate with fractions. The kernel never does. And it mustn't write into memory that a program may only read,
+    // because others may use that, too.
+    asm volatile("mov %%cr0, %%rax\n and $~0xc, %%rax\n or $0x10022, %%rax\n mov %%rax, %%cr0\n"
                  "mov %%cr4, %%rax\n or $0x600, %%rax\n mov %%rax, %%cr4" : : : "rax");
 }
 

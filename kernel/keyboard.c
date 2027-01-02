@@ -7,6 +7,7 @@
 #define RIGHT_SHIFT 0x36
 #define CAPS_LOCK   0x3a
 #define F5          0x3f
+#define F6          0x40
 #define CONTROL     0x1d
 #define ALT         0x38
 
@@ -76,6 +77,8 @@ void keyboard_code(uint8_t code) {
         caps = !caps;
     if (code == F5 && keyboard_for == FOR_DESKTOP)
         add(FOR_DESKTOP, KEY_F5);
+    if (code == F6 && keyboard_for == FOR_DESKTOP)
+        add(FOR_DESKTOP, KEY_F6);
     if (code == TAB && shift && keyboard_for == FOR_DESKTOP)
         add(FOR_DESKTOP, '\t' | KEY_SHIFT);
     const int is_letter = plain[code] >= 'a' && plain[code] <= 'z';
