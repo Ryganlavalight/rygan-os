@@ -75,8 +75,8 @@ void desktop_files(void);        // or the Files app
 extern uint32_t disk_sectors;    // how many there are
 int disk_start(void);            // 0 if there is no hard disk
 void disk_in_memory(uint32_t sector);  // takes the disk that starts with this sector of the CD in the memory
-int disk_read(uint32_t sector, void *to, uint32_t count);  // 0 if the disk failed, like the next one
-int disk_write(uint32_t sector, const void *from, uint32_t count);  // it's safely on the disk afterwards
+int disk_read_plain(uint32_t sector, void *to, uint32_t count);  // as it is on the disk. 0 if the disk failed, like the next one
+int disk_write_plain(uint32_t sector, const void *from, uint32_t count);  // it's safely on the disk afterwards
 int cd_read(uint32_t sector, void *to, uint32_t count);  // 0 if there is no CD in the drive, or it can't be read
 
 // editor.c
@@ -127,6 +127,8 @@ void files_print(const char *folder);  // the outermost one if the name is empty
 size_t folder_list(const char *folder, struct item items[FILES]);  // returns how many there are. The folder ends with a /
 int files_next(size_t *place, char name[NAME_ROOM]);  // goes through all files, from place 0 on. 0 after the last one
 int file_exists(const char *name);
+const char *files_lock(void);    // puts what lock_make() made on the disk, and encrypts everything if the disk had no lock
+const char *files_unlock(void);
 const char *files_problem(void);  // why there are no files, or NULL
 int files_stay(void);            // 0 if they're only in the memory, or nowhere
 const char *file_add(const char *name, const char *text, size_t length);  // these return what went wrong, or NULL
@@ -200,6 +202,24 @@ void line_start(void);           // finds out what you typed the last time
 char *line_read(void);           // lets you type a line and change it, until you press Enter
 void line_print_history(void);
 void line_suggest(const char *word);  // for shell_suggest(): this may be the whole word
+
+// lock.c. Only files.c uses most of this, and it has to hold its own lock for that
+int disk_read(uint32_t sector, void *to, uint32_t count);  // like those in disk.c, but encrypted if the disk has a lock. Everything
+int disk_write(uint32_t sector, const void *from, uint32_t count);  // goes through these, except for what the bootloader reads
+#ifndef LOCK_SECTORS             // test-safe.c takes fewer
+#define LOCK_SECTORS 2050        // what the lock needs for itself
+#endif
+const char *lock_open(uint64_t place);  // asks for the password until it's right. Returns what's wrong with the disk, or NULL
+int lock_make(const char *password);  // makes the key for a disk, or encrypts the one it has with a new password. 0 if there isn't
+                                 // enough memory. It isn't on the disk yet
+int lock_put(uint64_t place);    // puts it there. These return 0 if the disk failed
+int lock_take_away(void);        // from now on, lock_go_on() decrypts
+int lock_go_on(uint64_t end);    // encrypts the next sectors, but none from `end` on
+int lock_skip(uint64_t end);     // leaves those before this one as they are
+uint64_t lock_place(void);       // up to where it's done
+int lock_opens(void);            // whether the lock is on its way out
+void lock_forget(void);          // once it's gone
+void lock_command(const char *word);
 
 // main.c
 extern uint8_t stack[];          // the kernel's. Nothing is in its first page, and a full stack crashes RYGAN there

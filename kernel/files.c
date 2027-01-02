@@ -24,13 +24,14 @@ struct version {
 struct first_sector {
     uint8_t code[336];
     struct version versions[2];  // the newest one, and the one before
-    char label[112];
+    char label[104];
+    uint64_t lock;         // the first sector of what lock.c keeps there, or 0 if the disk isn't locked
     uint64_t list;         // the first sector of the list
     uint32_t cd;           // when the version from the last CD was built, or 0
     uint8_t free[2];
     uint16_t starts;       // the BIOS wants 0xaa55 here
 };
-static const char label[112] = "This disk belongs to the operating system RYGAN and has files on it, version 2.\n";
+static const char label[104] = "This disk belongs to the operating system RYGAN and has files on it, version 2.\n";
 
 // Before RYGAN 2.2, the first sector had nothing but a label, and the list with room for these came right after it.
 struct old_file {
@@ -45,7 +46,8 @@ static struct file *files;  // a copy of the list, or NULL if there is no disk t
 static uint64_t list_at;    // the first sector of the list on the disk
 static char lock;           // whoever works with the files has it
 volatile uint64_t file_changes;
-static const char *why_not = "RYGAN has no disk to keep files on.\n";
+static const char no_disk[] = "RYGAN has no disk to keep files on.\n";
+static const char *volatile why_not = no_disk;  // apps show it while lock.c waits for a password
 static const char full[] = "The list of files is full. Delete one first.\n";
 static const char there_already[] = "There already is a file or a folder with that name.\n";
 static const char too_long[] = "That name is too long.\n";
@@ -102,6 +104,19 @@ void shorten(char *name) {
         } else if (*at++ == '/') {
             start = at;
         }
+}
+
+// The bootloader has to read these, so they're never encrypted.
+static int is_plain(const char *name) {
+    return begins(name, OWN) && ends_with(name, START);
+}
+
+static int read_from(const struct file *file, uint64_t at, void *to, uint64_t count) {
+    return (is_plain(file->name) ? disk_read_plain : disk_read)(file->start + at, to, count);
+}
+
+static int write_to(const struct file *file, uint64_t at, const void *from, uint64_t count) {
+    return (is_plain(file->name) ? disk_write_plain : disk_write)(file->start + at, from, count);
 }
 
 static int is_folder(const char *name) {
@@ -166,9 +181,9 @@ static int is_in(const char *name, const char *folder) {
 }
 
 // RYGAN's own files and its settings change all the time, and if you delete one of those, it should be gone. What's in the folder
-// linux belongs to the programs there.
+// linux belongs to the programs there, and what's in output is what programs print while they work.
 int file_is_yours(const char *name) {
-    return !is_in(name, SETTINGS) && !is_in(name, OWN) && !is_in(name, "linux/");
+    return !is_in(name, SETTINGS) && !is_in(name, OWN) && !is_in(name, "linux/") && !is_in(name, "output/");
 }
 
 // Returns why nothing new can have this name, or NULL.
@@ -200,9 +215,12 @@ static struct file *find(const char *name) {
 // don't count.
 static uint64_t find_gap(uint64_t count, int all) {
     uint64_t start = 1;
-    for (int i = 0, clear = 0; clear <= FILES; i = (i + 1) % (FILES + 1)) {  // until nothing was in the way for a whole round
-        uint64_t from = list_at, end = list_at + LIST_SECTORS;  // FILES stands for the list itself
-        if (i < FILES) {
+    for (int i = 0, clear = 0; clear <= FILES + 1; i = (i + 1) % (FILES + 2)) {  // until nothing was in the way for a whole round
+        uint64_t from = list_at, end = list_at + LIST_SECTORS;  // FILES stands for the list itself,
+        if (i > FILES) {                                        // and the next one for the lock
+            from = first.lock;
+            end = from ? from + LOCK_SECTORS : 0;
+        } else if (i < FILES) {
             from = files[i].start;
             end = *files[i].name && (all || !is_kept(files[i].name)) ? from + sectors(files[i].size) : 0;
         }
@@ -260,7 +278,7 @@ static const char *find_room(uint64_t count, size_t entries, int may_drop, uint6
 static int is_empty(void) {
     uint64_t data[SECTOR / 8];
     for (uint32_t sector = 0; sector < disk_sectors && sector < 2048; sector++) {
-        if (!disk_read(sector, data, 1))
+        if (!disk_read_plain(sector, data, 1))
             return 0;
         for (size_t i = 0; i < SECTOR / 8; i++)
             if (data[i])
@@ -296,7 +314,7 @@ static int read_old_list(struct file *list) {
 static int write_first_sector(uint64_t list, const struct file *newest, const struct file *before, uint32_t cd) {
     const struct file *both[] = { newest, before };
     struct first_sector new = { 0 };
-    if (newest && !disk_read(newest->start, &new, 1))  // the first sector of that file has the code
+    if (newest && !read_from(newest, 0, &new, 1))  // the first sector of that file has the code
         return 0;
     for (int i = 0; i < 2 && both[i]; i++) {
         new.versions[i].start = both[i]->start;
@@ -305,11 +323,12 @@ static int write_first_sector(uint64_t list, const struct file *newest, const st
     }
     memcpy(new.label, label, sizeof label);
     new.list = list;
+    new.lock = first.lock;
     new.cd = newest ? cd : 0;
     if (!memcmp(&new, &first, sizeof new))
         return 1;
     first = new;
-    return disk_write(0, &new, 1);
+    return disk_write_plain(0, &new, 1);
 }
 
 // Gives an old disk the new list, which has room for more files and longer names. The old one stays as it is until the first
@@ -337,7 +356,7 @@ static int is_vm(void) {
 static const char *open(void) {
     if (disk_sectors <= LIST_SECTORS)
         return "which is too small";
-    if (!disk_read(0, &first, 1))
+    if (!disk_read_plain(0, &first, 1))
         return "but it can't be read";
     const int is_ours = !memcmp(first.label, label, sizeof label), is_old = !memcmp(&first, old_label, sizeof first);
     is_new = !is_ours && !is_old;
@@ -348,6 +367,17 @@ static const char *open(void) {
     if (is_new && !write_first_sector(1, NULL, NULL, 0))  // the disk is new, so the list after this sector is empty already
         return "but it can't be written to";
 
+    if (is_ours && first.lock) {
+        print("locked.\n");
+        why_not = "The disk is locked. Type your password in the terminal first.\n";
+        file_changes++;  // so that the Files app shows that
+        const char *problem = lock_open(first.lock);
+        why_not = no_disk;
+        file_changes++;
+        print("Disk: ");
+        if (problem)
+            return problem;
+    }
     list_at = is_ours ? first.list : 1;
     struct file *list = memory_take(FILES * sizeof *list);
     if (!list || !(is_old ? read_old_list(list) : disk_read(list_at, list, LIST_SECTORS)))
@@ -361,6 +391,92 @@ static const char *open(void) {
     return problem;
 }
 
+// The first sector changes as a whole, so the disk either has the lock afterwards or not.
+static int set_lock(uint64_t place) {
+    first.lock = place;
+    return disk_write_plain(0, &first, 1);
+}
+
+// Encrypts or decrypts the next piece of the disk. What the bootloader reads stays as it is, and so does the lock itself.
+// Returns 0 if there's nothing left to do.
+static int go_on(void) {
+    const uint64_t at = lock_place();
+    uint64_t end = disk_sectors;
+    if (!files || !first.lock)
+        return 0;
+    if (at == disk_sectors) {
+        if (lock_opens()) {
+            if (!set_lock(0))
+                failed();
+            lock_forget();
+        }
+        return 0;
+    }
+    for (int i = 0; i < FILES + 2; i++) {
+        uint64_t from = 0, to = 1;
+        if (i < FILES) {
+            if (!is_plain(files[i].name))
+                continue;
+            from = files[i].start;
+            to = from + sectors(files[i].size);
+        } else if (i == FILES) {
+            from = first.lock;
+            to = from + LOCK_SECTORS;
+        }
+        if (at >= from && at < to) {
+            if (!lock_skip(to))
+                failed();
+            return files != NULL;
+        }
+        end = from > at && from < end ? from : end;
+    }
+    if (!lock_go_on(end))
+        failed();
+    return files != NULL;
+}
+
+static volatile int goes_on;
+
+static void work(void) {
+    for (int more = 1; more; job_sleep(2)) {  // while it sleeps, others can have the files
+        HOLD(lock);
+        goes_on = more = go_on();
+    }
+    job_end();
+}
+
+static void start_work(void) {
+    if (goes_on || !first.lock || (!lock_opens() && lock_place() == disk_sectors))
+        return;
+    goes_on = 1;
+    if (!job_start(work, NULL))
+        goes_on = 0;  // there isn't enough memory, so it goes on the next time
+}
+
+const char *files_lock(void) {
+    HOLD(lock);
+    uint64_t place = first.lock;
+    if (!files)
+        return why_not;
+    const char *problem = place ? NULL : find_room(LOCK_SECTORS, 0, 1, &place);
+    if (problem)
+        return problem;
+    if (!lock_put(place) || (!first.lock && !set_lock(place)))
+        return failed();
+    start_work();
+    return NULL;
+}
+
+const char *files_unlock(void) {
+    HOLD(lock);
+    if (!files)
+        return why_not;
+    if (!lock_take_away())
+        return failed();
+    start_work();
+    return NULL;
+}
+
 static uint32_t find_on_cd(uint8_t *sector);
 
 // The bootloader has loaded RYGAN's CD if RYGAN's disk isn't there. The CD has a whole disk in it, and there's free memory behind
@@ -372,6 +488,7 @@ static int use_memory(void) {
         memory_give_back(sector);
     if (!start)
         return 0;
+    lock_forget();
     disk_in_memory(start);
     is_in_memory = !open();
     if (is_in_memory)
@@ -400,6 +517,8 @@ void files_start(void) {
     if (!problem)
         print_number(count);
     print(problem ? problem : count == 1 ? " file" : " files");
+    if (!problem)
+        start_work();
     print(problem && use_memory() ? ONLY_IN_MEMORY : ".\n");
 }
 
@@ -559,11 +678,11 @@ static const char *put_anywhere(const char *name, uint64_t kept, const char *tex
     char *data = memory_take(new.size + SECTOR);  // with room to fill up the last sector
     if (!data)
         return "There isn't enough memory for such a big file.\n";
-    int works = disk_read(old.start, data, sectors(kept));
+    int works = !kept || read_from(&old, 0, data, sectors(kept));
     memcpy(data + kept, text, length);
     if (works && keeps == ALWAYS && old.size == length) {  // maybe nothing changes, like in most files when a backup comes back
         char *before = memory_take(new.size + SECTOR);
-        works = !before || disk_read(old.start, before, sectors(length));
+        works = !before || read_from(&old, 0, before, sectors(length));
         const int is_same = before && works && !memcmp(before, text, length);
         if (before)
             memory_give_back(before);
@@ -572,7 +691,7 @@ static const char *put_anywhere(const char *name, uint64_t kept, const char *tex
             return NULL;
         }
     }
-    works = works && disk_write(new.start, data, sectors(new.size));
+    works = works && write_to(&new, 0, data, sectors(new.size));
     memory_give_back(data);
     if (works && kept < old.size)  // otherwise, all of it is still there
         problem = keep_version(&old, keeps);
@@ -614,7 +733,7 @@ const char *file_print(const char *name) {
     const char *problem = look_up(name, &file);
     for (uint64_t at = 0; !problem && at < file->size; at += SECTOR) {
         char text[SECTOR + 1];
-        if (!disk_read(file->start + at / SECTOR, text, 1))
+        if (!read_from(file, at / SECTOR, text, 1))
             return failed();
         text[file->size - at < SECTOR ? file->size - at : SECTOR] = 0;
         print(text);
@@ -631,7 +750,7 @@ const char *file_load(const char *name, void *to, size_t room, size_t *size) {
         return why_not;
     if (sectors(*size) * SECTOR > room)
         return "That file is too big.\n";
-    return !file || disk_read(file->start, to, sectors(*size)) ? NULL : failed();
+    return !file || read_from(file, 0, to, sectors(*size)) ? NULL : failed();
 }
 
 // Puts a file or a folder into the trash. If its name is too long with the time in front, it loses the folders that it's in.
@@ -828,7 +947,7 @@ static const char *copy(const struct file *from, struct file to, int may_drop) {
     int works = 1;
     for (uint64_t at = 0, some; works && at < count; at += some) {
         some = count - at < most ? count - at : most;
-        works = disk_read(from->start + at, data, some) && disk_write(to.start + at, data, some);
+        works = read_from(from, at, data, some) && write_to(&to, at, data, some);
     }
     memory_give_back(data);
     return works ? change(find(""), to) : failed();
@@ -914,10 +1033,22 @@ static const char *write_list(void) {
     return disk_write(list_at, files, LIST_SECTORS) ? NULL : failed();
 }
 
+// Writes some sectors to the disk. Those between the last two numbers are for the bootloader.
+static int write_run(uint64_t place, const uint8_t *data, uint64_t count, uint64_t plain, uint64_t plain_end) {
+    for (uint64_t some; count; count -= some, place += some, data += some * SECTOR) {
+        const int is_plain = place >= plain && place < plain_end;
+        const uint64_t end = is_plain ? plain_end : place < plain ? plain : place + count;
+        some = end - place < count ? end - place : count;
+        if (!(is_plain ? disk_write_plain : disk_write)(place, data, some))
+            return 0;
+    }
+    return 1;
+}
+
 // Copies a folder from a disk that's on the CD, from this sector on, to our own disk. `theirs` is that disk's list of files.
 static const char *copy_folder(const char *folder, struct file *theirs, uint32_t cd_start, uint8_t *data, size_t room) {
     const uint32_t per_cd_sector = CD_SECTOR / SECTOR;
-    uint64_t start = -1, end = 0;
+    uint64_t start = -1, end = 0, plain = 0, plain_end = 0;
     size_t missing = 0, other = 0;
     for (struct file *file = theirs; file < theirs + FILES; file++) {
         if (!begins(file->name, folder)) {
@@ -930,6 +1061,10 @@ static const char *copy_folder(const char *folder, struct file *theirs, uint32_t
             return problem;
         missing += !ours;
         other += ours && ours->changed != file->changed;
+        if (is_plain(file->name)) {
+            plain = file->start;
+            plain_end = plain + sectors(file->size);
+        }
         start = file->start < start ? file->start : start;
         end = file->start + sectors(file->size) > end ? file->start + sectors(file->size) : end;
     }
@@ -947,7 +1082,7 @@ static const char *copy_folder(const char *folder, struct file *theirs, uint32_t
         some = end - at < room / SECTOR ? end - at : room / SECTOR;
         if (!cd_read(cd_start + at / per_cd_sector, data, (some + per_cd_sector - 1) / per_cd_sector))
             return cd_failed;
-        if (!disk_write(to + at - start, data, some))
+        if (!write_run(to + at - start, data, some, to + plain - start, to + plain_end - start))
             return failed();
     }
     for (struct file *file = theirs; file < theirs + FILES; file++)
@@ -1121,7 +1256,7 @@ void files_update(void) {
         memory_give_back(memory_cd->start);
         memory_cd = NULL;
     }
-    if (memcmp(&first, &before, sizeof first)) {
+    if (memcmp(first.versions, before.versions, sizeof first.versions)) {
         desktop_terminal();
         print(running() ? "RYGAN restarts now, to start the new version.\n" : uefi_is_here() ? "RYGAN " VERSION " is on the disk now.\n"
             : "RYGAN " VERSION " is on the disk now, so it also starts without its CD.\n");
@@ -1155,7 +1290,7 @@ const char *file_of_rygan(const char *name, uint8_t **to, size_t *size) {
     if (ours) {
         *size = ours->size;
         *to = memory_take(sectors(*size) * SECTOR);
-        if (!*to || disk_read(ours->start, *to, sectors(*size)))
+        if (!*to || read_from(ours, 0, *to, sectors(*size)))
             return *to ? NULL : no_memory;
         memory_give_back(*to);
         return failed();

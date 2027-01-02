@@ -403,6 +403,10 @@ static void disk(void) {
     print(".\n");
 }
 
+static void lock(void) {
+    lock_command(take_word());
+}
+
 static void show_uptime(void) {
     char text[32];
     print("RYGAN has been running for ");
@@ -588,6 +592,7 @@ static const struct command {
     { "hardware", "lspci lsusb", "", hardware, "shows what's in this PC and what's plugged in" },
     { "mem", "free", "", mem, "shows how much memory there is and how much is free" },
     { "disk", "df", "", disk, "shows how big the disk is and how much is free" },
+    { "lock", "", "", lock, "encrypts the disk, so RYGAN asks for a password when it starts" },
     { "uptime", "", "", show_uptime, "shows how long RYGAN has been running" },
     { "busy", "", "", busy, "keeps the processor busy for 5 seconds" },
     { "crash", "", "", crash, "crashes RYGAN on purpose" },

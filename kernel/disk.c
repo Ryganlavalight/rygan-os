@@ -133,7 +133,7 @@ static int move(uint8_t what, uint32_t sector, uint32_t count) {
     return ready(disk, 0) && !(inb(moves + STATE) & WRONG);
 }
 
-int disk_read(uint32_t sector, void *to, uint32_t count) {
+int disk_read_plain(uint32_t sector, void *to, uint32_t count) {
     if (in_memory) {
         memcpy(to, in_memory + (size_t)sector * SECTOR, (size_t)count * SECTOR);
         return 1;
@@ -149,7 +149,7 @@ int disk_read(uint32_t sector, void *to, uint32_t count) {
     return 1;
 }
 
-int disk_write(uint32_t sector, const void *from, uint32_t count) {
+int disk_write_plain(uint32_t sector, const void *from, uint32_t count) {
     if (in_memory) {
         memcpy(in_memory + (size_t)sector * SECTOR, from, (size_t)count * SECTOR);
         return 1;
