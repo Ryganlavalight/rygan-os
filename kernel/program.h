@@ -2,7 +2,7 @@
 #pragma once
 #include "kernel.h"
 
-#define PROGRAM_FILES 35             // the first one is its window
+#define PROGRAM_FILES 35             // so many numbers for its files
 #define PROGRAM_TOP   0x7fff00000000  // the end of a standard program's memory, with the stack just before it
 #define MAP_START     0x100000000     // where it gets more memory
 
@@ -64,7 +64,7 @@ struct program {
     uint64_t kernel_stack, thread;           // two of the processor's registers while it's another job's turn,
     uint8_t numbers[512] __attribute__((aligned(16)));  // and those for calculating with fractions
 
-    struct open_file files[PROGRAM_FILES], *open[PROGRAM_FILES];  // it knows its files by numbers
+    struct open_file files[PROGRAM_FILES + 1], *open[PROGRAM_FILES];  // it knows its files by numbers. The first file is its window
     struct console console;
 };
 

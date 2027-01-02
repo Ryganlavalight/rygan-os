@@ -68,7 +68,7 @@ const char *linux_load(struct program *p, uint64_t *code, uint64_t *stack) {
     p->map_next = MAP_START;
     for (int i = 0; i < 3; i++)  // its window: 0 is for reading, 1 for writing and 2 for messages
         p->open[i] = p->files;
-    p->files->numbers = 3;
+    p->files->numbers = 4;       // one more than that, so it always stays the window
     const uint64_t stack_size = p->is_browser ? BROWSER_STACK : STACK_SIZE;
     p->stack_bottom = PROGRAM_TOP - stack_size;
     if (!program_map(p, p->stack_bottom, stack_size))
@@ -139,7 +139,7 @@ static int may_use(struct program *p, const char *name) {
         const size_t size = strlen(word), kept = size > cut ? size - cut : 0;
         if (same(word, name))
             return 1;
-        is_known |= *typed && kept < length && !memcmp(word, name, kept) && same(typed, name + kept);
+        is_known |= length && kept <= length && !memcmp(word, name, kept) && same(typed, name + kept);
     }
     if (is_known && length + 2 <= (size_t)(p->words + WORDS_ROOM - word))
         memcpy(word, name, length);  // from now on, that one is known, too. Behind it are only zeros
@@ -233,7 +233,7 @@ static int64_t close(struct program *p, uint64_t number) {
     if (!file)
         return EBADF;
     p->open[number] = NULL;
-    if (--file->numbers || file == p->files)
+    if (--file->numbers)
         return 0;
     const int64_t answer = save(file);
     memory_give_back(file->data);
@@ -471,10 +471,12 @@ static int64_t fill_with_noise(struct program *p, uint64_t to, size_t size) {
 
 // The only setting of a file that matters is whether reading waits for keys.
 static int64_t change_file(struct program *p, uint64_t number, uint64_t what, uint64_t to) {
-    enum { TELL = 3, CHANGE = 4 };
+    enum { COPY_NUMBER = 0, TELL = 3, CHANGE = 4, COPY_NUMBER_TOO = 1030 };
     struct open_file *file = file_of(p, number);
     if (!file)
         return EBADF;
+    if (what == COPY_NUMBER || what == COPY_NUMBER_TOO)
+        return EINVAL;
     if (what == CHANGE)
         file->never_waits = to & NO_WAIT;
     return what == TELL ? TO_READ_AND_WRITE | file->never_waits : 0;
@@ -508,7 +510,7 @@ int64_t linux_asks(const uint64_t with[6], uint64_t what) {
     case 4: case 6: answer = look_at(p, a, b); break;
     case 5: answer = look_at_open(p, a, b); break;
     case 7:
-        answer = wait_for_files(p, a, b, (int)c < 0 ? FOREVER : ticks + ((uint32_t)c * TICKS_PER_SECOND + 999) / 1000);
+        answer = wait_for_files(p, a, b, (int)c < 0 ? FOREVER : ticks + ((c & 0x7fffffff) * TICKS_PER_SECOND + 999) / 1000);
         break;
     case 8: answer = seek(file_of(p, a), b, c); break;
     case 9: answer = map(p, a, b, d); break;

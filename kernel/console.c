@@ -22,6 +22,8 @@ void console_start(struct program *p) {
 void console_end(struct program *p) {
     p->text->ink = p->console.ink;
     p->text->paper = BLACK;
+    if (p->text == terminal)
+        text_cursor(terminal, 1);
 }
 
 static void move_to(struct program *p, int column, int row) {
