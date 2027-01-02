@@ -12,7 +12,7 @@
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
 #define VERSION "4.1"
-#define WHATS_NEW "RYGAN gets its next version over the internet. Type update to see if there is one."
+#define WHATS_NEW "RYGAN gets its next versions over the internet. Type update to try it."  // up to 75 letters fit in one line
 #ifdef BASE                      // the version from a CD that this one is made from. When RYGAN builds one, it says which
 #define IS_YOURS 1
 #else
