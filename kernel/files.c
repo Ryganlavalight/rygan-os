@@ -183,7 +183,7 @@ static int is_in(const char *name, const char *folder) {
 // RYGAN's own files and its settings change all the time, and if you delete one of those, it should be gone. What's in the folder
 // linux belongs to the programs there, and what's in output is what programs print while they work.
 int file_is_yours(const char *name) {
-    return !is_in(name, SETTINGS) && !is_in(name, OWN) && !is_in(name, "linux/") && !is_in(name, "output/");
+    return !is_in(name, SETTINGS) && !is_in(name, OWN) && !is_in(name, "linux/") && !is_in(name, "output/") && !is_in(name, "saves/");
 }
 
 // Returns why nothing new can have this name, or NULL.
