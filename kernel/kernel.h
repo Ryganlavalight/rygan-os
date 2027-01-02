@@ -64,6 +64,7 @@ const char *desktop_start(void); // from now on print() writes in a window. Retu
 // desktop, that's the terminal. If `fills` is 1, the window fills the screen until someone wants it to be this small.
 struct text *desktop_open(int number, const char *name, size_t columns, size_t rows, int fills);
 void desktop_size(int number, size_t columns, size_t rows);  // gives the window of the current job's program another size
+int desktop_is_front(int number);  // whether the window of this program is the one at the front
 void desktop_edit(void);         // brings the editor to the front
 void desktop_terminal(void);     // or the terminal
 void desktop_files(void);        // or the Files app
@@ -179,6 +180,7 @@ extern volatile int keyboard_for;     // who gets those that are typed from now 
 void keyboard_code(uint8_t code);  // for one press or release, with interrupts off. This is a byte that an old keyboard sends then
 char keyboard_read(int whose);   // the next character or arrow key, or 0 if there is none
 void keyboard_type(const char *text);  // as if someone typed this in the terminal
+int keyboard_held(uint8_t key);  // whether it's down, or was since the last time that someone asked
 extern volatile int keyboard_escape;  // 1 after someone pressed Esc in the terminal
 
 // line.c
@@ -268,6 +270,7 @@ const char *program_save(const char *file, const char *data, size_t size);  // l
 #define PROGRAMS 4               // how many can run at the same time
 int program_run(const char *name, const char *typed);  // starts it, in a window of its own. Returns 0 if there is none, and -1
                                  // if that didn't work and it printed why
+int program_open(const char *name);  // the same for a file that RYGAN has a program of its own for, like a song. 0 if it's another kind
 void programs_print(void);       // those that are running
 void program_stop(const char *name);
 int program_close_all(const char *name);  // with this name. Returns how many there were
@@ -328,6 +331,8 @@ void text_put(struct text *text, size_t column, size_t row, char c, uint32_t ink
 void text_write(struct text *text, size_t column, size_t row, const char *string, size_t length, uint32_t ink, uint32_t paper);
 void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_t high, size_t first, size_t rows);  // shows these rows
                                  // of it in place of the text, if it's just as big
+void text_dots(struct text *text, int64_t x, int64_t y, const uint32_t *dots, int64_t wide, int64_t high);  // shows this picture with
+                                 // its top left corner there, as much of it as fits
 void text_move(struct text *text, int distance);  // moves the cursor this many characters, back if it's negative
 void text_cursor(struct text *text, int shows);
 void text_copy(struct text *text, size_t from_column, size_t from_row, size_t column, size_t row, size_t columns, size_t rows);  // a part
@@ -380,6 +385,13 @@ void tcp_keep(struct connection *c);  // nobody has to say anything for a long t
 struct connection *tcp_request(char *header, size_t room);  // the next request to our website, or NULL. What comes after its
                                  // header is for tcp_read()
 void tcp_answer(struct connection *c, void *block, const uint8_t *data, size_t length);  // gives the block back later
+
+// sound.c
+int64_t sound_play(int number, const int16_t *samples, size_t count);  // see ASK_SOUND in calls.h. The number is the program's
+size_t sound_waiting(int number);
+void sound_end(int number);      // this program has ended
+void sound_tick(void);           // for the timer: gives the card what it plays next
+void sound_off(void);
 
 // store.c
 void store_print(void);

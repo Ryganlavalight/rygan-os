@@ -876,6 +876,11 @@ void desktop_size(int number, size_t columns, size_t rows) {
         job_sleep(1);
 }
 
+int desktop_is_front(int number) {
+    const int at = count - 1;  // the desktop may close a window at any time
+    return at >= 0 && open[at] == APPS + number;
+}
+
 void desktop_edit(void) {
     wanted_app = EDITOR;
 }

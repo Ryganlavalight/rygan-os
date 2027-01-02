@@ -39,6 +39,13 @@ STB         := build/stb_image.h
 WEBP_SHA256 := 7d6fab70cf844bf6769077bd5d7a74893f8ffd4dfb42861745750c63c2a5c92c
 WEBP        := build/libwebp-1.5.0.tar.gz
 
+# The player reads songs with David Reid's libraries.
+SONGS_COMMIT := d5aaf98f84c574add55e5996fa5348f326feceee
+MP3_SHA256   := ad4d9274f7a49438950924b9592140028f76d3bcddd72ec1625349d78549f963
+FLAC_SHA256  := 63ad404f8ef7b46effd0ad467d3838252a5de5e777a823ecc6b779da11794183
+WAV_SHA256   := 1c77b5fb4c033fc55f5c08183be63df3ccdcb03b11fc9f2b409cbd415a2da4a4
+SONGS        := build/dr_mp3.h build/dr_flac.h build/dr_wav.h
+
 # The fonts of web pages are packed with Brotli, which is Google's, too.
 BROTLI_SHA256 := 10973f4b4199eafa1d5735ef661ddb2ec2f97319ee9fd1824d4aabe08cff5265
 BROTLI        := build/brotli-1.1.0.tar.gz
@@ -245,6 +252,16 @@ build/browser/cd/browser: Makefile $(wildcard browser/* browser/js/*) $(wildcard
 		-Wa,-I../../../$(FONTS)/liberation -Wa,-I../../../$(FONTS)/dejavu -Wa,-I../../../build/fonts/twemoji -c
 	musl-gcc -static -no-pie -s -o $@ build/browser/objects/*.o build/webp/webp.a build/brotli/brotli.a build/engine/engine.a build/bearssl/bearssl.a -lm
 
+$(SONGS):
+	mkdir -p build
+	curl -fL -o $@ https://raw.githubusercontent.com/mackron/dr_libs/$(SONGS_COMMIT)/$(notdir $@)
+	echo "$($(if $(findstring mp3,$@),MP3,$(if $(findstring flac,$@),FLAC,WAV))_SHA256)  $@" | sha256sum -c -
+
+# Another standard program that comes with RYGAN. The Files app starts it for songs.
+build/player/player: Makefile player/player.c $(wildcard programs/*.h) $(SONGS)
+	mkdir -p build/player
+	musl-gcc -O2 -Wall -Wextra -static -no-pie -s -isystem build -isystem programs -o $@ player/player.c -lm
+
 $(TCC):
 	mkdir -p build
 	curl -fL -o $@ https://codeload.github.com/TinyCC/tinycc/tar.gz/$(TCC_COMMIT)
@@ -294,19 +311,19 @@ $(MUSL):
 	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/universe/m/musl/musl_1.2.4.orig.tar.gz
 	echo "$(MUSL_SHA256)  $@" | sha256sum -c -
 
-build/libraries/libraries.tar: libraries.py $(MUSL) build/compiler/tcc build/browser/cd/browser
+build/libraries/libraries.tar: libraries.py $(MUSL) build/compiler/tcc build/browser/cd/browser $(SONGS)
 	mkdir -p build/libraries
 	python3 libraries.py $(MUSL) $@
 
 # A folder with all of this version, which RYGAN copies to its disk: how it starts, the browser, the compiler, its own code and
 # the code that others wrote. The CD has it as a disk in RYGAN's own format.
-build/files.img: files.py build/bootloader/disk/start build/compiler/tcc build/browser/cd/browser build/libraries/libraries.tar
+build/files.img: files.py build/bootloader/disk/start build/compiler/tcc build/browser/cd/browser build/player/player build/libraries/libraries.tar
 	rm -rf build/headers
 	mkdir build/headers
 	cp $(PROGRAM_HEADERS) programs/address.h $(patsubst build/%,%.c,$(PROGRAMS)) build/headers/
 	python3 files.py $@ rygan/$(VERSION)/compiler=build/compiler rygan/$(VERSION)=build/browser/cd \
-		rygan/$(VERSION)=build/bootloader/disk rygan/$(VERSION)=build/libraries rygan/$(VERSION)/code/programs=build/headers \
-		$(foreach part,kernel bootloader browser compiler,rygan/$(VERSION)/code/$(part)=$(part))
+		rygan/$(VERSION)=build/player rygan/$(VERSION)=build/bootloader/disk rygan/$(VERSION)=build/libraries rygan/$(VERSION)/code/programs=build/headers \
+		$(foreach part,kernel bootloader browser player compiler,rygan/$(VERSION)/code/$(part)=$(part))
 
 # The website for the store: all programs, and a list with what the first line of each one says about it. RYGAN itself is there, too.
 store: $(addprefix build/programs/,$(STORE)) rygan.iso
@@ -323,6 +340,7 @@ store: $(addprefix build/programs/,$(STORE)) rygan.iso
 rygan.iso: build/files.img
 	cp build/bearssl/LICENSE.txt build/bootloader/cd/bearssl-license.txt
 	cat browser/licenses.txt build/engine/LICENSE build/webp/COPYING build/brotli/LICENSE build/fonts/twemoji/LICENSE build/fonts/usr/share/doc/*/copyright > build/bootloader/cd/browser-licenses.txt
+	sed -n '/^This software is available as a choice/,$$p' build/dr_mp3.h | cat player/licenses.txt - > build/bootloader/cd/player-licenses.txt
 	cat compiler/licenses.txt build/tcc/COPYING > build/bootloader/cd/compiler-licenses.txt
 	cp build/files.img build/bootloader/cd/files.img
 	xorriso -as mkisofs -r -J -V RYGAN -G build/bootloader/stick -append_partition 1 0xef build/bootloader/efi.img \

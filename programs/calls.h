@@ -25,11 +25,31 @@ enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, A
        ASK_WINDOW, ASK_WRITE,
        ASK_PASTE,                                             // and so are these
        ASK_COOKIES, ASK_COOKIE, ASK_KEPT, ASK_KEEP, ASK_MORE, ASK_SEND, ASK_SAVE, ASK_CHOOSE, ASK_CHOSEN,
-       ASK_OPEN };
+       ASK_OPEN,
+       ASK_DOTS, ASK_HELD, ASK_SOUND, ASK_WAITING,            // these are for every program again
+       ASK_NEXT };                                            // and this is for those that Files opens something with
 
 // ASK_WINDOW gives the program's window another name and another size, counted in characters. From then on, the program is an
 // app: it gets to know what the mouse does, and its window closes when it ends. ASK_WRITE writes a text at any place, with a
 // color for the characters and one for what's behind them.
+
+// ASK_DOTS draws a picture anywhere in the window. The first number is where its dots are, row by row, each like the colors in colors.h.
+// The second one is how many it's wide, with how many it's high in the upper half. The third one is the place of its top left corner,
+// with how far down that is in the upper half. What's outside of the window gets left out.
+
+// ASK_HELD finds out whether a key is down right now, or was since the last time that the program asked for it. Nothing is down for a
+// program that isn't at the front. Once a program has asked that, it's a game: Esc and Ctrl+C are keys like all others there.
+enum { HELD_SHIFT = 128, HELD_CONTROL, HELD_ALT };  // the keys that only matter together with others. The rest is as in the list above
+
+// ASK_SOUND plays sound after what the program has played before. The first number is where it is, and the second one how many samples
+// that are, each with 16 bits for the left and as many for the right. It returns how many of them RYGAN has taken, because there's
+// only room for SOUND_ROOM, or NO_SOUND if there's nothing that could play them. ASK_WAITING returns how many haven't been played yet.
+#define SOUND_RATE 44100         // so many make a second
+#define SOUND_ROOM 32768
+#define NO_SOUND   ((uint64_t)-1)
+
+// ASK_NEXT is for the programs that show pictures and play songs. They get the next file of that kind in the same folder, or the one
+// before if the second number is 0. The first one is where its name goes, with room for 104 characters. It returns 0 if there's no other.
 
 // ASK_NAME sets the name of the browser's window, and ASK_DRAW its picture. The second number is how many dots it's wide, with how many
 // it's high in the upper half. The third one is the first row that's different from the last picture, with how many there are in the upper

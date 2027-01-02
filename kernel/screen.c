@@ -174,6 +174,13 @@ void text_write(struct text *text, size_t column, size_t row, const char *string
     flip_cursor(text);
 }
 
+// The desktop shows these rows of dots the next time it looks. Interrupts must be off.
+static void rows_changed(struct text *text, size_t first, size_t end) {
+    text->first = text->changed && text->first < first ? text->first : first;
+    text->end = text->changed && text->end > end ? text->end : end;
+    text->changed |= 2;
+}
+
 void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_t high, size_t first, size_t rows) {
     uint64_t flags = interrupts_off();
     const struct text now = *text;  // its window may get another size at any time
@@ -183,9 +190,23 @@ void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_
     for (size_t y = first; y < first + rows; y++)
         memcpy((void *)(now.at + y * now.width), picture + y * wide, wide * sizeof *picture);
     flags = interrupts_off();
-    text->first = text->changed && text->first < first ? text->first : first;
-    text->end = text->changed && text->end > first + rows ? text->end : first + rows;
-    text->changed |= 2;
+    rows_changed(text, first, first + rows);
+    interrupts_restore(flags);
+}
+
+void text_dots(struct text *text, int64_t x, int64_t y, const uint32_t *dots, int64_t wide, int64_t high) {
+    uint64_t flags = interrupts_off();
+    const struct text now = *text;
+    interrupts_restore(flags);
+    const int64_t width = now.columns * CHAR_W, height = now.rows * CHAR_H;
+    const int64_t left = x < 0 ? 0 : x, top = y < 0 ? 0 : y;
+    const int64_t right = x + wide < width ? x + wide : width, bottom = y + high < height ? y + high : height;
+    if (left >= right || top >= bottom)
+        return;
+    for (int64_t row = top; row < bottom; row++)
+        memcpy((void *)(now.at + row * now.width + left), dots + (row - y) * wide + left - x, (right - left) * sizeof *dots);
+    flags = interrupts_off();
+    rows_changed(text, top, bottom);
     interrupts_restore(flags);
 }
 

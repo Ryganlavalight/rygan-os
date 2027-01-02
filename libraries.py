@@ -56,6 +56,7 @@ add("quickjs", "build/engine", "LICENSE", "*.h", "quickjs.c", "libregexp.c", "li
 add("webp", "build/webp", "COPYING", "src/dec/*.[ch]", "src/dsp/*.[ch]", "src/utils/*.[ch]", "src/webp/*.h", "src/enc/*.h")
 add("brotli", "build/brotli", "LICENSE", "c/common/*.[ch]", "c/dec/*.[ch]", "c/include/**/*.h")
 add("stb", "build", "stb_image.h")
+add("songs", "build", "dr_*.h")
 add("fonts", "build/fonts/usr/share/fonts/truetype/liberation", "*.ttf")
 add("fonts", "build/fonts/usr/share/fonts/truetype/dejavu", "DejaVuSans.ttf")
 add("fonts", "build/fonts/twemoji", "twemoji.woff2")
