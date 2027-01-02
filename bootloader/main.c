@@ -1,5 +1,6 @@
 // The last part of the bootloader for a BIOS, in 64-bit mode: tells RYGAN what boot.S has found out, and starts it.
 #include "load.h"
+#include "low.h"
 
 #define PLACE MB  // RYGAN goes here. What comes before is ours
 
@@ -7,6 +8,7 @@ FILE(rygan, "rygan")  // the last one, because the ones that RYGAN builds are bi
 
 // Where disk.S has the entry of this version in its list, or 0 if RYGAN comes from the CD. The name is at its byte 8.
 extern uint16_t chosen;
+extern uint32_t sectors;  // behind the first 512 bytes
 
 // What boot.S got from the BIOS: the pieces of memory that are free to use, and the screen.
 extern struct __attribute__((packed)) piece {
@@ -25,6 +27,11 @@ static struct limine_memmap_entry *room_for_list[51] = { 0 };
 
 _Noreturn void main64(void) {
     const char *rygan = FIND(file_rygan);
+    if (sectors > LOW) {  // its end is up there, so the start has to go there, too
+        for (const char *at = rygan; at < (const char *)LOW_END; at++)
+            ((char *)at)[HIGH] = *at;
+        rygan += HIGH;
+    }
     place = PLACE;
     regions = room;
     region_list = room_for_list;

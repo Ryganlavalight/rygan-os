@@ -194,19 +194,11 @@ void pc_open(void) {
     print("\nIt stays open until RYGAN restarts, or until you type: pc off\n");
 }
 
-static uint64_t number_in(const char *request, const char *name) {
-    const char *text = line_in(request, name);
-    uint64_t number = 0;
-    for (; text && *text >= '0' && *text <= '9' && number < 1ull << 40; text++)
-        number = number * 10 + *text - '0';
-    return number;
-}
-
 // Returns why this request gets nothing, or NULL.
 static const char *check(const char *request) {
     if (!code)
         return "This page is closed. To open it, type pc in RYGAN's terminal.\n";
-    if (number_in(request, "code:") == code)
+    if (web_number(request, "code:") == code)
         return NULL;
     // Other websites can make your browser ask as well, but not with this line. So that doesn't count.
     if (!line_in(request, "code:") || ++wrong < TRIES)
@@ -245,20 +237,6 @@ static void send_list(struct connection *c, const char *request, const char *fol
         memory_give_back(items);
 }
 
-// Reads what comes after the header. Returns NULL if it doesn't arrive, or if there isn't enough memory for it.
-static char *receive(struct connection *c, size_t size) {
-    uint8_t *data = memory_take(size + 1);
-    for (size_t at = 0, more; data && at < size; at += more) {
-        if (tcp_read(c, data + at, size - at, &more) != TCP_GOES_ON) {
-            memory_give_back(data);
-            return NULL;
-        }
-        if (!more)
-            job_sleep(1);
-    }
-    return (char *)data;
-}
-
 void pc_answer(struct connection *c, const char *request) {
     if (!starts(request, "post ")) {
         web_answer_text(c, request, "200 OK", "text/html; charset=utf-8", page);
@@ -276,8 +254,8 @@ void pc_answer(struct connection *c, const char *request) {
         length++;
     if (length < NAME_ROOM)
         memcpy(name, from, length);
-    const size_t size = number_in(request, "content-length:");
-    char *data = receive(c, size);
+    const size_t size = web_number(request, "content-length:");
+    char *data = web_body(c, size, -1);
     if (!what || !data) {
         if (data)
             memory_give_back(data);

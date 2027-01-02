@@ -6,6 +6,8 @@ static struct {
     char file[NAME_ROOM], what[LINE_SIZE];
     size_t line;                     // or 0 if the compiler didn't say where it is
 } mistake;                           // the first one in the code
+static char lock;                    // for that. The AI compiles, too, while someone does it in the terminal
+volatile int compiler_is_quiet;
 
 // Finds the first mistake in what the compiler prints. That's a line like this one:
 // hello.c:7: error: ';' expected (got 'for')
@@ -96,14 +98,21 @@ static const char *compile(const char *files, char name[NAME_ROOM], int starts) 
     at = add_word(words, at, file, "");
     program_words(words + at, files);
     if (run_compiler(words))
-        return mistake.line ? "The number is the line.\n" : "";  // it's in the terminal already why
+        return mistake.line ? "The number is the line. The AI explains it if you type: ai explain\n" : "";  // it's in the terminal already why
     return file_exists(file) ? NULL : "The program can't be saved. The disk may be full.\n";
+}
+
+// Tells the AI about the mistake, in case someone asks it.
+static void remember(const char *problem) {
+    ai_problem(mistake.file, mistake.line, *mistake.what ? mistake.what : problem);
 }
 
 void compiler_run(const char *files) {
     char name[NAME_ROOM];
+    HOLD(lock);
     const char *problem = compile(files, name, 0);
     if (problem) {
+        remember(problem);
         print(problem);
         return;
     }
@@ -114,6 +123,7 @@ void compiler_run(const char *files) {
 
 // Says why there's no program, and goes to the mistake if it knows where that is.
 static void explain(const char *problem) {
+    remember(problem);
     print(problem);
     editor_mistake(mistake.file, mistake.line, *mistake.what ? mistake.what
         : *problem ? problem : "That didn't work. The terminal says why.");
@@ -122,11 +132,31 @@ static void explain(const char *problem) {
 // shortcut: programs made of several files need the other command, until RYGAN can build everything that's in a folder
 void compiler_try(const char *file, const char *typed) {
     char name[NAME_ROOM];
+    HOLD(lock);
     const char *problem = compile(file, name, 1);
     if (problem)
         explain(problem);
     else
         program_run(name, typed);
+}
+
+int compiler_make(const char *file, struct ai_made *made) {
+    char name[NAME_ROOM];
+    HOLD(lock);
+    compiler_is_quiet = 1;
+    const char *problem = compile(file, name, 1);
+    compiler_is_quiet = 0;
+    const int is_mistake = problem && *mistake.what;
+    if (!problem && program_run(name, "") <= 0)
+        problem = "";
+    if (!problem)
+        return MADE;
+    problem = is_mistake ? mistake.what : *problem ? problem : "It can't start. The terminal says why.";
+    const size_t length = strlen(problem) < sizeof made->problem ? strlen(problem) : sizeof made->problem - 1;
+    memcpy(made->problem, problem, length);
+    made->problem[length] = 0;
+    made->line = is_mistake ? mistake.line : 0;
+    return is_mistake ? HAS_MISTAKE : NOT_MADE;
 }
 
 #define LIST SETTINGS "files"  // the names of all files with RYGAN's code, for the builder
@@ -190,6 +220,7 @@ void compiler_build(const char *what) {
     const int cd = same(what, "cd") || same(what, "CD"), all = cd || same(what, "all");
     size_t copied = 0;
     int is_same;
+    HOLD(lock);
     const char *problem = files_problem();
     mistake.line = *mistake.what = 0;
     if (same(what, "undo")) {

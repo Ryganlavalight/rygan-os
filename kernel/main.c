@@ -46,10 +46,13 @@ void kmain(void) {
     print(" Self-test passed.\n");
     files_start();
     files_update();
+    ai_start();
     clock_start();
+    settings_start();
     line_start();
     editor_start();
     network_start();
+    background_start();
     print("\nNew: " WHATS_NEW "\nType help to see what RYGAN can do.\n\n");
     shell();
 }

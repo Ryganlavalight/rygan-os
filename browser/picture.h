@@ -10,6 +10,8 @@ int picture_size(struct file *file, float *w, float *h, float *ratio);  // retur
 void picture_fill_in(float *w, float *h, float ratio, float wide, float high);  // what's unknown, in a room that is this big
 struct node *picture_drawing(struct file *file);   // the <svg> in it, or NULL
 struct paint picture_paint(struct file *file, int w, int h);  // for drawing it in this size. Its dots are NULL if that doesn't work
+uint32_t *picture_of_file(const uint8_t *data, size_t size, int wide, int high);  // one that someone has chosen. It fills this size,
+                                 // and what doesn't fit is cut off. NULL if it can't be read. Free it later
 void svg_size(const struct node *svg, float *w, float *h, float *ratio);   // NOTHING if it doesn't say
 
 // svg.c

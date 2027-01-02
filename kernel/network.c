@@ -141,6 +141,23 @@ static int send_udp(uint32_t to, uint16_t from_port, uint16_t to_port, size_t le
     return network_send(to, UDP_PACKET, UDP + length);
 }
 
+void network_shout(uint16_t port, const void *data, size_t length) {
+    memcpy(network_out + UDP, data, length);
+    send_udp(EVERYONE, port, port, length);
+}
+
+uint32_t network_number(void) {
+    return get16(mac + 4);
+}
+
+uint32_t network_address(void) {
+    return address;
+}
+
+int network_is_near(uint32_t other) {
+    return address && other != address && !((other ^ address) & mask);
+}
+
 static void receive_arp(const uint8_t *arp, size_t length) {
     if (length < 28 || get32(arp) != 0x00010800 || get16(arp + 4) != 0x0604 || !address || get32(arp + 24) != address)
         return;
@@ -259,6 +276,8 @@ static void receive_udp(uint32_t from, const uint8_t *udp, size_t length) {
     for (struct question *q = questions; q < questions + QUESTIONS; q++)
         if (from == name_server && get16(udp) == DNS && q->port && get16(udp + 2) == q->port)
             receive_dns(q, udp + UDP, length - UDP);
+    if (get16(udp + 2) == FRIENDS_PORT)
+        friends_receive(from, udp + UDP, length - UDP);
 }
 
 static void receive_icmp(uint32_t from, const uint8_t *icmp, size_t length) {
@@ -310,6 +329,7 @@ static void work(void) {
             send_dhcp(1, 0, 0);
         }
         tcp_tick();
+        friends_tick();
     }
 }
 
@@ -317,6 +337,7 @@ void network_start(void) {
     works = card_start(mac);
     print(works ? "Network: on. Type network to see RYGAN's address.\n"
                 : "Network: none. RYGAN needs an Intel E1000 network card.\n");
+    friends_start();
     if (!works)
         return;
     job_start(work, NULL);
@@ -356,6 +377,7 @@ void network_print(void) {
     print("\nWebsite:     ");
     network_print_website();
     print(" (type that in a browser on your PC)\n");
+    friends_print();
 }
 
 // Reads an address like 192.168.1.10. Returns 0 if it's something else.

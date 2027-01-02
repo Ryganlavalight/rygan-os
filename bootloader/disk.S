@@ -5,6 +5,8 @@
 #define NAME    8    // its name,
 #define ENTRY   24   // and where the next one starts. The first thing in an entry is where the version is on the disk
 
+#include "low.h"
+
     .section .start, "ax"
     .code16
     .globl _start
@@ -50,11 +52,15 @@ _start:
     mov $versions + ENTRY, %di  // boot.S wants to know this, too
 
     // Each version starts with 512 bytes like these. We load the rest of it, sector by sector, to the place right behind us.
+    // If it's too big for that, boot.S loads what's missing.
 load:
     mov (%di), %eax
     mov %eax, sector
     mov SIZE(%di), %cx
     dec %cx
+    cmp $LOW, %cx
+    jbe 1f
+    mov $LOW, %cx
 1:  incl sector
     mov $question, %si
     mov $0x42, %ah         // read what the question asks for. The disk's number is in dl, where the BIOS left it

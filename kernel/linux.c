@@ -267,6 +267,8 @@ static int64_t read(struct program *p, uint64_t number, uint64_t to, size_t size
         return EFAULT;
     if (!file)
         return EBADF;
+    if (file == p->files && p->is_hidden)
+        return hidden_read(p, (uint8_t *)to, size);
     if (file == p->files)
         return size ? console_read(p, (uint8_t *)to, size, !file->never_waits) : 0;
     size_t left = file->at < file->size ? file->size - file->at : 0;
@@ -299,9 +301,12 @@ static int64_t write(struct program *p, uint64_t number, uint64_t from, size_t s
     struct open_file *file = file_of(p, number);
     if (!program_owns(p, from, size))
         return EFAULT;
+    if (file && file == p->files && p->is_hidden)
+        return hidden_write(p, (const char *)from, size);
     if (file && file == p->files) {
         for (size_t i = 0; i < size; i++) {
-            console_print(p, ((const char *)from)[i]);
+            if (!p->is_compiler || !compiler_is_quiet)
+                console_print(p, ((const char *)from)[i]);
             if (p->is_compiler)
                 compiler_says(((const char *)from)[i]);
             program_check(p);
@@ -433,7 +438,7 @@ static int64_t wait_for_files(struct program *p, uint64_t list, uint64_t count, 
         for (uint64_t i = 0; i < count; i++) {
             const struct open_file *f = file_of(p, file[i].number);
             file[i].has = file[i].number < 0 ? 0 : !f ? UNKNOWN
-                : file[i].wants & (TO_WRITE_TO | (f != p->files || console_has_keys(p) ? TO_READ : 0));
+                : file[i].wants & (TO_WRITE_TO | (f != p->files || p->is_hidden || console_has_keys(p) ? TO_READ : 0));
             ready += file[i].has != 0;
         }
         if (ready || ticks >= end)
@@ -517,7 +522,7 @@ int64_t linux_asks(const uint64_t with[6], uint64_t what) {
     case 11: program_unmap(p, a, b); answer = 0; break;
     case 12: answer = move_heap(p, a); break;
     case 13: answer = tell_signal(p, c); break;
-    case 16: answer = file_of(p, a) == p->files ? console_asks(p, b, c) : ENOTTY; break;
+    case 16: answer = file_of(p, a) == p->files && (a || !p->is_hidden) ? console_asks(p, b, c) : ENOTTY; break;
     case 19: answer = many(p, read, a, b, c); break;
     case 20: answer = many(p, write, a, b, c); break;
     case 21: answer = may_open(p, a); break;
