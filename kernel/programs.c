@@ -219,6 +219,7 @@ static void work(void) {
     linux_end(p);
     if (p->is_browser)
         browser_end(p - programs);
+    friends_end(p - programs);
     uint64_t tables = p->tables;
     p->tables = 0;
     use_tables(0);
@@ -404,6 +405,13 @@ void program_add_key(struct program *p, uint32_t key) {
         keys[p - programs][p->added++ % KEYS] = key;
 }
 
+// Without this, a page or a program could fill up the disk, or open the Files app again and again.
+int program_may_use_file(struct program *p) {
+    const int may = p->may_use_files > 0;
+    p->may_use_files -= may;
+    return may;
+}
+
 static void allow_file(struct program *p) {
     p->may_use_files += p->may_use_files < MOST_CLICKS;
 }
@@ -429,8 +437,10 @@ void program_key(int number, char key) {
     else if (kind == KEY_PASTE)
         for (size_t i = 0; i < clipboard_length; i++)
             program_add_key(p, (uint8_t)clipboard[i]);
-    else
+    else {
+        allow_file(p);
         program_add_key(p, kind);
+    }
 }
 
 void program_point(int number, int key, uint32_t x, uint32_t y) {
@@ -527,6 +537,9 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
             program_end(NOT_ITS_MEMORY);
         p->drew = 1;
         text_write(p->text, (uint32_t)c, c >> 32, (const char *)a, b, (uint32_t)d, d >> 32);
+        break;
+    case ASK_RYGANS: case ASK_TELL: case ASK_HEAR: case ASK_OFFER: case ASK_TAKE:
+        answer = friends_asks(p, p - programs, what, a, b, c);
         break;
     default:
         if (!p->is_browser)

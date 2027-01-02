@@ -25,11 +25,35 @@ enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, A
        ASK_WINDOW, ASK_WRITE,
        ASK_PASTE,                                             // and so are these
        ASK_COOKIES, ASK_COOKIE, ASK_KEPT, ASK_KEEP, ASK_MORE, ASK_SEND, ASK_SAVE, ASK_CHOOSE, ASK_CHOSEN,
-       ASK_OPEN };
+       ASK_OPEN,
+       ASK_RYGANS, ASK_TELL, ASK_HEAR, ASK_OFFER, ASK_TAKE };   // and these are for every program again
 
 // ASK_WINDOW gives the program's window another name and another size, counted in characters. From then on, the program is an
 // app: it gets to know what the mouse does, and its window closes when it ends. ASK_WRITE writes a text at any place, with a
 // color for the characters and one for what's behind them.
+
+// Programs can talk to those on other RYGANs in the same home. ASK_RYGANS copies a list of RYGANS struct rygan to the first number. They
+// stay in their places there, and the first one is this RYGAN itself. ASK_TELL sends a text: the numbers are the address, where the text is
+// and how long it is. It returns 0 if RYGAN is too busy or doesn't know that address. ASK_HEAR gets the message with the number in
+// the second one, or the next that's still there, and copies it to the first one. It returns 0 if there is none yet. The numbers
+// start at 1, and what you've sent also gets one, as soon as it has arrived. All programs see all messages, so they should start with
+// a word that says what they're about, like "chat hello". ASK_OFFER lets someone choose a file for an address. Over there, that's a message
+// like "file 3 1200 photo.png", with the file's number and size. ASK_TAKE, with the number of that message, gets it into the folder
+// downloads. For both, someone has to click or to press a key first. They return 0 if that doesn't work right now.
+#define RYGANS       16
+#define RYGAN_NAME   20          // for a name, with a 0 at the end
+#define MESSAGE_ROOM 240         // the same for a text
+struct rygan {
+    uint32_t address;            // 0 if there is none in this place
+    uint32_t is_here;            // 0 if it hasn't said anything for a while
+    char name[RYGAN_NAME];
+};
+enum { FROM_THEM, FROM_ME, FROM_RYGAN };  // the last one is about something that worked or went wrong
+struct message {
+    uint64_t number;
+    uint32_t address, kind;      // the address is the other one's
+    char text[MESSAGE_ROOM];
+};
 
 // ASK_NAME sets the name of the browser's window, and ASK_DRAW its picture. The second number is how many dots it's wide, with how many
 // it's high in the upper half. The third one is the first row that's different from the last picture, with how many there are in the upper

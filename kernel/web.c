@@ -614,6 +614,10 @@ static void answer(struct connection *c, const char *request) {
         pc_answer(c, request);
         return;
     }
+    if (starts(path, "/rygan ")) {
+        friends_answer(c, request);
+        return;
+    }
     if (*path == '/' && (starts(request, "head ") || starts(request, "get "))) {
         for (int code; *path > ' ' && *path != '?' && length < sizeof name - 1; path += code ? 3 : 1)
             name[length++] = (code = byte_in(path)) ? code : *path;  // a blank comes as %20
