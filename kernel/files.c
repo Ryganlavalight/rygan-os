@@ -289,7 +289,7 @@ static int use_memory(void) {
     return is_in_memory;
 }
 
-void files_start(void) {
+static void start(void) {
     print("Disk: ");
     if (!disk_start()) {
         print(use_memory() ? "none" : "none, so RYGAN can't keep files. It needs an IDE disk.\n");
@@ -311,6 +311,11 @@ void files_start(void) {
         print_number(count);
     print(problem ? problem : count == 1 ? " file" : " files");
     print(problem && use_memory() ? ONLY_IN_MEMORY : ".\n");
+}
+
+void files_start(void) {
+    start();
+    file_changes++;  // the desktop is there already, and may have looked for files when there weren't any yet
 }
 
 // Whether the first item comes before the other one in a list: folders first, and otherwise by the alphabet.

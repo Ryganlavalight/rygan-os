@@ -233,7 +233,7 @@ void settings_show(void) {
         if (drops_it)
             drop_picture();
         else if (!got_it && *message == 'R')
-            message = "RYGAN can't use that file. It needs a JPEG, PNG, GIF or WebP picture.";
+            message = "That doesn't work. It has to be a JPEG, PNG, GIF or WebP file.";
         changed = 1;
     }
     if (!changed && minute == ticks / (10 * TICKS_PER_SECOND))  // for the clocks in the list
