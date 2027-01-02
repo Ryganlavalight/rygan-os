@@ -1,12 +1,8 @@
 // Programs: they run outside the kernel, where they see nothing but their own memory and have to ask RYGAN for the rest.
 // Each one has a job and a window of its own. linux.c is about those that weren't made for RYGAN.
 #include "limine.h"
-#include "program.h"
+#include "linux.h"
 
-#define FOR_PROGRAMS   7               // the flags in the tables below for memory that a program may read and write
-#define MOST_PAGES     ((128 << 20) / PAGE)  // that a program can have
-#define MOST_FOR_PHOTO (4 * MOST_PAGES)      // or what reads a photo, because those of new phones are that big
-#define KEPT_FREE      (32 << 20)      // so many bytes stay free for RYGAN itself
 #define KEYS           (64 << 10)      // so many can wait for a program, because pasted text comes as keys, too
 #define MOST_WIDE      65536           // no picture that one draws can be wider than this, or higher
 #define MOST_CLICKS    10              // so many of them count for the files that the browser saves
@@ -22,7 +18,6 @@ static volatile struct limine_module_request programs_request = {
 static struct program programs[PROGRAMS + HIDDEN];  // those without a window come last
 static volatile uint32_t keys[PROGRAMS][KEYS];
 static int last_result;  // of a program that ran in the terminal
-static uint64_t kernel_tables;
 
 // Copies the programs from the ISO to a new disk. After that, their updates come from the store, and removed ones stay away.
 void programs_start(const char *only) {
@@ -33,108 +28,38 @@ void programs_start(const char *only) {
 }
 
 const char *program_save(const char *file, const char *data, size_t size) {
-    return size > MOST_PAGES * PAGE / 2 ? "That's too big for a program.\n" : file_save(file, data, size);
+    return size > PROGRAM_PAGES * PAGE / 2 ? "That's too big for a program.\n" : file_save(file, data, size);
 }
 
-static void use_tables(uint64_t tables) {
-    asm volatile("mov %0, %%cr3" : : "r"(tables ? tables : kernel_tables) : "memory");
-}
-
-static void *take_page(struct program *p) {
-    if (p->pages == (p->is_painter || p->opens == PICTURES ? MOST_FOR_PHOTO : MOST_PAGES) || memory_left < KEPT_FREE)
-        return NULL;
-    void *page = memory_take(PAGE);
-    p->pages += page != NULL;
-    return page;
-}
-
-// The processor finds a page by way of four levels of tables. This finds its entry in the last one, or returns NULL.
-static uint64_t *find_page(struct program *p, uint64_t address, int make_tables) {
-    uint64_t *table = (uint64_t *)(memory_window + p->tables);
-    for (int shift = 39;; shift -= 9) {
-        uint64_t *entry = table + (address >> shift & 511);
-        if (shift == 12)
-            return entry;
-        if (!*entry) {
-            uint8_t *new = make_tables ? take_page(p) : NULL;
-            if (!new)
-                return NULL;
-            *entry = (new - memory_window) | FOR_PROGRAMS;
-        }
-        table = (uint64_t *)(memory_window + *entry / PAGE * PAGE);
-    }
-}
-
-static int is_in_range(uint64_t address, size_t bytes) {
-    return address >= PAGE && address <= PROGRAM_TOP && bytes <= PROGRAM_TOP - address;
-}
-
-int program_map(struct program *p, uint64_t address, size_t bytes) {
-    if (!is_in_range(address, bytes))
-        return 0;
-    for (uint64_t at = address / PAGE * PAGE; at < address + bytes; at += PAGE) {
-        uint64_t *entry = find_page(p, at, 1);
-        uint8_t *page = entry && !*entry ? take_page(p) : NULL;
-        if (!entry || (!*entry && !page))
-            return 0;
-        if (page)
-            *entry = (page - memory_window) | FOR_PROGRAMS;
-    }
-    return 1;
-}
-
-void program_unmap(struct program *p, uint64_t address, size_t bytes) {
-    if (!is_in_range(address, bytes))
-        return;
-    for (uint64_t at = address / PAGE * PAGE; at < address + bytes; at += PAGE) {
-        uint64_t *entry = find_page(p, at, 0);
-        if (!entry) {
-            at |= 511 * PAGE;  // there is no table for these 512 pages, so go on after them
-            at = at / PAGE * PAGE;
-        } else if (*entry) {
-            memory_give_back(memory_window + *entry / PAGE * PAGE);
-            *entry = 0;
-            p->pages--;
-        }
-    }
-    use_tables(p->tables);  // the processor remembers old ones otherwise
+// How many pages of memory it can have. The photos of new phones are big.
+size_t program_pages(const struct program *p) {
+    return p->is_linux ? (size_t)-1 : p->is_painter || p->opens == PICTURES ? 4 * PROGRAM_PAGES : PROGRAM_PAGES;
 }
 
 int program_owns(struct program *p, uint64_t address, size_t bytes) {
-    if (!is_in_range(address, bytes))
-        return 0;
-    for (uint64_t at = address / PAGE * PAGE; at < address + bytes; at += PAGE) {
-        uint64_t *entry = find_page(p, at, 0);
-        if (!entry || !*entry)
-            return 0;
-    }
-    return 1;
-}
-
-// Gives back a table, and all that the lower half of the first one leads to. The upper half is the kernel's.
-static void give_back(uint64_t tables, int level) {
-    uint64_t *table = (uint64_t *)(memory_window + tables);
-    for (int i = 0; level && i < (level == 4 ? 256 : 512); i++)
-        if (table[i])
-            give_back(table[i] / PAGE * PAGE, level - 1);
-    memory_give_back(table);
+    const int before = job_stay(1);
+    const int is_its_own = space_ready(p->space, address, bytes, -1);
+    job_stay(before);
+    return is_its_own;
 }
 
 void program_pause(struct program *p) {
     asm volatile("fxsaveq (%0)" : : "r"(p->numbers) : "memory");
     p->kernel_stack = interrupts_swap_stack(0);
-    use_tables(0);
+    space_use(NULL);
 }
 
 void program_go_on(struct program *p) {
     asm volatile("fxrstorq (%0)" : : "r"(p->numbers) : "memory");
     interrupts_swap_stack(p->kernel_stack);
     set_register(THREAD_ADDRESS, p->thread);
-    use_tables(p->tables);
+    space_use(p->space);
 }
 
-static int stops(struct program *p) {
-    return p->stop || (p->is_hidden && p->hidden.end && ticks > p->hidden.end) || (p->text == terminal && keyboard_escape);
+static int stops(const struct program *p) {
+    const struct program *w = p->window;
+    return w->stop || (w->closes_at && ticks > w->closes_at) || (w->is_hidden && w->hidden.end && ticks > w->hidden.end)
+        || (w->text == terminal && keyboard_escape);
 }
 
 int program_stops(void) {
@@ -167,74 +92,53 @@ void program_title(struct program *p, const char *title, size_t length) {
     print_log(p->title);  // the tests want to know which page or app it is
 }
 
-// The browser is too big for the bootloader, so RYGAN only reads it when someone opens it. All of its windows use the same file.
-static const char *find_browser(struct program *p) {
-    static char lock;
-    static uint8_t *file;
-    static size_t size;
-    HOLD(lock);
-    if (!file)
-        say(p, "Opening the browser...\n");
-    const char *problem = file ? NULL
-        : file_of_rygan(IS_YOURS && file_exists(YOUR_BROWSER) ? YOUR_BROWSER : HOME "browser", &file, &size);
-    if (problem)
-        file = NULL;
-    p->file = file;
-    p->size = size;
-    return problem;
+// The browser is too big for the bootloader, so RYGAN only reads it when someone opens it.
+const char *program_find_browser(struct program *p) {
+    say(p, "Opening the browser...\n");
+    return file_of_rygan(IS_YOURS && file_exists(YOUR_BROWSER) ? YOUR_BROWSER : HOME "browser", &p->file, &p->size);
 }
 
 // Puts what's in the program's file into its memory. Returns why that doesn't work, or NULL.
-static const char *load(struct program *p, uint64_t *code, uint64_t *stack) {
-    static const char too_little[] = "There isn't enough memory for it.";
-    const char *problem = p->is_browser ? find_browser(p) : NULL;
-    if (problem)
-        return problem;
-    uint64_t *tables = take_page(p);
-    if (!tables)
-        return too_little;
-    // The upper half of the first table is the kernel's own. It's off limits for programs, but interrupts need it.
-    memcpy(tables + 256, memory_window + kernel_tables + PAGE / 2, PAGE / 2);
-    p->tables = (uint8_t *)tables - memory_window;
-    use_tables(p->tables);
+static const char *load(struct program *p) {
     if (p->is_standard)
-        return linux_load(p, code, stack);
+        return linux_load(p, &p->regs);
     if (p->size > PROGRAM_MEMORY + PROGRAM_MEMORY_SIZE - PROGRAM_START)
         return "It's too big.";
-    if (!program_map(p, PROGRAM_MEMORY, PROGRAM_MEMORY_SIZE))
-        return too_little;
+    p->space = space_new(program_pages(p));
+    if (!p->space || space_map(p->space, PROGRAM_MEMORY, PROGRAM_MEMORY_SIZE, MAY_READ | MAY_WRITE | MAY_RUN, 0, NULL, 0) < 0
+        || !program_owns(p, PROGRAM_MEMORY, PROGRAM_MEMORY_SIZE))
+        return "There isn't enough memory for it.";
+    space_use(p->space);
     memcpy((void *)PROGRAM_START, p->file, p->size);
     p->stack_bottom = PROGRAM_MEMORY;
-    *code = PROGRAM_START;
-    *stack = PROGRAM_START - 8;
+    regs_start(&p->regs, PROGRAM_START, PROGRAM_START - 8);
     return NULL;
 }
 
 // The job of a program, from start to end.
 static void work(void) {
     struct program *p = job_program();
-    uint64_t code, stack;
-    const char *problem = load(p, &code, &stack);
-    if (!p->is_browser)
+    const char *problem = load(p);
+    if (p->file)
         memory_give_back(p->file);
     if (!problem) {
-        problem = program_enter(code, stack);
+        problem = program_enter(&p->regs);
         asm volatile("sti");
     }
     linux_end(p);
+    job_stay(0);
     sound_end(p - programs);
     if (p->is_browser || p->is_ai)
         browser_end(p - programs);
     friends_end(p - programs);
-    uint64_t tables = p->tables;
-    p->tables = 0;
-    use_tables(0);
-    if (tables)
-        give_back(tables, 4);
+    struct space *space = p->space;
+    p->space = NULL;
+    space_use(NULL);
+    space_drop(space);
 
     if (p->is_browser || p->is_app || (p->drew && p->text == terminal))
         text_clear(p->text);
-    if (!problem && (p->is_app || p->is_painter || (p->is_standard && p->drew && !p->result)))
+    if (!problem && (p->is_app || p->is_painter || p->is_linux || (p->is_standard && p->drew && !p->result)))
         p->stop = 1;  // closes its window
     if (!p->stop) {
         if (p->text->column || (p->hidden.size && p->hidden.output[p->hidden.size - 1] != '\n'))
@@ -264,7 +168,7 @@ size_t program_words(char *to, const char *typed) {
     return length && to[length - 1] ? length + 1 : length;
 }
 
-enum { ORDINARY, THE_BROWSER, THE_COMPILER, THE_PAINTER };  // behind these come the kinds of files that someone opens
+enum { ORDINARY, THE_BROWSER, THE_COMPILER, THE_LINUX, THE_PAINTER };  // behind these come the kinds of files that someone opens
 
 // Gets everything ready for a program, with a window of its own unless it's the compiler, only reads a picture, or `hidden` says
 // what it has instead. Returns why that doesn't work, or NULL.
@@ -280,8 +184,6 @@ static const char *prepare(struct program **ready, const char *name, const char 
         return "Too many programs are running without a window. Stop one first.\n";
     if (number == end)
         return "Too many programs are running. Close the window of one first.\n";
-    if (!kernel_tables)
-        asm volatile("mov %%cr3, %0" : "=r"(kernel_tables));
 
     struct program *p = *ready = &programs[number];
     const int is_browser = kind == THE_BROWSER || kind == THE_PAINTER;
@@ -290,12 +192,13 @@ static const char *prepare(struct program **ready, const char *name, const char 
     *p = (struct program){ .file = file, .size = size, .is_browser = is_browser, .may_use_files = 1, .is_compiler = kind == THE_COMPILER,
                            .is_painter = kind == THE_PAINTER, .opens = kind > THE_PAINTER ? kind - THE_PAINTER : NO_KIND,
                            .is_ai = kind == ORDINARY && !hidden && same(name, AI), .title = "Browser", .result = -1,
-                           .is_hidden = hidden != NULL };
+                           .is_linux = kind == THE_LINUX, .is_hidden = hidden != NULL };
+    p->window = p;
     memcpy(p->name, name, strlen(name));
     if (!is_browser)
         memcpy(p->title, p->name, sizeof p->title);
     memcpy(p->words, words, sizeof p->words);
-    p->is_standard = is_browser || (size > 4 && !memcmp(file, "\x7f" "ELF", 4));
+    p->is_standard = is_browser || p->is_linux || (size > 4 && !memcmp(file, "\x7f" "ELF", 4));
     p->numbers[0] = 0x7f;     // the usual way to calculate: rounding to the nearest number, without interrupting anyone
     p->numbers[1] = 0x03;
     p->numbers[24] = 0x80;
@@ -311,6 +214,8 @@ static const char *prepare(struct program **ready, const char *name, const char 
         return "There isn't enough memory for its window.\n";
     if (is_browser && text == terminal)
         return "The browser needs the desktop.\n";
+    if (p->is_linux && text == terminal)
+        return "Linux needs the desktop.\n";
     p->text = text;
     console_start(p);
     return NULL;
@@ -410,10 +315,13 @@ void programs_end(void) {
     int left = 1;
     for (const uint64_t end = ticks + 3 * TICKS_PER_SECOND; left && ticks < end; job_sleep(1)) {
         left = 0;
-        for (struct program *p = programs + PROGRAMS; p < programs + PROGRAMS + HIDDEN; p++)
-            if (p->text)
+        for (struct program *p = programs; p < programs + PROGRAMS + HIDDEN; p++)
+            if (p->text && (p->is_hidden || (p->is_linux && !p->ended)))
                 left = p->stop = 1;
     }
+    job_stay(1);
+    tree_save();
+    job_stay(0);
 }
 
 void program_done(struct program *p) {
@@ -503,7 +411,7 @@ void programs_print(void) {
             print_number(6 + i);
         print("  ");
         if (!p->ended)
-            print_number(p->pages * PAGE / 1024);
+            print_number((p->space ? p->space->pages : 0) * PAGE / 1024);
         print(p->ended ? "has ended\n" : " KB of memory\n");
     }
     if (!count)
@@ -530,6 +438,11 @@ const char *program_browse(const char *address) {
     program_words(words, address);
     browser_start();
     return start("browser", words, NULL, 0, THE_BROWSER, NULL);  // it gets its file later
+}
+
+const char *program_linux(void) {
+    const char words[WORDS_ROOM] = "";
+    return start("Linux", words, NULL, 0, THE_LINUX, NULL);  // its file is in the Linux folder
 }
 
 const char *program_picture(const char *file, uint32_t width, uint32_t height, int *number) {
@@ -612,7 +525,7 @@ int program_is_browser(int number) {
 }
 
 int program_wants_all(int number) {
-    return program_is_browser(number) || (programs[number].is_standard && !programs[number].ended && console_wants_all(&programs[number]));
+    return programs[number].is_standard && !programs[number].ended;
 }
 
 int program_has_key(struct program *p) {
@@ -626,7 +539,9 @@ uint32_t program_read_key(struct program *p) {
 }
 
 void program_close(int number) {
-    programs[number].stop = 1;
+    struct program *p = &programs[number];
+    if (p->ended || !process_close(p))
+        p->stop = 1;
 }
 
 int program_is_over(int number) {
@@ -669,6 +584,7 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         answer = p->text->rows;
         break;
     case ASK_KEY:
+        p->sees_keys = 1;
         answer = program_read_key(p);
         p->stop |= answer == KEY_ESCAPE && !p->is_browser && !p->is_game;  // it ends programs that are made for RYGAN
         break;

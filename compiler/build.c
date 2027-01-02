@@ -587,6 +587,11 @@ static void build_cd(void) {
         put(join(folder, "code"), list[i] + strlen(code) + 1, text, size);
     }
     put(folder, "libraries.tar", libraries, libraries_size);
+    size_t size;
+    const char *system = read_file(join(home, "linux.tar"), &size);
+    if (!system)
+        fail("This file is missing: ", join(home, "linux.tar"));
+    put(folder, "linux.tar", system, size);
     memcpy(disk + 384, label, sizeof label);
     disk[496] = BLOCK / 512;  // where the list is
 

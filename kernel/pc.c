@@ -310,6 +310,11 @@ static void send_backup(struct connection *c, const char *request) {
         web_answer_text(c, request, "400 Bad Request", "text/plain", "These are more than 4 GB, and that's too much for a ZIP file.\n");
         return;
     }
+    const char *busy = tree_rest();  // what Linux programs change in the middle of this wouldn't fit together
+    if (busy) {
+        web_answer_text(c, request, "400 Bad Request", "text/plain", busy);
+        return;
+    }
     uint8_t *list = memory_take(FILES * (ENTRY + NAME_ROOM) + END), *to = list;
     char name[NAME_ROOM];
     int works = list && tcp_write(c, (const uint8_t *)header, sizeof header - 1);

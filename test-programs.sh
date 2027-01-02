@@ -73,7 +73,7 @@ free() {
         line "run lua" && saw 1 "^Too many programs" && saw 1 "calculated right with 2" && saw 1 "calculated right with 3" &&
         echo "screendump $log.4" && sleep 0.3 &&
         for i in 1 2 3 4; do click 330 788 && sleep 0.2 && press esc && sleep 0.5; done && line "run lua" && saw 1 "^Lua 5.4" &&
-        line "while true do end" && sleep 1 && press ctrl-c && sleep 0.5 && line "mem" && sleep 1 && line "uptime" && saw 1 "running for" && free > "$log.5"
+        line "while true do end" && sleep 1 && press ctrl-c && saw 1 "interrupted!" && press ctrl-d && leave && line "mem" && sleep 1 && line "uptime" && saw 1 "running for" && free > "$log.5"
     echo quit 2> /dev/null
 } | vm -nic user,model=e1000 -rtc base=2027-07-04T17:00:00
 
