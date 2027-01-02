@@ -18,7 +18,7 @@ static volatile struct limine_module_request programs_request = {
     .id = LIMINE_MODULE_REQUEST_ID,
 };
 
-static struct program programs[PROGRAMS];
+static struct program programs[PROGRAMS + HIDDEN];  // those without a window come last
 static volatile uint32_t keys[PROGRAMS][KEYS];
 static int last_result;  // of a program that ran in the terminal
 static uint64_t kernel_tables;
@@ -132,7 +132,7 @@ void program_go_on(struct program *p) {
 }
 
 static int stops(struct program *p) {
-    return p->stop || (p->text == terminal && keyboard_escape);
+    return p->stop || (p->is_hidden && p->hidden.end && ticks > p->hidden.end) || (p->text == terminal && keyboard_escape);
 }
 
 int program_stops(void) {
@@ -149,7 +149,9 @@ uint64_t program_stack_bottom(void) {
 }
 
 static void say(struct program *p, const char *text) {
-    while (*text)
+    if (p->is_hidden)
+        hidden_write(p, text, strlen(text));
+    while (!p->is_hidden && *text)
         print_to(p->text, *text++);
 }
 
@@ -231,7 +233,7 @@ static void work(void) {
     if (!problem && (p->is_app || p->is_painter || (p->is_standard && p->drew && !p->result)))
         p->stop = 1;  // closes its window
     if (!p->stop) {
-        if (p->text->column)
+        if (p->text->column || (p->hidden.size && p->hidden.output[p->hidden.size - 1] != '\n'))
             say(p, "\n");
         if (problem) {
             say(p, p->name);
@@ -239,7 +241,7 @@ static void work(void) {
             say(p, problem);
             say(p, "\n");
         }
-        if (p->text != terminal)
+        if (p->text != terminal && !p->is_hidden)
             say(p, "This program has ended. Esc closes its window.\n");
     }
     p->stop |= p->is_painter;
@@ -259,16 +261,19 @@ size_t program_words(char *to, const char *typed) {
 
 enum { ORDINARY, THE_BROWSER, THE_COMPILER, THE_PAINTER };
 
-// Gets everything ready for a program, with a window of its own unless it's the compiler or only reads a picture. Returns why
-// that doesn't work, or NULL.
+// Gets everything ready for a program, with a window of its own unless it's the compiler, only reads a picture, or `hidden` says
+// what it has instead. Returns why that doesn't work, or NULL.
 static const char *prepare(struct program **ready, const char *name, const char words[WORDS_ROOM], uint8_t *file, size_t size,
-                           int kind) {
+                           int kind, struct hidden *hidden) {
     static char lock;
     HOLD(lock);  // the terminal and the Apps menu may want to start one at the same time
-    int number = 0;
-    while (number < PROGRAMS && programs[number].text)
+    int number = hidden ? PROGRAMS : 0;
+    const int end = !hidden ? PROGRAMS : PROGRAMS + HIDDEN - !hidden->end;
+    while (number < end && programs[number].text)
         number++;
-    if (number == PROGRAMS)
+    if (number == end && hidden)
+        return "Too many programs are running without a window. Stop one first.\n";
+    if (number == end)
         return "Too many programs are running. Close the window of one first.\n";
     if (!kernel_tables)
         asm volatile("mov %%cr3, %0" : "=r"(kernel_tables));
@@ -278,7 +283,7 @@ static const char *prepare(struct program **ready, const char *name, const char 
     static uint32_t dots[CHAR_W * CHAR_H];
     static struct text nowhere = { .at = dots, .width = CHAR_W, .columns = 1, .rows = 1, .scale = 1 };
     *p = (struct program){ .file = file, .size = size, .is_browser = is_browser, .may_use_files = 1, .is_compiler = kind == THE_COMPILER,
-                           .is_painter = kind == THE_PAINTER, .title = "Browser", .result = -1 };
+                           .is_painter = kind == THE_PAINTER, .title = "Browser", .result = -1, .is_hidden = hidden != NULL };
     memcpy(p->name, name, strlen(name));
     if (!is_browser)
         memcpy(p->title, p->name, sizeof p->title);
@@ -288,7 +293,12 @@ static const char *prepare(struct program **ready, const char *name, const char 
     p->numbers[1] = 0x03;
     p->numbers[24] = 0x80;
     p->numbers[25] = 0x1f;
-    struct text *text = p->is_compiler ? terminal : p->is_painter ? &nowhere
+    if (hidden) {
+        hidden->program = p;
+        p->hidden = *hidden;
+        p->hidden.text = (struct text){ .columns = 80, .rows = 25, .ink = GREY };
+    }
+    struct text *text = hidden ? &p->hidden.text : p->is_compiler ? terminal : p->is_painter ? &nowhere
         : is_browser ? desktop_open(number, p->title, 104, 44, 1) : desktop_open(number, p->title, 80, 25, 0);
     if (!text)
         return "There isn't enough memory for its window.\n";
@@ -300,15 +310,16 @@ static const char *prepare(struct program **ready, const char *name, const char 
 }
 
 // Starts a program. The file has to be in a block of memory, which is given back later. Returns why that doesn't work, or NULL.
-static const char *start(const char *name, const char words[WORDS_ROOM], uint8_t *file, size_t size, int kind) {
+static const char *start(const char *name, const char words[WORDS_ROOM], uint8_t *file, size_t size, int kind, struct hidden *hidden) {
     struct program *p;
-    const char *problem = prepare(&p, name, words, file, size, kind);
+    const char *problem = prepare(&p, name, words, file, size, kind, hidden);
     if (problem)
         return problem;
-    keyboard_escape = 0;
+    if (!hidden)
+        keyboard_escape = 0;
     if (!job_start(work, p)) {
         p->stop = p->ended = 1;
-        if (p->text == terminal)
+        if (p->text == terminal || hidden)
             p->text = NULL;
         return "There isn't enough memory for a program.\n";
     }
@@ -323,55 +334,102 @@ static const char *start(const char *name, const char words[WORDS_ROOM], uint8_t
     return NULL;
 }
 
-// Starts the program in this file. Returns 0 if that doesn't work, after it printed why.
-static int run_file(const char *file, size_t size, const char *name, const char words[WORDS_ROOM], int kind) {
+// Starts the program in this file. Returns why that doesn't work, or NULL.
+static const char *run_file(const char *file, size_t size, const char *name, const char words[WORDS_ROOM], int kind, struct hidden *hidden) {
     const size_t room = (size + SECTOR - 1) / SECTOR * SECTOR;
     uint8_t *data = memory_take(room);
     const char *problem = data ? file_load(file, data, room, &size) : "There isn't enough memory for a program.\n";
     if (!problem)
-        problem = start(name, words, data, size, kind);
-    if (problem) {
-        print(problem);
-        if (data)
-            memory_give_back(data);
-    }
-    return !problem;
+        problem = start(name, words, data, size, kind, hidden);
+    if (problem && data)
+        memory_give_back(data);
+    return problem;
 }
 
 int program_compiler(const char *file, const char words[WORDS_ROOM]) {
     size_t size;
     file_load(file, NULL, 0, &size);
     last_result = -1;
-    run_file(file, size, "compiler", words, THE_COMPILER);
+    const char *problem = run_file(file, size, "compiler", words, THE_COMPILER, NULL);
+    print(problem ? problem : "");
     return last_result;
 }
 
-int program_run(const char *name, const char *typed) {
+// Finds the file of the program with this name. Returns its size, or 0 if there is none.
+static size_t find_file(const char *name, char file[NAME_ROOM]) {
     // Names that you type can't have a space in them, so nothing you do with files can touch a program.
-    char file[NAME_ROOM] = "";
     size_t size = 0;
-    if (*name && strlen(name) + sizeof PROGRAM_ENDING <= sizeof file) {
+    memset(file, 0, NAME_ROOM);
+    if (*name && strlen(name) + sizeof PROGRAM_ENDING <= NAME_ROOM) {
         memcpy(file, name, strlen(name));
         memcpy(file + strlen(name), PROGRAM_ENDING, sizeof PROGRAM_ENDING);
         file_load(file, NULL, 0, &size);
     }
+    return size;
+}
+
+int program_run(const char *name, const char *typed) {
+    char file[NAME_ROOM];
+    const size_t size = find_file(name, file);
     if (!size)
         return 0;
     char words[WORDS_ROOM] = "";
     program_words(words, typed);
-    return run_file(file, size, name, words, ORDINARY) ? 1 : -1;
+    const char *problem = run_file(file, size, name, words, ORDINARY, NULL);
+    print(problem ? problem : "");
+    return problem ? -1 : 1;
+}
+
+const char *program_hide(struct hidden *h) {
+    char file[NAME_ROOM], words[WORDS_ROOM] = "";
+    program_words(words, h->line);
+    const char *name = words, *others = words + strlen(words) + 1;
+    const size_t size = find_file(name, file);
+    if (!size)
+        return NO_PROGRAM;
+    char rest[WORDS_ROOM] = "";
+    memcpy(rest, others, sizeof words - (others - words));
+    return run_file(file, size, name, rest, ORDINARY, h);
+}
+
+int program_is_there(const char *line) {
+    char file[NAME_ROOM], name[NAME_ROOM] = "";
+    for (size_t i = 0; line[i] && line[i] != ' ' && i < sizeof name - 1; i++)
+        name[i] = line[i];
+    return find_file(name, file) != 0;
+}
+
+void programs_end(void) {
+    int left = 1;
+    for (const uint64_t end = ticks + 3 * TICKS_PER_SECOND; left && ticks < end; job_sleep(1)) {
+        left = 0;
+        for (struct program *p = programs + PROGRAMS; p < programs + PROGRAMS + HIDDEN; p++)
+            if (p->text)
+                left = p->stop = 1;
+    }
+}
+
+void program_done(struct program *p) {
+    if (p->hidden.output)
+        memory_give_back(p->hidden.output);
+    p->text = NULL;
+}
+
+struct program *program_hidden(int number) {
+    return programs[PROGRAMS + number].text ? &programs[PROGRAMS + number] : NULL;
 }
 
 void programs_print(void) {
     int count = 0;
-    for (int i = 0; i < PROGRAMS; i++) {
+    for (int i = 0; i < PROGRAMS + HIDDEN; i++) {
         const struct program *p = &programs[i];
-        if (!p->text)
+        if (!p->text || (p->is_hidden && p->ended))
             continue;
         count++;
-        print_wide(p->name, 12);
-        print("Alt+");
-        print_number(6 + i);
+        print_wide(p->is_hidden ? p->hidden.line : p->name, 12);
+        print(p->is_hidden ? "  no window" : "Alt+");
+        if (!p->is_hidden)
+            print_number(6 + i);
         print("  ");
         if (!p->ended)
             print_number(p->pages * PAGE / 1024);
@@ -383,7 +441,7 @@ void programs_print(void) {
 
 int program_close_all(const char *name) {
     int count = 0;
-    for (int i = 0; i < PROGRAMS; i++)
+    for (int i = 0; i < PROGRAMS + HIDDEN; i++)
         if (programs[i].text && *name && begins(programs[i].name, name) && !programs[i].name[strlen(name)]) {
             program_close(i);
             count++;
@@ -400,7 +458,7 @@ const char *program_browse(const char *address) {
     char words[WORDS_ROOM] = "";
     program_words(words, address);
     browser_start();
-    return start("browser", words, NULL, 0, THE_BROWSER);  // it gets its file later
+    return start("browser", words, NULL, 0, THE_BROWSER, NULL);  // it gets its file later
 }
 
 const char *program_picture(const char *file, uint32_t width, uint32_t height, int *number) {
@@ -408,7 +466,7 @@ const char *program_picture(const char *file, uint32_t width, uint32_t height, i
     *--at = ' ';
     program_words(words, digits(at, width, 10));
     struct program *p;
-    const char *problem = prepare(&p, "picture", words, NULL, 0, THE_PAINTER);
+    const char *problem = prepare(&p, "picture", words, NULL, 0, THE_PAINTER, NULL);
     if (problem)
         return problem;
     browser_gets_file(p - programs, file);
@@ -503,19 +561,24 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
     uint64_t answer = 0;
     switch (what) {
     case ASK_END:
+        p->result = 0;
         program_end(NULL);
     case ASK_PRINT:
         if (!program_owns(p, a, b))
             program_end(NOT_ITS_MEMORY);
-        for (uint64_t i = 0; i < b && !stops(p); i++)
+        if (p->is_hidden)
+            hidden_write(p, (const char *)a, b);
+        for (uint64_t i = 0; !p->is_hidden && i < b && !stops(p); i++)
             print_to(p->text, ((const char *)a)[i]);
         break;
     case ASK_PUT:
         p->drew = 1;
-        text_put(p->text, a, b, c, d);
+        if (!p->is_hidden)
+            text_put(p->text, a, b, c, d);
         break;
     case ASK_CLEAR:
-        text_clear(p->text);
+        if (!p->is_hidden)
+            text_clear(p->text);
         break;
     case ASK_COLUMNS:
         answer = p->text->columns;
@@ -537,7 +600,7 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
     case ASK_WINDOW:
         if (!program_owns(p, a, b))
             program_end(NOT_ITS_MEMORY);
-        if (p->is_browser || p->text == terminal)  // the browser's window can fill the screen, so that needs its own size
+        if (p->is_browser || p->is_hidden || p->text == terminal)  // the browser's window can fill the screen, so that needs its own size
             break;
         p->is_app = 1;
         program_title(p, (const char *)a, b);
@@ -547,7 +610,8 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         if (!program_owns(p, a, b))
             program_end(NOT_ITS_MEMORY);
         p->drew = 1;
-        text_write(p->text, (uint32_t)c, c >> 32, (const char *)a, b, (uint32_t)d, d >> 32);
+        if (!p->is_hidden)
+            text_write(p->text, (uint32_t)c, c >> 32, (const char *)a, b, (uint32_t)d, d >> 32);
         break;
     default:
         if (!p->is_browser)

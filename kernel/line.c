@@ -192,6 +192,25 @@ void line_print_history(void) {
     }
 }
 
+int line_secret(const char *question, char *to, size_t room) {
+    size_t size = 0;
+    print(question);
+    char key;
+    while ((key = next_key()) != '\n' && key != KEY_ESCAPE) {
+        if (key == '\b' && size) {
+            size--;
+            text_move(terminal, -1);
+            text_put(terminal, terminal->column, terminal->row, ' ', terminal->ink);
+        } else if (key >= ' ' && size < room - 1) {
+            to[size++] = key;
+            print("*");
+        }
+    }
+    to[size] = 0;
+    print("\n");
+    return key == '\n';
+}
+
 char *line_read(void) {
     int selected = entered;  // the line that the arrows picked, where `entered` stands for a new one
     length = cursor = shown = shown_cursor = 0;

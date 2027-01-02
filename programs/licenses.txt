@@ -11,7 +11,7 @@ python: MicroPython 1.29.0, https://micropython.org
 Copyright (c) 2013-2026 Damien P. George, and many others.
 It also has SHA-256 by Brad Conte, which is in the public domain.
 
-All of them, adventure and nano: musl, https://musl.libc.org
+All of them, adventure, guestbook and nano: musl, https://musl.libc.org
 Copyright (C) 2005-2020 Rich Felker and many others.
 
 They all have this license:

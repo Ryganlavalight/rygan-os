@@ -477,6 +477,24 @@ static char read_char(size_t place) {
     return ' ';
 }
 
+size_t desktop_text(char *to, size_t rows) {
+    const struct text *text = &apps[TERMINAL].text;
+    if (terminal != text)
+        return 0;
+    const size_t columns = text->columns, last = text->above + text->row, column = text->column;
+    size_t size = 0;
+    for (size_t row = last < rows ? 0 : last - rows + 1; row <= last; row++) {
+        const size_t end = row < last ? columns : column;  // after the cursor, there's only RYGAN's guess
+        for (size_t i = 0; i < end; i++)
+            to[size++] = read_char(row * columns + i);
+        while (row < last && size && to[size - 1] == ' ')
+            size--;
+        if (row < last)
+            to[size++] = '\n';
+    }
+    return size;
+}
+
 static void copy_selection(void) {
     static char copy[(80 + 1) * ROWS];
     const size_t columns = apps[TERMINAL].text.columns, last = select_from < select_to ? select_to : select_from;
