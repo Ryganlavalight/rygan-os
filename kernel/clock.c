@@ -128,6 +128,11 @@ static int64_t utc_now(void) {
     return (int64_t)day * A_DAY + seconds / 60;
 }
 
+int64_t clock_minutes(void) {
+    const int64_t utc = utc_now();
+    return utc + (here ? minutes_ahead(here, utc) : 0);
+}
+
 static struct moment now_in(const struct zone *zone) {
     int64_t utc = utc_now();
     return moment_at(utc + (zone ? minutes_ahead(zone, utc) : 0));
