@@ -27,12 +27,16 @@ enum { ASK_END, ASK_PRINT, ASK_PUT, ASK_CLEAR, ASK_COLUMNS, ASK_ROWS, ASK_KEY, A
        ASK_COOKIES, ASK_COOKIE, ASK_KEPT, ASK_KEEP, ASK_MORE, ASK_SEND, ASK_SAVE, ASK_CHOOSE, ASK_CHOSEN,
        ASK_OPEN,
        ASK_DOTS, ASK_HELD, ASK_SOUND, ASK_WAITING,            // these are for every program again
-       ASK_RYGANS, ASK_TELL, ASK_HEAR, ASK_OFFER, ASK_TAKE,   // and so are these
-       ASK_NEXT };                                            // and this is for those that Files opens something with
+       ASK_RYGANS, ASK_TELL, ASK_HEAR, ASK_OFFER, ASK_TAKE, ASK_WORDS,  // and so are these
+       ASK_NEXT,                                              // this is for those that Files opens something with
+       ASK_MAKE, ASK_PROBLEM, ASK_CODE };                     // and these three are only for the app with the AI
 
 // ASK_WINDOW gives the program's window another name and another size, counted in characters. From then on, the program is an
 // app: it gets to know what the mouse does, and its window closes when it ends. ASK_WRITE writes a text at any place, with a
 // color for the characters and one for what's behind them.
+
+// ASK_WORDS gets what was typed behind the program's name when it started, with a 0 at the end. The numbers are where to put that
+// and how much room there is.
 
 // ASK_DOTS draws a picture anywhere in the window. The first number is where its dots are, row by row, each like the colors in colors.h.
 // The second one is how many it's wide, with how many it's high in the upper half. The third one is the place of its top left corner,
@@ -140,3 +144,16 @@ struct fetched {
 // "name=value; path=/", with its length. ASK_KEEP keeps a text for the website, in place of the one before, and ASK_KEPT gets it
 // back. That returns how long it is, and only copies it if there's enough room.
 #define KEPT_ROOM (2 << 20)      // for the text of one website
+
+// The app with the AI (programs/ai.c) may use ASK_FETCH, ASK_FETCHED and ASK_MORE, too, but only for computers at home. It also has
+// ASK_COPY, and ASK_KEPT and ASK_KEEP for its own settings, where the first number doesn't matter. ASK_MAKE saves C code as a file,
+// turns it into a program and starts that. The numbers are where the code is, how long it is and where a struct ai_made is. ASK_PROBLEM
+// gets the last mistake or crash, with the code around it: where to put that, and how much room there is. It returns how
+// long it is. ASK_CODE does the same with the code of the program that the app has made last.
+enum { MADE, HAS_MISTAKE, NOT_MADE };  // what ASK_MAKE returns. With NOT_MADE, it isn't about the code
+struct ai_made {
+    char name[32];               // of the program. RYGAN takes another one if that's taken, and only small letters, digits and -
+    uint64_t again;              // the program takes the place of the one that the app made last
+    uint64_t line;               // where the mistake is, or 0 if nobody knows
+    char problem[200];           // what's wrong
+};

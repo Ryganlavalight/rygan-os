@@ -152,7 +152,7 @@ static int take(struct program *p, struct order *order, const struct wanted *fro
         w->body = (uint64_t)copy;
         w->lines = (uint64_t)copy + w->size + 1;
     }
-    order->fetch = (struct fetch){ .stop = &order->stop, .most = MOST, .wanted = w };
+    order->fetch = (struct fetch){ .stop = &order->stop, .most = MOST, .wanted = w, .only_home = p->is_ai };
     memcpy(order->fetch.address, w->address, sizeof w->address);
     return 1;
 }

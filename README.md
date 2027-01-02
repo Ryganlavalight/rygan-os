@@ -32,7 +32,7 @@ explorer.exe .
 
 ## Write a program on the PC
 
-Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a short example, and `programs/rygan.h` has everything a program can ask RYGAN for. Its first line says what it does, for the store. Two of the programs, snake and oops, are also on the ISO, and RYGAN copies them to a new disk.
+Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a short example, and `programs/rygan.h` has everything a program can ask RYGAN for. Its first line says what it does, for the store. Three of the programs, snake, oops and ai, are also on the ISO, and RYGAN copies them to a new disk.
 
 RYGAN also runs programs that weren't made for it, as long as they only need a C library and the command line. Build them for Linux with `musl-gcc -static -no-pie`. They can also fill their window and use every key, like the editor nano does. RYGAN's own browser, in `browser/`, is a program like that. The rules for `lua`, `python`, `adventure` and `nano` in the `Makefile` are more examples, and `kernel/linux.c` says what's still missing: folders, threads and programs that start others.
 
@@ -236,6 +236,36 @@ int main(void) {
 - The file `rygan.h` has the rest. On RYGAN, it's in the compiler's folder, like `rygan/4.2/compiler/include/rygan.h`. If you use other `#include` lines, that one has to be the last.
 - [A calculator](compiler/calculator.c) is a bigger example. `programs/` has the games from the store. They work without the C library, so they are much smaller.
 - To take an app out of the menu, delete its program in the Files app.
+
+## Ask the AI, and let it write apps
+
+The app **AI** answers questions, explains errors and writes apps for you. The AI itself runs on your own server, in the free program [Ollama](https://ollama.com). RYGAN only lets this app reach computers at your home, so what you type stays there.
+
+Set up your server once. In Proxmox, a container or a VM of its own with Ubuntu or Debian is a good place, with 4 CPU cores or more, 10 GB of memory and 20 GB of disk. In its console, as root:
+
+```bash
+apt update && apt install -y curl zstd
+curl -fsSL https://ollama.com/install.sh | sh
+mkdir -p /etc/systemd/system/ollama.service.d
+printf '[Service]\nEnvironment="OLLAMA_HOST=0.0.0.0"\n' > /etc/systemd/system/ollama.service.d/home.conf
+systemctl daemon-reload && systemctl restart ollama
+ollama pull qwen2.5-coder:7b
+hostname -I
+```
+
+The two lines in the middle let other computers in your home talk to Ollama. It has no password, so everyone on your network can use it then. Don't open its port to the internet. `ollama pull` gets an AI model, and the last line shows the server's address.
+
+Then open **AI** on RYGAN and type that address, like `192.168.1.50`. RYGAN remembers it.
+
+- **Ask:** type a question and press Enter. In the terminal, `ai why is the sky blue` does the same. The AI remembers what you said before, until you click on **New chat**.
+- **Make an app:** type `make me a tip calculator`, in the app or in the terminal. The AI writes the code, and RYGAN's compiler makes a program from it. If there's a mistake in it, or if it crashes right away, the AI tries again, up to 5 times. Then the app opens in a window of its own. It's in **Apps** from then on, and its code is in a file like `tip-calculator.c`. It never takes the place of a file or a program that you have already.
+- **Change it:** `make the buttons blue`, `change the title` or `fix it` is about the app that the AI made last, with what you've changed in its code yourself.
+- **Explain an error:** if your C code has a mistake, or a program has crashed, click on **Explain error**, or type `ai explain` in the terminal. The AI gets the code around the mistake, too.
+- **Take another model:** a click on the green name takes the next one that your server has. Bigger models write better apps, but they need more memory and take longer. `qwen2.5-coder:7b` is made for code. It's a download of 4.7 GB and needs about 7 GB of memory. With less, `qwen2.5-coder:3b` is the smaller one. Without a graphics card, an app can take several minutes.
+- Ctrl+C copies the last answer. **Stop** ends one that takes too long. To use another server, type `server` and its address.
+- The AI can be wrong. What it writes runs like any other program, so it can't get at your files.
+
+`test-ai.sh` tries all of this with a stand-in for Ollama.
 
 ## Change RYGAN on RYGAN
 

@@ -77,7 +77,7 @@ CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -f
 LDFLAGS := -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x1000
 
 # Every .c file in programs/ is a program for the store. These ones are on the ISO, too.
-PROGRAMS := build/programs/oops build/programs/snake
+PROGRAMS := build/programs/oops build/programs/snake build/programs/ai
 VERSION  := $(shell sed -n 's/^\#define VERSION "\(.*\)"$$/\1/p' kernel/kernel.h)
 STORE    := $(patsubst programs/%.c,%,$(wildcard programs/*.c)) lua python adventure nano
 

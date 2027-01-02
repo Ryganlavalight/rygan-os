@@ -25,10 +25,11 @@ static int last_result;  // of a program that ran in the terminal
 static uint64_t kernel_tables;
 
 // Copies the programs from the ISO to a new disk. After that, their updates come from the store, and removed ones stay away.
-void programs_start(void) {
+void programs_start(const char *only) {
     struct limine_module_response *answer = programs_request.response;
     for (uint64_t i = 0; answer && i < answer->module_count; i++)
-        file_save(answer->modules[i]->string, answer->modules[i]->address, answer->modules[i]->size);
+        if (!only || same(answer->modules[i]->string, only))
+            file_save(answer->modules[i]->string, answer->modules[i]->address, answer->modules[i]->size);
 }
 
 const char *program_save(const char *file, const char *data, size_t size) {
@@ -222,7 +223,7 @@ static void work(void) {
     }
     linux_end(p);
     sound_end(p - programs);
-    if (p->is_browser)
+    if (p->is_browser || p->is_ai)
         browser_end(p - programs);
     friends_end(p - programs);
     uint64_t tables = p->tables;
@@ -243,6 +244,7 @@ static void work(void) {
             say(p, " crashed. ");
             say(p, problem);
             say(p, "\n");
+            ai_crash(p->name, problem);
         }
         if (p->text != terminal && !p->is_hidden)
             say(p, "This program has ended. Esc closes its window.\n");
@@ -287,7 +289,8 @@ static const char *prepare(struct program **ready, const char *name, const char 
     static struct text nowhere = { .at = dots, .width = CHAR_W, .columns = 1, .rows = 1, .scale = 1 };
     *p = (struct program){ .file = file, .size = size, .is_browser = is_browser, .may_use_files = 1, .is_compiler = kind == THE_COMPILER,
                            .is_painter = kind == THE_PAINTER, .opens = kind > THE_PAINTER ? kind - THE_PAINTER : NO_KIND,
-                           .title = "Browser", .result = -1, .is_hidden = hidden != NULL };
+                           .is_ai = kind == ORDINARY && !hidden && same(name, AI), .title = "Browser", .result = -1,
+                           .is_hidden = hidden != NULL };
     memcpy(p->name, name, strlen(name));
     if (!is_browser)
         memcpy(p->title, p->name, sizeof p->title);
@@ -717,7 +720,23 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
     case ASK_RYGANS: case ASK_TELL: case ASK_HEAR: case ASK_OFFER: case ASK_TAKE:
         answer = friends_asks(p, p - programs, what, a, b, c);
         break;
+    case ASK_WORDS:
+        if (!program_owns(p, a, b))
+            program_end(NOT_ITS_MEMORY);
+        for (const char *word = p->words; b && answer < b - 1 && *word; word += strlen(word) + 1) {
+            for (size_t i = 0; word[i] && answer < b - 1; i++)
+                ((char *)a)[answer++] = word[i];
+            if (word[strlen(word) + 1] && answer < b - 1)
+                ((char *)a)[answer++] = ' ';
+        }
+        if (b)
+            ((char *)a)[answer] = 0;
+        break;
     default:
+        if (p->is_ai) {
+            answer = ai_asks(p, p - programs, what, a, b, c);
+            break;
+        }
         if (!p->is_browser)
             program_end(UNKNOWN_WISH);
         answer = browser_asks(p, p - programs, what, a, b, c);

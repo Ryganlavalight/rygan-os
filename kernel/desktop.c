@@ -251,7 +251,7 @@ static void draw_menu(void) {
         fill(&menu, 1, top, menu.width - 2, BAR, paper);
         write(&menu, MARGIN, top, name, ink, paper);
         if (*name >= 'a' && *name <= 'z')  // it looks better with a capital
-            write(&menu, MARGIN, top, (const char[]){ *name + 'A' - 'a', 0 }, ink, paper);
+            write(&menu, MARGIN, top, same(name, AI) ? "AI" : (const char[]){ *name + 'A' - 'a', 0 }, ink, paper);
         const char key[] = { 'A', 'l', 't', '+', app == CHOICES ? '0' : '1' + app, 0 };
         if (app >= 0)
             write(&menu, TAB, top, key, line == chosen ? DARK : DIM, paper);
@@ -301,6 +301,8 @@ static void draw_icon(int number) {
         at += font_char(at, NAME_ROOM, &name[length]);
     if (*name >= 'a' && *name <= 'z')  // it looks better with a capital
         *name += 'A' - 'a';
+    if (length == 2 && !memcmp(name, "Ai", 2))
+        name[1] = 'I';
 
     uint32_t *at = wallpaper.picture + top * width + left;
     for (uint32_t y = 0; y <= 16 * DOT; y++)
