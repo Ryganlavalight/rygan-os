@@ -106,7 +106,8 @@ static int selecting;              // 1 while the pointer selects text in the wi
 static int has_selection;          // 1 if some of the terminal's text is selected, from one of these characters to the other
 static size_t select_from, select_to;  // They're counted from the oldest one that it remembers
 static volatile int wanted_app = -1;  // if something wants this app to come to the front
-static int filer_goes;             // the Files app is only there because the browser wants a file
+static int filer_goes;             // the Files app is only there because a program wants a file
+static uint32_t news_x;            // where the taskbar says who wrote something
 
 static uint32_t smaller(uint32_t a, uint32_t b) {
     return a < b ? a : b;
@@ -231,6 +232,14 @@ static void draw_taskbar(void) {
     char text[9];
     const char *time = clock_time(text);
     write(&taskbar, width - MARGIN - (text + 8 - time) * CHAR_W, 0, time, GREY, SHADE);
+    const char *name = friends_news(), *what = " wrote to you";
+    news_x = width - MARGIN - (sizeof text + 1 + strlen(name) + strlen(what)) * CHAR_W;
+    if (*name) {
+        write(&taskbar, news_x, 0, name, LIT, SHADE);
+        write(&taskbar, news_x + strlen(name) * CHAR_W, 0, what, LIT, SHADE);
+    } else {
+        news_x = width;
+    }
 }
 
 static void draw_menu(void) {
@@ -633,6 +642,15 @@ static int open_app(int number) {
     return TERMINAL;
 }
 
+// Someone clicked on the news that another RYGAN has written. Returns the same as open_app().
+static int open_chat(void) {
+    const int worked = program_run("chat", "");
+    if (worked > 0)
+        return -1;
+    print(worked ? "> " : "To read that, type: install chat\n> ");
+    return TERMINAL;
+}
+
 // Alt and a number bring an app to the front, in the order of the menu, and after those the programs. Settings has the 0. Alt+X
 // closes a window.
 static void press_alt(char key) {
@@ -757,6 +775,8 @@ static void press(void) {
     } else if (is_over(&taskbar)) {
         if (pointer_x < TAB)
             open_menu();
+        else if (pointer_x >= news_x)
+            app = open_chat();
         else
             app = app_at(pointer_x / TAB);
     } else if (under_pointer() < 0) {

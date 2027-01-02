@@ -341,6 +341,10 @@ void tcp_keep(struct connection *c) {
     c->stays = 1;
 }
 
+uint32_t tcp_address(struct connection *c) {
+    return c->address;
+}
+
 int tcp_stopped(struct connection *c) {
     return *c->stop;
 }

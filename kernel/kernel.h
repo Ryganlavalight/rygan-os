@@ -168,6 +168,19 @@ int ends_with(const char *text, const char *end);  // here they do, like in the 
 int same(const char *a, const char *b);
 void shorten(char *name);        // a folder with /.. behind it leads back to where that folder is, so this takes out both
 
+// friends.c
+void friends_start(void);        // finds out this RYGAN's name
+void friends_name(const char *name);  // gives it another one, or shows it if that's empty
+void friends_print(void);        // the other RYGANs on this network
+const char *friends_news(void);  // who wrote something that no program has read yet, or nothing
+#define FRIENDS_PORT 7469        // where they listen. The next two are for network.c, which holds network_lock
+void friends_receive(uint32_t from, const uint8_t *data, size_t length);
+void friends_tick(void);
+void friends_answer(struct connection *c, const char *request);  // to another RYGAN
+uint64_t friends_asks(struct program *p, int number, uint64_t what, uint64_t a, uint64_t b, uint64_t c);
+void friends_get_file(int program, const char *name);  // what someone has chosen for it, or NULL if it's nothing
+void friends_end(int program);   // it has ended
+
 // interrupts.c
 extern volatile uint64_t ticks;  // timer ticks since the kernel started
 void interrupts_start(void);
@@ -256,6 +269,10 @@ void put16(uint8_t *at, uint16_t number);
 void put32(uint8_t *at, uint32_t number);
 uint16_t network_checksum(uint32_t other, int kind, const uint8_t *data, size_t length);  // 0 if it's right already
 int network_send(uint32_t to, int kind, size_t length);  // 0 if it isn't on its way, so write it again soon
+void network_shout(uint16_t port, const void *data, size_t length);  // to everyone on this network
+uint32_t network_number(void);  // the end of the card's own address, which hardly any other one at home has
+uint32_t network_address(void);  // RYGAN's own, or 0
+int network_is_near(uint32_t other);  // whether that's another computer on this network
 void network_start(void);        // also prints whether there is a network card
 void network_print(void);
 void network_print_address(uint32_t number);
@@ -315,6 +332,7 @@ void program_key(int number, char key);
 void program_point(int number, int key, uint32_t x, uint32_t y);  // for the browser and for apps, see calls.h. The key is
                                  // KEY_CLICK, KEY_DRAG, KEY_MOVE, KEY_WHEEL_UP or KEY_WHEEL_DOWN
 int program_is_browser(int number);  // whether it's one that still runs
+int program_may_use_file(struct program *p);  // whether someone has clicked or pressed a key for that. It only counts once
 int program_wants_all(int number);  // whether it gets every key, also those with Ctrl that do something in other programs
 void program_close(int number);  // makes it stop
 int program_is_over(int number); // 1 if it has ended and nobody wants to see what it wrote any more
@@ -417,6 +435,7 @@ void settings_get_picture(const uint32_t *dots, uint32_t wide, uint32_t high);
 void tcp_receive(uint32_t from, const uint8_t *tcp, size_t length);  // these two are for network.c
 void tcp_tick(void);
 struct connection *tcp_call(uint32_t address, uint16_t port, const volatile int *stop);  // NULL if there are too many already
+uint32_t tcp_address(struct connection *c);  // of the other side
 int tcp_stopped(struct connection *c);  // whether *stop has turned 1 since then
 int tcp_write(struct connection *c, const uint8_t *data, size_t length);  // waits until it has arrived. 0 if it didn't
 enum { TCP_GOES_ON, TCP_ENDED, TCP_FAILED };

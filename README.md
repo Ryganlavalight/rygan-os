@@ -127,7 +127,7 @@ In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all
 ## Run programs
 
 - **Apps** shows all programs that are on the disk, also those that you wrote. In the terminal, `run snake` opens one, and `snake` alone does, too. Up to 4 can run at once. **[X]** ends a program. Esc does too, or Ctrl+C for programs like Lua that may need Esc themselves. Programs that fill their window, like nano, say which key ends them.
-- **Play:** the store has `snake`, `blocks`, `2048`, `guess` and `adventure`. The adventure keeps your game if you give it a name, like `run adventure -a mygame`. The same line goes on with it later.
+- **Play:** the store has `snake`, `blocks`, `2048`, `guess` and `adventure`, and [`chat`](#talk-to-other-rygans) has a game for two RYGANs. The adventure keeps your game if you give it a name, like `run adventure -a mygame`. The same line goes on with it later.
 - **Write your own:** `install python`, then make a file like `hello.py` in the Files app and type `print("Hello, I'm", 6 * 7)` in the editor. `run python hello.py` runs it. `run python` alone lets you try things line by line. `js` for JavaScript and `lua` work the same way. The Python is a small one, [MicroPython](https://docs.micropython.org/en/latest/), so it doesn't have all the modules of the big one.
 - **Use the editor of most Linux PCs:** `install nano`, and then `nano hello` opens the file `hello` or starts a new one. Ctrl+O and Enter save it, and Ctrl+X closes nano. At the bottom, you see more keys. There, `^` means Ctrl, and `M-` means Alt, or Esc before the key. Ctrl+Shift+V pastes. In Proxmox's console, Ctrl+W closes your browser's tab, so search with Ctrl+Q there. Save before you close the window with **[X]** or Alt+X, because nano doesn't notice that and can't ask you.
 - A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others. A name that you type in its window counts, too, like when nano asks you where to save.
@@ -330,6 +330,19 @@ A program can make a page of your website, each time that someone opens it. The 
 - Whoever knows the password can do everything on RYGAN, and what you type isn't encrypted. So only use it at home, take a password that you don't use anywhere else, and never make it reachable from the internet.
 
 The encryption is the one part of the kernel that isn't ours: it's [BearSSL](https://bearssl.org), because home-made encryption is rarely safe. `kernel/roots.h` lists the authorities that vouch for websites. The top of `roots.py` says how to renew it, about once a year.
+
+## Talk to other RYGANs
+
+RYGANs in the same home find each other by themselves, like two VMs on your Proxmox. `network` lists the others, and `name kitchen` gives the one that you're at a name.
+
+Type `install chat` on both, and open **Chat** from **Apps**. Click on another RYGAN at the left, type something and press Enter.
+
+- **Send a file:** click on **Send a file**, and then twice on the file. The other RYGAN shows its name and a button to get it. It goes into the folder `downloads` there, and never over another file.
+- **Play four in a row:** click on **Play**. The other one begins. Click on a column to drop a piece in there. Whoever has four next to each other first, in any direction, wins.
+- **Without the mouse:** the Up and Down keys pick a RYGAN, and `/send`, `/get` and `/play` do the same as the buttons. In the game, Left and Right pick a column, and Tab drops a piece.
+- If Chat isn't open when someone writes, the taskbar says who it was, and a click on that opens it. RYGAN remembers the last 200 messages until it restarts.
+- What you send isn't encrypted, so don't use it in a public network. Only computers in the same network can write to you, and nobody can put a file on your disk before you click.
+- Your own programs can talk to other RYGANs, too. `programs/calls.h` says how, and `programs/chat.c` is an example.
 
 ## How RYGAN starts
 

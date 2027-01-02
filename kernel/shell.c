@@ -283,6 +283,10 @@ static void pc(void) {
         pc_open();
 }
 
+static void name(void) {
+    friends_name(words);
+}
+
 static void lookup(void) {
     uint32_t address;
     const char *name = take_word();
@@ -520,7 +524,8 @@ static const struct command {
     { "pc", "", "", pc, "lets your PC send files to RYGAN and get them back, like: pc" },
     { "phone", "", "", phone, "opens this terminal on your phone, behind a password" },
     { "page", "", "-pff", page, "lets a program make a page of your website, like: page hi hello" },
-    { "network", "ip ifconfig", "", network_print, "shows RYGAN's address and its website" },
+    { "network", "ip ifconfig", "", network_print, "shows RYGAN's address, its website and other RYGANs" },
+    { "name", "hostname", "", name, "gives this RYGAN a name for the others at home, like: name kitchen" },
     { "ping", "", "", ping, "checks whether a computer answers, like: ping example.com" },
     { "lookup", "nslookup", "", lookup, "finds a computer's address, like: lookup example.com" },
     { .name = "Tools" },

@@ -640,6 +640,10 @@ static void answer(struct connection *c, const char *request) {
         phone_answer(c, request);
         return;
     }
+    if (starts(path, "/rygan ")) {
+        friends_answer(c, request);
+        return;
+    }
     const int is_form = starts(request, "post ");
     if (*path == '/' && (is_form || starts(request, "head ") || starts(request, "get "))) {
         for (int code; *path > ' ' && *path != '?' && length < sizeof name - 1; path += code ? 3 : 1)
