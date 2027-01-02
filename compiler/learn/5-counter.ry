@@ -1,6 +1,6 @@
 # Lesson 5: an app with a window and buttons.
 
-# Its name, and how many letters fit next to each other, and how
+# Its name, how many letters fit next to each other, and how
 # many lines below each other.
 window "Counter", 30, 11
 
@@ -16,8 +16,8 @@ repeat
     button 17, 4, 12, 3, "Less", red
     button 3, 8, 26, 3, "Start again", blue
 
-    # A click on a button gives you the words on it. A key gives
-    # you its letter, or a name like "up", "enter" or "space".
+    # A click on a button gives you the words on it. A key
+    # gives you its letter, or a name like "up" or "enter".
     pressed = wait_key()
     if pressed = "More" or pressed = "up"
         count = count + 1
