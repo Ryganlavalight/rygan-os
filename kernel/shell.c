@@ -193,8 +193,84 @@ static void copy(void) {
 }
 
 static void delete(void) {
-    const char *problem = file_delete(take_word(), 0);
+    const char *name = take_word(), *problem = file_trash(name, 0);
     print(problem ? problem : "Deleted.\n");
+    if (problem || !file_is_yours(name))
+        return;
+    print("To get it back, type: restore ");
+    print(name);
+    print("\n");
+}
+
+static struct item items[FILES];  // for the next three
+
+static void print_items(size_t count, int shows_names) {
+    char day[CLOCK_DAY];
+    for (size_t i = 0; i < count; i++) {
+        clock_say(day, items[i].when);
+        print_wide("", i < 9 ? 2 : i < 99 ? 1 : 0);
+        print_number(i + 1);
+        print("  ");
+        print_wide(day, CLOCK_DAY);
+        if (shows_names)
+            print(items[i].name);
+        else
+            print_size(items[i].size);
+        print("\n");
+    }
+}
+
+static void trash(void) {
+    const char *word = take_word();
+    const size_t count = trash_list(items);
+    if (files_problem()) {
+        print(files_problem());
+    } else if (!count) {
+        print("The trash is empty.\n");
+    } else if (*word && !same(word, "empty")) {
+        print("Type trash to see what's in there, or: trash empty\n");
+    } else if (*word) {
+        const char *problem = trash_delete(0);
+        print(problem ? problem : "The trash is empty now.\n");
+    } else {
+        print_items(count, 1);
+        print("To get something back, type its name or its number, like: restore ");
+        print(items[0].name);
+        print("\n");
+    }
+}
+
+static void restore(void) {
+    const char *name = take_word();
+    const size_t count = trash_list(items), length = strlen(name), number = read_number(name);
+    size_t i = 0;
+    while (i < count && !(length && begins(items[i].name, name) && (!items[i].name[length] || same(items[i].name + length, "/"))))
+        i++;
+    i = i == count && number - 1 < count ? number - 1 : i;  // without a number, that's huge
+    const char *problem = files_problem() ? files_problem() : i < count ? trash_restore(items[i].when)
+        : "That isn't in the trash. To see what is, type: trash\n";
+    print(problem ? problem : items[i].name);
+    print(problem ? "" : " is back.\n");
+}
+
+static void older(void) {
+    const char *name = take_word();
+    const size_t count = older_list(name, items), number = read_number(take_word());
+    if (files_problem()) {
+        print(files_problem());
+    } else if (!count) {
+        print(*name ? "RYGAN has no older versions of that file.\n" : "Type older and the name of a file, like: older shopping\n");
+    } else if (number - 1 < count) {
+        editor_save();
+        const char *problem = older_restore(name, items[number - 1].when);
+        print(problem ? problem : "That version is back. The one before it is number 1 now.\n");
+    } else {
+        print("What was in this file until then:\n");
+        print_items(count, 0);
+        print("To bring one back, type its number, like: older ");
+        print(name);
+        print(" 1\n");
+    }
 }
 
 static void run_program(void) {
@@ -473,7 +549,10 @@ static const struct command {
     { "count", "wc", "f", count, "counts a file's lines, words and bytes, like: count shopping" },
     { "copy", "cp", "ff", copy, "copies a file or a folder, like: copy shopping old" },
     { "rename", "mv", "ff", rename, "renames or moves a file, like: rename page web/index.html" },
-    { "delete", "rm", "f", delete, "deletes a file or an empty folder, like: delete shopping" },
+    { "delete", "rm", "f", delete, "puts a file or an empty folder into the trash, like: delete shopping" },
+    { "trash", "", "", trash, "shows what you deleted, and deletes it for good with: trash empty" },
+    { "restore", "", "", restore, "gets something back from the trash, like: restore shopping" },
+    { "older", "", "f", older, "shows what was in a file before, and brings it back, like: older shopping 1" },
     { "folder", "mkdir", "f", folder, "makes a folder, like: folder pictures" },
     { .name = "Programs" },
     { "run", "", "pf", run_program, "starts a program or C code in its own window, like: run snake" },

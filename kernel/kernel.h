@@ -44,6 +44,9 @@ void clock_set_zone(const char *name);  // prints them all if the name is empty
 const char *clock_zone(size_t number);  // the name of this time zone, or NULL after the last one
 uint64_t clock_now(void);        // how many seconds it is since 1970 in UTC, like Linux counts them
 uint64_t clock_of(int year, int month, int day);  // the same for the start of any day from then on
+#define CLOCK_DAY 20
+void clock_say(char text[CLOCK_DAY], uint64_t when);  // writes something like "Jan 2, 5:08 AM", or "Jan 2, 2026" for other years
+uint32_t clock_for_zip(uint64_t when);  // how ZIP files have it
 #define CLOCK_SETTING 24
 void clock_setting(char text[CLOCK_SETTING], int is_browser);  // the time zone, for standard programs
 
@@ -116,6 +119,7 @@ int filer_is_asked(void);
 struct item {                    // in a folder
     char name[NAME_ROOM];        // with a / at the end if it's a folder itself
     uint64_t size;
+    uint64_t when;               // it went into the trash, or something else took its place. Only for the lists of those
 };
 void files_start(void);          // also prints what it found
 void files_update(void);         // copies RYGAN to the disk if there's another CD than the last time
@@ -127,9 +131,19 @@ const char *files_problem(void);  // why there are no files, or NULL
 int files_stay(void);            // 0 if they're only in the memory, or nowhere
 const char *file_add(const char *name, const char *text, size_t length);  // these return what went wrong, or NULL
 const char *file_save(const char *name, const char *text, size_t length);  // in place of what was in the file
+const char *file_replace(const char *name, const char *text, size_t length);  // the same, but what was in there always stays as an
+                                 // older version, and not only once every few minutes
 const char *file_print(const char *name);
 const char *file_new(const char *name);  // an empty one
-const char *file_delete(const char *name, int with_contents);  // or a folder, and everything in it if that's 1
+const char *file_delete(const char *name, int with_contents);  // for good. Or a folder, and everything in it if that's 1
+const char *file_trash(const char *name, int with_contents);  // the same, but it can come back if it's one of your own files
+int file_is_yours(const char *name);  // and not one that RYGAN or a program from Linux works with
+size_t trash_list(struct item items[FILES]);  // what has been deleted, with the newest first. Returns how many there are
+const char *trash_restore(uint64_t when);  // brings back what was deleted then. There's only one thing for each time
+const char *trash_delete(uint64_t when);  // deletes it for good, or everything in the trash if that's 0
+size_t older_list(const char *name, struct item items[FILES]);  // what was in this file before, also with the newest first
+const char *older_restore(const char *name, uint64_t when);  // what's in the file now becomes an older version
+uint64_t file_changed(const char *name);  // when, like clock_now(). 0 if nobody knows
 const char *file_move(const char *from, const char *to, int keep);  // gives it a new name, or makes a copy if keep is 1
 const char *folder_add(const char *name);
 const char *folder_from_cd(const char *folder);  // makes it the same as on RYGAN's CD
