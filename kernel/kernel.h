@@ -11,7 +11,8 @@
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "4.0"
+#define VERSION "4.2"
+#define WHATS_NEW "The editor nano from Linux. Try: install nano"  // up to 75 letters fit in one line
 #ifdef BASE                      // the version from a CD that this one is made from. When RYGAN builds one, it says which
 #define IS_YOURS 1
 #else
@@ -123,6 +124,7 @@ size_t folder_list(const char *folder, struct item items[FILES]);  // returns ho
 int files_next(size_t *place, char name[NAME_ROOM]);  // goes through all files, from place 0 on. 0 after the last one
 int file_exists(const char *name);
 const char *files_problem(void);  // why there are no files, or NULL
+int files_stay(void);            // 0 if they're only in the memory, or nowhere
 const char *file_add(const char *name, const char *text, size_t length);  // these return what went wrong, or NULL
 const char *file_save(const char *name, const char *text, size_t length);  // in place of what was in the file
 const char *file_print(const char *name);
@@ -131,6 +133,7 @@ const char *file_delete(const char *name, int with_contents);  // or a folder, a
 const char *file_move(const char *from, const char *to, int keep);  // gives it a new name, or makes a copy if keep is 1
 const char *folder_add(const char *name);
 const char *folder_from_cd(const char *folder);  // makes it the same as on RYGAN's CD
+const char *file_update(uint8_t *cd, size_t size);  // copies a newer RYGAN to the disk. Its whole CD is in the memory
 const char *file_of_rygan(const char *name, uint8_t **to, size_t *size);  // from the disk, or from the CD if it isn't there. It
                                  // goes straight into a block of memory
 const char *file_load(const char *name, void *to, size_t room, size_t *size);  // a file that isn't there counts as empty
@@ -277,6 +280,7 @@ void program_key(int number, char key);
 void program_point(int number, int key, uint32_t x, uint32_t y);  // for the browser and for apps, see calls.h. The key is
                                  // KEY_CLICK, KEY_DRAG, KEY_MOVE, KEY_WHEEL_UP or KEY_WHEEL_DOWN
 int program_is_browser(int number);  // whether it's one that still runs
+int program_wants_all(int number);  // whether it gets every key, also those with Ctrl that do something in other programs
 void program_close(int number);  // makes it stop
 int program_is_over(int number); // 1 if it has ended and nobody wants to see what it wrote any more
 void program_forget(int number);
@@ -325,9 +329,15 @@ void text_write(struct text *text, size_t column, size_t row, const char *string
 void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_t high, size_t first, size_t rows);  // shows these rows
                                  // of it in place of the text, if it's just as big
 void text_move(struct text *text, int distance);  // moves the cursor this many characters, back if it's negative
+void text_cursor(struct text *text, int shows);
+void text_copy(struct text *text, size_t from_column, size_t from_row, size_t column, size_t row, size_t columns, size_t rows);  // a part
+                                 // of it to another place. The two may overlap
+void text_wipe(struct text *text, size_t column, size_t row, size_t columns, size_t rows, uint32_t color);
+int text_whole(struct text *text, char *c);  // 0 if this is only the first part of a character. After the last one, *c is how it looks
 void print(const char *string);  // these also write to the log
 void print_to(struct text *text, char c);  // also to the log, like the others
 void print_log(const char *line);  // only to the log
+void log_char(char c);
 void print_char(char c);
 void print_in(uint32_t ink, const char *string);  // in this colour
 void print_wide(const char *string, size_t wide);  // with spaces behind it until it's this wide
@@ -374,7 +384,8 @@ void tcp_answer(struct connection *c, void *block, const uint8_t *data, size_t l
 // store.c
 void store_print(void);
 void store_install(const char *name);
-void store_update(void);         // gets the newest of all programs that are on the disk
+void store_update(const char *from);  // gets the newest of all programs that are on the disk, and the newest RYGAN. That may come from
+                                 // another address
 void store_remove(const char *name);
 
 // uefi.c
@@ -419,6 +430,7 @@ struct fetch {                   // something that RYGAN gets from the web
     size_t given;                // up to here, the browser has it already
     uint8_t *volatile out;       // what it sends through a socket. This is given back once it has arrived, and then the next part can come
     size_t out_size;
+    size_t dots;                 // for commands: the terminal shows one for each MB, and this is the next one. Otherwise 0
     char file[NAME_ROOM];        // its name on the disk, if it goes there and not to the browser
     int is_plain;                // the website mustn't compress it, because only the browser can read that
 };

@@ -49,20 +49,47 @@ static volatile uint32_t *place(struct text *text, size_t column, size_t row) {
     return text->at + (row * CHAR_H * text->width + column * CHAR_W) * text->scale;
 }
 
-// The cursor is a line under a character. Swapping the colours there shows it, and swapping them again takes it away.
+// The cursor is a line under a character. Turning the colours there into their opposites shows it, and once more takes it away.
 static void flip_cursor(struct text *text) {
     volatile uint32_t *at = place(text, text->column, text->row) + (CHAR_H - 2) * text->scale * text->width;
     for (size_t y = 0; text->cursor && y < 2 * text->scale; y++, at += text->width)
         for (size_t x = 0; x < CHAR_W * text->scale; x++)
-            at[x] ^= WHITE ^ text->paper;
+            at[x] ^= WHITE;
     text->changed = 1;
 }
 
-static void wipe(struct text *text, size_t from_row) {
-    volatile uint32_t *at = place(text, 0, from_row);
-    for (size_t y = 0; y < (text->rows - from_row) * CHAR_H * text->scale; y++, at += text->width)
-        for (size_t x = 0; x < text->columns * CHAR_W * text->scale; x++)
-            at[x] = text->paper;
+static void wipe(struct text *text, size_t column, size_t row, size_t columns, size_t rows, uint32_t color) {
+    volatile uint32_t *at = place(text, column, row);
+    for (size_t y = 0; y < rows * CHAR_H * text->scale; y++, at += text->width)
+        for (size_t x = 0; x < columns * CHAR_W * text->scale; x++)
+            at[x] = color;
+}
+
+void text_wipe(struct text *text, size_t column, size_t row, size_t columns, size_t rows, uint32_t color) {
+    flip_cursor(text);
+    wipe(text, column, row, columns, rows, color);
+    flip_cursor(text);
+}
+
+static void copy(struct text *text, size_t from_column, size_t from_row, size_t column, size_t row, size_t columns, size_t rows) {
+    const size_t high = rows * CHAR_H * text->scale;
+    for (size_t i = 0; i < high; i++) {
+        const size_t line = (row > from_row ? high - 1 - i : i) * text->width;  // the last one first if they move down
+        memmove((void *)(place(text, column, row) + line), (const void *)(place(text, from_column, from_row) + line),
+                columns * CHAR_W * text->scale * sizeof *text->at);
+    }
+}
+
+void text_copy(struct text *text, size_t from_column, size_t from_row, size_t column, size_t row, size_t columns, size_t rows) {
+    flip_cursor(text);
+    copy(text, from_column, from_row, column, row, columns, rows);
+    flip_cursor(text);
+}
+
+void text_cursor(struct text *text, int shows) {
+    flip_cursor(text);
+    text->cursor = shows;
+    flip_cursor(text);
 }
 
 void text_scroll(struct text *text, int rows) {
@@ -95,19 +122,14 @@ static void scroll(struct text *text) {
         text->below--;
         text->back += text->back && text->back < text->above;  // whoever reads older text keeps seeing the same rows
         interrupts_restore(flags);
-        wipe(text, text->rows - 1);
-        return;
+    } else {
+        copy(text, 0, 1, 0, 0, text->columns, text->rows - 1);
     }
-    size_t wide = text->columns * CHAR_W * text->scale, high = CHAR_H * text->scale;
-    for (size_t y = 0; y < (text->rows - 1) * high; y++) {
-        volatile uint32_t *to = text->at + y * text->width;
-        memcpy((void *)to, (void *)(to + high * text->width), wide * sizeof *to);
-    }
-    wipe(text, text->rows - 1);
+    wipe(text, 0, text->rows - 1, text->columns, 1, text->paper);
 }
 
 void text_clear(struct text *text) {
-    wipe(text, 0);
+    wipe(text, 0, 0, text->columns, text->rows, text->paper);
     text->column = text->row = 0;
     flip_cursor(text);
 }
@@ -230,12 +252,23 @@ void screen_show(const uint32_t *picture, size_t left, size_t top, size_t wide, 
 
 // A VM's port can take the next byte right away. The one of a real PC is so slow that everything would have to wait for the log. So if
 // it isn't ready at once, there is no log.
-static void serial_char(char c) {
+void log_char(char c) {
     static int is_slow;
     for (int tries = 0; !is_slow && !(inb(COM1 + 5) & 0x20); tries++)
         is_slow = tries > 20;
     if (!is_slow)
         outb(COM1, c);
+}
+
+int text_whole(struct text *text, char *c) {
+    if (*c & 0x80) {
+        text->part[text->parts++] = *c;
+        if (text->parts < bytes_of(*text->part))
+            return 0;
+        font_char(text->part, text->parts, c);
+        text->parts = 0;
+    }
+    return 1;
 }
 
 void print_to(struct text *text, char c) {
@@ -247,25 +280,19 @@ void print_to(struct text *text, char c) {
         while (text->column % 8);
         return;
     }
-    serial_char(c);
+    log_char(c);
     if (text->parts && (c & 0xc0) != 0x80) {  // the rest of the last one didn't come
         text->parts = 0;
         text_char(text, '?');
     }
-    if (c & 0x80) {
-        text->part[text->parts++] = c;
-        if (text->parts < bytes_of(*text->part))
-            return;
-        font_char(text->part, text->parts, &c);
-        text->parts = 0;
-    }
-    text_char(text, c);
+    if (text_whole(text, &c))
+        text_char(text, c);
 }
 
 void print_log(const char *line) {
     while (*line)
-        serial_char(*line++);
-    serial_char('\n');
+        log_char(*line++);
+    log_char('\n');
 }
 
 void print_char(char c) {

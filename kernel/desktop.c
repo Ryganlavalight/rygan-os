@@ -591,7 +591,7 @@ static void press_key(char key) {
         press_alt((char)kind);
         return;
     }
-    if (app < APPS || !program_is_browser(app - APPS)) {  // nobody else has a use for other keys with Ctrl, with or without Shift
+    if (app < APPS || !program_wants_all(app - APPS)) {  // nobody else has a use for other keys with Ctrl, with or without Shift
         if (key & KEY_SHIFT && kind > ' ')
             return;
         if (kind >= KEY_ALL && kind <= KEY_UNDO)

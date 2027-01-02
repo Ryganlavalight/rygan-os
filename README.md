@@ -1,8 +1,8 @@
 # RYGAN
 
-Our own operating system, built from scratch in C. The full plan is in [RYGAN OS plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL).
+Our own operating system, built from scratch in C. What comes next is in [RYGAN OS plan 2.0](https://claude.ai/artifact/MQpmmAwdt7rsURfH6325MA), and [the first plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL) tells how RYGAN got to 4.0.
 
-**Where we are:** RYGAN 4.0. It runs in a VM, and also [on a real PC](#start-it-on-a-real-pc), from a USB stick. It starts with its own bootloaders, and shows its desktop. It builds all of itself, so you can [change RYGAN on RYGAN](#change-rygan-on-rygan), and then it [makes its own CD](#make-your-own-cd). It's on the network: it has a web browser of its own that shows websites the way they're meant to look, runs their JavaScript and logs in to them, also to your server's GUI, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. The icons on the desktop open the terminal, your files, the editor, the browser, the system monitor and your programs with a double-click. **Apps**, at the bottom left, has all of them, too. Drag a window by its bar, and close it with **[X]**.
+**Where we are:** RYGAN 4.2. It runs in a VM, and also [on a real PC](#start-it-on-a-real-pc), from a USB stick. It starts with its own bootloaders, and shows its desktop. It builds all of itself, so you can [change RYGAN on RYGAN](#change-rygan-on-rygan), and then it [makes its own CD](#make-your-own-cd). It [gets its next version](#get-the-next-version) over the internet. It has a web browser of its own that shows websites the way they're meant to look, runs their JavaScript and logs in to them, also to your server's GUI, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. The icons on the desktop open the terminal, your files, the editor, the browser, the system monitor and your programs with a double-click. **Apps**, at the bottom left, has all of them, too. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -28,13 +28,13 @@ make run
 explorer.exe .
 ```
 
-`git pull` gets the newest version, `make` builds `rygan.iso` and `make run` boots it in a window, with `disk.img` as its disk. RYGAN's website is at http://localhost:8080 then. `explorer.exe .` opens the folder in Windows, so you can get at the ISO.
+`git pull` gets the newest version, `make` builds `rygan.iso` and `make run` boots it in a window, with `disk.img` as its disk. Each new build moves to that disk first, and then RYGAN restarts once. RYGAN's website is at http://localhost:8080 then. `explorer.exe .` opens the folder in Windows, so you can get at the ISO.
 
 ## Write a program on the PC
 
 Every `.c` file in `programs/` turns into a program. `programs/oops.c` is a short example, and `programs/rygan.h` has everything a program can ask RYGAN for. Its first line says what it does, for the store. Two of the programs, snake and oops, are also on the ISO, and RYGAN copies them to a new disk.
 
-RYGAN also runs programs that weren't made for it, as long as they only need a C library and the command line. Build them for Linux with `musl-gcc -static -no-pie`. RYGAN's own browser, in `browser/`, is a program like that. The rules for `lua`, `python` and `adventure` in the `Makefile` are more examples, and `kernel/linux.c` says what's still missing: folders, threads and programs that start others.
+RYGAN also runs programs that weren't made for it, as long as they only need a C library and the command line. Build them for Linux with `musl-gcc -static -no-pie`. They can also fill their window and use every key, like the editor nano does. RYGAN's own browser, in `browser/`, is a program like that. The rules for `lua`, `python`, `adventure` and `nano` in the `Makefile` are more examples, and `kernel/linux.c` says what's still missing: folders, threads and programs that start others.
 
 ## Set up the test VM on Proxmox (once)
 
@@ -59,11 +59,22 @@ The first time that RYGAN starts, it copies itself from the CD to its disk, and 
 
 If your VM doesn't have a network card yet, type `shutdown` in RYGAN's terminal. Then open the VM's **Hardware**, choose **Add** and **Network Device**, and pick the model **Intel E1000**.
 
-After each new build, upload `rygan.iso` again (it replaces the old one), pick it in the **CD/DVD Drive** if you've taken it out, type `shutdown` in RYGAN's terminal and start the VM again. RYGAN copies the new version to its disk and restarts by itself. `reboot` isn't enough, because the VM only opens the new file properly when it starts. If RYGAN doesn't answer, use **Stop** in Proxmox, not **Shutdown**: RYGAN can't hear that button yet.
-
-The version before stays on the disk, too. If a new one doesn't start, start the VM again and press **2** in its console within 3 seconds. That starts the one before. **3** goes on with the CD.
+If you've built RYGAN yourself on your PC, upload `rygan.iso` again (it replaces the old one), pick it in the **CD/DVD Drive** if you've taken it out, type `shutdown` in RYGAN's terminal and start the VM again. RYGAN copies the new version to its disk and restarts by itself. `reboot` isn't enough, because the VM only opens the new file properly when it starts. If RYGAN doesn't answer, use **Stop** in Proxmox, not **Shutdown**: RYGAN can't hear that button yet.
 
 RYGAN also works if the VM starts like a newer PC, with UEFI in place of a BIOS. Type `shutdown` in RYGAN's terminal, open the VM's **Hardware**, click twice on **BIOS** and pick **OVMF (UEFI)**. All files stay, and **SeaBIOS** switches back. With UEFI, RYGAN can't start from its disk alone yet, so the CD has to stay in the drive, and in the **Boot Order**, it needs a check mark, too. If Proxmox offers you an EFI disk, RYGAN doesn't need it.
+
+## Get the next version
+
+Type `update` in RYGAN's terminal. If there's a new RYGAN, it says what's new in it, downloads it and puts it on the disk. Then type `reboot` to start it. All of your files stay.
+
+- The version before stays on the disk, too. If a new one doesn't start, start the VM again and press **2** in its console within 3 seconds. That starts the one before. **3** goes on with the CD.
+- `update` also gets the newest version of each program that you've installed from the store.
+- Without a disk, like from a USB stick, RYGAN only tells you that there's a new one.
+- A new RYGAN is about 44 MB, and the disk needs room for it. If something breaks on the way, or the power goes off, the RYGAN that you have still starts. Then type `update` again.
+- The CD can stay in the drive. RYGAN only takes a version from there again if you put in another CD. With UEFI, the CD even has to stay, and the small program on it that starts RYGAN stays the way it is.
+- RYGAN itself only comes from [the store on GitHub](https://github.com/Ryganlavalight/rygan-apps), even if you use another store for your programs. To get it from somewhere else, type the address, like `update http://192.168.1.10:8000/`. Only do that if you trust whoever is behind it, because a new RYGAN can do everything with your files.
+
+To bring out a new version, change `VERSION` and `WHATS_NEW` in `kernel/kernel.h`, run `make store`, and [put what's in `build/store` into the store](#use-the-network). `test-update.sh` tries all of this in two VMs.
 
 ## Start it on a real PC
 
@@ -115,10 +126,11 @@ In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all
 
 ## Run programs
 
-- **Apps** shows all programs that are on the disk, also those that you wrote. In the terminal, `run snake` opens one, and `snake` alone does, too. Up to 4 can run at once. **[X]** ends a program. Esc does too, or Ctrl+C for programs like Lua that may need Esc themselves.
+- **Apps** shows all programs that are on the disk, also those that you wrote. In the terminal, `run snake` opens one, and `snake` alone does, too. Up to 4 can run at once. **[X]** ends a program. Esc does too, or Ctrl+C for programs like Lua that may need Esc themselves. Programs that fill their window, like nano, say which key ends them.
 - **Play:** the store has `snake`, `blocks`, `2048`, `guess` and `adventure`. The adventure keeps your game if you give it a name, like `run adventure -a mygame`. The same line goes on with it later.
 - **Write your own:** `install python`, then make a file like `hello.py` in the Files app and type `print("Hello, I'm", 6 * 7)` in the editor. `run python hello.py` runs it. `run python` alone lets you try things line by line. `js` for JavaScript and `lua` work the same way. The Python is a small one, [MicroPython](https://docs.micropython.org/en/latest/), so it doesn't have all the modules of the big one.
-- A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others.
+- **Use the editor of most Linux PCs:** `install nano`, and then `nano hello` opens the file `hello` or starts a new one. Ctrl+O and Enter save it, and Ctrl+X closes nano. At the bottom, you see more keys. There, `^` means Ctrl, and `M-` means Alt, or Esc before the key. Ctrl+Shift+V pastes. In Proxmox's console, Ctrl+W closes your browser's tab, so search with Ctrl+Q there. Save before you close the window with **[X]** or Alt+X, because nano doesn't notice that and can't ask you.
+- A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others. A name that you type in its window counts, too, like when nano asks you where to save.
 
 ## Send code and files from your PC
 
@@ -155,7 +167,7 @@ RYGAN can turn C code into programs. C is the language that RYGAN itself is writ
 - A program can use the standard C library, except for folders, threads and starting other programs. It only gets at the files that you name behind it when you run it, like all programs.
 - `run hello.c` in the terminal does the same as F5. `run hello` starts the program again as it was the last time.
 - F5 only takes the file that's in the editor. If your code is in several files, name them all in the terminal, like `compile game.c map.c`. The program is named after the first one, so `run game` starts it.
-- The compiler is Tiny C, a program by others, and `compiler/licenses.txt` says by whom. On RYGAN, it's in the folder of the version that runs, like `rygan/4.0/compiler`.
+- The compiler is Tiny C, a program by others, and `compiler/licenses.txt` says by whom. On RYGAN, it's in the folder of the version that runs, like `rygan/4.2/compiler`.
 
 ## Make an app
 
@@ -182,7 +194,7 @@ int main(void) {
 - `window` takes a name, and how many characters fit next to each other and below each other.
 - `button` takes its place, its size, its text, a key and a color. A click on it is the same as pressing that key. The place at the top left is `0, 0`.
 - After a click anywhere else, `wait_key()` returns `KEY_CLICK`, and `mouse_column` and `mouse_row` say where it was. While someone drags the mouse, it returns `KEY_DRAG`.
-- The file `rygan.h` has the rest. On RYGAN, it's in the compiler's folder, like `rygan/4.0/compiler/include/rygan.h`. If you use other `#include` lines, that one has to be the last.
+- The file `rygan.h` has the rest. On RYGAN, it's in the compiler's folder, like `rygan/4.2/compiler/include/rygan.h`. If you use other `#include` lines, that one has to be the last.
 - [A calculator](compiler/calculator.c) is a bigger example. `programs/` has the games from the store. They work without the C library, so they are much smaller.
 - To take an app out of the menu, delete its program in the Files app.
 
@@ -190,7 +202,7 @@ int main(void) {
 
 The CD has the code of all of RYGAN, too, and RYGAN can build itself from that.
 
-1. Type `build` in the terminal. The first time, that copies our own code to the folder `code/4.0`. It's your copy, so you can change everything in there. The editor opens with one of the files, `kernel/main.c`.
+1. Type `build` in the terminal. The first time, that copies our own code to the folder `code/4.2`. It's your copy, so you can change everything in there. The editor opens with one of the files, `kernel/main.c`.
 2. Line 6 has the words that RYGAN greets you with. Change what's between the quotes.
 3. Press **F5** in the editor, or click on **Build (F5)** at the bottom right. If something is wrong with the code, the editor goes to that line and says what it is.
 4. Type `reboot` in the terminal. RYGAN starts again, and greets you with your words at the top of the terminal.
@@ -204,7 +216,7 @@ From then on, your own RYGAN is number 1 in the menu at the start, and the one f
 - `build undo` goes back to the RYGAN from the CD for good, and deletes the one that you built. Your code stays.
 - To get a file back as it was, delete yours and type `build`. That copies it again.
 - All files in `kernel` and `browser` that end with `.c` become a part of RYGAN, also those that you add.
-- What others wrote is in one file, `rygan/4.0/libraries.tar`: the C library, most of the compiler, the encryption, and what runs scripts and reads pictures and fonts. RYGAN builds that, too, but you can't change it there.
+- What others wrote is in one file, `rygan/4.2/libraries.tar`: the C library, most of the compiler, the encryption, and what runs scripts and reads pictures and fonts. RYGAN builds that, too, but you can't change it there.
 - Your own RYGAN can do everything, so a mistake in `files.c` or `disk.c` could damage what's on the disk. Get the files that you need [onto your PC](#send-code-and-files-from-your-pc) before you change those two.
 - When a newer version comes from a CD, it becomes number 1, and the one that was running becomes number 2. The new one has its own code, in its own folder. So if you want your changes in there, too, make them again.
 
@@ -221,9 +233,9 @@ RYGAN puts itself on a CD, with everything that you've changed, and a new VM sta
 
 Or write `my-rygan.iso` to a USB stick, and [start a real PC from it](#start-it-on-a-real-pc).
 
-- Your code is on the CD, too: all files in your folder, like `code/4.0`. So the new RYGAN can build itself, and make the next CD. Your other files and the programs that you've installed aren't on it.
+- Your code is on the CD, too: all files in your folder, like `code/4.2`. So the new RYGAN can build itself, and make the next CD. Your other files and the programs that you've installed aren't on it.
 - Everyone on your network can download the CD while it's on RYGAN's website. `delete web/my-rygan.iso` takes it off.
-- To give your RYGAN a version of its own, change the 4.0 in `#define VERSION "4.0"` in `kernel/kernel.h`. It can have up to 7 characters. Then the menu at the start shows it, too.
+- To give your RYGAN a version of its own, change the 4.2 in `#define VERSION "4.2"` in `kernel/kernel.h`. It can have up to 7 characters. Then the menu at the start shows it, too.
 - Proxmox doesn't replace a file when it downloads one. So before you get your next CD, remove the old `my-rygan.iso` there, or type another name at **File name**.
 - This needs at least 256 MB of memory, and about 50 MB of room on RYGAN's disk.
 
@@ -255,7 +267,7 @@ The browser is a program of its own. RYGAN keeps it away from your files and fro
 RYGAN gets its address from your router. Type `network` to see it.
 
 - **Download a file:** `get https://example.com page` saves that page in the file `page`. With `https`, RYGAN checks that it's really that website, and stops if not. That needs the right date on the VM's clock.
-- **Use the store:** `store` lists its programs, `install guess` gets one, and `run guess` starts it. `update` gets the newest version of those you have, and `remove guess` deletes one. The store is the public repository [rygan-apps](https://github.com/Ryganlavalight/rygan-apps). To put in what's new, run `make store`, copy everything from `build/store` there and push it to `main`. GitHub can take 5 minutes to pass it on.
+- **Use the store:** `store` lists its programs, `install guess` gets one, and `run guess` starts it. `update` gets the newest version of those you have, and [of RYGAN itself](#get-the-next-version). `remove guess` deletes one. The store is the public repository [rygan-apps](https://github.com/Ryganlavalight/rygan-apps). To put in what's new, run `make store`, copy everything from `build/store` there, delete the RYGAN from before and push it to `main`. GitHub can take 5 minutes to pass it on.
 - **Make a store of your own:** put the files from `build/store` on any website, and type `write store-address http://192.168.1.10:8000/` with its address. `delete store-address` goes back to the usual one.
 - **Install a program from anywhere else:** `install http://192.168.1.10:8000/snake` downloads it. If the store has another program with that name, `update` replaces it. Only install programs from people you trust. RYGAN keeps them away from the files that you don't name, but only https protects them on their way to you.
 - **Show a website:** open RYGAN's address in a browser. To put your own page there, make a folder `web` with a file `index.html` in it, and open that in the editor. Or save it from your PC with the name `web/index.html`. Everyone on your network can see the files in `web`, and no others.
@@ -266,7 +278,7 @@ The encryption is the one part of the kernel that isn't ours: it's [BearSSL](htt
 
 RYGAN has its own bootloader, in `bootloader/`. When the VM starts, its BIOS only loads the first 512 bytes from the disk. They show which versions of RYGAN are there, and load the one that you pick, together with the rest of the bootloader. If nobody presses a key for 3 seconds, that's the newest one. The rest of the bootloader asks the BIOS how much memory there is, switches on the graphics and takes the processor from its 16-bit mode up to 32-bit and then 64-bit mode. In the end, it puts RYGAN in its place in the memory and starts it. The CD has 512 bytes of its own at its start, and otherwise the same bootloader. To the BIOS, that part of the CD looks like a floppy disk. That's an old trick with the name El Torito, and `build_cd()` in `compiler/build.c` shows how it works.
 
-RYGAN itself is a folder with the file `start` (the bootloader, two programs and the kernel), the browser, the compiler and all of the code. When there's another CD in the drive than the last time, RYGAN copies that folder from the CD to its disk. The first 512 bytes of the disk only change after everything else is in its place. So if the power goes off in the middle of that, the version before still starts, and RYGAN tries again. `build` works the same way: what it makes goes into a folder like `rygan/4.0 (yours)`, and `start` comes last.
+RYGAN itself is a folder with the file `start` (the bootloader, two programs and the kernel), the browser, the compiler and all of the code. When there's another CD in the drive than the last time, RYGAN copies that folder from the CD to its disk. `update` does the same with a CD that it has downloaded into the memory. The first 512 bytes of the disk only change after everything else is in its place. So if the power goes off in the middle of that, the version before still starts, and RYGAN tries again. `build` works the same way: what it makes goes into a folder like `rygan/4.2 (yours)`, and `start` comes last.
 
 Newer PCs have UEFI in place of a BIOS. That can read files, so it finds a program by itself: `EFI/BOOT/BOOTX64.EFI`, on a tiny disk of its own (`bootloader/fat.S`) in the same ISO. The program is RYGAN's second bootloader, `bootloader/efi.c`. UEFI is already in 64-bit mode and has functions for the disks, the screen and the keyboard, so this one shows the same menu and then loads RYGAN from its disk, or all of the CD into the memory. That way, RYGAN doesn't need a driver for whatever it came from. On a USB stick, the first 512 bytes are `bootloader/stick.S`, with the list that says where the tiny disk is.
 

@@ -78,11 +78,13 @@ void keyboard_code(uint8_t code) {
         add(FOR_DESKTOP, KEY_F5);
     if (code == TAB && shift && keyboard_for == FOR_DESKTOP)
         add(FOR_DESKTOP, '\t' | KEY_SHIFT);
+    const int is_letter = plain[code] >= 'a' && plain[code] <= 'z';
     if (control) {
         static const char letters[][2] = {
             { 'a', KEY_ALL }, { 'c', KEY_COPY }, { 'x', KEY_CUT }, { 'v', KEY_PASTE }, { 'z', KEY_UNDO }, { 'l', KEY_LINE },
         };
-        char key = plain[code] >= 'a' && plain[code] <= 'z' && keyboard_for == FOR_DESKTOP ? plain[code] | KEY_SHIFT : 0;
+        const int is_known = is_letter || plain[code] == '/' || plain[code] == '\\' || plain[code] == ']';
+        char key = is_known && keyboard_for == FOR_DESKTOP ? plain[code] | KEY_SHIFT : 0;
         for (size_t i = 0; i < sizeof letters / sizeof *letters; i++)
             if (plain[code] == letters[i][0])
                 key = shift && keyboard_for == FOR_DESKTOP ? letters[i][1] | KEY_SHIFT : letters[i][1];
@@ -93,6 +95,8 @@ void keyboard_code(uint8_t code) {
     if (alt) {
         if ((plain[code] >= '1' && plain[code] <= '9') || plain[code] == 'x')
             add(FOR_DESKTOP, plain[code] | KEY_SHIFT);
+        else if (is_letter && keyboard_for == FOR_DESKTOP)
+            add(FOR_DESKTOP, (plain[code] - 32) | KEY_SHIFT);
         return;
     }
     char c = (shift ? shifted : plain)[code];

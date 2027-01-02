@@ -10,7 +10,8 @@ enum {  // keys that aren't characters. No typed character has these numbers
     KEY_ALL = 14, KEY_COPY, KEY_CUT, KEY_PASTE, KEY_UNDO, KEY_HOME, KEY_END, KEY_DELETE, KEY_PAGE_UP, KEY_PAGE_DOWN,
     KEY_CLICK, KEY_DRAG, KEY_LINE, KEY_ESCAPE = 27, KEY_F5, KEY_LET_GO,  // KEY_LINE is Ctrl+L, for a new line to type in
     KEY_SHIFT = 0x80  // this is added to Tab and the keys that move the cursor while Shift is down, and to 1 to 9 and x while Alt is.
-};                    // The browser gets these with it, too: Ctrl+Shift+C and the like, and the letters without a name here while Ctrl is down
+};                    // The browser gets these with it, too: Ctrl+Shift+C and the like, and the letters without a name here while Ctrl is down.
+                      // For standard programs, there are also /, \ and ] while Ctrl is down, and capital letters while Alt is
 
 // A program sees 1 MB of memory: first its stack, then the program itself. Before and after that is nothing.
 #define PROGRAM_MEMORY      0x400000

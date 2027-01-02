@@ -192,10 +192,17 @@ static const char *receive(struct fetch *f, struct connection *c, struct secure 
             rest = rest_of(f, only_start);
             if (rest.left > f->most && !in_parts)
                 return "That's too big.\n";
+            if (f->dots && rest.left >> 20) {
+                print("It has ");
+                print_number(rest.left >> 20);
+                print(" MB.\n");
+            }
         }
         const int is_over = f->body ? add_more(f, &rest, more) : 0;
         f->data[f->size] = 0;
         f->is_open = in_parts && f->body;
+        for (; f->dots && f->size >> 20 >= f->dots; f->dots++)
+            print(".");
         if (is_over < 0)
             return "The website's answer makes no sense.\n";
         if (is_over || (f->body && state == TCP_ENDED && rest.is_endless))
@@ -466,14 +473,16 @@ int web_fetch(struct fetch *f) {
 
 const struct fetch *web_download(const char *address) {
     static struct fetch f;
-    f = (struct fetch){ .stop = &keyboard_escape, .most = (size_t)disk_sectors * SECTOR };
+    f = (struct fetch){ .stop = &keyboard_escape, .most = (size_t)disk_sectors * SECTOR, .dots = 1 };
     keyboard_escape = 0;
     if (strlen(address) >= sizeof f.address) {
         print("That address is too long.\n");
         return NULL;
     }
     add(f.address, address);
-    if (web_fetch(&f)) {
+    const int is_here = web_fetch(&f);
+    print(f.dots > 1 ? "\n" : "");
+    if (is_here) {
         if (starts(status_of(&f), " 200"))
             return &f;
         print("The website answered:");

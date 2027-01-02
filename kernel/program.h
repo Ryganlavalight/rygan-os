@@ -2,16 +2,43 @@
 #pragma once
 #include "kernel.h"
 
-#define PROGRAM_FILES 32
-#define PROGRAM_KEYS  1024          // so many can wait for it, because pasted text comes as keys, too
+#define PROGRAM_FILES 35             // so many numbers for its files
 #define PROGRAM_TOP   0x7fff00000000  // the end of a standard program's memory, with the stack just before it
 #define MAP_START     0x100000000     // where it gets more memory
 
 struct open_file {
-    char name[NAME_ROOM];  // empty if this one is free
+    int numbers;           // so many of the program's numbers stand for it. 0 if this one is free
+    int never_waits;       // reading tells at once if there is nothing yet
+    char name[NAME_ROOM];
     uint8_t *data;
     size_t size, room, at;
     int may_write, appends, changed;
+};
+
+// For console.c: what a standard program can choose about its window, the way Linux keeps it.
+struct choices {
+    uint32_t in, out, hardware, local;
+    uint8_t kind, special[19];  // the keys with a special meaning. Two of them are numbers about waiting for keys
+};
+struct looks {
+    int ink, paper;        // from Linux's list of colors
+    int is_bold, is_dim, is_underlined, is_swapped;
+};
+#define CONSOLE_CODES 16
+struct console {
+    struct choices choices;
+    char line[LINE_SIZE];  // the last one that was typed
+    size_t line_length, line_at;
+    char typed[NAME_ROOM], entered[NAME_ROOM];  // the end of what you type, and of the last that you ended with Enter. That may be
+    size_t cut, entered_cut;                    // the name of a file, after you took out so many letters of another one
+    int code[CONSOLE_CODES], codes, mark, state;  // the code that it's printing
+    struct looks looks, kept_looks;
+    uint32_t ink, paper;   // the usual color of text, and the one that's behind it now
+    size_t top, end;       // only these rows scroll, from the first one up to the one before the second one,
+                           // or all up to the last one if that's 0
+    size_t kept_column, kept_row;
+    int is_full;           // its row is full, and the next character starts a new one,
+    int stays;             // unless this is 1
 };
 
 struct program {
@@ -24,11 +51,10 @@ struct program {
     int result;                              // what a standard program says at its end. 0 means that it did its work
     int is_app;                              // 1 if it asked for a window of its own size, so the mouse works in there
     char title[NAME_ROOM];                   // of its window
-    int drew;                                // whether it has drawn on the screen, instead of just printing
+    int drew;                                // whether it has drawn on the screen or wanted every key, instead of just printing
     volatile int may_paste;                  // someone pressed Ctrl+V, so the browser gets to know what's on the clipboard
     volatile int may_use_files;              // so many files and windows it can ask for, because someone clicked or pressed a key that often
-    volatile uint32_t keys[PROGRAM_KEYS];
-    volatile uint16_t added, taken;
+    volatile uint32_t added, taken;          // how many keys it got, and how many of them it has read
 
     uint8_t *file;                           // what's in its file, until it's in its own memory
     size_t size;
@@ -39,10 +65,8 @@ struct program {
     uint64_t kernel_stack, thread;           // two of the processor's registers while it's another job's turn,
     uint8_t numbers[512] __attribute__((aligned(16)));  // and those for calculating with fractions
 
-    struct open_file files[PROGRAM_FILES];
-    char line[LINE_SIZE];                    // the last one that was typed
-    size_t line_length, line_at;
-    int code[2], codes, code_state;          // of a control code that it's printing
+    struct open_file files[PROGRAM_FILES + 1], *open[PROGRAM_FILES];  // it knows its files by numbers. The first file is its window
+    struct console console;
 };
 
 int program_map(struct program *p, uint64_t address, size_t bytes);     // 0 if there isn't enough memory
@@ -51,10 +75,21 @@ int program_owns(struct program *p, uint64_t address, size_t bytes);    // wheth
 void program_check(struct program *p);                                  // doesn't return if it should stop
 void program_title(struct program *p, const char *title, size_t length);
 uint32_t program_read_key(struct program *p);                           // 0 if there is none
+int program_has_key(struct program *p);
+void program_add_key(struct program *p, uint32_t key);
 
 void browser_start(void);
 void browser_end(int number);
 uint64_t browser_asks(struct program *p, int number, uint64_t what, uint64_t a, uint64_t b, uint64_t c);
 
 const char *linux_load(struct program *p, uint64_t *code, uint64_t *stack);  // returns what's wrong with the file, or NULL
-void linux_close_files(struct program *p);
+void linux_end(struct program *p);
+
+void console_start(struct program *p);
+void console_end(struct program *p);
+void console_print(struct program *p, char c);
+int console_wants_all(const struct program *p);                        // whether it gets every key right away
+void console_key(struct program *p, uint8_t key);
+int console_has_keys(struct program *p);
+int64_t console_read(struct program *p, uint8_t *to, size_t room, int waits);
+int64_t console_asks(struct program *p, uint64_t what, uint64_t at);

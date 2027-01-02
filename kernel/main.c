@@ -50,6 +50,6 @@ void kmain(void) {
     line_start();
     editor_start();
     network_start();
-    print("\nType help to see what RYGAN can do.\n\n");
+    print("\nNew: " WHATS_NEW "\nType help to see what RYGAN can do.\n\n");
     shell();
 }

@@ -11,7 +11,7 @@ python: MicroPython 1.29.0, https://micropython.org
 Copyright (c) 2013-2026 Damien P. George, and many others.
 It also has SHA-256 by Brad Conte, which is in the public domain.
 
-All of them, and adventure: musl, https://musl.libc.org
+All of them, adventure and nano: musl, https://musl.libc.org
 Copyright (C) 2005-2020 Rich Felker and many others.
 
 They all have this license:
@@ -34,6 +34,50 @@ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
 CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+----------------------------------------------------------------------
+nano: GNU nano 7.2, https://www.nano-editor.org
+Copyright (C) 1999-2011, 2013-2023 Free Software Foundation, Inc.
+Copyright (C) 2014-2022 Benno Schulenberg
+and many others.
+
+It has the GNU General Public License, version 3 or later, which is in
+the file gpl.txt here. So you may use and change its code, too. This
+program is made from that without any change:
+https://www.nano-editor.org/dist/v7/nano-7.2.tar.xz
+It's built with musl (see above) and with ncurses:
+http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/ncurses_6.4+20240113.orig.tar.gz
+To do that yourself, give both of them CC=musl-gcc, ncurses also
+--enable-widec --disable-database --with-fallbacks=linux, and nano
+--disable-libmagic --disable-nls LDFLAGS=-static.
+
+nano also has ncurses 6.4, https://invisible-island.net/ncurses
+Copyright 2018-2023,2024 Thomas E. Dickey
+Copyright 1998-2017,2018 Free Software Foundation, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, distribute with modifications, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE ABOVE COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
+THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Except as contained in this notice, the name(s) of the above copyright
+holders shall not be used in advertising or otherwise to promote the
+sale, use or other dealings in this Software without prior written
+authorization.
 
 ----------------------------------------------------------------------
 adventure: Open Adventure 1.22, https://gitlab.com/esr/open-adventure

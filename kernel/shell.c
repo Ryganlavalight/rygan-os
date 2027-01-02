@@ -234,6 +234,10 @@ static void remove(void) {
     store_remove(take_word());
 }
 
+static void update(void) {
+    store_update(take_word());
+}
+
 static void browse(void) {
     const char *problem = program_browse(words);
     if (problem)
@@ -446,7 +450,9 @@ static void keys(void) {
           "\nIn the browser:\n"
           "Ctrl+L              lets you type a new address\n"
           "Backspace, F5       goes back to the last page, and loads this one again\n"
-          "Tab, Shift+Tab      goes to the next field, button or link, or to the one before\n");
+          "Tab, Shift+Tab      goes to the next field, button or link, or to the one before\n"
+          "\nIn programs from Linux that fill their window, like nano:\n"
+          "Ctrl+Shift+V        pastes, because Ctrl+V means something else there\n");
 }
 
 static void do_file(void);
@@ -476,7 +482,7 @@ static const struct command {
     { "compile", "cc gcc", "fffff", compile, "turns C code into a program, like: compile hello.c" },
     { "store", "", "", store_print, "lists the programs that you can install" },
     { "install", "", "", install, "gets a program from the store, like: install guess" },
-    { "update", "", "", store_update, "gets the newest version of your programs" },
+    { "update", "", "", update, "gets the newest version of RYGAN and of your programs" },
     { "remove", "", "p", remove, "deletes a program, like: remove guess" },
     { "do", "sh", "f", do_file, "runs the commands that are in a file, like: do morning" },
     { .name = "Internet" },
@@ -597,9 +603,12 @@ static void run(char *typed) {
     words = typed;
     const char *name = take_word();
     const struct command *command = find_command(name);
+    // The name of a program is enough to start it. One that you have installed also comes before what Linux calls our commands.
+    if ((!command || !is_one_of(command->name, name)) && program_run(name, words))
+        return;
     if (command) {
         command->run();
-    } else if (!program_run(name, words)) {  // the name of a program is enough to start it
+    } else {
         print("RYGAN doesn't know \"");
         print(name);
         print("\". Type help to see what it can do.\n");
