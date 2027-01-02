@@ -1,7 +1,7 @@
 // Jobs: they seem to run at the same time, because the timer gives another one its turn 100 times a second.
 #include "kernel.h"
 
-#define JOB_SIZE      (4 * PAGE)  // a job's own memory, with the struct below at the bottom and the stack at the top
+#define JOB_SIZE      (8 * PAGE)  // a job's own memory, with the struct below at the bottom and the stack at the top
 #define INTERRUPTS_ON 0x200       // the processor flag for that
 
 struct job {
@@ -9,7 +9,8 @@ struct job {
     uint64_t *stack;   // where its registers are while others have their turn
     uint64_t wake_at;  // it sleeps until this tick
     struct program *program;  // the one that it runs, or NULL
-    int ended;
+    int ended, stays;  // it stays at work until it waits for something, if `stays` is 1
+    volatile int waits;  // for something that another job does
 };
 
 static struct job first = { .next = &first };  // what the kernel is doing already, which ends in the command line
@@ -46,8 +47,31 @@ static void next_job(void) {
 }
 
 void job_tick(void) {
-    if (current)
+    if (current && !current->stays)
         next_job();
+}
+
+int job_stay(int stays) {
+    const int before = current->stays;
+    current->stays = stays;
+    return before;
+}
+
+void job_wait(void) {
+    uint64_t flags = interrupts_off();
+    current->waits = 1;
+    current->wake_at = ticks + 1;
+    next_job();
+    current->waits = 0;
+    interrupts_restore(flags);
+}
+
+void job_wake(void) {
+    uint64_t flags = interrupts_off();
+    for (struct job *job = first.next; job != &first; job = job->next)
+        if (job->waits)
+            job->wake_at = 0;
+    interrupts_restore(flags);
 }
 
 void job_sleep(uint64_t count) {

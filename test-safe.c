@@ -67,6 +67,19 @@ void programs_start(const char *only) { (void)only; }
 void desktop_terminal(void) { }
 void reboot(void) { }
 int uefi_is_here(void) { return 0; }
+int tree_has(const char *name) { (void)name; return 0; }  // nothing here is in the Linux folder, so nobody asks the rest of these
+int tree_file_exists(const char *name) { (void)name; abort(); }
+size_t tree_list(const char *folder, struct item items[FILES]) { (void)folder, (void)items; abort(); }
+const char *tree_load(const char *name, void *to, size_t room, size_t *size) { (void)name, (void)to, (void)room, (void)size; abort(); }
+const char *tree_put(const char *name, uint64_t kept, const char *text, size_t length, int must_be_new) {
+    (void)name, (void)kept, (void)text, (void)length, (void)must_be_new;
+    abort();
+}
+const char *tree_delete(const char *name, int with_contents) { (void)name, (void)with_contents; abort(); }
+const char *tree_folder(const char *name) { (void)name; abort(); }
+const char *tree_rename(const char *from, const char *to) { (void)from, (void)to; abort(); }
+const char *tree_rest(void) { abort(); }
+const char *tree_forget(void) { abort(); }
 struct text *terminal;
 void text_move(struct text *text, int distance) { (void)text, (void)distance; }
 void secure_fill(void *to, size_t size) { for (uint8_t *at = to; size--; at++) *at = rand(); }

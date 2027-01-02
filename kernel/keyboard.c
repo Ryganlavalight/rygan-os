@@ -6,7 +6,10 @@
 #define LEFT_SHIFT  0x2a
 #define RIGHT_SHIFT 0x36
 #define CAPS_LOCK   0x3a
-#define F5          0x3f
+#define F1          0x3b
+#define F10         0x44
+#define F11         0x57
+#define F12         0x58
 #define CONTROL     0x1d
 #define ALT         0x38
 
@@ -45,7 +48,7 @@ static volatile uint64_t was_held[256];  // since when, counted from 1, or 0
 
 int keyboard_held(uint8_t key) {
     static const uint8_t others[][2] = {
-        { KEY_ESCAPE, ESCAPE }, { KEY_F5, F5 }, { HELD_SHIFT, LEFT_SHIFT }, { HELD_SHIFT, RIGHT_SHIFT }, { HELD_CONTROL, CONTROL },
+        { KEY_ESCAPE, ESCAPE }, { KEY_F5, F1 + 4 }, { HELD_SHIFT, LEFT_SHIFT }, { HELD_SHIFT, RIGHT_SHIFT }, { HELD_CONTROL, CONTROL },
         { HELD_CONTROL, CONTROL | 0x80 }, { HELD_ALT, ALT }, { HELD_ALT, ALT | 0x80 },
     };
     int is_held = 0;
@@ -98,7 +101,12 @@ void keyboard_code(uint8_t code) {
         control = !released;
     if (code == ALT)
         alt = !released;
-    if (released || code >= sizeof plain)
+    if (released)
+        return;
+    const int f = code >= F1 && code <= F10 ? code - F1 : code == F11 || code == F12 ? code - F11 + 10 : -1;
+    if (f >= 0 && keyboard_for == FOR_DESKTOP)
+        add(FOR_DESKTOP, f == 4 ? KEY_F5 : f == 5 ? KEY_F6 : KEY_F(f + 1));
+    if (code >= sizeof plain)
         return;
     if (code == ESCAPE) {
         keyboard_escape |= keyboard_for == FOR_TERMINAL;
@@ -106,8 +114,6 @@ void keyboard_code(uint8_t code) {
     }
     if (code == CAPS_LOCK)
         caps = !caps;
-    if (code == F5 && keyboard_for == FOR_DESKTOP)
-        add(FOR_DESKTOP, KEY_F5);
     if (code == TAB && shift && keyboard_for == FOR_DESKTOP)
         add(FOR_DESKTOP, '\t' | KEY_SHIFT);
     const int is_letter = plain[code] >= 'a' && plain[code] <= 'z';

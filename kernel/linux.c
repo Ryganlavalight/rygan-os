@@ -1,578 +1,316 @@
-// Standard programs: most open-source programs for the command line only need a C library, and that only needs a system that
-// answers like Linux does. This gives the answers for the questions that musl, a small C library, asks for them. So programs
-// that were built with it, for example with `musl-gcc -static`, run without any change. A program only gets at the files that
-// you name, behind its own name or when it asks you for one. console.c has what they can do with their window.
-// shortcut: no folders, no threads, no programs that start others, add what's missing when a program needs it
-#include "program.h"
+// Standard programs: most open-source programs only need a system that answers like Linux does. This gives the answers, or asks
+// the files that do. So programs for Linux run without any change. There are two kinds of them. Those from RYGAN's store or from
+// its compiler run on their own, and only get at the files that you name. Those in the Linux window can start each other, but all
+// that they see is the Linux folder (tree.c).
+//   space.c    their memory
+//   process.c  how they start and end
+//   signals.c  what they tell each other, and what Ctrl+C does
+//   handles.c  their files, pipes and folders
+//   console.c  what they can do with their window
+//   proc.c     where they can look up what's running
+// shortcut: everyone in the Linux folder is its administrator, so the rights of files only say what can run
+#include "linux.h"
 
-#define STACK_SIZE    (1 << 20)
-#define SAVES         "saves/"
-#define BROWSER_STACK (8 << 20)  // scripts of websites call each other very deeply
-#define EIO          -5             // these are Linux's numbers for what can go wrong
-#define EBADF        -9
-#define ENOMEM       -12
-#define EACCES       -13
-#define EFAULT       -14
-#define EEXIST       -17
-#define EINVAL       -22
-#define EMFILE       -24
-#define ENOTTY       -25
-#define ESPIPE       -29
-#define ENOENT       -2
-#define ENOSYS       -38
-#define FOREVER      ((uint64_t)-1)
-
-enum { TO_WRITE = 1, TO_READ_AND_WRITE = 2, CREATE = 0100, MUST_BE_NEW = 0200, EMPTY = 01000, APPEND = 02000, NO_WAIT = 04000 };  // to
-                                    // open a file
-enum { IS_WINDOW = 020620, IS_FOLDER = 040755, IS_FILE = 0100644 };
-
-// What's at the start of a program's file. There is more, but it doesn't matter here.
-struct elf {
-    uint8_t magic[4], bits, order, unused[10];
-    uint16_t type, processor;
-    uint32_t version;
-    uint64_t entry, parts_at, unused_too;
-    uint32_t flags;
-    uint16_t header_size, part_size, parts;
-};
-struct part {
-    uint32_t type, flags;
-    uint64_t at, address, unused, size, memory_size, align;
-};
-enum { TO_LOAD = 1, FIXED_PLACE = 2, X86_64 = 62 };
-
-const char *linux_load(struct program *p, uint64_t *code, uint64_t *stack) {
-    static const char broken[] = "Its file is damaged, or not for RYGAN. It has to be a static program for 64-bit x86.";
-    static const char too_little[] = "There isn't enough memory for it.";
-    const struct elf *elf = (const struct elf *)p->file;
-    if (p->size < sizeof *elf || elf->bits != 2 || elf->type != FIXED_PLACE || elf->processor != X86_64
-        || elf->part_size != sizeof(struct part) || elf->parts_at > p->size || elf->parts_at % 8
-        || elf->parts > (p->size - elf->parts_at) / sizeof(struct part) || elf->entry >= PROGRAM_TOP)
-        return broken;
-    const struct part *parts = (const struct part *)(p->file + elf->parts_at);
-    uint64_t parts_address = 0;
-    for (const struct part *part = parts; part < parts + elf->parts; part++) {
-        if (part->type != TO_LOAD)
-            continue;
-        if (part->at > p->size || part->size > p->size - part->at || part->size > part->memory_size
-            || part->address >= MAP_START || part->memory_size > MAP_START - part->address)
-            return broken;
-        if (!program_map(p, part->address, part->memory_size))
-            return part->address < PAGE ? broken : too_little;
-        memcpy((void *)part->address, p->file + part->at, part->size);
-        if (elf->parts_at >= part->at && elf->parts_at < part->at + part->size)
-            parts_address = part->address + elf->parts_at - part->at;
-        uint64_t end = (part->address + part->memory_size + PAGE - 1) / PAGE * PAGE;
-        p->heap_start = end > p->heap_start ? end : p->heap_start;
-    }
-    p->heap_end = p->heap_start;
-    p->map_next = MAP_START;
-    for (int i = 0; i < 3; i++)  // its window: 0 is for reading, 1 for writing and 2 for messages
-        p->open[i] = p->files;
-    p->files->numbers = 4;       // one more than that, so it always stays the window
-    const uint64_t stack_size = p->is_browser ? BROWSER_STACK : STACK_SIZE;
-    p->stack_bottom = PROGRAM_TOP - stack_size;
-    if (!program_map(p, p->stack_bottom, stack_size))
-        return too_little;
-
-    // At the top of the stack, the C library finds the words you typed and some settings: the time zone, what kind of console
-    // the window is, and where your files are. Below that is a list of where they are.
-    static const char console[] = "TERM=linux", home[] = "HOME=/";
-    char *text = (char *)PROGRAM_TOP - sizeof p->name - sizeof p->words, *word = text + strlen(p->name) + 1;
-    char *settings = text - sizeof console - sizeof home, *zone = settings - CLOCK_SETTING;
-    memcpy(settings, console, sizeof console);
-    memcpy(settings + sizeof console, home, sizeof home);
-    clock_setting(zone, p->is_browser);
-    memcpy(text, p->name, strlen(p->name));
-    memcpy(word, p->words, sizeof p->words);
-    uint64_t *random = (uint64_t *)((uint64_t)zone / 16 * 16) - 2, places[1 + WORDS_ROOM / 2], count = 0;
-    random[0] = cycles() * 0x9e3779b97f4a7c15;
-    random[1] = random[0] ^ ticks;
-    places[count++] = (uint64_t)text;
-    for (; *word; word += strlen(word) + 1)
-        places[count++] = (uint64_t)word;
-    const uint64_t facts[] = { 0, (uint64_t)zone, (uint64_t)settings, (uint64_t)settings + sizeof console, 0,  // the words end with a 0
-        3, parts_address, 4, sizeof(struct part), 5, elf->parts, 6, PAGE, 25, (uint64_t)random, 0, 0 };
-    uint64_t *list = random - (1 + count + sizeof facts / 8);
-    list = (uint64_t *)((uint64_t)list / 16 * 16);
-    list[0] = count;
-    memcpy(list + 1, places, count * 8);
-    memcpy(list + 1 + count, facts, sizeof facts);
-    *code = elf->entry;
-    *stack = (uint64_t)list;
-    return NULL;
+int gets(struct program *p, uint64_t from, uint64_t size) {
+    return space_ready(p->space, from, size, 0);
 }
 
-static struct open_file *file_of(struct program *p, uint64_t number) {
-    return number < PROGRAM_FILES ? p->open[number] : NULL;
+int sets(struct program *p, uint64_t to, uint64_t size) {
+    return space_ready(p->space, to, size, 1);
 }
 
-// Copies a name out of the program's memory. Returns 0 if it's not in there, or too long for a file. All files are in the
-// folder / for the program, and that one has an empty name here.
-static int copy_name(struct program *p, char to[NAME_ROOM], uint64_t from) {
-    for (;; from++) {
-        const char *at = (const char *)from;
-        if (!program_owns(p, from, 1) || (*at != '/' && (*at != '.' || !program_owns(p, from + 1, 1) || (at[1] && at[1] != '/'))))
-            break;
-    }
-    for (size_t i = 0; i < NAME_ROOM; i++) {
-        if (!program_owns(p, from + i, 1))
+int64_t give(struct program *p, uint64_t to, const void *from, size_t size) {
+    if (!sets(p, to, size))
+        return EFAULT;
+    memcpy((void *)to, from, size);
+    return 0;
+}
+
+int copy_text(struct program *p, char *to, uint64_t from, size_t room) {
+    for (size_t i = 0; i < room; i++) {
+        if ((!i || (from + i) % PAGE == 0) && !gets(p, from + i, 1))
             return 0;
         to[i] = ((const char *)from)[i];
-        if (!to[i]) {
-            shorten(to);
+        if (!to[i])
             return 1;
-        }
     }
     return 0;
 }
 
-// Whether you typed this file's name: behind the program's own, or as the last thing in its window. That may also be a new end
-// for a name that it knows already. Each program also has a folder of its own, like saves/doom/, for what it wants to keep.
-static int may_use(struct program *p, const char *name) {
-    if (p->is_browser)  // what you type there are addresses, and web pages can be nasty
-        return 0;
-    if (starts(name, SAVES) && starts(name + sizeof SAVES - 1, p->name) && name[sizeof SAVES - 1 + strlen(p->name)] == '/')
-        return 1;
-    const char *typed = p->console.entered;
-    const size_t length = strlen(name), cut = p->console.entered_cut;
-    int is_known = length && ends_with(typed, name);
-    char *word = p->words;
-    for (; *word; word += strlen(word) + 1) {
-        const size_t size = strlen(word), kept = size > cut ? size - cut : 0;
-        if (same(word, name))
-            return 1;
-        is_known |= length && kept <= length && !memcmp(word, name, kept) && same(typed, name + kept);
-    }
-    if (is_known && length + 2 <= (size_t)(p->words + WORDS_ROOM - word))
-        memcpy(word, name, length);  // from now on, that one is known, too. Behind it are only zeros
-    return is_known;
+static char host[65] = "rygan";
+
+static int64_t tell_name(struct program *p, uint64_t to) {
+    char names[6][65] = { "Linux", "", "6.1.0", "#1 RYGAN " VERSION, "x86_64", "(none)" };
+    memcpy(names[1], host, sizeof host);
+    return give(p, to, names, sizeof names);
 }
 
-static int64_t open(struct program *p, uint64_t from, int how) {
-    char name[NAME_ROOM];
-    struct open_file *file = p->files;
-    int number = 0;
-    if (!copy_name(p, name, from))
-        return ENOENT;
-    const int is_noise = starts(name, "dev/random") || starts(name, "dev/urandom");  // not a real file
-    if (is_noise)
-        how = 0;
-    int exists = is_noise || file_exists(name), will_write = how & 3;
-    if (!is_noise && !may_use(p, name) && !(p->is_compiler && (!will_write || compiler_may_write(name))))
-        return exists ? EACCES : ENOENT;
-    if (!exists && !(how & CREATE))
-        return ENOENT;
-    if (exists && how & CREATE && how & MUST_BE_NEW)
-        return EEXIST;
-    while (number < PROGRAM_FILES && p->open[number])
-        number++;
-    if (number == PROGRAM_FILES)
-        return EMFILE;
-    while (file->numbers)  // there are enough, because each of them has a number
-        file++;
-    size_t size = 0;
-    if (is_noise)
-        size = PAGE;
-    else if (!(how & EMPTY))
-        file_load(name, NULL, 0, &size);
-    size_t room = (size / PAGE + 1) * PAGE;
-    if (memory_left < room + (32 << 20))
-        return ENOMEM;
-    uint8_t *data = memory_take(room);
-    if (!data)
-        return ENOMEM;
-    if (is_noise) {
-        secure_fill(data, size);
-    } else if (size && file_load(name, data, room, &size)) {
-        memory_give_back(data);
-        return EIO;
-    }
-    *file = (struct open_file){ .numbers = 1, .data = data, .size = size, .room = room, .may_write = will_write,
-                                .appends = how & APPEND, .changed = !exists || how & EMPTY };
-    memcpy(file->name, name, sizeof name);
-    p->open[number] = file;
-    return number;
-}
-
-// Says what something is and how big, the way that the C library expects it.
-static int64_t describe(struct program *p, uint64_t to, uint64_t kind, uint64_t size) {
-    const uint64_t facts[18] = { [2] = 1, [3] = kind, [6] = size, [7] = PAGE, [8] = (size + SECTOR - 1) / SECTOR };
-    if (!program_owns(p, to, sizeof facts))
-        return EFAULT;
-    memcpy((void *)to, facts, sizeof facts);
-    return 0;
-}
-
-static int64_t look_at(struct program *p, uint64_t from, uint64_t to) {
-    char name[NAME_ROOM];
-    size_t size;
-    if (!copy_name(p, name, from))
-        return ENOENT;
-    if (!*name)
-        return describe(p, to, IS_FOLDER, 0);
-    if (!file_exists(name))
-        return ENOENT;
-    file_load(name, NULL, 0, &size);
-    return may_use(p, name) || p->is_compiler ? describe(p, to, IS_FILE, size) : EACCES;
-}
-
-static int64_t look_at_open(struct program *p, uint64_t number, uint64_t to) {
-    const struct open_file *file = file_of(p, number);
-    return !file ? EBADF : file == p->files ? describe(p, to, IS_WINDOW, 0) : describe(p, to, IS_FILE, file->size);
-}
-
-// Brings what a program has written into a file to the disk.
-static int64_t save(struct open_file *file) {
-    const char *(*how)(const char *, const char *, size_t) = starts(file->name, OWN) ? file_build : file_save;
-    if (file->changed && how(file->name, (const char *)file->data, file->size))
-        return EIO;
-    file->changed = 0;
-    return 0;
-}
-
-static int64_t close(struct program *p, uint64_t number) {
-    struct open_file *file = file_of(p, number);
-    if (!file)
-        return EBADF;
-    p->open[number] = NULL;
-    if (--file->numbers)
-        return 0;
-    const int64_t answer = save(file);
-    memory_give_back(file->data);
-    return answer;
-}
-
-void linux_end(struct program *p) {
-    for (int i = 0; i < PROGRAM_FILES; i++) {
-        if (p->is_compiler && p->open[i])  // it closes what's done, so you have stopped it while it was writing this. The old one
-            p->open[i]->changed = 0;       // stays
-        close(p, i);
-    }
-    if (p->is_standard)
-        console_end(p);
-}
-
-// Lets another number stand for the same file.
-static int64_t copy_number(struct program *p, uint64_t from, uint64_t to) {
-    struct open_file *file = file_of(p, from);
-    if (!file || to >= PROGRAM_FILES)
-        return EBADF;
-    file->numbers++;
-    close(p, to);
-    p->open[to] = file;
-    return to;
-}
-
-static int64_t read(struct program *p, uint64_t number, uint64_t to, size_t size) {
-    struct open_file *file = file_of(p, number);
-    if (!program_owns(p, to, size))
-        return EFAULT;
-    if (!file)
-        return EBADF;
-    if (file == p->files && p->is_hidden)
-        return hidden_read(p, (uint8_t *)to, size);
-    if (file == p->files)
-        return size ? console_read(p, (uint8_t *)to, size, !file->never_waits) : 0;
-    size_t left = file->at < file->size ? file->size - file->at : 0;
-    size = size < left ? size : left;
-    memcpy((void *)to, file->data + file->at, size);
-    file->at += size;
-    return size;
-}
-
-// Makes sure that there is room for so many bytes.
-static int64_t make_room(struct open_file *file, size_t size) {
-    size_t room = file->room;
-    if (size > (uint64_t)disk_sectors * SECTOR)
-        return ENOMEM;
-    while (room < size)
-        room *= 2;
-    if (room == file->room)
-        return 0;
-    uint8_t *bigger = memory_left > room + (32 << 20) ? memory_take(room) : NULL;
-    if (!bigger)
-        return ENOMEM;
-    memcpy(bigger, file->data, file->size);
-    memory_give_back(file->data);
-    file->data = bigger;
-    file->room = room;
-    return 0;
-}
-
-static int64_t write(struct program *p, uint64_t number, uint64_t from, size_t size) {
-    struct open_file *file = file_of(p, number);
-    if (!program_owns(p, from, size))
-        return EFAULT;
-    if (file && file == p->files && p->is_hidden)
-        return hidden_write(p, (const char *)from, size);
-    if (file && file == p->files) {
-        for (size_t i = 0; i < size; i++) {
-            if (!p->is_compiler || !compiler_is_quiet)
-                console_print(p, ((const char *)from)[i]);
-            if (p->is_compiler)
-                compiler_says(((const char *)from)[i]);
-            program_check(p);
-        }
-        return size;
-    }
-    if (!file || !file->may_write)
-        return EBADF;
-    if (file->appends)
-        file->at = file->size;
-    const size_t end = file->at + size;
-    if (end < size || make_room(file, end))
-        return ENOMEM;
-    memcpy(file->data + file->at, (const void *)from, size);
-    file->at = end;
-    file->size = end > file->size ? end : file->size;
-    file->changed = 1;
-    return size;
-}
-
-// Makes a file this long. What's behind that is gone, and new parts are empty.
-static int64_t set_size(struct program *p, uint64_t number, size_t size) {
-    struct open_file *file = file_of(p, number);
-    if (!file || !file->may_write)
+static int64_t set_host(struct program *p, uint64_t from, size_t size) {
+    if (size >= sizeof host || !gets(p, from, size))
         return EINVAL;
-    if (make_room(file, size))
-        return ENOMEM;
-    memset(file->data + size, 0, size < file->size ? file->size - size : 0);
-    file->size = size;
-    file->changed = 1;
+    memset(host, 0, sizeof host);
+    memcpy(host, (const void *)from, size);
     return 0;
 }
 
-// Reads or writes several pieces after each other.
-static int64_t many(struct program *p, int64_t (*one)(struct program *, uint64_t, uint64_t, size_t), uint64_t number,
-                    uint64_t list, uint64_t count) {
-    int64_t all = 0;
-    if (count > 1024 || !program_owns(p, list, count * 16))
+// The time as seconds and parts of a second.
+static int64_t tell_time(struct program *p, int clock, uint64_t to, uint32_t per_second) {
+    enum { REAL = 0, PROCESS = 2, THREAD = 3, REAL_COARSE = 5 };
+    const uint64_t second = 1000000000;
+    if (clock < 0 || clock > 11)
         return EINVAL;
-    for (const uint64_t *piece = (const uint64_t *)list; count--; piece += 2) {
-        if (!piece[1])
-            continue;
-        int64_t size = one(p, number, piece[0], piece[1]);
-        if (size < 0)
-            return all ? all : size;
-        all += size;
-        if ((uint64_t)size < piece[1])
-            break;
-    }
-    return all;
+    const uint64_t now = clock == REAL || clock == REAL_COARSE ? time_now()
+        : (clock == PROCESS || clock == THREAD ? p->process->used : ticks) * (second / TICKS_PER_SECOND);
+    const uint64_t time[] = { now / second, now % second / (second / per_second) };
+    return give(p, to, time, sizeof time);
 }
 
-static int64_t seek(struct open_file *file, int64_t to, uint64_t from) {
-    if (!file || !file->data)  // a window doesn't have places
-        return ESPIPE;
-    to += from == 1 ? (int64_t)file->at : from == 2 ? (int64_t)file->size : 0;
-    if (from > 2 || to < 0 || to > (int64_t)1 << 40)
-        return EINVAL;
-    file->at = to;
-    return to;
-}
-
-static int64_t map(struct program *p, uint64_t address, size_t size, uint64_t flags) {
-    enum { AT_THIS_PLACE = 0x10, WITHOUT_FILE = 0x20 };
-    if (!size || size > PROGRAM_TOP || !(flags & WITHOUT_FILE))
-        return EINVAL;
-    size = (size + PAGE - 1) / PAGE * PAGE;
-    if (!(flags & AT_THIS_PLACE)) {
-        address = p->map_next;
-        p->map_next += size + PAGE;  // these addresses never get used again. There are enough
-    } else {
-        program_unmap(p, address, size);
-    }
-    if (address % PAGE || address + size > p->stack_bottom || !program_map(p, address, size)) {
-        program_unmap(p, address, size);
-        return ENOMEM;
-    }
-    return address;
-}
-
-static uint64_t move_heap(struct program *p, uint64_t end) {
-    if (end < p->heap_start || end > MAP_START)
-        return p->heap_end;
-    uint64_t old = (p->heap_end + PAGE - 1) / PAGE * PAGE, new = (end + PAGE - 1) / PAGE * PAGE;
-    if (new > old && !program_map(p, old, new - old)) {
-        program_unmap(p, old, new - old);
-        return p->heap_end;
-    }
-    if (new < old)
-        program_unmap(p, new, old - new);
-    return p->heap_end = end;
-}
-
-// The time as seconds and billionths of a second.
-static int64_t tell_time(struct program *p, int since_start, uint64_t to, int per_second) {
-    if (!program_owns(p, to, 16))
-        return EFAULT;
-    uint64_t *time = (uint64_t *)to;
-    time[0] = since_start ? ticks / TICKS_PER_SECOND : clock_now();
-    time[1] = since_start ? ticks % TICKS_PER_SECOND * (per_second / TICKS_PER_SECOND) : 0;
-    return 0;
-}
-
-static int64_t wait_until(struct program *p, uint64_t end) {
-    for (; ticks < end; program_check(p))
-        job_sleep(1);
-    return 0;
-}
-
-static int64_t wait(struct program *p, uint64_t from, uint32_t per_second) {
-    if (!program_owns(p, from, 16))
+static int64_t pause(struct program *p, uint64_t from, uint64_t left, int clock, int is_exact) {
+    const uint64_t tick = 1000000000 / TICKS_PER_SECOND;
+    if (!gets(p, from, 16))
         return EFAULT;
     const uint64_t *time = (const uint64_t *)from;
-    const uint32_t per_tick = per_second / TICKS_PER_SECOND;
-    if (time[0] >> 32 || time[1] >= per_second)
+    if (time[0] >> 63 || time[1] >= 1000000000)
         return EINVAL;
-    return wait_until(p, ticks + time[0] * TICKS_PER_SECOND + (time[1] + per_tick - 1) / per_tick);
-}
-
-// Waits until the program can go on with one of these files, and returns how many there are. Only keys make it wait.
-static int64_t wait_for_files(struct program *p, uint64_t list, uint64_t count, uint64_t end) {
-    enum { TO_READ = 1, TO_WRITE_TO = 4, UNKNOWN = 0x20 };
-    struct { int number; int16_t wants, has; } *file = (void *)list;
-    if (count > PROGRAM_FILES || (count && !program_owns(p, list, count * sizeof *file)))
-        return EINVAL;
-    for (;; job_sleep(1)) {
-        int64_t ready = 0;
-        program_check(p);
-        for (uint64_t i = 0; i < count; i++) {
-            const struct open_file *f = file_of(p, file[i].number);
-            file[i].has = file[i].number < 0 ? 0 : !f ? UNKNOWN
-                : file[i].wants & (TO_WRITE_TO | (f != p->files || p->is_hidden || console_has_keys(p) ? TO_READ : 0));
-            ready += file[i].has != 0;
-        }
-        if (ready || ticks >= end)
-            return ready;
+    const uint64_t wish = time[0] >> 33 ? FOREVER / 2 : time[0] * TICKS_PER_SECOND + (time[1] + tick - 1) / tick;
+    const uint64_t now = clock ? ticks : time_now() / tick, end = !is_exact ? ticks + wish : wish > now ? ticks + wish - now : ticks;
+    int64_t problem = 0;
+    if (!wish)
+        job_sleep(0);
+    while (!problem && ticks < end)
+        problem = wait_step(p, end);
+    if (problem == EINTR && left && !is_exact) {
+        const uint64_t rest = end > ticks ? end - ticks : 0, time_left[] = { rest / TICKS_PER_SECOND, rest % TICKS_PER_SECOND * tick };
+        give(p, left, time_left, sizeof time_left);
     }
+    return problem == EINTR ? EINTR : 0;
 }
 
-static int64_t tell_folder(struct program *p, uint64_t to, size_t room) {
-    if (!program_owns(p, to, 2) || room < 2)
+static int64_t tell_memory(struct program *p, uint64_t to) {
+    uint64_t facts[14] = { ticks / TICKS_PER_SECOND, 0, 0, 0, memory_total, memory_left };
+    uint16_t count = 0;
+    for (const struct process *c = processes; c; c = c->next)
+        count++;
+    facts[10] = count;
+    facts[13] = 1;
+    return give(p, to, facts, sizeof facts);
+}
+
+// How much of something a program may have.
+static int64_t tell_limit(struct program *p, int what, uint64_t to) {
+    enum { STACK = 3, FILES_OPEN = 7 };
+    const uint64_t most = what == STACK ? 8 << 20 : what == FILES_OPEN ? HANDLES : FOREVER, limit[] = { most, most };
+    return to ? give(p, to, limit, sizeof limit) : 0;
+}
+
+static int64_t tell_use(struct program *p, int whose, uint64_t to) {
+    const uint64_t used = whose ? p->process->used_by_children : p->process->used;
+    const uint64_t facts[18] = { used / TICKS_PER_SECOND, used % TICKS_PER_SECOND * (1000000 / TICKS_PER_SECOND), 0, 0, p->space->pages * (PAGE / 1024) };
+    return give(p, to, facts, sizeof facts);
+}
+
+static int64_t set_choice(struct program *p, uint64_t what, uint64_t to) {
+    enum { SIGNAL_WHEN_PARENT_ENDS = 1, CAN_TELL = 3, SET_NAME = 15, TELL_NAME = 16, MAY_KEEP = 23, NO_NEW_RIGHTS = 38, TELL_NO_NEW_RIGHTS = 39 };
+    char *name = p->process->name;
+    switch (what) {
+    case SET_NAME: {
+        char new[sizeof p->process->name] = "";
+        if (!copy_text(p, new, to, sizeof new - 1) && !gets(p, to, 1))
+            return EFAULT;
+        if (p->tid == p->process->pid)  // threads have names, too, but nobody sees those
+            memcpy(name, new, sizeof new);
+        return 0;
+    }
+    case TELL_NAME: return give(p, to, name, sizeof p->process->name);
+    case CAN_TELL: case MAY_KEEP: return 1;
+    case SIGNAL_WHEN_PARENT_ENDS: case 4: case NO_NEW_RIGHTS: case TELL_NO_NEW_RIGHTS: return 0;
+    }
+    return EINVAL;
+}
+
+static int64_t tell_rights(struct program *p, uint64_t head, uint64_t to) {
+    const uint32_t version = 0x20080522, all[] = { -1u, -1u, 0, 0x1ff, 0x1ff, 0 };
+    if (!sets(p, head, 8))
         return EFAULT;
-    memcpy((void *)to, "/", 2);
-    return 2;
-}
-
-static int64_t rename(struct program *p, uint64_t from, uint64_t to) {
-    char old[NAME_ROOM], new[NAME_ROOM];
-    if (!copy_name(p, old, from) || !copy_name(p, new, to))
-        return ENOENT;
-    return !may_use(p, old) || !may_use(p, new) ? EACCES : file_move(old, new, 0) ? ENOENT : 0;
-}
-
-static int64_t delete(struct program *p, uint64_t from) {
-    char name[NAME_ROOM];
-    if (!copy_name(p, name, from) || !file_exists(name))
-        return ENOENT;
-    return !may_use(p, name) ? EACCES : file_delete(name, 0) ? EIO : 0;
+    const int is_known = *(const uint32_t *)head == version;
+    *(uint32_t *)head = version;
+    return !to ? 0 : !is_known ? EINVAL : give(p, to, all, sizeof all);
 }
 
 static int64_t fill_with_noise(struct program *p, uint64_t to, size_t size) {
-    if (!program_owns(p, to, size))
+    if (!sets(p, to, size))
         return EFAULT;
     secure_fill((uint8_t *)to, size);
     return size;
 }
 
-// The only setting of a file that matters is whether reading waits for keys.
-static int64_t change_file(struct program *p, uint64_t number, uint64_t what, uint64_t to) {
-    enum { COPY_NUMBER = 0, TELL = 3, CHANGE = 4, COPY_NUMBER_TOO = 1030 };
-    struct open_file *file = file_of(p, number);
-    if (!file)
-        return EBADF;
-    if (what == COPY_NUMBER || what == COPY_NUMBER_TOO)
-        return EINVAL;
-    if (what == CHANGE)
-        file->never_waits = to & NO_WAIT;
-    return what == TELL ? TO_READ_AND_WRITE | file->never_waits : 0;
-}
-
-static int64_t may_open(struct program *p, uint64_t from) {
-    char name[NAME_ROOM];
-    return !copy_name(p, name, from) || (*name && !file_exists(name)) ? ENOENT : !*name || may_use(p, name) ? 0 : EACCES;
-}
-
-// Nobody sends a program signals, so they're all as they were at the start.
-static int64_t tell_signal(struct program *p, uint64_t to) {
-    if (to && !program_owns(p, to, 32))
-        return EFAULT;
-    if (to)
-        memset((void *)to, 0, 32);
-    return 0;
+static int64_t change_root(struct program *p, uint64_t path) {
+    struct place place;
+    const int64_t problem = p->is_linux ? find_path(p, -100, path, 0, &place) : EPERM;
+    if (problem)
+        return problem;
+    const int is_same = place.node == tree_root;  // shortcut: programs can't lock others into a part of the folder
+    place_end(&place);
+    return is_same ? 0 : EPERM;
 }
 
 // The numbers are Linux's.
-int64_t linux_asks(const uint64_t with[6], uint64_t what) {
-    struct program *p = job_program();
-    const uint64_t a = with[5], b = with[4], c = with[3], d = with[2], e = with[1];
-    int64_t answer = ENOSYS;
-    program_check(p);
+static int64_t answer_to(struct program *p, uint64_t what, const uint64_t *a, struct regs *regs) {
+    static uint8_t said[64];
+    struct process *c = p->process;
+    int64_t (*const others[])(struct program *, uint64_t, const uint64_t *) = { handles_ask, signals_ask, sockets_ask };
+    int64_t answer;
     switch (what) {
-    case 0: answer = read(p, a, b, c); break;
-    case 1: answer = write(p, a, b, c); break;
-    case 2: answer = open(p, a, b); break;
-    case 3: answer = close(p, a); break;
-    case 4: case 6: answer = look_at(p, a, b); break;
-    case 5: answer = look_at_open(p, a, b); break;
-    case 7:
-        answer = wait_for_files(p, a, b, (int)c < 0 ? FOREVER : ticks + ((c & 0x7fffffff) * TICKS_PER_SECOND + 999) / 1000);
-        break;
-    case 8: answer = seek(file_of(p, a), b, c); break;
-    case 9: answer = map(p, a, b, d); break;
-    case 11: program_unmap(p, a, b); answer = 0; break;
-    case 12: answer = move_heap(p, a); break;
-    case 13: answer = tell_signal(p, c); break;
-    case 16: answer = file_of(p, a) == p->files && (a || !p->is_hidden) ? console_asks(p, b, c) : ENOTTY; break;
-    case 19: answer = many(p, read, a, b, c); break;
-    case 20: answer = many(p, write, a, b, c); break;
-    case 21: answer = may_open(p, a); break;
-    case 23:  // waits for files, too. Without any, that's just a pause
-        if (!a && e)
-            answer = wait(p, e, 1000000);
-        break;
-    case 24: job_sleep(0); answer = 0; break;
-    case 33: answer = copy_number(p, a, b); break;
-    case 35: answer = wait(p, a, 1000000000); break;
-    case 60: case 231:
-        p->result = a & 0xff;
-        program_end(NULL);
-    case 72: answer = change_file(p, a, b, c); break;
-    case 74: answer = file_of(p, a) ? save(file_of(p, a)) : EBADF; break;
-    case 77: answer = set_size(p, a, b); break;
-    case 79: answer = tell_folder(p, a, b); break;
-    case 82: answer = rename(p, a, b); break;
-    case 87: answer = delete(p, a); break;
-    case 89: answer = EINVAL; break;  // there are no links to other files
-    case 96: answer = tell_time(p, 0, a, 1000000); break;
+    case 10: return space_protect(p->space, a[0], a[1], (a[2] & 3 ? MAY_READ : 0) | (a[2] & 2 ? MAY_WRITE : 0) | (a[2] & 4 ? MAY_READ | MAY_RUN : 0));
+    case 11: return space_unmap(p->space, a[0], a[1]);
+    case 12: return space_heap(p->space, a[0]);
+    case 15: return signals_return(p, regs);
+    case 24: job_sleep(0); return 0;
+    case 25: return a[3] & 2 ? EINVAL : space_move(p->space, a[0], a[1], a[2], a[3] & 1);
+    case 26: return gets(p, a[0], 1) ? 0 : ENOMEM;  // what's new in a file's memory gets to the disk soon
+    case 28:
+        if (a[2] == 4)
+            space_empty(p->space, a[0], a[1]);
+        return 0;
+    case 35: return pause(p, a[0], a[1], 1, 0);
+    case 63: return tell_name(p, a[0]);
+    case 95: answer = c->mask; c->mask = a[0] & 0777; return answer;
+    case 96: return a[0] ? tell_time(p, 0, a[0], 1000000) : 0;
+    case 97: return tell_limit(p, a[0], a[1]);
+    case 98: return tell_use(p, a[0], a[1]);
+    case 99: return tell_memory(p, a[0]);
+    case 100: {
+        const uint64_t times[] = { c->used, 0, c->used_by_children, 0 };
+        return a[0] && give(p, a[0], times, sizeof times) ? EFAULT : (int64_t)ticks;
+    }
+    case 118: case 120: {  // the numbers of the user, three times
+        const uint32_t nobody = 0;
+        for (int i = 0; i < 3; i++)
+            if (give(p, a[i], &nobody, 4))
+                return EFAULT;
+        return 0;
+    }
+    case 125: return tell_rights(p, a[0], a[1]);
+    case 140: return 20;
+    case 157: return set_choice(p, a[0], a[1]);
     case 158:  // where the C library keeps what belongs to a thread
-        if (a != 0x1002 || b >= PROGRAM_TOP) {
-            answer = EINVAL;
-            break;
-        }
-        p->thread = b;
-        set_register(0xc0000100, b);
-        answer = 0;
-        break;
-    case 200: case 234: program_end("It noticed that something went wrong, and gave up.");
-    case 228: answer = tell_time(p, a != 0, b, 1000000000); break;
-    case 230: answer = b ? EINVAL : wait(p, c, 1000000000); break;
-    case 257: answer = open(p, b, c); break;
-    case 262: answer = look_at(p, b, c); break;
-    case 271:
-        if (!c)
-            answer = wait_for_files(p, a, b, FOREVER);
-        break;
-    case 318: answer = fill_with_noise(p, a, b); break;
-    case 10: case 14: case 95:  // protecting memory, holding back signals, and who may use new files: it's fine to ignore these
-    case 102: case 104: case 107: case 108:  // the numbers of whoever started it
-        answer = 0;
-        break;
-    case 39: case 186: case 218:  // the numbers of the program and its thread
-        answer = 1;
-        break;
+        if (a[0] == 0x1003)
+            return give(p, a[1], &p->thread, 8);
+        if (a[0] != 0x1002 || a[1] >= PROGRAM_TOP)
+            return EINVAL;
+        p->thread = a[1];
+        set_register(0xc0000100, a[1]);
+        return 0;
+    case 161: return change_root(p, a[0]);
+    case 169: return EPERM;
+    case 170: return set_host(p, a[0], a[1]);
+    case 201: {
+        const uint64_t now = time_now() / 1000000000;
+        return a[0] && give(p, a[0], &now, 8) ? EFAULT : (int64_t)now;
+    }
+    case 204: {
+        const uint64_t first = 1;
+        return a[1] < 8 ? EINVAL : give(p, a[2], &first, 8) ? EFAULT : 8;
+    }
+    case 228: return tell_time(p, a[0], a[1], 1000000000);
+    case 229: {
+        const uint64_t tick[] = { 0, 1000000000 / TICKS_PER_SECOND };
+        return a[1] ? give(p, a[1], tick, sizeof tick) : 0;
+    }
+    case 230: return pause(p, a[2], a[3], a[0], a[1] & 1);
+    case 302: return tell_limit(p, a[1], a[3]);
+    case 309: {
+        const uint32_t first = 0;
+        return (a[0] && give(p, a[0], &first, 4)) || (a[1] && give(p, a[1], &first, 4)) ? EFAULT : 0;
+    }
+    case 318: return fill_with_noise(p, a[0], a[1] < 1 << 20 ? a[1] : 1 << 20);
+    // These are fine to ignore: who someone is, as everyone is the same here, how important a program is, and what has to stay in
+    // the memory.
+    case 102: case 104: case 105: case 106: case 107: case 108: case 113: case 114: case 115: case 116: case 117: case 119: case 122: case 123:
+    case 126: case 135: case 141: case 142: case 144: case 145: case 149: case 150: case 151: case 152: case 160: case 203: case 251: case 252:
+    case 273: case 324: return 0;
+    }
+    answer = process_ask(p, what, a, regs);
+    for (size_t i = 0; answer == ENOSYS && i < sizeof others / sizeof *others; i++)
+        answer = others[i](p, what, a);
+    if (answer == ENOSYS && what < sizeof said * 8 && !(said[what / 8] & 1 << what % 8)) {
+        char text[64] = "Nobody here knows Linux's question number ";
+        said[what / 8] |= 1 << what % 8;
+        text[sizeof text - 1] = 0;
+        const char *number = digits(text + sizeof text - 1, what, 10);
+        memmove(text + strlen(text), number, strlen(number) + 1);
+        print_log(text);              // for whoever wants to know why a program doesn't work
     }
     return answer;
+}
+
+__attribute__((used)) void linux_asks(struct regs *regs) {
+    struct program *p = job_program();
+    const uint64_t with[6] = { regs->rdi, regs->rsi, regs->rdx, regs->r10, regs->r8, regs->r9 }, what = regs->rax;
+    if (!p->process)
+        program_end(UNKNOWN_WISH);
+    job_stay(1);
+    if (program_stops())
+        program_end(NULL);
+    const int64_t answer = answer_to(p, what, with, regs);
+    regs->rax = answer;
+    linux_returns(regs, what == 15 ? -2 : (int64_t)what);
+}
+
+void linux_returns(struct regs *regs, int64_t asked) {
+    struct program *p = job_program();
+    if (!p || !p->process)
+        return;
+    job_stay(1);
+    if (asked == -1)
+        p->process->used++;           // the timer interrupted it
+    process_tick(p);
+    if (!is_over(p) && !program_stops())
+        signals_deliver(p, regs, asked);
+    if (is_over(p) || program_stops())
+        program_end(NULL);
+    job_stay(0);
+}
+
+int linux_trapped(struct regs *regs, uint64_t memory) {
+    static const uint8_t signals[32] = { [0] = SIGFPE, [1] = SIGTRAP, [3] = SIGTRAP, [6] = SIGILL, [16] = SIGFPE, [17] = SIGBUS, [19] = SIGFPE };
+    struct program *p = job_program();
+    if (!p || !p->space)
+        return 0;
+    if (!(regs->segment & 3)) {  // the kernel was working for a program, and another thread has just taken that memory away
+        if (!memory || memory >= PROGRAM_TOP || !space_patch(p->space, memory))
+            return 0;
+        if (p->process)
+            process_end(p->process, SIGSEGV);
+        else
+            p->stop = 1;
+        return 1;
+    }
+    asm volatile("sti");
+    if (regs->number == 14) {
+        job_stay(1);
+        const int works = space_fault(p->space, memory, regs->error & 2);
+        job_stay(0);
+        if (works == 1)
+            return 1;
+        if (works < 0 && (!p->process || !p->is_linux))
+            program_end("There isn't enough memory for it.");
+        if (works < 0) {
+            process_end(p->process, SIGKILL);
+            program_end(NULL);
+        }
+    }
+    if (!p->process)
+        return 0;
+    const int signal = regs->number < 32 && signals[regs->number] ? signals[regs->number] : SIGSEGV;
+    struct action *action = &p->process->actions[signal];
+    if (action->handler < 2 && !p->is_linux)
+        return 0;
+    if (action->handler == 1 || p->holds & BIT(signal))  // it can't ignore this
+        action->handler = 0;
+    p->holds &= ~BIT(signal);
+    p->signals |= BIT(signal);
+    p->wrong_address = memory;
+    linux_returns(regs, -2);
+    return 1;
 }

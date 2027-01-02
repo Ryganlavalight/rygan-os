@@ -538,6 +538,17 @@ static int comes_before(const struct item *a, const struct item *b) {
 }
 
 size_t folder_list(const char *folder, struct item items[FILES]) {
+    if (tree_has(folder)) {
+        const size_t all = tree_list(folder, items);
+        for (size_t i = 1; i < all; i++) {
+            const struct item new = items[i];
+            size_t place = i;
+            for (; place && comes_before(&new, &items[place - 1]); place--)
+                items[place] = items[place - 1];
+            items[place] = new;
+        }
+        return all;
+    }
     HOLD(lock);
     size_t count = 0, start = strlen(folder);
     for (struct file *file = files; files && file < files + FILES; file++) {
@@ -562,6 +573,8 @@ size_t folder_list(const char *folder, struct item items[FILES]) {
 }
 
 int file_exists(const char *name) {
+    if (tree_has(name))
+        return tree_file_exists(name);
     HOLD(lock);
     return files && *name && !is_folder(name) && find(name);
 }
@@ -704,6 +717,13 @@ static const char *put_anywhere(const char *name, uint64_t kept, const char *tex
 }
 
 static const char *put(const char *name, uint64_t kept, const char *text, size_t length, int must_be_new, int keeps) {
+    if (tree_has(name))
+        return tree_put(name, kept, text, length, must_be_new);
+    if (begins(name, LINUX "part-")) {  // it comes back from a backup
+        const char *problem = tree_rest();
+        if (problem)
+            return problem;
+    }
     HOLD(lock);
     return begins(name, OWN) ? NOT_YOURS : is_kept(name) ? KEPT : put_anywhere(name, kept, text, length, must_be_new, keeps);
 }
@@ -732,7 +752,25 @@ static const char *look_up(const char *name, struct file **file) {
     return files ? not_there : why_not;
 }
 
+// The same for the Linux folder. Printing takes a 0 after the text.
+static const char *print_from_tree(const char *name) {
+    size_t size;
+    const char *problem = tree_load(name, NULL, -1, &size);
+    if (!problem && !tree_file_exists(name))
+        problem = "There is no file with that name in the folder linux.\n";
+    char *text = problem ? NULL : memory_take(size + SECTOR + 1);
+    if (!problem)
+        problem = text ? tree_load(name, text, size + SECTOR, &size) : no_memory;
+    if (!problem)
+        print(text);
+    if (text)
+        memory_give_back(text);
+    return problem;
+}
+
 const char *file_print(const char *name) {
+    if (tree_has(name))
+        return print_from_tree(name);
     HOLD(lock);
     struct file *file;
     const char *problem = look_up(name, &file);
@@ -748,6 +786,8 @@ const char *file_print(const char *name) {
 
 // Reads a whole file, up to the end of its last sector. That was filled up with zeros when it was written.
 const char *file_load(const char *name, void *to, size_t room, size_t *size) {
+    if (tree_has(name))
+        return tree_load(name, to, room, size);
     HOLD(lock);
     struct file *file = files ? find(name) : NULL;
     *size = file ? file->size : 0;
@@ -777,8 +817,15 @@ static const char *throw_away(struct file *file, uint64_t time) {
 }
 
 static const char *delete(const char *name, int with_contents, int for_good) {
-    HOLD(lock);
     char clean[NAME_ROOM];
+    if (!same(name, LINUX) && tree_has(name))
+        return tree_delete(name, with_contents);
+    if (with_contents && begins(name, "linux") && strlen(name) <= sizeof LINUX - 1) {
+        const char *problem = tree_forget();
+        if (problem)
+            return problem;
+    }
+    HOLD(lock);
     if (!files)
         return why_not;
     if (!copy_name(clean, name))
@@ -924,6 +971,8 @@ const char *older_restore(const char *name, uint64_t when) {
 }
 
 const char *folder_add(const char *name) {
+    if (tree_has(name))
+        return tree_folder(name);
     HOLD(lock);
     struct file new = { .start = 1, .changed = clock_now() };
     if (!files)
@@ -958,7 +1007,33 @@ static const char *copy(const struct file *from, struct file to, int may_drop) {
     return works ? change(find(""), to) : failed();
 }
 
+// The same if at least one of the names is in the Linux folder.
+// shortcut: whole folders can't go in or out, or be copied in there. Do that file by file when someone needs it
+static const char *move_in_tree(const char *from, const char *to, int keep) {
+    size_t size;
+    if (!keep && tree_has(from) && tree_has(to))
+        return tree_rename(from, to);
+    if (!file_exists(from))
+        return "Only files can go into the folder linux or out of it, and not whole folders.\n";
+    if (file_exists(to))
+        return there_already;
+    const char *problem = file_load(from, NULL, 0, &size);
+    char *data = size ? memory_take(size + SECTOR) : NULL;
+    if (size && !data)
+        return no_memory;
+    problem = size ? file_load(from, data, size + SECTOR, &size) : NULL;
+    if (!problem)
+        problem = file_save(to, size ? data : "", size);
+    if (data)
+        memory_give_back(data);
+    return problem || keep ? problem : file_delete(from, 0);
+}
+
 const char *file_move(const char *from, const char *to, int keep) {
+    if (tree_has(from) || tree_has(to))
+        return move_in_tree(from, to, keep);
+    if (!keep && (same(from, "linux") || same(from, LINUX)))
+        return "The folder linux has to keep its name.\n";
     HOLD(lock);
     char old[NAME_ROOM], new[NAME_ROOM];
     if (!files)
@@ -1006,6 +1081,39 @@ const char *file_move(const char *from, const char *to, int keep) {
             problem = change(file, moved);
     }
     return problem;
+}
+
+const char *file_room(const char *name, uint64_t size) {
+    HOLD(lock);
+    struct file new = { .size = size, .changed = clock_now() };
+    if (!files)
+        return why_not;
+    const char *problem = check_new(name);
+    problem = problem ? problem : find_room(sectors(size), 1, 1, &new.start);
+    if (problem)
+        return problem;
+    copy_name(new.name, name);
+    return change(find(""), new);
+}
+
+int file_piece(const char *name, uint64_t at, void *data, size_t size, int writes) {
+    HOLD(lock);
+    const struct file *file = files ? find(name) : NULL;
+    if (!file || at > file->size || size > file->size - at)
+        return 0;
+    const uint64_t start = file->start + at / SECTOR;
+    if (writes ? disk_write(start, data, size / SECTOR) : disk_read(start, data, size / SECTOR))
+        return 1;
+    failed();
+    return 0;
+}
+
+uint64_t files_left(void) {
+    HOLD(lock);
+    uint64_t used = LIST_SECTORS + 1;
+    for (const struct file *file = files; files && file < files + FILES; file++)
+        used += *file->name ? sectors(file->size) : 0;
+    return used < disk_sectors ? (disk_sectors - used) * SECTOR : 0;
 }
 
 // RYGAN's CD has a file that is a whole disk in RYGAN's own format. files.py makes it, and there, everything starts with a

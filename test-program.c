@@ -126,11 +126,11 @@ int main(int count, char **words) {
     munmap(KERNEL, 4096);
     CHECK(close(99) == -1 && read(99, text, 1) == -1);
     struct pollfd many[100] = { { .fd = -1 } };
-    CHECK(poll((struct pollfd *)KERNEL, 1, 0) == -1 && poll(many, 100, 0) == -1 && !poll(many, 1, 20));
+    CHECK(poll((struct pollfd *)KERNEL, 1, 0) == -1 && !poll(many, 100, 0) && !poll(many, 1, 20));
     CHECK(ioctl(0, TCGETS, KERNEL) == -1 && ioctl(0, TCSETS, KERNEL) == -1 && ioctl(0, TIOCGWINSZ, KERNEL) == -1);
     CHECK(syscall(SYS_rt_sigaction, 2, 0, KERNEL, 8) == -1 && access(KERNEL, R_OK) == -1);
-    CHECK(dup2(1, 99) == -1 && dup2(99, 1) == -1 && dup2(1, 20) == 20 && write(20, "", 0) == 0 && !close(20));
-    CHECK(fcntl(1, F_DUPFD, 0) == -1 && ftruncate(1, 5) == -1 && lseek(1, 0, SEEK_SET) == -1);
+    CHECK(dup2(1, 99) == 99 && !close(99) && dup2(99, 1) == -1 && dup2(1, 20) == 20 && write(20, "", 0) == 0 && !close(20));
+    CHECK(fcntl(1, F_DUPFD, 50) == 50 && !close(50) && ftruncate(1, 5) == -1 && lseek(1, 0, SEEK_SET) == -1);
 
     CHECK(!fopen("private", "r") && errno == EACCES);  // nobody named this file behind the program
     CHECK(!fopen("private", "w"));

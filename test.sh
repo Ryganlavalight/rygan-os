@@ -19,7 +19,7 @@ picture() {
         enter up && saw 3 "MB free" &&
         enter spc shift-w h a t && saw 1 "doesn't know \"What\"" &&
         enter u p t i m e && saw 1 "running for 0:0[0-9]:0*[1-9]" &&
-        icon 8 && saw 1 "^oops crashed. It used memory" && press esc && sleep 0.5 &&
+        icon 9 && saw 1 "^oops crashed. It used memory" && press esc && sleep 0.5 &&
         enter r e m o v e spc o o p s && saw 1 "^Removed.$" &&
         app 5 && app 1 && enter b u s y && saw 1 "^Working" && picture 3 && sleep 1 && picture 4 && saw 1 "^Done" &&
         enter w r i t e spc l i s t spc m i l k && saw 1 "^Saved in list.$" &&
@@ -29,7 +29,7 @@ picture() {
         enter r e a d spc l i s t && saw 1 "^milk$" && saw 1 "^eggs$" &&
         enter r e a d spc n o t e s && saw 1 "^jam$" && saw 1 "^uptime$" &&
         enter d e l e t e spc l i s t && saw 1 "^Deleted.$" &&
-        icon 8 && saw 1 "^Game over" && press esc && sleep 1 &&
+        icon 9 && saw 1 "^Game over" && press esc && sleep 1 &&
         picture 5 && drag 300 50 500 250 && picture 6 && drag 500 250 300 50 && picture 7 &&
         click 744 50 && picture 8 && app 1 &&
         enter h e l p && enter h e l p && enter m e m && sleep 0.5 && picture a && press pgup && picture b && press pgdn &&
@@ -63,7 +63,7 @@ known() {
 # purpose, put their new numbers here. In 0, one click has marked an icon, and a second one opened the terminal in 2. 3 and 4
 # show the system monitor while a command kept the processor busy. The window is at one place in 5 and 7, and at another
 # one in 6.
-if ! known 1 1100583843 || ! known 8 3941537160 || same 0 1 || same 0 2 || same 1 2 || same 3 4 || same 5 6 || ! same 5 7; then
+if ! known 1 886911316 || ! known 8 3262402026 || same 0 1 || same 0 2 || same 1 2 || same 3 4 || same 5 6 || ! same 5 7; then
     echo "FAILED. The desktop doesn't look right."
     exit 1
 fi

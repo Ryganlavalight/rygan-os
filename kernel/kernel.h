@@ -11,8 +11,8 @@
 #define SECTOR 512               // and the disk works in these
 #define CD_SECTOR 2048           // or these, if it's a CD
 #define LINE_SIZE 200            // the longest line that you can type, which is a few rows, with a 0 at the end
-#define VERSION "4.2"
-#define WHATS_NEW "The editor nano from Linux. Try: install nano"  // up to 75 letters fit in one line
+#define VERSION "5.0"
+#define WHATS_NEW "A Linux window, an AI, a lock for the disk and our own language. Try: learn"  // up to 75 letters fit in one line
 #ifdef BASE                      // the version from a CD that this one is made from. When RYGAN builds one, it says which
 #define IS_YOURS 1
 #else
@@ -60,6 +60,7 @@ int clock_is_zone(size_t number);  // whether it's yours
 const char *clock_zone_time(size_t number, char text[9]);  // like clock_time(), but there
 const char *clock_use_zone(size_t number);  // makes it yours. Returns why RYGAN can't remember that, or NULL
 uint64_t clock_now(void);        // how many seconds it is since 1970 in UTC, like Linux counts them
+uint64_t time_now(void);         // the same in billionths of a second
 int64_t clock_minutes(void);     // since the year 0, where you are
 uint64_t clock_of(int year, int month, int day);  // the same for the start of any day from then on
 #define CLOCK_DAY 20
@@ -191,6 +192,10 @@ const char *file_build(const char *name, const char *data, size_t size);  // sav
                                  // one is the file that starts it. From then on, the one from the CD is number 2 in the menu
 const char *file_unbuild(void);  // deletes all of that again
 extern volatile uint64_t file_changes;  // how many there have been
+const char *file_room(const char *name, uint64_t size);  // a new file of this size. What's in there is left over from older ones
+int file_piece(const char *name, uint64_t at, void *data, size_t size, int writes);  // reads or writes whole sectors of a file, without
+                                 // making a new one. 0 if that didn't work
+uint64_t files_left(void);       // how many bytes of the disk nobody uses
 int files_are_busy(void);        // whether you'd have to wait for them right now
 uint64_t files_size(uint64_t *count);  // how many bytes all the files have together
 char small(char c);              // if it's a capital, this is the small letter
@@ -219,7 +224,11 @@ void timer_start(void);          // the keyboard works from then on, too
 const char *uptime(char text[32]);  // writes something like "0:01:23" and returns where it starts
 #define NOT_ITS_MEMORY "It used memory that doesn't belong to it."
 #define UNKNOWN_WISH   "It asked RYGAN for something that doesn't exist."
-const char *program_enter(uint64_t code, uint64_t stack);  // runs a program, and returns why it crashed or NULL
+struct regs {                    // what the processor was working with when it left a program. The last five are where it goes on
+    uint64_t r15, r14, r13, r12, rbp, rbx, r11, r10, r9, r8, rdi, rsi, rdx, rcx, rax, number, error, code, segment, flags, stack, stack_segment;
+};
+void regs_start(struct regs *regs, uint64_t code, uint64_t stack);  // for a program that starts there
+const char *program_enter(const struct regs *regs);  // runs a program, and returns why it crashed or NULL
 _Noreturn void program_end(const char *problem);           // makes program_enter() return this
 uint64_t interrupts_swap_stack(uint64_t stack);  // sets where the processor goes when it interrupts a program
 void set_register(uint32_t number, uint64_t value);  // one of the processor's special ones
@@ -238,12 +247,16 @@ struct program *job_program(void);  // the one that the current job was started 
 _Noreturn void job_end(void);
 void job_sleep(uint64_t count);  // lets the other jobs run for this many ticks
 void job_tick(void);             // for the timer: gives the next job its turn
+int job_stay(int stays);         // if it's 1, the timer doesn't do that to the current job. Returns what it was before
+void job_wait(void);             // lets the other jobs run until one of them calls job_wake(), or for a tick
+void job_wake(void);
 extern uint64_t idle_cycles;     // how long the processor had nothing to do
 char *job_hold(char *lock);      // waits until no other job has it
 void job_let_go(char **lock);
 #define HOLD(lock) char *held __attribute__((cleanup(job_let_go))) = job_hold(&lock)  // up to the end of this { }
 
 // keyboard.c
+#define KEY_F(n) ((char)((' ' + (n)) | KEY_SHIFT))  // F1 to F12, but not F5 and F6. No other key gives these numbers
 enum { FOR_TERMINAL, FOR_DESKTOP };  // who a key is for
 extern volatile int keyboard_for;     // who gets those that are typed from now on
 void keyboard_code(uint8_t code);  // for one press or release, with interrupts off. This is a byte that an old keyboard sends then
@@ -298,6 +311,10 @@ int memory_test(void);           // 1 if it passes
 void memory_print(void);         // how much there is and how much is free
 void *memory_take(size_t bytes); // a block filled with zeros, or NULL if there isn't enough left
 void memory_give_back(void *block);
+int memory_share(void *page);    // now someone else uses this block of one page, too, and has to give it back. 0 if there are too many
+int memory_users(const void *page);  // how many that are
+void *memory_take_small(size_t bytes);  // these two are for blocks that are smaller than a page, but bigger ones work, too
+void memory_give_back_small(void *block);  // or NULL
 void *memory_device(uint64_t place, size_t bytes);  // makes a device's memory visible, or returns NULL
 void memory_hide(void *page);    // from now on, RYGAN crashes if it uses this page of its own
 void *memset(void *to, int value, size_t count);
@@ -326,6 +343,13 @@ void put16(uint8_t *at, uint16_t number);
 void put32(uint8_t *at, uint32_t number);
 uint16_t network_checksum(uint32_t other, int kind, const uint8_t *data, size_t length);  // 0 if it's right already
 int network_send(uint32_t to, int kind, size_t length);  // 0 if it isn't on its way, so write it again soon
+uint32_t network_name_server(void);
+int network_tell(uint32_t to, int kind, uint16_t from_port, uint16_t to_port, const void *data, size_t length);  // sends a packet of
+                                 // one of these two kinds. Only UDP has ports. 0 is like for network_send()
+enum { PING_PACKET = 1, UDP_PACKET = 17 };
+void sockets_receive(int kind, uint32_t from, uint16_t from_port, uint16_t port, const uint8_t *data, size_t length);  // in sockets.c
+#define NAME_PORT 53
+#define LOCAL     0x7f000001     // the address of everyone's own PC. There, NAME_PORT leads to the name server
 void network_shout(uint16_t port, const void *data, size_t length);  // to everyone on this network
 uint32_t network_number(void);  // the end of the card's own address, which hardly any other one at home has
 uint32_t network_address(void);  // RYGAN's own, or 0
@@ -383,6 +407,7 @@ size_t program_words(char *to, const char *typed);  // makes a list like that wh
 int program_compiler(const char *file, const char words[WORDS_ROOM]);  // runs RYGAN's compiler, which is in this file, in the
                                  // terminal. Returns its result, or -1 if it didn't get to its end
 const char *program_browse(const char *address);  // opens a window of the web browser. Returns why that didn't work, or NULL
+const char *program_linux(void);  // the same for a window where Linux runs
 const char *program_picture(const char *file, uint32_t width, uint32_t height, int *number);  // lets a program without a window turn
                                  // a picture into dots, for settings_get_picture(). Returns why that didn't work, or NULL
 void program_key(int number, char key);
@@ -398,6 +423,11 @@ void program_pause(struct program *p);  // when another job gets its turn
 void program_go_on(struct program *p);
 int program_stops(void);         // whether the current job's program should end
 uint64_t program_stack_bottom(void);
+
+// linux.c
+int linux_trapped(struct regs *regs, uint64_t memory);  // 1 if the current program can go on. `memory` is the address that was wrong, or 0
+void linux_returns(struct regs *regs, int64_t asked);  // before a program goes on: it may have to do something about a signal, or end. It
+                                 // asked this question of Linux's, or the timer interrupted it if that's -1
 
 // ps2.c
 void ps2_start(int with_mouse);
@@ -500,6 +530,13 @@ uint32_t tcp_address(struct connection *c);  // of the other side
 int tcp_stopped(struct connection *c);  // whether *stop has turned 1 since then
 int tcp_write(struct connection *c, const uint8_t *data, size_t length);  // waits until it has arrived. 0 if it didn't
 enum { TCP_GOES_ON, TCP_ENDED, TCP_FAILED };
+enum { TCP_IS_CALLING = 1, TCP_HAS_FAILED = 2, TCP_WAS_REFUSED = 4, TCP_HAS_NEWS = 8, TCP_HAS_ENDED = 16, TCP_HAS_ROOM = 32 };
+int tcp_look(struct connection *c);  // all of these that are so
+int64_t tcp_add(struct connection *c, const uint8_t *data, size_t length);  // like tcp_write(), but without waiting: returns how much
+                                 // of it RYGAN has taken, or -1 if there is no connection any more
+uint16_t tcp_port(const struct connection *c);  // ours
+void tcp_finish(struct connection *c);  // we won't send any more
+void tcp_leave(struct connection *c);  // like tcp_close(), but after they got everything from tcp_add()
 int tcp_read(struct connection *c, uint8_t *to, size_t room, size_t *size);  // what's there already. Returns one of these
 void tcp_close(struct connection *c);
 void tcp_keep(struct connection *c);  // nobody has to say anything for a long time. As long as the other side is there, it stays
@@ -520,6 +557,19 @@ void store_install(const char *name);
 void store_update(const char *from);  // gets the newest of all programs that are on the disk, and the newest RYGAN. That may come from
                                  // another address
 void store_remove(const char *name);
+
+// tree.c: what's in the Linux folder. files.c asks it about all of these names
+#define LINUX "linux/"
+int tree_has(const char *name);  // whether it's about something in there. Then these do what the functions in files.c do:
+int tree_file_exists(const char *name);
+size_t tree_list(const char *folder, struct item items[FILES]);
+const char *tree_load(const char *name, void *to, size_t room, size_t *size);
+const char *tree_put(const char *name, uint64_t kept, const char *text, size_t length, int must_be_new);
+const char *tree_delete(const char *name, int with_contents);
+const char *tree_folder(const char *name);
+const char *tree_rename(const char *from, const char *to);
+const char *tree_rest(void);     // saves it and forgets it until someone needs it again, so that a backup can read or replace its parts
+const char *tree_forget(void);   // for when someone deletes all of it
 
 // uefi.c
 int uefi_is_here(void);          // whether this PC has started with UEFI, and not with a BIOS
