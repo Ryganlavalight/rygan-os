@@ -70,7 +70,7 @@ Type `update` in RYGAN's terminal. If there's a new RYGAN, it says what's new in
 - The version before stays on the disk, too. If a new one doesn't start, start the VM again and press **2** in its console within 3 seconds. That starts the one before. **3** goes on with the CD.
 - `update` also gets the newest version of each program that you've installed from the store.
 - Without a disk, like from a USB stick, RYGAN only tells you that there's a new one.
-- A new RYGAN is about 44 MB, and the disk needs room for it. If something breaks on the way, or the power goes off, the RYGAN that you have still starts. Then type `update` again.
+- A new RYGAN is about 55 MB, and the disk needs room for it. If something breaks on the way, or the power goes off, the RYGAN that you have still starts. Then type `update` again.
 - The CD can stay in the drive. RYGAN only takes a version from there again if you put in another CD. With UEFI, the CD even has to stay, and the small program on it that starts RYGAN stays the way it is.
 - RYGAN itself only comes from [the store on GitHub](https://github.com/Ryganlavalight/rygan-apps), even if you use another store for your programs. To get it from somewhere else, type the address, like `update http://192.168.1.10:8000/`. Only do that if you trust whoever is behind it, because a new RYGAN can do everything with your files.
 
@@ -145,7 +145,7 @@ A picture can be broken on purpose, to get at the computer that opens it. So the
 - In the terminal, `open photos/cat.jpg` does the same as two clicks. To get photos and songs onto RYGAN, [send them from your PC](#send-code-and-files-from-your-pc).
 - RYGAN's font is the one from the first PCs. It has letters like é, and characters like ½ and →, but not all that there are. The others look like a `?`, and stay in the file as they are.
 - In the terminal and in the browser, drag over text and press Ctrl+C to copy it. In the terminal, Ctrl+V pastes one line.
-- A name can have about 100 characters, together with the folders it's in. There can be 4096 files and folders. What you delete is gone for good.
+- A name can have about 100 characters, together with the folders it's in. There can be 4096 files and folders. What you delete goes into the trash, and comes back from there with `restore` or the button **Trash**.
 - RYGAN itself is in the folder `rygan`, with a folder for each version. You can look at everything in there and copy it, but only an update or `build` changes it.
 - To make room for that many, RYGAN 2.2 changes the list of files on disks from before. Older versions then say that something else is on the disk and leave it alone.
 
