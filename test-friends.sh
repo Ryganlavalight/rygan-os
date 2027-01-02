@@ -96,7 +96,7 @@ test_all() {
         first saw 1 "^chat hello there$" && second saw 1 "^chat hello there$" && sleep 1.5 && second echo "screendump $one.news" &&
         second click 1100 788 && second saw 1 "^To read that, type: install chat" && second line "install chat" && second saw 1 "type: run chat" &&
         second click 1100 788 && second saw 1 "^Chat$" && sleep 2 && second line "hi kitchen" && first saw 1 "^chat hi kitchen$" &&
-        first line "/send" && sleep 1 && first echo "screendump $one.choose" && sleep 0.5 && first press down down down down ret && second saw 1 "^file 1 7 photo$" && sleep 1 &&
+        first line "/send" && sleep 1 && first echo "screendump $one.choose" && sleep 0.5 && first press down down down down down ret && second saw 1 "^file 1 7 photo$" && sleep 1 &&
         second echo "screendump $one.file" && sleep 0.5 && second at 30 23 && second saw 1 "^Saved as downloads/photo.$" &&
         second line "/play" && first saw 1 "^game$" && second saw 1 "^game$" && sleep 1 &&
         first at 57 7 && second saw 1 "^game 1$" && sleep 0.5 && first at 57 7 && second at 61 7 && first saw 1 "^game 12$" && sleep 0.5 &&

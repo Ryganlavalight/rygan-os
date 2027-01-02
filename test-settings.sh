@@ -52,16 +52,16 @@ fetch() {
     line "get $address/$1.png $1.png" && saw 1 "^Saved .* in $1.png"
 }
 
-# The Files app has the folders rygan and settings in rows 3 and 4, and the pictures come after them.
+# The Files app has the folders rygan and settings in rows 3 and 4. a.png comes after them, then the program ai and the other pictures.
 try() {
     {
         saw 1 "^Type help" && sleep 1 && app 1 && fetch a && fetch b && fetch c &&
             app 6 && shows - - aaaaaa 44cc44 && settings 20 1 && filer 1 5 && filer 1 5 && saw 1 "^Opening the browser" && sleep 3 &&
-            shows - - aaaaaa 44cc44 && settings 20 1 && filer 1 6 && filer 1 6 && shows 0000ff ffffff aaaaaa 44cc44 &&
+            shows - - aaaaaa 44cc44 && settings 20 1 && filer 1 7 && filer 1 7 && shows 0000ff ffffff aaaaaa 44cc44 &&
             settings 13 5 && settings 24 8 && shows 0000ff ffffff c79ae8 5599ff && settings 3 16 && app 1 && line "time" &&
             saw 1 "^It's .*[AP]M on [A-Z][a-z]*, [A-Z][a-z]* [0-9]*, 20[0-9][0-9].$" && line "read settings/timezone" && saw 1 "^central$" &&
             line "delete b.png" && saw 1 "^Deleted.$" && line "reboot" && saw 2 "^Type help" && sleep 1 && press alt-0 && shows 0000ff ffffff c79ae8 5599ff &&
-            cp "$log.screen" "$log.again" && settings 20 1 && filer 1 6 && filer 1 6 && shows 0000ff 00ff00 c79ae8 5599ff &&
+            cp "$log.screen" "$log.again" && settings 20 1 && filer 1 7 && filer 1 7 && shows 0000ff 00ff00 c79ae8 5599ff &&
             press tab ret && shows - - c79ae8 5599ff && press down ret down right right right right right ret && shows - - aaaaaa 44cc44 &&
             app 1 && line "files settings" && saw 1 "bytes  colors$" && line "shutdown" && sleep 3
         echo quit 2> /dev/null
