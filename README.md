@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. What comes next is in [RYGAN OS plan 2.0](https://claude.ai/artifact/MQpmmAwdt7rsURfH6325MA), and [the first plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL) tells how RYGAN got to 4.0.
 
-**Where we are:** RYGAN 4.2. It runs in a VM, and also [on a real PC](#start-it-on-a-real-pc), from a USB stick. It starts with its own bootloaders, and shows its desktop. It builds all of itself, so you can [change RYGAN on RYGAN](#change-rygan-on-rygan), and then it [makes its own CD](#make-your-own-cd). It [gets its next version](#get-the-next-version) over the internet. It has a web browser of its own that shows websites the way they're meant to look, runs their JavaScript and logs in to them, also to your server's GUI, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. The icons on the desktop open the terminal, your files, the editor, the browser, the system monitor, the [settings](#make-it-yours) and your programs with a double-click. **Apps**, at the bottom left, has all of them, too. Drag a window by its bar, and close it with **[X]**.
+**Where we are:** RYGAN 4.2. It runs in a VM, and also [on a real PC](#start-it-on-a-real-pc), from a USB stick. It starts with its own bootloaders, and shows its desktop. It builds all of itself, so you can [change RYGAN on RYGAN](#change-rygan-on-rygan), and then it [makes its own CD](#make-your-own-cd). It [gets its next version](#get-the-next-version) over the internet. It has a web browser of its own that shows websites the way they're meant to look, runs their JavaScript and logs in to them, also to your server's GUI, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. The icons on the desktop open the terminal, your files, the editor, the browser, the system monitor, the [settings](#make-it-yours), [Linux](#use-linux-programs) and your programs with a double-click. **Apps**, at the bottom left, has all of them, too. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -143,6 +143,21 @@ A picture can be broken on purpose, to get at the computer that opens it. So the
 - **Write your own:** `install python`, then make a file like `hello.py` in the Files app and type `print("Hello, I'm", 6 * 7)` in the editor. `run python hello.py` runs it. `run python` alone lets you try things line by line. `js` for JavaScript and `lua` work the same way. The Python is a small one, [MicroPython](https://docs.micropython.org/en/latest/), so it doesn't have all the modules of the big one.
 - **Use the editor of most Linux PCs:** `install nano`, and then `nano hello` opens the file `hello` or starts a new one. Ctrl+O and Enter save it, and Ctrl+X closes nano. At the bottom, you see more keys. There, `^` means Ctrl, and `M-` means Alt, or Esc before the key. Ctrl+Shift+V pastes. In Proxmox's console, Ctrl+W closes your browser's tab, so search with Ctrl+Q there. Save before you close the window with **[X]** or Alt+X, because nano doesn't notice that and can't ask you.
 - A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others. A name that you type in its window counts, too, like when nano asks you where to save.
+
+## Use Linux programs
+
+**Apps**, then **Linux** opens a window where you type Linux commands, like in Ubuntu on your PC. The programs in there come from [Alpine Linux](https://alpinelinux.org), a small Linux, and run without any change. The first time, RYGAN needs a few seconds to unpack them. Each click on **Linux** opens another window, and `exit` closes one.
+
+- **Try it:** `ls -l /bin | head` shows a few of its more than 300 commands, and `top` what's running. Ctrl+C stops a program, Ctrl+L clears the window, the arrow up brings back older commands, and Tab finishes a name that you started.
+- **Your files:** Linux programs only see the folder `linux`, and take it for the whole disk. You start in `linux/root`. To give them a file, copy it in there with the Files app or send it there from your PC. What they make stays there, too. If something in there breaks, close its windows and delete the folder `linux` in the Files app. The next Linux window starts with a new one.
+- **Install more:** `apk add htop` gets a program from Alpine's store, and `htop` starts it. `apk update` gets the newest list first, `apk search editor` finds others, and [Alpine's website](https://pkgs.alpinelinux.org/packages?branch=v3.25&arch=x86_64) lists them all.
+- **Log in to your server:** `ssh root@192.168.1.50` opens the console of your Proxmox server, with its own address in there. The first time, RYGAN gets ssh from Alpine, and ssh asks if you trust that server: type `yes`. `exit` brings you back.
+- **The full Python:** `apk add python3 py3-pip`, then `pip install requests`. Put a program like `hello.py` into the folder `linux/root`, and run it with `python3 hello.py`. Packages like `numpy` need a processor with SSE4.2. In Proxmox, that's the type `x86-64-v2-AES`, which is the usual one, or `host`.
+- **git:** `apk add git`, and then `git clone` and the address of a project.
+- If you close the window with **[X]**, its programs get 3 seconds to save. nano puts what you haven't saved into a file like `notes.save`.
+- **What doesn't work:** programs that open windows of their own, and servers that others should reach. All programs in there together can use what's left of the memory, so give the VM 2 GB for bigger ones.
+
+`test-linux.sh` runs many commands in there and compares them with what a real Linux prints. `test-alpine.sh` gets programs from Alpine's store, so it needs the internet.
 
 ## Run programs without a window
 

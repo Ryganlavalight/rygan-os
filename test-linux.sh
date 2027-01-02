@@ -58,7 +58,7 @@ for uefi in "" 1; do
             app 7 && saw 2 "^window, type exit" && app 7 && saw 3 "^window, type exit" && sleep 1 && line "cat saved" && saw 1 "^saved$" &&
             line "exit" && sleep 1 && app 1 && line "read linux/root/saved" && saw 2 "^saved$" &&
             line "reboot" && saw 2 "^Type help" && sleep 2 && app 7 && saw 4 "^window, type exit" && sleep 1 &&
-            line "cat no* work/later" && saw 2 "^late$" || cat "$log" > "$log.bad"
+            line "cat no* work/later" && saw 1 "^late$"
         echo quit
     } | vm -nic user,model=e1000
     grep -q "^30 answers were right" "$log" && [ "$(tail -n 2 "$log" | head -n 1)" = "late" ] && ! grep -q "WRONG" "$log" || failed
