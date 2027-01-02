@@ -234,6 +234,10 @@ static void remove(void) {
     store_remove(take_word());
 }
 
+static void update(void) {
+    store_update(take_word());
+}
+
 static void browse(void) {
     const char *problem = program_browse(words);
     if (problem)
@@ -478,7 +482,7 @@ static const struct command {
     { "compile", "cc gcc", "fffff", compile, "turns C code into a program, like: compile hello.c" },
     { "store", "", "", store_print, "lists the programs that you can install" },
     { "install", "", "", install, "gets a program from the store, like: install guess" },
-    { "update", "", "", store_update, "gets the newest version of your programs" },
+    { "update", "", "", update, "gets the newest version of RYGAN and of your programs" },
     { "remove", "", "p", remove, "deletes a program, like: remove guess" },
     { "do", "sh", "f", do_file, "runs the commands that are in a file, like: do morning" },
     { .name = "Internet" },

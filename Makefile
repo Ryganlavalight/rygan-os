@@ -308,11 +308,14 @@ build/files.img: files.py build/bootloader/disk/start build/compiler/tcc build/b
 		rygan/$(VERSION)=build/bootloader/disk rygan/$(VERSION)=build/libraries rygan/$(VERSION)/code/programs=build/headers \
 		$(foreach part,kernel bootloader browser compiler,rygan/$(VERSION)/code/$(part)=$(part))
 
-# The website for the store: all programs, and a list with what the first line of each one says about it.
-store: $(addprefix build/programs/,$(STORE))
+# The website for the store: all programs, and a list with what the first line of each one says about it. RYGAN itself is there, too.
+store: $(addprefix build/programs/,$(STORE)) rygan.iso
+	rm -rf build/store
 	mkdir -p build/store
-	cp $^ programs/licenses.txt build/store/
+	cp $(filter-out rygan.iso,$^) programs/licenses.txt build/store/
 	cp build/nano/COPYING build/store/gpl.txt
+	cp rygan.iso build/store/rygan-$(VERSION).iso
+	echo "$$(sha256sum < rygan.iso | cut -c -64) $(VERSION) $$(sed -n 's/^#define WHATS_NEW "\(.*\)".*/\1/p' kernel/kernel.h)" > build/store/rygan
 	for name in $(STORE); do \
 	    echo "$$(sha256sum < build/store/$$name | cut -c -64) $$name $$(head -n 1 programs/$$name.[ct]* | cut -c 4-)"; \
 	done > build/store/list
@@ -325,11 +328,10 @@ rygan.iso: build/files.img
 	xorriso -as mkisofs -r -J -V RYGAN -G build/bootloader/stick -append_partition 1 0xef build/bootloader/efi.img \
 		-b start -eltorito-alt-boot -e --interval:appended_partition_1:all:: -no-emul-boot build/bootloader/cd -o $@
 
-disk.img:
-	truncate -s 256M $@
-
-run: rygan.iso disk.img
-	qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot d -drive file=disk.img,format=raw \
+# The disk comes before the CD, so a version that came over the internet starts here, too.
+run: rygan.iso
+	truncate -s '>256M' disk.img
+	qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot order=cd -drive file=disk.img,format=raw \
 		-nic user,model=e1000,hostfwd=tcp:127.0.0.1:8080-:80
 
 test: rygan.iso store

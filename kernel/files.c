@@ -360,6 +360,10 @@ const char *files_problem(void) {
     return files ? NULL : why_not;
 }
 
+int files_stay(void) {
+    return files && !is_in_memory;
+}
+
 void files_print(const char *name) {
     static struct item items[FILES];
     char folder[NAME_ROOM] = "";
@@ -648,7 +652,7 @@ static const char *copy_folder(const char *folder, struct file *theirs, uint32_t
 
     print("Copying the folder ");
     print(folder);
-    print(" from the CD to the disk.\n");
+    print(" to the disk.\n");
     for (uint64_t at = start, some; at < end; at += some) {  // all of these files are next to each other
         some = end - at < room / SECTOR ? end - at : room / SECTOR;
         if (!cd_read(cd_start + at / per_cd_sector, data, (some + per_cd_sector - 1) / per_cd_sector))
@@ -675,11 +679,16 @@ static uint32_t read_list(uint8_t sector[CD_SECTOR], struct file *theirs) {
         ? start : 0;
 }
 
-// The bootloader only knows a path if it has loaded RYGAN from the disk.
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_executable_file_request start_request = {
     .id = LIMINE_EXECUTABLE_FILE_REQUEST_ID,
 };
+
+// The name of the version that has started from the disk, or NULL if RYGAN comes from a CD.
+static const char *running(void) {
+    const struct limine_executable_file_response *answer = start_request.response;
+    return answer ? answer->executable_file->path : NULL;
+}
 
 // Finds the file that starts this version, or returns NULL if the disk doesn't have it.
 static struct file *starter(const char *version) {
@@ -750,10 +759,9 @@ const char *file_unbuild(void) {
 
 // If there's another CD than the last time, this copies its version of RYGAN to the disk and makes it the one that starts. The
 // version before that stays, and an older one goes. Each step leaves a disk that still starts, in case the power goes off.
-// `running` is the name of the version that has started from the disk, or NULL.
+// A CD that came over the internet doesn't count as the last one, or the version from the drive would come back next time.
 // shortcut: for a moment there are three versions, 40 MB each. Delete the oldest one first if disks ever get too small for that
-static const char *update(const char *running, uint8_t *data, size_t room) {
-    HOLD(lock);
+static const char *move_in(int is_download, uint8_t *data, size_t room) {
     struct file *theirs = (struct file *)(data + room), *found = NULL;
     struct file *newest = starter(first.versions[0].name), *before = starter(first.versions[1].name);
     if (!newest) {
@@ -768,30 +776,52 @@ static const char *update(const char *running, uint8_t *data, size_t room) {
         if (begins(file->name, OWN) && ends_with(file->name, START)
             && strlen(file->name) < sizeof OWN START - 1 + sizeof first.versions->name)
             found = file;
-    if (!found || first.cd == (uint32_t)found->changed)
-        return NULL;
+    if (!found || (!is_download && first.cd == (uint32_t)found->changed))
+        return is_download ? "That isn't a CD of RYGAN.\n" : NULL;
     char folder[NAME_ROOM] = "";
     memcpy(folder, found->name, strlen(found->name) - sizeof START + 2);  // with the / at its end
     const char *problem = copy_folder(folder, theirs, cd_start, data, room);
     if (problem)
         return problem;
 
-    struct file *const new = find(found->name), *const mine = running ? starter(running) : NULL;
+    struct file *const new = find(found->name), *const mine = running() ? starter(running()) : NULL;
     struct file *const kept = mine && mine != new ? mine : newest != new ? newest : before;
-    return write_first_sector(list_at, new, kept, found->changed) ? clean_up(folder) : failed();
+    return write_first_sector(list_at, new, kept, is_download ? first.cd : found->changed) ? clean_up(folder) : failed();
+}
+
+// Takes the CD that's in the drive, or this one.
+static const char *update(struct cd_response *download) {
+    const size_t room = 64 * CD_SECTOR;
+    uint8_t *data = memory_take(room + LIST_SECTORS * SECTOR);
+    if (!data)
+        return no_memory;
+    HOLD(lock);
+    struct cd_response *const before = memory_cd;
+    memory_cd = download ? download : before;
+    const char *problem = move_in(download != NULL, data, room);
+    memory_cd = before;
+    memory_give_back(data);
+    return problem;
+}
+
+const char *file_update(uint8_t *cd, size_t size) {
+    struct cd_response download = { .start = cd, .size = size };
+    const char *problem = files ? update(&download) : why_not;
+    if (problem)
+        return problem;
+    print("RYGAN ");
+    print(first.versions[0].name);
+    print(" is on the disk now. To start it, type: reboot\n");
+    if (!running() && !uefi_is_here())
+        print("If RYGAN " VERSION " starts again after that, take its CD out of the drive.\n");
+    return NULL;
 }
 
 void files_update(void) {
-    const struct limine_executable_file_response *answer = start_request.response;
-    const char *running = answer ? answer->executable_file->path : NULL;
     const struct first_sector before = first;
-    const size_t room = 64 * CD_SECTOR;
-    if (!files || is_in_memory)
+    if (!files_stay())
         return;
-    uint8_t *data = memory_take(room + LIST_SECTORS * SECTOR);
-    const char *problem = data ? update(running, data, room) : no_memory;
-    if (data)
-        memory_give_back(data);
+    const char *problem = update(NULL);
     if (problem) {
         print("The RYGAN that's on the CD can't move to the disk. ");
         print(problem);
@@ -803,9 +833,9 @@ void files_update(void) {
     }
     if (memcmp(&first, &before, sizeof first)) {
         desktop_terminal();
-        print(running ? "RYGAN restarts now, to start the new version.\n" : uefi_is_here() ? "RYGAN " VERSION " is on the disk now.\n"
+        print(running() ? "RYGAN restarts now, to start the new version.\n" : uefi_is_here() ? "RYGAN " VERSION " is on the disk now.\n"
             : "RYGAN " VERSION " is on the disk now, so it also starts without its CD.\n");
-        if (running) {
+        if (running()) {
             job_sleep(3 * TICKS_PER_SECOND);  // so you can read it
             reboot();
         }

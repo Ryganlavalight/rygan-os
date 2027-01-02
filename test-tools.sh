@@ -40,17 +40,24 @@ failed() {
     exit 1
 }
 
-# Turns the version on the disk into an older one from another CD: it gets zeros in its number.
-make_old() {
-    new=$(sed -n 's/^#define VERSION "\(.*\)"$/\1/p' kernel/kernel.h)
-    old=$(echo "$new" | tr 0-9 0)
+new=$(sed -n 's/^#define VERSION "\(.*\)"$/\1/p' kernel/kernel.h)
+
+# Copies a disk or a CD. The version on it gets another number, which has to be as long as its own. A disk also forgets which CD
+# that version came from.
+renumber() {  # from, to, the number
     python3 -c '
 import sys
-data, (new, old) = open(sys.argv[1], "rb").read(), (text.encode() for text in sys.argv[2:])
-data = data[:336] + data[336:384].replace(new, old) + data[384:504] + bytes(4) + data[508:]
+data, (new, other) = open(sys.argv[1], "rb").read(), (text.encode() for text in sys.argv[3:])
+data = data[:336] + data[336:384].replace(new, other) + data[384:504] + bytes(4) + data[508:]
 for text in b"rygan/", b"RYGAN ", b"code/":
-    data = data.replace(text + new, text + old)
-open(sys.argv[1], "wb").write(data)' "$log.disk" "$new" "$old"
+    data = data.replace(text + new, text + other)
+open(sys.argv[2], "wb").write(data)' "$1" "$2" "$new" "$3"
+}
+
+# Turns the version on the disk into an older one from another CD: it gets zeros in its number.
+make_old() {
+    old=$(echo "$new" | tr 0-9 0)
+    renumber "$log.disk" "$log.disk" "$old"
     : > "$log"
 }
 
