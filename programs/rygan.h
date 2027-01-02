@@ -42,6 +42,12 @@ static inline void fill(int column, int row, int wide, int high, uint32_t color)
             put_text(x, y, " ", color, color);
 }
 
+// Draws a picture anywhere in the window, with its top left corner at x, y. All of these count in dots: a character is 8 of them
+// wide and 16 high. The dots are colors like those in colors.h, row by row.
+static inline void draw_dots(int x, int y, const uint32_t *dots, int wide, int high) {
+    ask(ASK_DOTS, (uint64_t)dots, (uint32_t)wide | (uint64_t)high << 32, (uint32_t)x | (uint64_t)(uint32_t)y << 32, 0);
+}
+
 static inline int columns(void) {
     return ask(ASK_COLUMNS, 0, 0, 0, 0);
 }
@@ -114,6 +120,22 @@ static inline char wait_key(void) {
     while (!(next = key()))
         ask(ASK_SLEEP, 1, 0, 0, 0);
     return next;
+}
+
+// Whether this key is down right now, for games. Besides characters and the names in calls.h, there are HELD_SHIFT, HELD_CONTROL and
+// HELD_ALT. Esc doesn't end a program any more that uses this.
+static inline int is_held(int key) {
+    return ask(ASK_HELD, (uint8_t)key, 0, 0, 0);
+}
+
+// Plays sound after what's playing already. Each sample is two numbers, for the left and the right, and SOUND_RATE of them make a
+// second. Returns how many of them there was room for, so that you can try again with the others, or -1 if there's no sound card.
+static inline int play_sound(const int16_t *samples, int count) {
+    return ask(ASK_SOUND, (uint64_t)samples, count, 0, 0);
+}
+
+static inline int sound_waiting(void) {  // how many samples haven't been played yet
+    return ask(ASK_WAITING, 0, 0, 0, 0);
 }
 
 #ifndef _UNISTD_H  // the C library has its own sleep(), and that one counts in seconds

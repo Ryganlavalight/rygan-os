@@ -102,6 +102,11 @@ static void edit(void) {
     desktop_edit();
 }
 
+static void open(void) {
+    if (!program_open(words))
+        edit();
+}
+
 // Prints the lines of a file that have these words in them. Returns how many there are.
 static int find_in(const char *name) {
     size_t size;
@@ -490,6 +495,7 @@ static const struct command {
     { "read", "cat less", "f", read, "shows a file, like: read shopping" },
     { "write", "", "f", write, "adds a line to a file, like: write shopping milk" },
     { "edit", "nano vi", "f", edit, "opens a file in the editor, like: edit shopping" },
+    { "open", "xdg-open", "f", open, "opens a file like the Files app does, like: open song.mp3" },
     { "find", "grep", "", find, "finds words in all your files, like: find milk" },
     { "count", "wc", "f", count, "counts a file's lines, words and bytes, like: count shopping" },
     { "copy", "cp", "ff", copy, "copies a file or a folder, like: copy shopping old" },

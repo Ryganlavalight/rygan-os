@@ -108,6 +108,9 @@ static int open_chosen(void) {
             keyboard_type("\n");
             return FILER_TERMINAL;
         } else {
+            const int opens = program_open(name);
+            if (opens)
+                return opens > 0 ? FILER_STAYS : FILER_TERMINAL;
             editor_open(name);
             return FILER_EDITOR;
         }

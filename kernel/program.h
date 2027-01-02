@@ -55,6 +55,7 @@ struct hidden {
     struct text text;      // it may ask how big its window is, so this is as big as others. Nothing ever writes there
     struct program *program;  // the one that it has become
 };
+enum { NO_KIND, SONGS, KINDS };
 
 struct program {
     char name[NAME_ROOM], words[WORDS_ROOM];  // the words are what was typed after its name, see program_words()
@@ -66,6 +67,8 @@ struct program {
     int is_compiler;                         // 1 if it's RYGAN's compiler. Only that one may read all of your files
     int result;                              // what a standard program says at its end. 0 means that it did its work
     int is_app;                              // 1 if it asked for a window of its own size, so the mouse works in there
+    int opens;                               // what kind of file it's for if the Files app has started it, or NO_KIND
+    int is_game;                             // 1 if it wants to know which keys are down, and gets Esc and Ctrl+C like other keys
     char title[NAME_ROOM];                   // of its window
     int drew;                                // whether it has drawn on the screen or wanted every key, instead of just printing
     volatile int may_paste;                  // someone pressed Ctrl+V, so the browser gets to know what's on the clipboard

@@ -8,6 +8,7 @@
 #define MOST_FOR_PHOTO (4 * MOST_PAGES)      // or what reads a photo, because those of new phones are that big
 #define KEPT_FREE      (32 << 20)      // so many bytes stay free for RYGAN itself
 #define KEYS           (64 << 10)      // so many can wait for a program, because pasted text comes as keys, too
+#define MOST_WIDE      65536           // no picture that one draws can be wider than this, or higher
 #define MOST_CLICKS    10              // so many of them count for the files that the browser saves
 #define THREAD_ADDRESS 0xc0000100      // one of the processor's special registers
 #define YOUR_BROWSER   YOUR_HOME "browser"  // it's only there if you have built all of RYGAN
@@ -220,6 +221,7 @@ static void work(void) {
         asm volatile("sti");
     }
     linux_end(p);
+    sound_end(p - programs);
     if (p->is_browser)
         browser_end(p - programs);
     uint64_t tables = p->tables;
@@ -259,7 +261,7 @@ size_t program_words(char *to, const char *typed) {
     return length && to[length - 1] ? length + 1 : length;
 }
 
-enum { ORDINARY, THE_BROWSER, THE_COMPILER, THE_PAINTER };
+enum { ORDINARY, THE_BROWSER, THE_COMPILER, THE_PAINTER };  // behind these come the kinds of files that someone opens
 
 // Gets everything ready for a program, with a window of its own unless it's the compiler, only reads a picture, or `hidden` says
 // what it has instead. Returns why that doesn't work, or NULL.
@@ -283,7 +285,8 @@ static const char *prepare(struct program **ready, const char *name, const char 
     static uint32_t dots[CHAR_W * CHAR_H];
     static struct text nowhere = { .at = dots, .width = CHAR_W, .columns = 1, .rows = 1, .scale = 1 };
     *p = (struct program){ .file = file, .size = size, .is_browser = is_browser, .may_use_files = 1, .is_compiler = kind == THE_COMPILER,
-                           .is_painter = kind == THE_PAINTER, .title = "Browser", .result = -1, .is_hidden = hidden != NULL };
+                           .is_painter = kind == THE_PAINTER, .opens = kind > THE_PAINTER ? kind - THE_PAINTER : NO_KIND,
+                           .title = "Browser", .result = -1, .is_hidden = hidden != NULL };
     memcpy(p->name, name, strlen(name));
     if (!is_browser)
         memcpy(p->title, p->name, sizeof p->title);
@@ -419,6 +422,67 @@ struct program *program_hidden(int number) {
     return programs[PROGRAMS + number].text ? &programs[PROGRAMS + number] : NULL;
 }
 
+// Finds out from the end of a file's name whether RYGAN opens it with a program of its own.
+static int kind_of(const char *name) {
+    static const struct { const char *ending; int kind; } endings[] = {
+        { ".mp3", SONGS }, { ".flac", SONGS }, { ".wav", SONGS },
+    };
+    const size_t length = strlen(name);
+    for (size_t i = 0; i < sizeof endings / sizeof *endings; i++) {
+        const size_t size = strlen(endings[i].ending);
+        if (length > size && begins(name + length - size, endings[i].ending))
+            return endings[i].kind;
+    }
+    return NO_KIND;
+}
+
+int program_open(const char *name) {
+    static const char *const names[KINDS] = { [SONGS] = "player" };
+    static const char *const files[KINDS][2] = { [SONGS] = { HOME "player", YOUR_HOME "player" } };
+    const int kind = kind_of(name);
+    if (!kind)
+        return 0;
+    char words[WORDS_ROOM] = "";
+    memcpy(words, name, strlen(name));  // that's one word, even with a space in it
+    uint8_t *data = NULL;
+    size_t size;
+    const char *problem = !file_exists(name) ? "There is no file with that name. Type files to see them all.\n"
+        : file_of_rygan(files[kind][IS_YOURS && file_exists(files[kind][1])], &data, &size);
+    if (!problem && (problem = start(names[kind], words, data, size, kind + THE_PAINTER, NULL)))
+        memory_give_back(data);
+    if (problem)
+        print(problem);
+    return problem ? -1 : 1;
+}
+
+// Gives a program the next file of its kind in the folder, or the one before. From then on, it may use that one.
+static int give_next(struct program *p, uint64_t to, int forward) {
+    char folder[NAME_ROOM] = "";
+    size_t start = strlen(p->words), count, at = 0;
+    if (!program_owns(p, to, NAME_ROOM))
+        program_end(NOT_ITS_MEMORY);
+    struct item *items = p->opens ? memory_take(FILES * sizeof *items) : NULL;
+    if (!items)
+        return 0;
+    while (start && p->words[start - 1] != '/')
+        start--;
+    memcpy(folder, p->words, start);
+    count = folder_list(folder, items);
+    while (at < count && !same(items[at].name, p->words + start))
+        at++;
+    do
+        at += forward ? 1 : -1;  // before the first one, that's a huge number
+    while (at < count && kind_of(items[at].name) != p->opens);
+    const int is_there = at < count && start + strlen(items[at].name) < NAME_ROOM;
+    if (is_there) {
+        memset(p->words + start, 0, sizeof p->words - start);
+        memcpy(p->words + start, items[at].name, strlen(items[at].name));
+        memcpy((void *)to, p->words, NAME_ROOM);
+    }
+    memory_give_back(items);
+    return is_there;
+}
+
 void programs_print(void) {
     int count = 0;
     for (int i = 0; i < PROGRAMS + HIDDEN; i++) {
@@ -501,6 +565,8 @@ void program_key(int number, char key) {
         return;
     if (p->ended)
         p->stop |= kind == KEY_ESCAPE || kind == '\n';
+    else if (p->is_game)
+        program_add_key(p, kind);
     else if (p->is_standard)
         console_key(p, key);
     else if (kind == KEY_ESCAPE)
@@ -588,7 +654,7 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         break;
     case ASK_KEY:
         answer = program_read_key(p);
-        p->stop |= answer == KEY_ESCAPE && !p->is_browser;  // it ends programs that are made for RYGAN
+        p->stop |= answer == KEY_ESCAPE && !p->is_browser && !p->is_game;  // it ends programs that are made for RYGAN
         break;
     case ASK_SLEEP:
         for (uint64_t end = ticks + a; ticks < end && !stops(p);)
@@ -612,6 +678,31 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         p->drew = 1;
         if (!p->is_hidden)
             text_write(p->text, (uint32_t)c, c >> 32, (const char *)a, b, (uint32_t)d, d >> 32);
+        break;
+    case ASK_DOTS: {
+        const uint64_t wide = (uint32_t)b, high = b >> 32;
+        if (wide > MOST_WIDE || high > MOST_WIDE || !program_owns(p, a, wide * high * sizeof(uint32_t)))
+            program_end(NOT_ITS_MEMORY);
+        p->drew = 1;
+        if (!p->is_hidden)
+            text_dots(p->text, (int32_t)c, (int32_t)(c >> 32), (const uint32_t *)a, wide, high);
+        break;
+    }
+    case ASK_HELD:
+        p->is_game = 1;
+        answer = keyboard_held(a);
+        answer = answer && desktop_is_front(p - programs);
+        break;
+    case ASK_SOUND:
+        if (b > SOUND_ROOM || !program_owns(p, a, b * 2 * sizeof(int16_t)))
+            program_end(NOT_ITS_MEMORY);
+        answer = sound_play(p - programs, (const int16_t *)a, b);
+        break;
+    case ASK_NEXT:
+        answer = give_next(p, a, b != 0);
+        break;
+    case ASK_WAITING:
+        answer = sound_waiting(p - programs);
         break;
     default:
         if (!p->is_browser)

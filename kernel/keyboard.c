@@ -37,6 +37,29 @@ static void add(int to, char key) {
         keys[to][added[to]++ % sizeof keys[to]] = key;
 }
 
+// Games want to know which keys are down. Those that send two bytes are 128 places behind the others. If a key goes down and up again
+// before anyone asks, that still counts once.
+static volatile uint8_t held[256], was_held[256];
+
+int keyboard_held(uint8_t key) {
+    static const uint8_t others[][2] = {
+        { KEY_ESCAPE, ESCAPE }, { KEY_F5, F5 }, { HELD_SHIFT, LEFT_SHIFT }, { HELD_SHIFT, RIGHT_SHIFT }, { HELD_CONTROL, CONTROL },
+        { HELD_CONTROL, CONTROL | 0x80 }, { HELD_ALT, ALT }, { HELD_ALT, ALT | 0x80 },
+    };
+    int is_held = 0;
+    for (size_t code = 0; key && code < sizeof held; code++) {
+        int fits = code < sizeof plain ? plain[code] == (char)key : code >= 0x80 && code - 0x80 < sizeof two_byte_keys
+            && two_byte_keys[code - 0x80] == (char)key;
+        for (size_t i = 0; i < sizeof others / sizeof *others; i++)
+            fits |= others[i][0] == key && others[i][1] == code;
+        if (fits) {
+            is_held |= held[code] | was_held[code];
+            was_held[code] = 0;
+        }
+    }
+    return is_held;
+}
+
 void keyboard_code(uint8_t code) {
     static int shift, control, alt, caps, two_byte;
     int second = two_byte, released = code & 0x80;
@@ -44,6 +67,8 @@ void keyboard_code(uint8_t code) {
     code &= 0x7f;
     if (two_byte)
         return;
+    held[code | (second ? 0x80 : 0)] = !released;
+    was_held[code | (second ? 0x80 : 0)] |= !released;
     if (second) {
         char key = code < sizeof two_byte_keys ? two_byte_keys[code] : 0;
         if (code == CONTROL)
