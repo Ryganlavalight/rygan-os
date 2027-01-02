@@ -294,7 +294,7 @@ static size_t put(size_t column, size_t row, const char *text, uint32_t ink) {
 }
 
 void filer_show(void) {
-    if (seen != file_changes)
+    if (seen != file_changes && !files_are_busy())  // otherwise everything on the screen would have to wait
         read_folder();
     if (!changed)
         return;

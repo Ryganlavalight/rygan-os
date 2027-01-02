@@ -58,7 +58,15 @@ static void flip_cursor(struct text *text) {
     text->changed = 1;
 }
 
+// How many of these columns or rows there really are from this place on. Whoever asks for more may not know yet that the window is
+// smaller now.
+static size_t cut(size_t count, size_t from, size_t all) {
+    return from > all ? 0 : count > all - from ? all - from : count;
+}
+
 static void wipe(struct text *text, size_t column, size_t row, size_t columns, size_t rows, uint32_t color) {
+    columns = cut(columns, column, text->columns);
+    rows = cut(rows, row, text->rows);
     volatile uint32_t *at = place(text, column, row);
     for (size_t y = 0; y < rows * CHAR_H * text->scale; y++, at += text->width)
         for (size_t x = 0; x < columns * CHAR_W * text->scale; x++)
@@ -66,12 +74,15 @@ static void wipe(struct text *text, size_t column, size_t row, size_t columns, s
 }
 
 void text_wipe(struct text *text, size_t column, size_t row, size_t columns, size_t rows, uint32_t color) {
+    HOLD(text->lock);
     flip_cursor(text);
     wipe(text, column, row, columns, rows, color);
     flip_cursor(text);
 }
 
 static void copy(struct text *text, size_t from_column, size_t from_row, size_t column, size_t row, size_t columns, size_t rows) {
+    columns = cut(cut(columns, column, text->columns), from_column, text->columns);
+    rows = cut(cut(rows, row, text->rows), from_row, text->rows);
     const size_t high = rows * CHAR_H * text->scale;
     for (size_t i = 0; i < high; i++) {
         const size_t line = (row > from_row ? high - 1 - i : i) * text->width;  // the last one first if they move down
@@ -81,12 +92,14 @@ static void copy(struct text *text, size_t from_column, size_t from_row, size_t 
 }
 
 void text_copy(struct text *text, size_t from_column, size_t from_row, size_t column, size_t row, size_t columns, size_t rows) {
+    HOLD(text->lock);
     flip_cursor(text);
     copy(text, from_column, from_row, column, row, columns, rows);
     flip_cursor(text);
 }
 
 void text_cursor(struct text *text, int shows) {
+    HOLD(text->lock);
     flip_cursor(text);
     text->cursor = shows;
     flip_cursor(text);
@@ -109,12 +122,16 @@ static void scroll(struct text *text) {
             size_t gone = text->above / 2;
             uint64_t flags = interrupts_off();
             text->at -= gone * row;
+            if (text->goes_on)
+                text->goes_on -= gone;
             text->above -= gone;
             text->below = gone;
             text->back = text->back > text->above ? text->above : text->back;
             interrupts_restore(flags);
             volatile uint32_t *start = text->at - text->above * row;
             memcpy((void *)start, (void *)(start + gone * row), (text->above + text->rows) * row * sizeof *start);
+            if (text->goes_on)
+                memmove(text->goes_on - text->above, text->goes_on - text->above + gone, text->above + text->rows);
         }
         uint64_t flags = interrupts_off();
         text->at += row;
@@ -122,6 +139,8 @@ static void scroll(struct text *text) {
         text->below--;
         text->back += text->back && text->back < text->above;  // whoever reads older text keeps seeing the same rows
         interrupts_restore(flags);
+        if (text->goes_on)
+            (++text->goes_on)[text->rows - 1] = 0;
     } else {
         copy(text, 0, 1, 0, 0, text->columns, text->rows - 1);
     }
@@ -129,7 +148,10 @@ static void scroll(struct text *text) {
 }
 
 void text_clear(struct text *text) {
+    HOLD(text->lock);
     wipe(text, 0, 0, text->columns, text->rows, text->paper);
+    if (text->goes_on)
+        memset(text->goes_on, 0, text->rows);
     text->column = text->row = 0;
     flip_cursor(text);
 }
@@ -137,10 +159,13 @@ void text_clear(struct text *text) {
 void text_char(struct text *text, char c) {
     if (!text->at)
         return;
+    HOLD(text->lock);
     flip_cursor(text);
     if (c != '\n')
         draw_char(place(text, text->column++, text->row), text->width, text->scale, c, text->ink, text->paper);
     if (c == '\n' || text->column == text->columns) {
+        if (text->goes_on)
+            text->goes_on[text->row] = c != '\n';
         text->column = 0;
         text->row++;
     }
@@ -157,6 +182,7 @@ void text_print(struct text *text, const char *string) {
 }
 
 void text_put(struct text *text, size_t column, size_t row, char c, uint32_t ink) {
+    HOLD(text->lock);
     flip_cursor(text);
     if (column < text->columns && row < text->rows)
         draw_char(place(text, column, row), text->width, text->scale, c, ink, text->paper);
@@ -164,6 +190,7 @@ void text_put(struct text *text, size_t column, size_t row, char c, uint32_t ink
 }
 
 void text_write(struct text *text, size_t column, size_t row, const char *string, size_t length, uint32_t ink, uint32_t paper) {
+    HOLD(text->lock);
     flip_cursor(text);
     for (char looks; length && column < text->columns && row < text->rows; column++) {
         const size_t size = font_char(string, length, &looks);
@@ -182,40 +209,111 @@ static void rows_changed(struct text *text, size_t first, size_t end) {
 }
 
 void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_t high, size_t first, size_t rows) {
-    uint64_t flags = interrupts_off();
-    const struct text now = *text;  // its window may get another size at any time
-    interrupts_restore(flags);
-    if (wide != now.columns * CHAR_W || high != now.rows * CHAR_H)
-        return;
+    HOLD(text->lock);
+    if (wide != text->columns * CHAR_W || high != text->rows * CHAR_H)
+        return;  // its window has another size now
     for (size_t y = first; y < first + rows; y++)
-        memcpy((void *)(now.at + y * now.width), picture + y * wide, wide * sizeof *picture);
-    flags = interrupts_off();
+        memcpy((void *)(text->at + y * text->width), picture + y * wide, wide * sizeof *picture);
+    uint64_t flags = interrupts_off();
     rows_changed(text, first, first + rows);
     interrupts_restore(flags);
 }
 
 void text_dots(struct text *text, int64_t x, int64_t y, const uint32_t *dots, int64_t wide, int64_t high) {
-    uint64_t flags = interrupts_off();
-    const struct text now = *text;
-    interrupts_restore(flags);
-    const int64_t width = now.columns * CHAR_W, height = now.rows * CHAR_H;
+    HOLD(text->lock);
+    const int64_t width = text->columns * CHAR_W, height = text->rows * CHAR_H;
     const int64_t left = x < 0 ? 0 : x, top = y < 0 ? 0 : y;
     const int64_t right = x + wide < width ? x + wide : width, bottom = y + high < height ? y + high : height;
     if (left >= right || top >= bottom)
         return;
     for (int64_t row = top; row < bottom; row++)
-        memcpy((void *)(now.at + row * now.width + left), dots + (row - y) * wide + left - x, (right - left) * sizeof *dots);
-    flags = interrupts_off();
+        memcpy((void *)(text->at + row * text->width + left), dots + (row - y) * wide + left - x, (right - left) * sizeof *dots);
+    uint64_t flags = interrupts_off();
     rows_changed(text, top, bottom);
     interrupts_restore(flags);
 }
 
 void text_move(struct text *text, int distance) {
+    HOLD(text->lock);
     flip_cursor(text);
-    size_t place = text->row * text->columns + text->column + distance;
-    text->row = place / text->columns;
-    text->column = place % text->columns;
+    const int place = (int)(text->row * text->columns + text->column) + distance, last = (int)(text->rows * text->columns) - 1;
+    text->row = (place < 0 ? 0 : place > last ? last : place) / text->columns;
+    text->column = (place < 0 ? 0 : place > last ? last : place) % text->columns;
     flip_cursor(text);
+}
+
+static volatile uint32_t *dots_of(const struct text *text, size_t column, int row) {  // also in older text, above row 0
+    return text->at + row * (int)(CHAR_H * text->width) + column * CHAR_W;
+}
+
+// How many columns of this row have something in them.
+static size_t length_of(const struct text *text, int row) {
+    for (size_t column = text->columns; column; column--) {
+        const volatile uint32_t *at = dots_of(text, column - 1, row);
+        for (size_t dot = 0; dot < CHAR_W * CHAR_H; dot++)
+            if (at[dot / CHAR_W * text->width + dot % CHAR_W] != text->paper)
+                return column;
+    }
+    return 0;
+}
+
+// Only the picture of the text is there, so this moves each character's part of it. First it finds out where everything goes, and
+// then it does that.
+void text_resize(struct text *text, struct text *new, size_t most) {
+    flip_cursor(text);
+    const size_t before = text->columns, columns = new->columns, rows = new->rows;
+    const int cursor_row = (int)text->row, oldest = -(int)text->above;
+    int last = (int)text->rows - 1;
+    while (last > cursor_row && !length_of(text, last))
+        last--;
+    size_t total = 0, top = 0, row = 0, column = 0, above = 0, first = 0;  // the first row that there's still memory for
+    for (int draws = 0; draws < 2; draws++) {
+        size_t to = 0;  // the next row
+        for (int start = oldest, end; start <= last; start = end + 1) {
+            // A line that was too long for a row goes on in the next one. Where nobody took notes, a full row says that.
+            for (end = start; end < last && (text->goes_on ? text->goes_on[end] : length_of(text, end) == before);)
+                end++;
+            size_t length = (end - start) * before + length_of(text, end);
+            if (start <= cursor_row && cursor_row <= end) {
+                const size_t place = (cursor_row - start) * before + text->column;
+                length = length > place ? length : place + 1;
+                row = to + place / columns;
+                column = place % columns;
+            }
+            if (start <= 0 && end >= 0)
+                top = to + -start * before / columns;
+            for (size_t i = 0; draws && i < length; i++) {
+                const size_t at = to + i / columns;
+                if (at < first || at >= above + rows)
+                    continue;
+                const volatile uint32_t *from = dots_of(text, i % before, start + (int)(i / before));
+                volatile uint32_t *dots = dots_of(new, i % columns, (int)at - (int)above);
+                for (size_t y = 0; y < CHAR_H; y++, from += text->width, dots += new->width)
+                    memcpy((void *)dots, (const void *)from, CHAR_W * sizeof *dots);
+                if (new->goes_on && i / columns < (length - 1) / columns)
+                    new->goes_on[(int)at - (int)above] = 1;
+            }
+            to += length ? (length - 1) / columns + 1 : 1;
+        }
+        if (draws)
+            break;
+        // The end of the text stays visible. If there was room below it, no older text comes back.
+        total = to;
+        above = total > rows ? total - rows : 0;
+        if (last < (int)text->rows - 1 && top > above)
+            above = top;
+        above = row < above ? row : above;
+        first = above + rows > most ? above + rows - most : 0;
+        new->at += (above - first) * CHAR_H * new->width;
+        if (new->goes_on)
+            new->goes_on += above - first;
+    }
+    new->above = above - first;
+    new->below = most - rows - new->above;
+    new->row = row - above;
+    new->column = column;
+    new->back = 0;
+    flip_cursor(new);
 }
 
 int screen_start(void) {
