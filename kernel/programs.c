@@ -584,6 +584,7 @@ uint64_t program_asks(uint64_t a, uint64_t b, uint64_t c, uint64_t what, uint64_
         answer = p->text->rows;
         break;
     case ASK_KEY:
+        p->sees_keys = 1;
         answer = program_read_key(p);
         p->stop |= answer == KEY_ESCAPE && !p->is_browser && !p->is_game;  // it ends programs that are made for RYGAN
         break;

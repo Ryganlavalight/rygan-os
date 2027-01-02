@@ -63,6 +63,7 @@ struct program {
     int is_app;                              // 1 if it asked for a window of its own size, so the mouse works in there
     int opens;                               // what kind of file it's for if the Files app has started it, or NO_KIND
     int is_game;                             // 1 if it wants to know which keys are down, and gets Esc and Ctrl+C like other keys
+    int sees_keys;                           // 1 if it asks for single keys, also for arrows, and not only for lines
     char title[NAME_ROOM];                   // of its window
     int drew;                                // whether it has drawn on the screen or wanted every key, instead of just printing
     volatile int may_paste;                  // someone pressed Ctrl+V, so the browser gets to know what's on the clipboard

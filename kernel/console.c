@@ -359,6 +359,8 @@ void console_key(struct program *p, uint8_t key) {
         p->console.line_length = p->console.line_at = p->console.is_done = 0;
         signal_group(p->group, signal, p);
         p->stop |= !p->process;       // it has only just started
+    } else if (!wants_all && p->sees_keys) {
+        program_add_key(p, kind);
     } else if (!wants_all) {
         if (kind >= ' ' || kind == '\n' || kind == '\b' || kind == KEY_ESCAPE)  // which ends programs that are made for RYGAN. Arrows have no use
             program_add_key(p, is_marked && kind > ' ' ? kind & 31 : kind);
@@ -390,7 +392,7 @@ static void read_line(struct program *w) {
                     text_move(w->text, -1);
                     text_put(w->text, w->text->column, w->text->row, ' ', GREY);
                 }
-            } else if (key == k->choices.special[ENDS_INPUT]) {
+            } else if (key == k->choices.special[ENDS_INPUT] && !w->sees_keys) {  // there, 4 is an arrow
                 k->is_done = 1;
             } else if (key == '\n' || (key >= ' ' && k->line_length < sizeof k->line - 1)) {
                 k->line[k->line_length++] = key;
