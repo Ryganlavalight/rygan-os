@@ -6,8 +6,10 @@
 #define LEFT_SHIFT  0x2a
 #define RIGHT_SHIFT 0x36
 #define CAPS_LOCK   0x3a
-#define F5          0x3f
-#define F6          0x40
+#define F1          0x3b
+#define F10         0x44
+#define F11         0x57
+#define F12         0x58
 #define CONTROL     0x1d
 #define ALT         0x38
 
@@ -67,7 +69,12 @@ void keyboard_code(uint8_t code) {
         control = !released;
     if (code == ALT)
         alt = !released;
-    if (released || code >= sizeof plain)
+    if (released)
+        return;
+    const int f = code >= F1 && code <= F10 ? code - F1 : code == F11 || code == F12 ? code - F11 + 10 : -1;
+    if (f >= 0 && keyboard_for == FOR_DESKTOP)
+        add(FOR_DESKTOP, f == 4 ? KEY_F5 : f == 5 ? KEY_F6 : KEY_F(f + 1));
+    if (code >= sizeof plain)
         return;
     if (code == ESCAPE) {
         keyboard_escape |= keyboard_for == FOR_TERMINAL;
@@ -75,10 +82,6 @@ void keyboard_code(uint8_t code) {
     }
     if (code == CAPS_LOCK)
         caps = !caps;
-    if (code == F5 && keyboard_for == FOR_DESKTOP)
-        add(FOR_DESKTOP, KEY_F5);
-    if (code == F6 && keyboard_for == FOR_DESKTOP)
-        add(FOR_DESKTOP, KEY_F6);
     if (code == TAB && shift && keyboard_for == FOR_DESKTOP)
         add(FOR_DESKTOP, '\t' | KEY_SHIFT);
     const int is_letter = plain[code] >= 'a' && plain[code] <= 'z';

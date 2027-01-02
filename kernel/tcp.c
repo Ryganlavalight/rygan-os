@@ -4,7 +4,7 @@
 #include "kernel.h"
 
 #define HEADER       20
-#define CONNECTIONS  32
+#define CONNECTIONS  64
 #define ROOM         65536                     // for what came in and nobody has read yet
 #define SEGMENT      (PACKET - 14 - 20 - HEADER)  // the most that fits in one packet
 #define IN_FLIGHT    (32 * SEGMENT)            // the most that's on its way without being confirmed
@@ -30,6 +30,8 @@ struct connection {
     void *block;             // the memory that it's in, if that's ours to give back
     int asked;               // their request was passed on
     int finish;              // there is nothing more to send after the data
+    int is_alone;            // whoever wanted it doesn't care about the answer
+    int was_refused;         // there was nobody at the other side
     int stays;               // even if nobody says anything
     uint32_t expected;       // the number of their next byte
     int last_known;          // they said where their data ends: at this number
@@ -182,6 +184,7 @@ void tcp_receive(uint32_t from, const uint8_t *tcp, size_t length) {
             return;
         }
         if (flags & REFUSE) {
+            c->was_refused = 1;
             fail(c);
         } else if (flags & OPEN_UP) {
             c->state = OPEN;
@@ -231,6 +234,11 @@ void tcp_receive(uint32_t from, const uint8_t *tcp, size_t length) {
 
     // Take in what's new. What comes too early already goes to its place, and counts once the part before it is there.
     int last = !!(flags & FINISH);
+    if (c->is_alone && size) {
+        tell(c, REFUSE | CONFIRM, c->next, NULL, 0);
+        release(c);
+        return;
+    }
     if (size + last || number != c->expected) {
         size_t room = c->they_finished ? 0 : ROOM - c->count;
         for (size_t i = 0; i < size; i++) {
@@ -334,6 +342,64 @@ int tcp_read(struct connection *c, uint8_t *to, size_t room, size_t *size) {
     if (c->state == OPEN && before < ROOM / 2 && ROOM - c->count >= ROOM / 2)
         tell(c, CONFIRM, c->next, NULL, 0);  // they may be waiting for room
     return *size ? TCP_GOES_ON : c->state == FAILED ? TCP_FAILED : c->they_finished ? TCP_ENDED : TCP_GOES_ON;
+}
+
+// The next functions are for programs that don't want to wait until all has arrived. RYGAN keeps what they send until then.
+
+int64_t tcp_add(struct connection *c, const uint8_t *data, size_t length) {
+    HOLD(network_lock);
+    if (c->state == FAILED || c->finish)
+        return -1;
+    if (c->state != OPEN)
+        return 0;
+    if (!c->block && !(c->block = memory_take(ROOM)))
+        return 0;
+    c->data = c->block;
+    const size_t done = c->confirmed - c->start;
+    if (done && ROOM - c->length < length) {
+        memmove(c->block, c->data + done, c->length - done);
+        c->start += done;
+        c->length -= done;
+    }
+    length = length < ROOM - c->length ? length : ROOM - c->length;
+    memcpy((uint8_t *)c->block + c->length, data, length);
+    c->length += length;
+    push(c);
+    return length;
+}
+
+int tcp_look(struct connection *c) {
+    HOLD(network_lock);
+    return (c->state == CALLING ? TCP_IS_CALLING : 0) | (c->state == FAILED ? TCP_HAS_FAILED : 0) | (c->was_refused ? TCP_WAS_REFUSED : 0)
+        | (c->count ? TCP_HAS_NEWS : 0) | (c->they_finished ? TCP_HAS_ENDED : 0)
+        | (c->state == OPEN && ROOM - c->length + (c->confirmed - c->start) >= ROOM / 4 ? TCP_HAS_ROOM : 0);
+}
+
+uint16_t tcp_port(const struct connection *c) {
+    return c->port;
+}
+
+void tcp_finish(struct connection *c) {
+    HOLD(network_lock);
+    if (c->state != OPEN || c->finish)
+        return;
+    c->finish = 1;
+    push(c);
+}
+
+// What they haven't got yet still goes to them.
+void tcp_leave(struct connection *c) {
+    if (tcp_look(c) & (TCP_IS_CALLING | TCP_HAS_FAILED | TCP_HAS_NEWS)) {
+        tcp_close(c);
+        return;
+    }
+    tcp_finish(c);
+    HOLD(network_lock);
+    c->reserved = c->stays = 0;
+    c->is_alone = 1;
+    c->news_at = ticks;
+    if (c->state == FAILED || (c->they_finished && c->confirmed - c->start == c->length + 1))
+        release(c);
 }
 
 void tcp_keep(struct connection *c) {

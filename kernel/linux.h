@@ -108,7 +108,6 @@ void node_touch(struct node *node, int is_written);
 void node_dirty(struct node *node, uint64_t number);  // someone wrote into this page
 int tree_make_room(void);             // forgets files that are on the disk, too. 0 if that didn't bring any memory
 int64_t tree_save(void);              // everything is on the disk afterwards
-uint64_t time_now(void);              // in billionths of a second since 1970
 void tree_space(uint64_t *all, uint64_t *left);  // in pages
 
 // proc.c: the folder /proc, where programs find out what's running.
@@ -156,6 +155,7 @@ int64_t start_from(struct program *p, int folder, struct node **node);  // where
 int64_t find_path(struct program *p, int folder, uint64_t path, int how, struct place *to);
 int64_t wait_step(struct program *p, uint64_t until);  // waits for a moment. Not 0 if that should end now
 struct handle *window_handle(void);
+int pipe_pair(struct handle **out, struct handle **in, int how);  // a new pipe, with what you read from and what you write to. Or 0
 
 // signals.c
 enum { SIGHUP = 1, SIGINT = 2, SIGQUIT = 3, SIGILL = 4, SIGTRAP = 5, SIGABRT = 6, SIGBUS = 7, SIGFPE = 8, SIGKILL = 9, SIGSEGV = 11,

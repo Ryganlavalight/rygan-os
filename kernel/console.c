@@ -340,6 +340,8 @@ void console_key(struct program *p, uint8_t key) {
         ['\b'] = "\x7f", [KEY_ALL] = "\x01", [KEY_COPY] = "\x03", [KEY_LINE] = "\x0c", [KEY_PASTE] = "\x16", [KEY_CUT] = "\x18",
         [KEY_UNDO] = "\x1a",
     };
+    static const char *const more_codes[] = { "\x1b[[A", "\x1b[[B", "\x1b[[C", "\x1b[[D", "", "", "\x1b[18~", "\x1b[19~", "\x1b[20~",
+        "\x1b[21~", "\x1b[23~", "\x1b[24~" };  // for F1 to F12, without F5 and F6
     const uint8_t *special = p->console.choices.special;
     const int wants_all = console_wants_all(p), kind = key & ~KEY_SHIFT, is_marked = key != kind;
     if (kind == KEY_PASTE && (is_marked || !wants_all)) {
@@ -358,8 +360,11 @@ void console_key(struct program *p, uint8_t key) {
         signal_group(p->group, signal, p);
         p->stop |= !p->process;       // it has only just started
     } else if (!wants_all) {
-        if (kind >= ' ' || kind == '\n' || kind == '\b')  // the arrows and the like have no use here
+        if (kind >= ' ' || kind == '\n' || kind == '\b' || kind == KEY_ESCAPE)  // which ends programs that are made for RYGAN. Arrows have no use
             program_add_key(p, is_marked && kind > ' ' ? kind & 31 : kind);
+    } else if (is_marked && kind > ' ' && kind <= ' ' + 12) {
+        for (const char *code = more_codes[kind - ' ' - 1]; *code; code++)
+            program_add_key(p, (uint8_t)*code);
     } else if (is_marked && kind > ' ') {
         if (kind >= 'A' && kind <= 'Z')    // with Alt
             program_add_key(p, KEY_ESCAPE);

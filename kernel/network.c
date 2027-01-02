@@ -8,12 +8,9 @@
 
 #define TYPE_IP      0x0800
 #define TYPE_ARP     0x0806
-#define ICMP         1            // the kinds of IP packets
-#define UDP_PACKET   17
 #define EVERYONE     0xffffffff
 #define DHCP_CLIENT  68           // ports
 #define DHCP_SERVER  67
-#define DNS          53
 #define DHCP_MAGIC   0x63825363
 #define NEIGHBOURS   16
 #define FORGET       (300 * TICKS_PER_SECOND)
@@ -141,6 +138,21 @@ static int send_udp(uint32_t to, uint16_t from_port, uint16_t to_port, size_t le
     return network_send(to, UDP_PACKET, UDP + length);
 }
 
+uint32_t network_address(void) {
+    return address;
+}
+
+uint32_t network_name_server(void) {
+    return name_server;
+}
+
+int network_tell(uint32_t to, int kind, uint16_t from_port, uint16_t to_port, const void *data, size_t length) {
+    HOLD(network_lock);
+    to = to == LOCAL && to_port == NAME_PORT ? name_server : to;
+    memcpy(network_out + (kind == UDP_PACKET ? UDP : 0), data, length);
+    return kind == UDP_PACKET ? send_udp(to, from_port, to_port, length) : network_send(to, kind, length);
+}
+
 static void receive_arp(const uint8_t *arp, size_t length) {
     if (length < 28 || get32(arp) != 0x00010800 || get16(arp + 4) != 0x0604 || !address || get32(arp + 24) != address)
         return;
@@ -257,8 +269,11 @@ static void receive_udp(uint32_t from, const uint8_t *udp, size_t length) {
     if (get16(udp) == DHCP_SERVER && get16(udp + 2) == DHCP_CLIENT)
         receive_dhcp(udp + UDP, length - UDP);
     for (struct question *q = questions; q < questions + QUESTIONS; q++)
-        if (from == name_server && get16(udp) == DNS && q->port && get16(udp + 2) == q->port)
+        if (from == name_server && get16(udp) == NAME_PORT && q->port && get16(udp + 2) == q->port)
             receive_dns(q, udp + UDP, length - UDP);
+    if (from == name_server && get16(udp) == NAME_PORT)
+        sockets_receive(UDP_PACKET, LOCAL, NAME_PORT, get16(udp + 2), udp + UDP, length - UDP);
+    sockets_receive(UDP_PACKET, from, get16(udp), get16(udp + 2), udp + UDP, length - UDP);
 }
 
 static void receive_icmp(uint32_t from, const uint8_t *icmp, size_t length) {
@@ -268,7 +283,7 @@ static void receive_icmp(uint32_t from, const uint8_t *icmp, size_t length) {
         memcpy(network_out, icmp, length);
         put32(network_out, 0);
         put16(network_out + 2, checksum(network_out, length, 0));
-        network_send(from, ICMP, length);
+        network_send(from, PING_PACKET, length);
     }
     if (icmp[0] == 0 && get16(icmp + 4) == ping_id)
         ping_answered = 1;
@@ -286,8 +301,10 @@ static void receive_ip(const uint8_t *ip, size_t length) {
         receive_udp(from, ip + header, all - header);
     if (!address || to != address)
         return;
-    if (ip[9] == ICMP)
+    if (ip[9] == PING_PACKET)
         receive_icmp(from, ip + header, all - header);
+    if (ip[9] == PING_PACKET)
+        sockets_receive(PING_PACKET, from, 0, 0, ip, all);
     if (ip[9] == TCP_PACKET)
         tcp_receive(from, ip + header, all - header);
 }
@@ -296,7 +313,7 @@ static void work(void) {
     static uint8_t packet[PACKET];
     for (;; job_sleep(1)) {
         HOLD(network_lock);
-        for (size_t length; (length = card_receive(packet));) {
+        for (size_t length; (length = card_receive(packet)); job_wake()) {
             if (length < ETHERNET)
                 continue;
             if (get16(packet + 12) == TYPE_ARP)
@@ -393,7 +410,7 @@ static const char *send_question(const struct question *q) {
     }
     *part = 0;
     put32(at, 0x00010001);
-    send_udp(name_server, q->port, DNS, at + 4 - dns);
+    send_udp(name_server, q->port, NAME_PORT, at + 4 - dns);
     return NULL;
 }
 
@@ -459,7 +476,7 @@ void network_ping(const char *name) {
             put16(network_out + 6, tries);
             put16(network_out + 2, checksum(network_out, 8, 0));
             start = ticks;
-            if (!network_send(to, ICMP, 8))
+            if (!network_send(to, PING_PACKET, 8))
                 start = 0;
         }
         for (uint64_t end = ticks + (start ? TICKS_PER_SECOND : 10); ticks < end && !ping_answered && !keyboard_escape;)

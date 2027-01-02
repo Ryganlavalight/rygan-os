@@ -48,6 +48,7 @@ void clock_print_calendar(const char *month, int year);  // the month is a name 
 void clock_set_zone(const char *name);  // prints them all if the name is empty
 const char *clock_zone(size_t number);  // the name of this time zone, or NULL after the last one
 uint64_t clock_now(void);        // how many seconds it is since 1970 in UTC, like Linux counts them
+uint64_t time_now(void);         // the same in billionths of a second
 int64_t clock_minutes(void);     // since the year 0, where you are
 uint64_t clock_of(int year, int month, int day);  // the same for the start of any day from then on
 #define CLOCK_SETTING 24
@@ -193,6 +194,7 @@ void job_let_go(char **lock);
 #define HOLD(lock) char *held __attribute__((cleanup(job_let_go))) = job_hold(&lock)  // up to the end of this { }
 
 // keyboard.c
+#define KEY_F(n) ((char)((' ' + (n)) | KEY_SHIFT))  // F1 to F12, but not F5 and F6. No other key gives these numbers
 enum { FOR_TERMINAL, FOR_DESKTOP };  // who a key is for
 extern volatile int keyboard_for;     // who gets those that are typed from now on
 void keyboard_code(uint8_t code);  // for one press or release, with interrupts off. This is a byte that an old keyboard sends then
@@ -259,6 +261,14 @@ void put16(uint8_t *at, uint16_t number);
 void put32(uint8_t *at, uint32_t number);
 uint16_t network_checksum(uint32_t other, int kind, const uint8_t *data, size_t length);  // 0 if it's right already
 int network_send(uint32_t to, int kind, size_t length);  // 0 if it isn't on its way, so write it again soon
+uint32_t network_address(void);  // RYGAN's own one, or 0
+uint32_t network_name_server(void);
+int network_tell(uint32_t to, int kind, uint16_t from_port, uint16_t to_port, const void *data, size_t length);  // sends a packet of
+                                 // one of these two kinds. Only UDP has ports. 0 is like for network_send()
+enum { PING_PACKET = 1, UDP_PACKET = 17 };
+void sockets_receive(int kind, uint32_t from, uint16_t from_port, uint16_t port, const uint8_t *data, size_t length);  // in sockets.c
+#define NAME_PORT 53
+#define LOCAL     0x7f000001     // the address of everyone's own PC. There, NAME_PORT leads to the name server
 void network_start(void);        // also prints whether there is a network card
 void network_print(void);
 void network_print_address(uint32_t number);
@@ -415,6 +425,13 @@ struct connection *tcp_call(uint32_t address, uint16_t port, const volatile int 
 int tcp_stopped(struct connection *c);  // whether *stop has turned 1 since then
 int tcp_write(struct connection *c, const uint8_t *data, size_t length);  // waits until it has arrived. 0 if it didn't
 enum { TCP_GOES_ON, TCP_ENDED, TCP_FAILED };
+enum { TCP_IS_CALLING = 1, TCP_HAS_FAILED = 2, TCP_WAS_REFUSED = 4, TCP_HAS_NEWS = 8, TCP_HAS_ENDED = 16, TCP_HAS_ROOM = 32 };
+int tcp_look(struct connection *c);  // all of these that are so
+int64_t tcp_add(struct connection *c, const uint8_t *data, size_t length);  // like tcp_write(), but without waiting: returns how much
+                                 // of it RYGAN has taken, or -1 if there is no connection any more
+uint16_t tcp_port(const struct connection *c);  // ours
+void tcp_finish(struct connection *c);  // we won't send any more
+void tcp_leave(struct connection *c);  // like tcp_close(), but after they got everything from tcp_add()
 int tcp_read(struct connection *c, uint8_t *to, size_t room, size_t *size);  // what's there already. Returns one of these
 void tcp_close(struct connection *c);
 void tcp_keep(struct connection *c);  // nobody has to say anything for a long time. As long as the other side is there, it stays

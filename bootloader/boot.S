@@ -1,8 +1,14 @@
 // The second part of our own bootloader. The first 512 bytes of the CD (cd.S) or of RYGAN's disk (disk.S) have loaded all of
-// it, together with RYGAN and its programs. Those 512 bytes may be from another version, so nothing in here uses them.
+// it, together with RYGAN's programs and as much of RYGAN as fits. Those 512 bytes may be from another version, so nothing in
+// here uses them. Here comes the rest of RYGAN: the BIOS can only write to the first MB of memory, so each sector goes from there
+// to a place far behind, and main.c puts the start of RYGAN in front of that.
 #define WIDTH  1280    // the screen, in dots
 #define HEIGHT 800
 #define TABLES 0x1000  // six page tables go here
+#define BUFFER 0x1000  // before that, the sectors that the BIOS reads go here
+#define MOST   1089    // so many sectors are here already, up to 0x90000
+#define HIGH   32      // in MB. Everything after that goes so far behind its place
+#define TRACK  18      // see cd.S
 #define STACK  0x1000  // from here down, for main.c. In a page with code in it, a PC without help for VMs would take seconds
 
     .section .start, "ax"
@@ -14,17 +20,64 @@ next:
     .long file_rygan - 0x7c00  // RYGAN starts so many bytes behind the start of this file. When it builds itself, it puts the
                                // new one there (compiler/build.c)
 1:  mov %di, chosen        // for main.c
+    mov %dl, drive         // the BIOS's number for the disk
     mov $0, %ax
     mov %ax, %es
-    mov $loaded, %si
-    call print
     mov $_end - 0x7e00 + 511, %eax
     shr $9, %eax           // so many sectors
-    mov chosen, %di
     test %di, %di
     jz 1f
+    mov (%di), %eax
+    add $MOST, %eax
+    mov %eax, sector       // the last one that's here already
     mov 4(%di), %eax       // a RYGAN that has built itself has another size, and disk.S knows it
-1:  shr %eax
+    dec %eax
+1:  mov %ax, sectors
+    mov $MOST, %bp
+
+// Gets one more sector, if there is one.
+more:
+    cmp sectors, %bp
+    jae complete
+    cmpw $0, chosen
+    jne 1f
+    lea 1(%bp), %ax        // the CD is like a floppy disk, where each track has two sides, see cd.S
+    mov $TRACK, %cl
+    div %cl
+    mov %ah, %cl
+    inc %cl
+    mov %al, %ch
+    shr $1, %ch
+    mov %al, %dh
+    and $1, %dh
+    mov drive, %dl
+    mov $BUFFER, %bx
+    mov $0x0201, %ax
+    jmp 2f
+1:  incl sector
+    mov drive, %dl
+    mov $question, %si
+    mov $0x42, %ah
+2:  int $0x13
+    jc failed
+    mov $move, %si         // the BIOS can also move memory beyond the first MB
+    mov $512 / 2, %cx
+    mov $0x87, %ah
+    int $0x15
+    jc failed
+    addl $512, move_to
+    inc %bp
+    jmp more
+failed:
+    mov $unreadable, %si
+    call print
+    jmp stop
+
+complete:
+    mov $loaded, %si
+    call print
+    movzwl sectors, %eax
+    shr %eax
     call print_number
 
     // The BIOS has a list of all the memory. Each call gets one piece of it: where it starts, its size and what it's for.
@@ -173,6 +226,8 @@ print_number:
 
 #include "print.S"
 
+unreadable:
+    .asciz "The disk or the CD can't be read.\r\n"
 loaded:
     .asciz "The rest of the bootloader, RYGAN and its programs are in memory now: "
 memory:
@@ -194,8 +249,26 @@ segments:
     .quad 0x00cf9a000000ffff  // number 16: the same for 32-bit code
     .quad 0x00209a0000000000  // number 24: 64-bit code, which has no such limits
 
-// The BIOS's answers.
+// What the BIOS has to know for each sector: where it is on the disk, and where it goes.
     .data
+drive:
+    .word 0
+sectors:
+    .word 0
+question:
+    .word 16, 1, BUFFER, 0  // the size of this, one sector, and where to put it
+sector:
+    .quad 0
+move:
+    .quad 0, 0
+    .word 0xffff, BUFFER, 0x9300, 0
+    .word 0xffff
+move_to:
+    .long 0x93090000        // 0x90000, and the 93 means that this is memory to write to
+    .byte 0, HIGH >> 4      // which starts so many times 16 MB later
+    .quad 0, 0
+
+// The BIOS's answers.
     .globl chosen, pieces, mode
 chosen:
     .word 0  // where disk.S has the entry of this version in its list, or 0 if this comes from the CD

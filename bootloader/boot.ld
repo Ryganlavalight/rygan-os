@@ -8,7 +8,7 @@ SECTIONS
     .rest : { *(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.* COMMON) }
     .files : { *(.files) }
     _end = .;
-    ASSERT(. <= 0x90000, "RYGAN and its programs don't fit in the memory that the BIOS can load them to")
+    ASSERT(. <= 0x7c00 + 1440K, "RYGAN and its programs don't fit on the floppy disk that the CD has for the BIOS")
 
     /DISCARD/ : { *(.eh_frame* .note* .comment) }
 }

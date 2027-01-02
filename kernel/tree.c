@@ -786,7 +786,7 @@ static const char *load_list(void) {
 
 // A new Linux folder.
 
-static int64_t add_text(const char *path, const char *text) {
+static int64_t add_text(const char *path, const char *text, uint32_t mode) {
     struct place place;
     struct node *node;
     int64_t problem = tree_find(tree_root, path, NEEDS_PARENT, &place);
@@ -794,7 +794,7 @@ static int64_t add_text(const char *path, const char *text) {
         problem = node_size(place.node, 0);
     node = place.node;
     if (!problem && !node) {
-        problem = node_make(&place, PLAIN_FILE | 0644, &node);
+        problem = node_make(&place, PLAIN_FILE | mode, &node);
         if (!problem)
             node->users--;
     }
@@ -905,13 +905,22 @@ static const char *make_new(void) {
         place_end(&place);
     }
     if (!worked)
-        worked = add_text("/etc/hostname", "rygan\n");
+        worked = add_text("/etc/hostname", "rygan\n", 0644);
+    if (!worked)
+        worked = add_text("/etc/resolv.conf", "nameserver 127.0.0.1\n", 0644);  // network_tell() knows where that is
     if (!worked)
         worked = add_text("/etc/motd", "This is Linux on RYGAN, with the programs of Alpine Linux. They only see\n"
                           "what's in the folder linux. To list your files, type ls. To close this\n"
-                          "window, type exit.\n\n");
+                          "window, type exit.\n\n", 0644);
     if (!worked)
-        worked = add_text("/etc/profile.d/motd.sh", "cat /etc/motd\n");
+        worked = add_text("/etc/profile.d/motd.sh", "cat /etc/motd\n", 0644);
+    if (!worked)  // it comes from Alpine's store the first time that someone needs it
+        worked = add_text("/usr/local/bin/ssh", "#!/bin/sh\n"
+                          "if [ ! -x /usr/bin/ssh ]; then\n"
+                          "    echo Getting ssh from Alpine Linux. That only happens once.\n"
+                          "    apk add --quiet openssh-client || exit 255\n"
+                          "fi\n"
+                          "exec /usr/bin/ssh \"$@\"\n", 0755);
     if (!worked)
         worked = tree_save();
     if (!worked)

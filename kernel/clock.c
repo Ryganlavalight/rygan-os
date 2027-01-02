@@ -123,13 +123,16 @@ static int minutes_ahead(const struct zone *zone, int64_t utc) {
     return zone->minutes + 60 * is_summer;
 }
 
+#define DAYS_TO_1970 719528  // from the year 0
+
 static int64_t utc_now(void) {
     uint32_t seconds, day = clock_date(&seconds);
     return (int64_t)day * A_DAY + seconds / 60;
 }
 
+// From the clock that programs see. It can be a part of a second behind, and a program that starts at noon shouldn't see 11:59.
 int64_t clock_minutes(void) {
-    const int64_t utc = utc_now();
+    const int64_t utc = (int64_t)DAYS_TO_1970 * A_DAY + time_now() / 60000000000;
     return utc + (here ? minutes_ahead(here, utc) : 0);
 }
 
@@ -145,8 +148,6 @@ static const char *write_time(char text[9], struct moment m) {
     text[6] = m.hour < 12 ? 'A' : 'P';
     return digits(text + 2, (m.hour + 11) % 12 + 1, 10);
 }
-
-#define DAYS_TO_1970 719528  // from the year 0
 
 uint64_t clock_now(void) {
     uint32_t seconds, days = clock_date(&seconds);
@@ -270,21 +271,30 @@ void clock_set_zone(const char *name) {
 }
 
 // The browser gets TZ=America/Chicago, because it knows all places with their summer time, or TZ=-05:45. All others get what the
-// C library understands, like TZ=RYGAN+05:45, and that counts how far UTC is ahead, not how far you are.
+// C library understands, like TZ=<-05:45>+05:45, where the first part is only a name, and that counts how far UTC is ahead, not how far you are.
 void clock_setting(char text[CLOCK_SETTING], int is_browser) {
     const int ahead = here ? minutes_ahead(here, utc_now()) : 0, minutes = ahead < 0 ? -ahead : ahead;
     const char *official = here ? here->official : "UTC";
-    memcpy(text, "TZ=RYGAN", 8);
-    text += is_browser ? 3 : 8;
+    memcpy(text, "TZ=", 4);
+    text += 3;
     if (is_browser && *official) {
         memcpy(text, official, strlen(official) + 1);
         return;
     }
-    memcpy(text, (is_browser ? ahead < 0 : ahead > 0) ? "-00:00" : "+00:00", 7);
-    text[1] += minutes / 600;
-    text[2] += minutes / 60 % 10;
-    text[4] += minutes % 60 / 10;
-    text[5] += minutes % 10;
+    char hours[] = "<+00:00>+00:00";
+    hours[1] = ahead < 0 ? '-' : '+';
+    hours[8] = ahead > 0 ? '-' : '+';
+    for (int i = 2; i < 10; i += 7) {
+        hours[i] += minutes / 600;
+        hours[i + 1] += minutes / 60 % 10;
+        hours[i + 3] += minutes % 60 / 10;
+        hours[i + 4] += minutes % 10;
+    }
+    hours[7] = is_browser ? 0 : '>';
+    if (is_browser)
+        memcpy(text, hours + 1, 7);
+    else
+        memcpy(text, here ? hours : "UTC0", here ? sizeof hours : 5);
 }
 
 void clock_print_calendar(const char *month_name, int year) {

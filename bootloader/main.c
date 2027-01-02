@@ -2,6 +2,8 @@
 #include "load.h"
 
 #define PLACE MB  // RYGAN goes here. What comes before is ours
+#define HIGH  (32 * MB)  // boot.S has put everything after this address so far behind its place
+#define AFTER 0x90000ul
 
 FILE(rygan, "rygan")  // the last one, because the ones that RYGAN builds are bigger
 
@@ -24,7 +26,9 @@ static struct limine_memmap_entry room[51] = { 0 };  // boot.S keeps up to 50 pi
 static struct limine_memmap_entry *room_for_list[51] = { 0 };
 
 _Noreturn void main64(void) {
-    const char *rygan = FIND(file_rygan);
+    for (char *at = FIND(file_rygan); at < (char *)AFTER; at++)
+        at[HIGH] = *at;
+    const char *rygan = FIND(file_rygan) + HIGH;
     place = PLACE;
     regions = room;
     region_list = room_for_list;

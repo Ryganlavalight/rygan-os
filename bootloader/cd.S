@@ -1,6 +1,7 @@
 // The first 512 bytes of RYGAN's CD. When a PC with a classic BIOS starts from a disk, the BIOS loads only that much of it, to
 // address 0x7c00, and runs it in the 16-bit mode from 1981. These load the rest of our bootloader, together with RYGAN.
 #define TRACK 18  // how many sectors of 512 bytes a track of a floppy disk has on each side
+#define MOST  1089  // as many sectors fit in the memory that the BIOS can write to, up to 0x90000. It's also in boot.S
 
     .section .start, "ax"
     .code16
@@ -23,6 +24,10 @@ _start:
     mov $0, %bx
     mov $_end - 0x7e00 + 511, %ebp
     shr $9, %ebp           // so many sectors
+    cmp $MOST, %bp
+    jbe 1f
+    mov $MOST, %bp         // boot.S gets the rest
+1:
     mov $2, %cx            // on the first track, from sector 2 on. The BIOS counts them from 1
     mov $0, %dh            // on the first side of the disk. Its number is in dl, where the BIOS left it
 1:  mov $0x0201, %ax       // read one sector

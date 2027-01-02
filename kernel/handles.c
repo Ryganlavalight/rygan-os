@@ -269,22 +269,31 @@ static void join_pipe(struct handle *h) {
     job_wake();
 }
 
-static int64_t make_pipe(struct program *p, uint64_t to, int how) {
+int pipe_pair(struct handle **out, struct handle **in, int how) {
     struct node *node = node_new(PIPE | 0600, 1);
     struct handle *ends[2] = { handle_new(&pipe_kind, how), handle_new(&pipe_kind, O_WRITE | how) };
     if (!node || !ends[0] || !ends[1] || !pipe_of(node)) {
         node_drop(node);
         for (int i = 0; i < 2; i++)
             memory_give_back_small(ends[i]);
-        return ENOMEM;
+        return 0;
     }
-    int numbers[2] = { 0 };
-    int64_t problem = 0;
     node->users = 2;
     for (int i = 0; i < 2; i++) {
         ends[i]->node = node;
         join_pipe(ends[i]);
     }
+    *out = ends[0];
+    *in = ends[1];
+    return 1;
+}
+
+static int64_t make_pipe(struct program *p, uint64_t to, int how) {
+    struct handle *ends[2];
+    if (!pipe_pair(&ends[0], &ends[1], how))
+        return ENOMEM;
+    int numbers[2] = { 0 };
+    int64_t problem = 0;
     for (int i = 0; i < 2; i++) {
         const int64_t number = handle_add(p, ends[i], 0, how & O_CLOSES);
         numbers[i] = number;

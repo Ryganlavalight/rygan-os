@@ -3,6 +3,7 @@
 // fills in the list of versions.
 #define SIZE    4    // these are counted from the start of an entry in the list: how many sectors it has,
 #define NAME    8    // its name,
+#define MOST    1089 // as many sectors of it fit in the memory that the BIOS can write to, up to 0x90000. It's also in boot.S
 #define ENTRY   24   // and where the next one starts. The first thing in an entry is where the version is on the disk
 
     .section .start, "ax"
@@ -49,12 +50,15 @@ _start:
     je load
     mov $versions + ENTRY, %di  // boot.S wants to know this, too
 
-    // Each version starts with 512 bytes like these. We load the rest of it, sector by sector, to the place right behind us.
+    // Each version starts with 512 bytes like these. We load what comes after that, sector by sector, to the place right behind us.
 load:
     mov (%di), %eax
     mov %eax, sector
     mov SIZE(%di), %cx
     dec %cx
+    cmp $MOST, %cx
+    jbe 1f
+    mov $MOST, %cx         // boot.S gets the rest
 1:  incl sector
     mov $question, %si
     mov $0x42, %ah         // read what the question asks for. The disk's number is in dl, where the BIOS left it
