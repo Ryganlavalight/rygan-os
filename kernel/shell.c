@@ -445,6 +445,8 @@ static void keys(void) {
           "Alt+0               opens Settings\n"
           "Alt+6 to Alt+9      brings a program to the front\n"
           "Alt+X               closes the window\n"
+          "Alt+left or right   lets the window fill half of the screen, and Alt+up all of it\n"
+          "Alt+down            puts it back to where it was\n"
           "\nIn the editor:\n"
           "Ctrl+X, Ctrl+Z      cuts what you selected, and takes the last change back\n"
           "F5                  runs C code or builds RYGAN, or shows where a mistake is\n"

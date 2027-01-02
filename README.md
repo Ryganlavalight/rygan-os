@@ -112,10 +112,14 @@ These keys work everywhere:
 | Alt+0 | Open **Settings** |
 | Alt+6 to Alt+9 | Bring a program to the front |
 | Alt+X | Close the window |
+| Alt+Left, Alt+Right | Let the window fill the left or the right half of the screen |
+| Alt+Up, Alt+Down | Let it fill the whole screen, or put it back to where it was |
 
 In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all shortcuts. Alt+Tab, Alt+F4 and Ctrl+W are missing because your own PC keeps those for itself.
 
 ## Make it yours
+
+![RYGAN's desktop with someone's own picture, and icons in new places](screenshots/desktop.png)
 
 **Settings** changes how RYGAN looks, and its clock. Click on what you want, or use Tab, the arrow keys and Enter. RYGAN remembers all of it.
 
@@ -123,6 +127,11 @@ In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all
 - The picture fills the screen, and what doesn't fit is cut off at the edges. RYGAN keeps a copy in the size of your screen, in the file `settings/background`. So you can delete the picture, and the background stays. **RYGAN's name** brings back the usual one.
 - **Colors:** one is for the desktop, with RYGAN's name and the icons. The other one is for the window at the front, the taskbar and the menu.
 - **Time zone:** click on the line with your time. `timezone` in the terminal does the same, and also takes what isn't in the list, like `timezone +5:45`.
+
+- **Windows of any size:** drag a window by one of its edges or corners. The pointer shows two arrows there. That works for the terminal, **Files**, the editor, the browser and programs that print text. **Settings**, the system monitor and games keep their size.
+- **Two windows side by side:** drag a window by its bar to the left or right edge of the screen, and it fills that half. At the top edge, it fills the whole screen, like with **[ ]**. Drag it away from there, and it's as big as before.
+- **Icons:** drag them to where you want them. They stay there, also after a restart, and a new program takes the first free place. If you drop one on another one, the two swap. To get the usual order back, delete the file `settings/icons` and restart.
+- Any key or click skips what RYGAN shows when it starts.
 
 A picture can be broken on purpose, to get at the computer that opens it. So the browser's program reads it, without a window and walled off from everything else, and the kernel only gets the finished dots.
 

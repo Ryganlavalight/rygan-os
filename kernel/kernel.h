@@ -77,6 +77,8 @@ void desktop_colors(const struct look *look, uint32_t window);  // that one is f
 void desktop_background(uint32_t *dots);  // a picture as big as the screen, in a block of memory that belongs to the desktop from
                                  // then on. NULL is RYGAN's name
 
+void desktop_ready(void);        // the colors and the background are there, so RYGAN can show how it starts
+
 // disk.c
 extern uint32_t disk_sectors;    // how many there are
 int disk_start(void);            // 0 if there is no hard disk
@@ -171,6 +173,13 @@ _Noreturn void program_end(const char *problem);           // makes program_ente
 uint64_t interrupts_swap_stack(uint64_t stack);  // sets where the processor goes when it interrupts a program
 void set_register(uint32_t number, uint64_t value);  // one of the processor's special ones
 
+// intro.c
+int intro_show(uint32_t *canvas, const uint32_t *desktop, const struct look *look, int age);  // what belongs on the screen so many ticks
+                                 // after the start. Both pictures are as big as the screen, and the first one is empty before the first
+                                 // call. Returns 0 if it's over
+int intro_is_name(uint32_t column, uint32_t row, uint32_t rows);  // whether this dot of the wallpaper is a part of RYGAN's name. There
+                                 // are so many rows
+
 // jobs.c
 int job_start(void (*work)(void), struct program *program);  // work() runs next to the other jobs from now on, and must never
                                  // return. 0 if there isn't enough memory
@@ -189,6 +198,7 @@ extern volatile int keyboard_for;     // who gets those that are typed from now 
 void keyboard_code(uint8_t code);  // for one press or release, with interrupts off. This is a byte that an old keyboard sends then
 char keyboard_read(int whose);   // the next character or arrow key, or 0 if there is none
 void keyboard_type(const char *text);  // as if someone typed this in the terminal
+extern volatile int keyboard_used;    // 1 after the first key
 extern volatile int keyboard_escape;  // 1 after someone pressed Esc in the terminal
 
 // line.c
@@ -321,8 +331,10 @@ struct text {                    // something to write on: the whole screen, or 
     size_t back;                 // how many rows someone has scrolled back
     volatile int changed;        // for the desktop: 1 if there is something new, or 2 if that's only a part of a picture,
     size_t first, end;           // from this row of pixels up to the one before that
+    char *goes_on;               // for each row, 1 if its line goes on in the next one. Only the terminal knows that, others have NULL
     char part[4];                // the first bytes of a character, until print_to() has the rest
     size_t parts;
+    char lock;                   // whoever draws on it or gives it another size holds this
 };
 extern struct text *terminal;    // where print() writes. That's the whole screen until the desktop starts
 int screen_start(void);          // 0 if there is no usable screen
@@ -345,6 +357,8 @@ void text_cursor(struct text *text, int shows);
 void text_copy(struct text *text, size_t from_column, size_t from_row, size_t column, size_t row, size_t columns, size_t rows);  // a part
                                  // of it to another place. The two may overlap
 void text_wipe(struct text *text, size_t column, size_t row, size_t columns, size_t rows, uint32_t color);
+void text_resize(struct text *text, struct text *new, size_t most);  // writes what's in the first one into the other one, which is
+                                 // empty and has another size, and memory for so many rows. Only for windows, by who holds the lock
 int text_whole(struct text *text, char *c);  // 0 if this is only the first part of a character. After the last one, *c is how it looks
 void print(const char *string);  // these also write to the log
 void print_to(struct text *text, char c);  // also to the log, like the others

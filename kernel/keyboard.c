@@ -28,9 +28,10 @@ static const char two_byte_keys[] = {
 // Filled by the interrupt, emptied by keyboard_read(). One queue is for the terminal, the other for the rest of the desktop.
 static volatile char keys[2][128];  // a command with the longest name for a file fits in there
 static volatile uint8_t added[2], taken[2];
-volatile int keyboard_for, keyboard_escape;
+volatile int keyboard_for, keyboard_escape, keyboard_used;
 
 static void add(int to, char key) {
+    keyboard_used = 1;
     if (to == FOR_TERMINAL && terminal->back)
         text_scroll(terminal, -(int)terminal->back);  // back to where you type
     if ((uint8_t)(added[to] - taken[to]) < sizeof keys[to])  // if nobody has read the keys for a while, new ones get lost
@@ -52,6 +53,10 @@ void keyboard_code(uint8_t code) {
             alt = !released;
         if (released || !key)
             return;
+        if (alt && key >= KEY_UP && key <= KEY_RIGHT) {
+            add(FOR_DESKTOP, "^_<>"[key - KEY_UP] | KEY_SHIFT);  // for the window at the front
+            return;
+        }
         if (keyboard_for == FOR_DESKTOP)
             add(FOR_DESKTOP, shift && key != '\n' && key != '/' && key != KEY_DELETE ? key | KEY_SHIFT : key);
         else if (key == KEY_PAGE_UP || key == KEY_PAGE_DOWN)

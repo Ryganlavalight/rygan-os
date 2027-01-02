@@ -13,7 +13,7 @@ picture() {
 # the end, the terminal's window is dragged away and back, and then closed.
 {
     saw 1 "^Memory: 5[01][0-9] MB, [45][0-9][0-9] MB free. Self-test passed.$" && saw 1 "^Disk: 8 MB, 2 files.$" &&
-        saw 1 "^Type help" && sleep 1 && picture 1 && click 48 30 && picture 0 && click 48 30 && picture 2 &&
+        saw 1 "^Type help" && sleep 3 && picture 1 && click 48 30 && picture 0 && click 48 30 && picture 2 &&
         enter h e l p spc a l l && saw 1 "^shutdown  turns the PC or the VM off$" &&
         enter m x m left backspace e && saw 2 "MB free" &&
         enter up && saw 3 "MB free" &&
@@ -63,7 +63,7 @@ known() {
 # purpose, put their new numbers here. In 0, one click has marked an icon, and a second one opened the terminal in 2. 3 and 4
 # show the system monitor while a command kept the processor busy. The window is at one place in 5 and 7, and at another
 # one in 6.
-if ! known 1 1787316126 || ! known 8 2536313635 || same 0 1 || same 0 2 || same 1 2 || same 3 4 || same 5 6 || ! same 5 7; then
+if ! known 1 1710347356 || ! known 8 1058678222 || same 0 1 || same 0 2 || same 1 2 || same 3 4 || same 5 6 || ! same 5 7; then
     echo "FAILED. The desktop doesn't look right."
     exit 1
 fi
