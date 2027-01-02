@@ -62,7 +62,7 @@ try() {
             saw 1 "^It's .*[AP]M on [A-Z][a-z]*, [A-Z][a-z]* [0-9]*, 20[0-9][0-9].$" && line "read settings/timezone" && saw 1 "^central$" &&
             line "delete b.png" && saw 1 "^Deleted.$" && line "reboot" && saw 2 "^Type help" && sleep 1 && press alt-0 && shows 0000ff ffffff c79ae8 5599ff &&
             cp "$log.screen" "$log.again" && settings 20 1 && filer 1 6 && filer 1 6 && shows 0000ff 00ff00 c79ae8 5599ff &&
-            press tab ret && shows - - c79ae8 5599ff && press down ret down left left ret && shows - - aaaaaa 44cc44 &&
+            press tab ret && shows - - c79ae8 5599ff && press down ret down right right right right right ret && shows - - aaaaaa 44cc44 &&
             app 1 && line "files settings" && saw 1 "bytes  colors$" && line "shutdown" && sleep 3
         echo quit 2> /dev/null
     } | vm -nic user,model=e1000

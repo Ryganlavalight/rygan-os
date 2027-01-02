@@ -2,7 +2,7 @@
 
 Our own operating system, built from scratch in C. What comes next is in [RYGAN OS plan 2.0](https://claude.ai/artifact/MQpmmAwdt7rsURfH6325MA), and [the first plan](https://claude.ai/artifact/6AiQooqmu3984DK7nTtYvL) tells how RYGAN got to 4.0.
 
-**Where we are:** RYGAN 4.2. It runs in a VM, and also [on a real PC](#start-it-on-a-real-pc), from a USB stick. It starts with its own bootloaders, and shows its desktop. It builds all of itself, so you can [change RYGAN on RYGAN](#change-rygan-on-rygan), and then it [makes its own CD](#make-your-own-cd). It [gets its next version](#get-the-next-version) over the internet. It has a web browser of its own that shows websites the way they're meant to look, runs their JavaScript and logs in to them, also to your server's GUI, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. The icons on the desktop open the terminal, your files, the editor, the browser, the system monitor and your programs with a double-click. **Apps**, at the bottom left, has all of them, too. Drag a window by its bar, and close it with **[X]**.
+**Where we are:** RYGAN 4.2. It runs in a VM, and also [on a real PC](#start-it-on-a-real-pc), from a USB stick. It starts with its own bootloaders, and shows its desktop. It builds all of itself, so you can [change RYGAN on RYGAN](#change-rygan-on-rygan), and then it [makes its own CD](#make-your-own-cd). It [gets its next version](#get-the-next-version) over the internet. It has a web browser of its own that shows websites the way they're meant to look, runs their JavaScript and logs in to them, also to your server's GUI, downloads files, installs programs from its store, runs several of them at once and has a website. Its editor turns C code into programs with one key, so you can write your own apps right on RYGAN, or paste them from your PC. The icons on the desktop open the terminal, your files, the editor, the browser, the system monitor, the [settings](#make-it-yours) and your programs with a double-click. **Apps**, at the bottom left, has all of them, too. Drag a window by its bar, and close it with **[X]**.
 
 ## Set up the PC (once)
 
@@ -109,10 +109,22 @@ These keys work everywhere:
 | Ctrl+A | Select everything |
 | Ctrl+C, Ctrl+V | Copy what's selected, and paste it |
 | Alt+1 to Alt+5 | Open an app from the menu, or bring it to the front |
+| Alt+0 | Open **Settings** |
 | Alt+6 to Alt+9 | Bring a program to the front |
 | Alt+X | Close the window |
 
 In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all shortcuts. Alt+Tab, Alt+F4 and Ctrl+W are missing because your own PC keeps those for itself.
+
+## Make it yours
+
+**Settings** changes how RYGAN looks, and its clock. Click on what you want, or use Tab, the arrow keys and Enter. RYGAN remembers all of it.
+
+- **Your own picture as the background:** get a picture onto RYGAN first, [from your PC](#send-code-and-files-from-your-pc) or with the browser. Then click on **Your own picture...**, and click twice on it in the list. It can be a JPEG, PNG, GIF or WebP file. iPhones often take photos as HEIC, and RYGAN can't read those, so turn them into JPEG before.
+- The picture fills the screen, and what doesn't fit is cut off at the edges. RYGAN keeps a copy in the size of your screen, in the file `settings/background`. So you can delete the picture, and the background stays. **RYGAN's name** brings back the usual one.
+- **Colors:** one is for the desktop, with RYGAN's name and the icons. The other one is for the window at the front, the taskbar and the menu.
+- **Time zone:** click on the line with your time. `timezone` in the terminal does the same, and also takes what isn't in the list, like `timezone +5:45`.
+
+A picture can be broken on purpose, to get at the computer that opens it. So the browser's program reads it, without a window and walled off from everything else, and the kernel only gets the finished dots.
 
 ## Use your files
 
