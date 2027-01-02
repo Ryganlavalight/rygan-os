@@ -39,8 +39,9 @@ static void add(int to, char key) {
 }
 
 // Games want to know which keys are down. Those that send two bytes are 128 places behind the others. If a key goes down and up again
-// before anyone asks, that still counts once.
-static volatile uint8_t held[256], was_held[256];
+// before anyone asks, that still counts once, for a fifth of a second. What was typed somewhere else before that doesn't.
+static volatile uint8_t held[256];
+static volatile uint64_t was_held[256];  // since when, counted from 1, or 0
 
 int keyboard_held(uint8_t key) {
     static const uint8_t others[][2] = {
@@ -54,7 +55,7 @@ int keyboard_held(uint8_t key) {
         for (size_t i = 0; i < sizeof others / sizeof *others; i++)
             fits |= others[i][0] == key && others[i][1] == code;
         if (fits) {
-            is_held |= held[code] | was_held[code];
+            is_held |= held[code] || (was_held[code] && ticks + 1 - was_held[code] < TICKS_PER_SECOND / 5);
             was_held[code] = 0;
         }
     }
@@ -69,7 +70,8 @@ void keyboard_code(uint8_t code) {
     if (two_byte)
         return;
     held[code | (second ? 0x80 : 0)] = !released;
-    was_held[code | (second ? 0x80 : 0)] |= !released;
+    if (!released)
+        was_held[code | (second ? 0x80 : 0)] = ticks + 1;
     if (second) {
         char key = code < sizeof two_byte_keys ? two_byte_keys[code] : 0;
         if (code == CONTROL)

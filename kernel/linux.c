@@ -5,7 +5,8 @@
 // shortcut: no folders, no threads, no programs that start others, add what's missing when a program needs it
 #include "program.h"
 
-#define STACK_SIZE   (1 << 20)
+#define STACK_SIZE    (1 << 20)
+#define SAVES         "saves/"
 #define BROWSER_STACK (8 << 20)  // scripts of websites call each other very deeply
 #define EIO          -5             // these are Linux's numbers for what can go wrong
 #define EBADF        -9
@@ -127,10 +128,12 @@ static int copy_name(struct program *p, char to[NAME_ROOM], uint64_t from) {
 }
 
 // Whether you typed this file's name: behind the program's own, or as the last thing in its window. That may also be a new end
-// for a name that it knows already.
+// for a name that it knows already. Each program also has a folder of its own, like saves/doom/, for what it wants to keep.
 static int may_use(struct program *p, const char *name) {
     if (p->is_browser)  // what you type there are addresses, and web pages can be nasty
         return 0;
+    if (starts(name, SAVES) && starts(name + sizeof SAVES - 1, p->name) && name[sizeof SAVES - 1 + strlen(p->name)] == '/')
+        return 1;
     const char *typed = p->console.entered;
     const size_t length = strlen(name), cut = p->console.entered_cut;
     int is_known = length && ends_with(typed, name);
