@@ -331,7 +331,7 @@ static void build_kernel(const char *result) {
 #define FLAT OURS "-nostdlib -fno-asynchronous-unwind-tables -Wl,-oformat=binary -Wl,-section-alignment=10 -Wl,-z,noexecstack "
 
 static void check_size(const struct thing *start) {
-    if (start->size > 0x90000 - 0x7c00)  // see boot.ld
+    if (start->size > 1440 << 10)  // see boot.ld
         fail("This RYGAN is too big for the bootloader.", "");
 }
 

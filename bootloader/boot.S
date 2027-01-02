@@ -3,6 +3,8 @@
 #define WIDTH  1280    // the screen, in dots
 #define HEIGHT 800
 #define TABLES 0x1000  // six page tables go here
+#include "low.h"
+#define BUFFER 0x1000  // for one sector, before the page tables go there
 #define STACK  0x1000  // from here down, for main.c. In a page with code in it, a PC without help for VMs would take seconds
 
     .section .start, "ax"
@@ -14,6 +16,7 @@ next:
     .long file_rygan - 0x7c00  // RYGAN starts so many bytes behind the start of this file. When it builds itself, it puts the
                                // new one there (compiler/build.c)
 1:  mov %di, chosen        // for main.c
+    mov %dl, drive
     mov $0, %ax
     mov %ax, %es
     mov $loaded, %si
@@ -24,8 +27,47 @@ next:
     test %di, %di
     jz 1f
     mov 4(%di), %eax       // a RYGAN that has built itself has another size, and disk.S knows it
-1:  shr %eax
+    dec %eax
+1:  mov %eax, sectors
+    shr %eax
     call print_number
+
+    // What didn't fit in the first 640 KB comes here sector by sector, and the BIOS copies it to where it can't load it itself.
+load:
+    mov sector, %eax
+    cmp sectors, %eax
+    jae loaded_all
+    inc %eax               // the first 512 bytes count, too
+    mov chosen, %di
+    test %di, %di
+    jz 1f
+    add (%di), %eax
+    mov %eax, place
+    mov $question, %si
+    mov $0x42, %ah
+    jmp 2f
+1:  xor %edx, %edx         // on a floppy disk, it has a track, a side and a number there from 1 on
+    mov $TRACK, %ecx
+    div %ecx
+    mov %dl, %cl
+    inc %cl
+    shr %ax
+    setc %dh
+    mov %al, %ch
+    mov $BUFFER, %bx
+    mov $0x0201, %ax
+2:  mov drive, %dl
+    int $0x13
+    jc failed
+    mov $copy, %si
+    mov $512 / 2, %cx
+    mov $0x87, %ah
+    int $0x15
+    jc failed
+    incl sector
+    addl $512, copy_to
+    jmp load
+loaded_all:
 
     // The BIOS has a list of all the memory. Each call gets one piece of it: where it starts, its size and what it's for.
     // We keep the ones that are free to use, for main.c.
@@ -153,6 +195,10 @@ climb:
 1:  call main64
 
     .code16
+failed:
+    mov $unreadable, %si
+    call print
+    jmp stop
 no_picture:
     mov $no_mode, %si
     call print
@@ -181,6 +227,8 @@ enough:
     .asciz " MB of memory.\r\n"
 wait:
     .asciz "RYGAN starts in 3 seconds, or when you press a key.\r\n"
+unreadable:
+    .asciz " KB.\r\nThe rest of them can't be read.\r\n"
 no_mode:
     .asciz "The graphics card can't show 1280 x 800 dots.\r\n"
 
@@ -196,9 +244,30 @@ segments:
 
 // The BIOS's answers.
     .data
-    .globl chosen, pieces, mode
+    .globl chosen, sectors, pieces, mode
 chosen:
     .word 0  // where disk.S has the entry of this version in its list, or 0 if this comes from the CD
+drive:
+    .byte 0
+    .balign 4
+sectors:
+    .long 0  // how many there are behind the first 512 bytes,
+sector:
+    .long LOW  // and the next one that isn't loaded yet
+question:
+    .word 16, 1, BUFFER, 0  // its own size, how many sectors, and where the BIOS puts them
+place:
+    .quad 0
+    // The BIOS copies from one segment of the memory to another. It fills in the other four itself.
+    .balign 8
+copy:
+    .quad 0, 0
+    .quad 0x0000930000000000 + (BUFFER << 16) + 0xffff
+    .word 0xffff
+copy_to:
+    .long 0x93000000 + LOW_END
+    .byte 0, HIGH >> 24
+    .quad 0, 0
 pieces:
     .skip 20 * 50  // of memory. Proxmox's BIOS has 2 or 3 that are free to use
 pieces_end:
