@@ -177,6 +177,11 @@ build/programs/js: Makefile $(QUICKJS) programs/js.c
 	musl-gcc -static -no-pie -O2 -s -D_GNU_SOURCE '-DCONFIG_VERSION="$(QUICKJS_VERSION)"' -isystem build/quickjs -o $@ \
 		programs/js.c $(patsubst %,build/quickjs/%.c,quickjs quickjs-libc libregexp libunicode cutils dtoa) -lm
 
+# This one is ours, but it needs files, so it has the C library.
+build/programs/guestbook: Makefile programs/guestbook.c
+	mkdir -p build/programs
+	musl-gcc -static -no-pie -O2 -s -Wall -Wextra -o $@ programs/guestbook.c
+
 $(STB):
 	mkdir -p build
 	curl -fL -o $@ https://raw.githubusercontent.com/nothings/stb/21866938dc8288aec83f31bb02e655a0d3847cd7/stb_image.h

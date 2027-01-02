@@ -25,6 +25,11 @@ struct connection;               // see tcp.c below
 struct program;                  // see program.h
 struct secure;                   // see secure.c below
 
+// background.c
+void background_start(void);     // from now on, programs start at the times in the list
+void background_run(const char *line);  // starts this one right now, without a window
+void background_schedule(const char *when, const char *line);  // puts it into the list. Without a time, it shows the list
+
 // calc.c
 void calc_print(const char *question);  // the answer to something like 3 * (4 + 5.5)
 
@@ -43,6 +48,7 @@ void clock_print_calendar(const char *month, int year);  // the month is a name 
 void clock_set_zone(const char *name);  // prints them all if the name is empty
 const char *clock_zone(size_t number);  // the name of this time zone, or NULL after the last one
 uint64_t clock_now(void);        // how many seconds it is since 1970 in UTC, like Linux counts them
+int64_t clock_minutes(void);     // since the year 0, where you are
 uint64_t clock_of(int year, int month, int day);  // the same for the start of any day from then on
 #define CLOCK_SETTING 24
 void clock_setting(char text[CLOCK_SETTING], int is_browser);  // the time zone, for standard programs
@@ -64,6 +70,8 @@ const char *desktop_start(void); // from now on print() writes in a window. Retu
 // desktop, that's the terminal. If `fills` is 1, the window fills the screen until someone wants it to be this small.
 struct text *desktop_open(int number, const char *name, size_t columns, size_t rows, int fills);
 void desktop_size(int number, size_t columns, size_t rows);  // gives the window of the current job's program another size
+#define DESKTOP_TEXT(rows) ((rows) * 81)
+size_t desktop_text(char *to, size_t rows);  // what the terminal's last rows say, with room for that many. Returns how long it is
 void desktop_edit(void);         // brings the editor to the front
 void desktop_terminal(void);     // or the terminal
 void desktop_files(void);        // or the Files app
@@ -183,9 +191,18 @@ extern volatile int keyboard_escape;  // 1 after someone pressed Esc in the term
 
 // line.c
 void line_start(void);           // finds out what you typed the last time
+int line_secret(const char *question, char *to, size_t room);  // lets you type a password. 0 if you pressed Esc
 char *line_read(void);           // lets you type a line and change it, until you press Enter
 void line_print_history(void);
 void line_suggest(const char *word);  // for shell_suggest(): this may be the whole word
+
+// lists.c
+#define LIST_ROOM (9 * SECTOR)
+const char *list_load(const char *file, char text[LIST_ROOM]);  // these return what went wrong, or NULL. An empty list is fine
+const char *list_add(const char *file, const char *first, const char *rest);  // one more line, made of these two
+const char *list_remove(const char *file, int number);  // the first one is 1
+int list_next(const char **at, char line[LINE_SIZE]);  // the next line in that text. 0 after the last one
+void list_print(const char *file, const char *if_empty);
 
 // main.c
 extern uint8_t stack[];          // the kernel's. Nothing is in its first page, and a full stack crashes RYGAN there
@@ -268,6 +285,9 @@ const char *program_save(const char *file, const char *data, size_t size);  // l
 #define PROGRAMS 4               // how many can run at the same time
 int program_run(const char *name, const char *typed);  // starts it, in a window of its own. Returns 0 if there is none, and -1
                                  // if that didn't work and it printed why
+int program_is_there(const char *line);  // whether it starts with the name of a program on the disk
+#define NO_PROGRAM "There is no program with that name. Type files to see them all.\n"
+void programs_end(void);         // stops those without a window, and waits until their files are on the disk
 void programs_print(void);       // those that are running
 void program_stop(const char *name);
 int program_close_all(const char *name);  // with this name. Returns how many there were
@@ -444,6 +464,20 @@ const char *line_in(const char *header, const char *name);  // the value of this
 void web_answer(struct connection *c, const char *request, const char *status, const char *type, uint8_t *block, size_t size);
 void web_answer_text(struct connection *c, const char *request, const char *status, const char *type, const char *text);
 void web_answer_file(struct connection *c, const char *request, const char *type, const char *name);
+
+uint64_t web_number(const char *request, const char *name);  // the same for one with a number in it, or 0
+char *web_body(struct connection *c, size_t size, uint64_t end);  // what comes after the header, with a 0 behind it. It has to be given
+                                 // back. NULL if it isn't here by this tick, or if there isn't enough memory for it
+
+// pages.c
+void pages_start(void);
+int pages_find(const char *name, char line[LINE_SIZE]);  // whether a program makes this page. Then it's in the line
+void pages_answer(struct connection *c, const char *request, const char *line);  // does that soon
+void pages_command(const char *name, const char *line);  // from now on, this program makes that page. Without a name, it shows them all
+
+// phone.c
+void phone_command(const char *what);  // opens the page, and asks for a password if there is none or if it's "new". "off" closes it
+void phone_answer(struct connection *c, const char *request);
 
 // browser.c, see also program.h
 void browser_gets_file(int program, const char *name);  // what someone has chosen for it, or NULL if it's nothing
