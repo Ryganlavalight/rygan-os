@@ -45,10 +45,11 @@ void kmain(void) {
     memory_print();
     print(" Self-test passed.\n");
     files_start();
+    settings_start();
+    desktop_ready();
     files_update();
     ai_start();
     clock_start();
-    settings_start();
     line_start();
     editor_start();
     network_start();

@@ -21,11 +21,11 @@ truncate -s 128M "$log.disk"
 make_old
 {
     bios "1  RYGAN $old.*3  A CD" && saw 1 "^RYGAN restarts now" && saw 1 "^Hello from RYGAN $new" &&
-        saw 1 "^Type help" && sleep 1 && echo "screendump $log.1" && sleep 0.5 && app 1 &&
+        saw 1 "^Type help" && sleep 3 && echo "screendump $log.1" && sleep 0.5 && app 1 &&
         line "reboot" && bios "1  RYGAN $new.*2  RYGAN $old" && press 2 && saw 2 "^Hello from RYGAN $old" && saw 2 "^Type help" &&
         sleep 1 && app 1 && line "compile hello.c" && saw 1 "^Compiled" &&
         line "reboot" && bios "1  RYGAN $new.*2  RYGAN $old" && press 3 && bios "Hello from the first 512 bytes" &&
-        saw 2 "^Hello from RYGAN $new" && saw 3 "^Type help" && sleep 1 && echo "screendump $log.2" && sleep 0.5
+        saw 2 "^Hello from RYGAN $new" && saw 3 "^Type help" && sleep 3 && echo "screendump $log.2" && sleep 0.5
     echo quit
 } | vm -boot order=cd
 [ "$(grep -c "^Hello from" "$log")" = 4 ] && [ "$(grep -c "^Copying" "$log")" = 1 ] || failed "RYGAN doesn't start the right version."

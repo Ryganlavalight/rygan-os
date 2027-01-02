@@ -11,7 +11,7 @@ python: MicroPython 1.29.0, https://micropython.org
 Copyright (c) 2013-2026 Damien P. George, and many others.
 It also has SHA-256 by Brad Conte, which is in the public domain.
 
-All of them, adventure, guestbook and nano: musl, https://musl.libc.org
+All of them, adventure, guestbook, nano and doom: musl, https://musl.libc.org
 Copyright (C) 2005-2020 Rich Felker and many others.
 
 They all have this license:
@@ -173,3 +173,47 @@ the following restrictions:
 
 3. This notice may not be removed or altered from
    any source distribution.
+
+doom: Doom, 1993, https://github.com/id-Software/DOOM
+Copyright (C) 1993-1996 Id Software, Inc.
+Copyright (C) 2005-2014 Simon Howard
+and many others.
+
+It's made of doomgeneric, https://github.com/ozkl/doomgeneric, and the music of Chocolate Doom, https://www.chocolate-doom.org,
+whose sound chip is Nuked OPL3, Copyright (C) 2013-2018 Alexey Khokholov. They have the GNU General Public License, version 2 or later,
+and version 3 is in the file gpl.txt here. So you may use and change their code, too. This is all that the program is made from:
+https://codeload.github.com/ozkl/doomgeneric/tar.gz/e257a09527062bfb986b6e5e0780839b6cbd5b71
+http://archive.ubuntu.com/ubuntu/pool/universe/c/chocolate-doom/chocolate-doom_3.0.1%2breally3.0.0%2bgit1548.orig.tar.gz
+https://github.com/Ryganlavalight/rygan-os, where the folder doom and the Makefile put them together
+
+Its levels, pictures and sounds aren't those from 1993. They are Freedoom 0.13.0, https://freedoom.github.io
+Copyright (c) 2001-2024 Contributors to the Freedoom project. Its two tables of colors also have the GNU General Public License.
+The list of them is at https://github.com/freedoom/freedoom/blob/v0.13.0/CREDITS
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+  * Neither the name of the Freedoom project nor the names of its
+    contributors may be used to endorse or promote products derived from
+    this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS “AS
+IS” AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+For a list of contributors to the Freedoom project, see the file
+CREDITS.

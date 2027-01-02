@@ -14,7 +14,7 @@ stop() {
         letters "wr" && press tab && line "shopping milk" && saw 1 "^Saved in shopping" &&
         letters "wri" && press tab backspace backspace backspace backspace && line "eggs" && saw 2 "^Saved in shopping" &&
         letters "cat " && press tab ret && saw 1 "^milk$" && saw 1 "^eggs$" &&
-        letters "re" && press tab && saw 1 "^read  rename  remove  reboot" && stop &&
+        letters "re" && press tab && saw 1 "^read  rename  restore  remove  reboot" && stop &&
         line "calc 3 * (4 + 5.5)" && saw 1 "^28.5$" &&
         line "write job say hello there" && line "write job calc 6*7" && line "do job" && saw 1 "^hello there$" && saw 1 "^42$" &&
         line "mkdir box" && line "cp shopping box/list" && line "grep EGG" && saw 1 "^box/list: eggs$" && saw 1 "^shopping: eggs$" &&

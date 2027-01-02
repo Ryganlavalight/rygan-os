@@ -24,13 +24,14 @@ struct version {
 struct first_sector {
     uint8_t code[336];
     struct version versions[2];  // the newest one, and the one before
-    char label[112];
+    char label[104];
+    uint64_t lock;         // the first sector of what lock.c keeps there, or 0 if the disk isn't locked
     uint64_t list;         // the first sector of the list
     uint32_t cd;           // when the version from the last CD was built, or 0
     uint8_t free[2];
     uint16_t starts;       // the BIOS wants 0xaa55 here
 };
-static const char label[112] = "This disk belongs to the operating system RYGAN and has files on it, version 2.\n";
+static const char label[104] = "This disk belongs to the operating system RYGAN and has files on it, version 2.\n";
 
 // Before RYGAN 2.2, the first sector had nothing but a label, and the list with room for these came right after it.
 struct old_file {
@@ -45,13 +46,24 @@ static struct file *files;  // a copy of the list, or NULL if there is no disk t
 static uint64_t list_at;    // the first sector of the list on the disk
 static char lock;           // whoever works with the files has it
 volatile uint64_t file_changes;
-static const char *why_not = "RYGAN has no disk to keep files on.\n";
+static const char no_disk[] = "RYGAN has no disk to keep files on.\n";
+static const char *volatile why_not = no_disk;  // apps show it while lock.c waits for a password
 static const char full[] = "The list of files is full. Delete one first.\n";
 static const char there_already[] = "There already is a file or a folder with that name.\n";
 static const char too_long[] = "That name is too long.\n";
 static const char disk_full[] = "The disk is full. Delete a file first.\n";
 static const char cd_failed[] = "RYGAN's CD isn't in the drive, or it can't be read.\n";
 static const char no_memory[] = "There isn't enough memory for that.\n";
+static const char not_there[] = "There is no file with that name. Type files to see them all.\n";
+
+// What you delete goes here first, and so does what was in a file before it changed. Between one of these and the file's own name,
+// there's the time when that happened, like settings/trash/6b2f4a10/web/index.html. Older versions of RYGAN only see more files.
+#define TRASH    SETTINGS "trash/"
+#define OLDER    SETTINGS "older/"
+#define TIME     8               // so many digits: the seconds since 1970, and the letters of hexadecimal numbers are small
+#define VERSIONS 10              // of each file, at most. The oldest one makes way for the next,
+#define APART    600             // and there are at least this many seconds between what's in one and in the next
+#define KEPT     "That's in the trash or an older version, so it stays as it is. Bring it back first.\n"
 #define ONLY_IN_MEMORY ".\nYour files are only in the memory, so they're gone when you turn this PC off.\n"
 
 // From now on RYGAN leaves the disk alone. It could still answer late, and that answer mustn't pass for the next one.
@@ -94,6 +106,19 @@ void shorten(char *name) {
         }
 }
 
+// The bootloader has to read these, so they're never encrypted.
+static int is_plain(const char *name) {
+    return begins(name, OWN) && ends_with(name, START);
+}
+
+static int read_from(const struct file *file, uint64_t at, void *to, uint64_t count) {
+    return (is_plain(file->name) ? disk_read_plain : disk_read)(file->start + at, to, count);
+}
+
+static int write_to(const struct file *file, uint64_t at, const void *from, uint64_t count) {
+    return (is_plain(file->name) ? disk_write_plain : disk_write)(file->start + at, from, count);
+}
+
 static int is_folder(const char *name) {
     return *name && name[strlen(name) - 1] == '/';
 }
@@ -113,6 +138,52 @@ static int copy_name(char to[NAME_ROOM], const char *name) {
 static int belongs(const struct file *file, const char *name) {
     char end = begins(file->name, name) ? file->name[strlen(name)] : 'x';
     return *file->name && (!end || end == '/');
+}
+
+// The name that this file had before it went into the trash or became an older version. NULL if it isn't in that folder.
+static const char *name_before(const char *name, const char *folder) {
+    if (!begins(name, folder))
+        return NULL;
+    name += strlen(folder);
+    for (int i = 0; i < TIME; i++, name++)
+        if ((*name < '0' || *name > '9') && (*name < 'a' || *name > 'f'))
+            return NULL;
+    return name[0] == '/' && name[1] ? name + 1 : NULL;
+}
+
+static int is_kept(const char *name) {
+    return name_before(name, TRASH) || name_before(name, OLDER);
+}
+
+static uint64_t time_of(const char *name, const char *folder) {
+    uint64_t time = 0;
+    for (const char *c = name + strlen(folder); *c != '/'; c++)
+        time = time * 16 + *c - (*c > '9' ? 'a' - 10 : '0');
+    return time;
+}
+
+// Writes the name for a file that goes into one of these folders. Returns 0 if that's too long.
+static int name_kept(char to[NAME_ROOM], const char *folder, uint64_t time, const char *name) {
+    const size_t start = strlen(folder), length = strlen(name);
+    if (start + TIME + 1 + length >= NAME_ROOM)
+        return 0;
+    memcpy(to, folder, start);
+    memset(to + start, '0', TIME);
+    digits(to + start + TIME, (uint32_t)time, 16);
+    to[start + TIME] = '/';
+    memcpy(to + start + TIME + 1, name, length + 1);
+    return 1;
+}
+
+// Whether this is the folder, which ends with a /, or something in it.
+static int is_in(const char *name, const char *folder) {
+    return begins(name, folder) || (begins(folder, name) && strlen(name) + 1 == strlen(folder));
+}
+
+// RYGAN's own files and its settings change all the time, and if you delete one of those, it should be gone. What's in the folder
+// linux belongs to the programs there, and what's in output is what programs print while they work.
+int file_is_yours(const char *name) {
+    return !is_in(name, SETTINGS) && !is_in(name, OWN) && !is_in(name, "linux/") && !is_in(name, "output/") && !is_in(name, "saves/");
 }
 
 // Returns why nothing new can have this name, or NULL.
@@ -140,14 +211,18 @@ static struct file *find(const char *name) {
     return NULL;
 }
 
-// Finds a place on the disk where nothing is, or returns 0 if there is none.
-static uint64_t find_gap(uint64_t count) {
+// Finds a place on the disk where nothing is, or returns 0 if there is none. If `all` is 0, what's in the trash and older versions
+// don't count.
+static uint64_t find_gap(uint64_t count, int all) {
     uint64_t start = 1;
-    for (int i = 0, clear = 0; clear <= FILES; i = (i + 1) % (FILES + 1)) {  // until nothing was in the way for a whole round
-        uint64_t from = list_at, end = list_at + LIST_SECTORS;  // FILES stands for the list itself
-        if (i < FILES) {
+    for (int i = 0, clear = 0; clear <= FILES + 1; i = (i + 1) % (FILES + 2)) {  // until nothing was in the way for a whole round
+        uint64_t from = list_at, end = list_at + LIST_SECTORS;  // FILES stands for the list itself,
+        if (i > FILES) {                                        // and the next one for the lock
+            from = first.lock;
+            end = from ? from + LOCK_SECTORS : 0;
+        } else if (i < FILES) {
             from = files[i].start;
-            end = *files[i].name ? from + sectors(files[i].size) : 0;
+            end = *files[i].name && (all || !is_kept(files[i].name)) ? from + sectors(files[i].size) : 0;
         }
         clear++;
         if (from < start + count && start < end) {
@@ -166,11 +241,44 @@ static const char *change(struct file *file, struct file to) {
     return disk_write(list_at + sector, files + sector * PER_SECTOR, 1) ? NULL : failed();
 }
 
+// Finds the file that went into this folder first.
+static struct file *oldest_in(const char *folder) {
+    struct file *oldest = NULL;
+    for (struct file *file = files; file < files + FILES; file++)
+        if (name_before(file->name, folder) && (!oldest || time_of(file->name, folder) < time_of(oldest->name, folder)))
+            oldest = file;
+    return oldest;
+}
+
+// Finds a place on the disk, and makes sure that the list has room for so many new files. If there isn't enough, older versions make
+// way, and then what's in the trash, the oldest first. Returns what went wrong, or NULL.
+static const char *find_room(uint64_t count, size_t entries, int may_drop, uint64_t *place) {
+    size_t free = 0, kept = 0;
+    for (struct file *file = files; file < files + FILES; file++) {
+        free += !*file->name;
+        kept += is_kept(file->name);
+    }
+    if (free + (may_drop ? kept : 0) < entries)
+        return full;
+    if (!find_gap(count, !may_drop))  // then all of them would go for nothing
+        return disk_full;
+    for (;; free++) {
+        *place = free < entries ? 0 : find_gap(count, 1);
+        if (*place)
+            return NULL;
+        struct file *oldest = oldest_in(OLDER);
+        oldest = oldest ? oldest : oldest_in(TRASH);
+        const char *problem = oldest ? change(oldest, (struct file){ 0 }) : disk_full;
+        if (problem)
+            return problem;
+    }
+}
+
 // Whether there is nothing in the first MB of the disk. Other systems leave their marks there.
 static int is_empty(void) {
     uint64_t data[SECTOR / 8];
     for (uint32_t sector = 0; sector < disk_sectors && sector < 2048; sector++) {
-        if (!disk_read(sector, data, 1))
+        if (!disk_read_plain(sector, data, 1))
             return 0;
         for (size_t i = 0; i < SECTOR / 8; i++)
             if (data[i])
@@ -206,7 +314,7 @@ static int read_old_list(struct file *list) {
 static int write_first_sector(uint64_t list, const struct file *newest, const struct file *before, uint32_t cd) {
     const struct file *both[] = { newest, before };
     struct first_sector new = { 0 };
-    if (newest && !disk_read(newest->start, &new, 1))  // the first sector of that file has the code
+    if (newest && !read_from(newest, 0, &new, 1))  // the first sector of that file has the code
         return 0;
     for (int i = 0; i < 2 && both[i]; i++) {
         new.versions[i].start = both[i]->start;
@@ -215,17 +323,18 @@ static int write_first_sector(uint64_t list, const struct file *newest, const st
     }
     memcpy(new.label, label, sizeof label);
     new.list = list;
+    new.lock = first.lock;
     new.cd = newest ? cd : 0;
     if (!memcmp(&new, &first, sizeof new))
         return 1;
     first = new;
-    return disk_write(0, &new, 1);
+    return disk_write_plain(0, &new, 1);
 }
 
 // Gives an old disk the new list, which has room for more files and longer names. The old one stays as it is until the first
 // sector says where the new one is, and that sector changes as a whole. So nothing gets lost if the power goes off meanwhile.
 static const char *convert(void) {
-    uint64_t place = find_gap(LIST_SECTORS);
+    uint64_t place = find_gap(LIST_SECTORS, 1);
     if (!place)
         return "but it's too full for the list that RYGAN needs now, so RYGAN leaves it alone";
     if (!disk_write(place, files, LIST_SECTORS) || !write_first_sector(place, NULL, NULL, 0))
@@ -247,7 +356,7 @@ static int is_vm(void) {
 static const char *open(void) {
     if (disk_sectors <= LIST_SECTORS)
         return "which is too small";
-    if (!disk_read(0, &first, 1))
+    if (!disk_read_plain(0, &first, 1))
         return "but it can't be read";
     const int is_ours = !memcmp(first.label, label, sizeof label), is_old = !memcmp(&first, old_label, sizeof first);
     is_new = !is_ours && !is_old;
@@ -258,6 +367,17 @@ static const char *open(void) {
     if (is_new && !write_first_sector(1, NULL, NULL, 0))  // the disk is new, so the list after this sector is empty already
         return "but it can't be written to";
 
+    if (is_ours && first.lock) {
+        print("locked.\n");
+        why_not = "The disk is locked. Type your password in the terminal first.\n";
+        file_changes++;  // so that the Files app shows that
+        const char *problem = lock_open(first.lock);
+        why_not = no_disk;
+        file_changes++;
+        print("Disk: ");
+        if (problem)
+            return problem;
+    }
     list_at = is_ours ? first.list : 1;
     struct file *list = memory_take(FILES * sizeof *list);
     if (!list || !(is_old ? read_old_list(list) : disk_read(list_at, list, LIST_SECTORS)))
@@ -271,6 +391,92 @@ static const char *open(void) {
     return problem;
 }
 
+// The first sector changes as a whole, so the disk either has the lock afterwards or not.
+static int set_lock(uint64_t place) {
+    first.lock = place;
+    return disk_write_plain(0, &first, 1);
+}
+
+// Encrypts or decrypts the next piece of the disk. What the bootloader reads stays as it is, and so does the lock itself.
+// Returns 0 if there's nothing left to do.
+static int go_on(void) {
+    const uint64_t at = lock_place();
+    uint64_t end = disk_sectors;
+    if (!files || !first.lock)
+        return 0;
+    if (at == disk_sectors) {
+        if (lock_opens()) {
+            if (!set_lock(0))
+                failed();
+            lock_forget();
+        }
+        return 0;
+    }
+    for (int i = 0; i < FILES + 2; i++) {
+        uint64_t from = 0, to = 1;
+        if (i < FILES) {
+            if (!is_plain(files[i].name))
+                continue;
+            from = files[i].start;
+            to = from + sectors(files[i].size);
+        } else if (i == FILES) {
+            from = first.lock;
+            to = from + LOCK_SECTORS;
+        }
+        if (at >= from && at < to) {
+            if (!lock_skip(to))
+                failed();
+            return files != NULL;
+        }
+        end = from > at && from < end ? from : end;
+    }
+    if (!lock_go_on(end))
+        failed();
+    return files != NULL;
+}
+
+static volatile int goes_on;
+
+static void work(void) {
+    for (int more = 1; more; job_sleep(2)) {  // while it sleeps, others can have the files
+        HOLD(lock);
+        goes_on = more = go_on();
+    }
+    job_end();
+}
+
+static void start_work(void) {
+    if (goes_on || !first.lock || (!lock_opens() && lock_place() == disk_sectors))
+        return;
+    goes_on = 1;
+    if (!job_start(work, NULL))
+        goes_on = 0;  // there isn't enough memory, so it goes on the next time
+}
+
+const char *files_lock(void) {
+    HOLD(lock);
+    uint64_t place = first.lock;
+    if (!files)
+        return why_not;
+    const char *problem = place ? NULL : find_room(LOCK_SECTORS, 0, 1, &place);
+    if (problem)
+        return problem;
+    if (!lock_put(place) || (!first.lock && !set_lock(place)))
+        return failed();
+    start_work();
+    return NULL;
+}
+
+const char *files_unlock(void) {
+    HOLD(lock);
+    if (!files)
+        return why_not;
+    if (!lock_take_away())
+        return failed();
+    start_work();
+    return NULL;
+}
+
 static uint32_t find_on_cd(uint8_t *sector);
 
 // The bootloader has loaded RYGAN's CD if RYGAN's disk isn't there. The CD has a whole disk in it, and there's free memory behind
@@ -282,6 +488,7 @@ static int use_memory(void) {
         memory_give_back(sector);
     if (!start)
         return 0;
+    lock_forget();
     disk_in_memory(start);
     is_in_memory = !open();
     if (is_in_memory)
@@ -289,7 +496,7 @@ static int use_memory(void) {
     return is_in_memory;
 }
 
-static void start(void) {
+static void start_disk(void) {
     print("Disk: ");
     if (!disk_start()) {
         print(use_memory() ? "none" : "none, so RYGAN can't keep files. It needs an IDE disk.\n");
@@ -306,15 +513,17 @@ static void start(void) {
         problem = "but it failed";
     int count = 0;
     for (int i = 0; !problem && i < FILES; i++)
-        count += *files[i].name && !is_folder(files[i].name);
+        count += *files[i].name && !is_folder(files[i].name) && !is_kept(files[i].name);
     if (!problem)
         print_number(count);
     print(problem ? problem : count == 1 ? " file" : " files");
+    if (!problem)
+        start_work();
     print(problem && use_memory() ? ONLY_IN_MEMORY : ".\n");
 }
 
 void files_start(void) {
-    start();
+    start_disk();
     file_changes++;  // the desktop is there already, and may have looked for files when there weren't any yet
 }
 
@@ -392,7 +601,7 @@ int files_next(size_t *place, char name[NAME_ROOM]) {
     HOLD(lock);
     while (files && *place < FILES) {
         const struct file *file = &files[(*place)++];
-        if (!*file->name || is_folder(file->name))
+        if (!*file->name || is_folder(file->name) || is_kept(file->name))
             continue;
         memcpy(name, file->name, NAME_ROOM);
         return 1;
@@ -406,14 +615,48 @@ uint64_t files_size(uint64_t *count) {
     for (int i = 0; list && i < FILES; i++)
         if (*list[i].name && !is_folder(list[i].name)) {
             size += list[i].size;
-            ++*count;
+            *count += !is_kept(list[i].name);
         }
     return size;
 }
 
+uint64_t file_changed(const char *name) {
+    HOLD(lock);
+    const struct file *file = files ? find(name) : NULL;
+    return file ? file->changed : 0;
+}
+
+// Keeps what's in a file, before something else takes its place. The new entry in the list leads to the same place on the disk until
+// the other one changes. Usually, only one of many changes in a short time counts, and there are only so many versions.
+enum { SOMETIMES, ALWAYS, ALWAYS_AND_ALL };
+static const char *keep_version(const struct file *old, int when) {
+    struct file new = *old, *newest = NULL, *oldest = NULL;
+    size_t count = 0;
+    uint64_t time = clock_now();
+    if (!old->size || !file_is_yours(old->name) || ends_with(old->name, PROGRAM_ENDING))
+        return NULL;
+    for (struct file *file = files; file < files + FILES; file++) {
+        const char *name = name_before(file->name, OLDER);
+        if (!name || strlen(name) != strlen(old->name) || !begins(name, old->name))
+            continue;
+        count++;
+        newest = !newest || time_of(file->name, OLDER) > time_of(newest->name, OLDER) ? file : newest;
+        oldest = !oldest || time_of(file->name, OLDER) < time_of(oldest->name, OLDER) ? file : oldest;
+    }
+    if (when == SOMETIMES && newest && old->changed - newest->changed < APART)  // if someone has set the clock back, that's a huge number
+        return NULL;
+    do
+        if (!name_kept(new.name, OLDER, time++, old->name))
+            return NULL;
+    while (find(new.name));
+    struct file *place = count >= VERSIONS && when != ALWAYS_AND_ALL ? oldest : find("");
+    return place ? change(place, new) : NULL;
+}
+
 // Writes a file that starts with the first `kept` bytes of the old one, if there is one. All of it goes to a new place on
 // the disk before the list changes. So if RYGAN stops halfway, the old one is still there.
-static const char *put_anywhere(const char *name, uint64_t kept, const char *text, size_t length, int must_be_new) {
+static const char *put_anywhere(const char *name, uint64_t kept, const char *text, size_t length, int must_be_new,
+                                int keeps) {
     if (!files)
         return why_not;
     if (!*name || is_folder(name))
@@ -427,43 +670,58 @@ static const char *put_anywhere(const char *name, uint64_t kept, const char *tex
         const char *problem = check_new(name);
         if (problem)
             return problem;
-        file = find("");
-        if (!file)
-            return full;
         if (!copy_name(new.name, name))
             return too_long;
     }
     kept = kept < old.size ? kept : old.size;
     new.size = kept + length;
     new.changed = clock_now();
-    new.start = find_gap(sectors(new.size));
-    if (!new.start)
-        return disk_full;
+    const char *problem = find_room(sectors(new.size), !file, 1, &new.start);
+    if (problem)
+        return problem;
+    file = file ? file : find("");
     char *data = memory_take(new.size + SECTOR);  // with room to fill up the last sector
     if (!data)
         return "There isn't enough memory for such a big file.\n";
-    int works = disk_read(old.start, data, sectors(kept));
+    int works = !kept || read_from(&old, 0, data, sectors(kept));
     memcpy(data + kept, text, length);
-    works = works && disk_write(new.start, data, sectors(new.size));
+    if (works && keeps == ALWAYS && old.size == length) {  // maybe nothing changes, like in most files when a backup comes back
+        char *before = memory_take(new.size + SECTOR);
+        works = !before || read_from(&old, 0, before, sectors(length));
+        const int is_same = before && works && !memcmp(before, text, length);
+        if (before)
+            memory_give_back(before);
+        if (is_same) {
+            memory_give_back(data);
+            return NULL;
+        }
+    }
+    works = works && write_to(&new, 0, data, sectors(new.size));
     memory_give_back(data);
-    return works ? change(file, new) : failed();
+    if (works && kept < old.size)  // otherwise, all of it is still there
+        problem = keep_version(&old, keeps);
+    return !works ? failed() : problem ? problem : change(file, new);
 }
 
-static const char *put(const char *name, uint64_t kept, const char *text, size_t length, int must_be_new) {
+static const char *put(const char *name, uint64_t kept, const char *text, size_t length, int must_be_new, int keeps) {
     HOLD(lock);
-    return begins(name, OWN) ? NOT_YOURS : put_anywhere(name, kept, text, length, must_be_new);
+    return begins(name, OWN) ? NOT_YOURS : is_kept(name) ? KEPT : put_anywhere(name, kept, text, length, must_be_new, keeps);
 }
 
 const char *file_add(const char *name, const char *text, size_t length) {
-    return put(name, -1, text, length, 0);
+    return put(name, -1, text, length, 0, SOMETIMES);
 }
 
 const char *file_save(const char *name, const char *text, size_t length) {
-    return put(name, 0, text, length, 0);
+    return put(name, 0, text, length, 0, SOMETIMES);
+}
+
+const char *file_replace(const char *name, const char *text, size_t length) {
+    return put(name, 0, text, length, 0, ALWAYS);
 }
 
 const char *file_new(const char *name) {
-    return put(name, 0, "", 0, 1);
+    return put(name, 0, "", 0, 1, SOMETIMES);
 }
 
 // Looks a file up. Returns what's wrong, or NULL.
@@ -471,7 +729,7 @@ static const char *look_up(const char *name, struct file **file) {
     *file = files ? find(name) : NULL;
     if (*file && *name)
         return NULL;
-    return files ? "There is no file with that name. Type files to see them all.\n" : why_not;
+    return files ? not_there : why_not;
 }
 
 const char *file_print(const char *name) {
@@ -480,7 +738,7 @@ const char *file_print(const char *name) {
     const char *problem = look_up(name, &file);
     for (uint64_t at = 0; !problem && at < file->size; at += SECTOR) {
         char text[SECTOR + 1];
-        if (!disk_read(file->start + at / SECTOR, text, 1))
+        if (!read_from(file, at / SECTOR, text, 1))
             return failed();
         text[file->size - at < SECTOR ? file->size - at : SECTOR] = 0;
         print(text);
@@ -497,10 +755,28 @@ const char *file_load(const char *name, void *to, size_t room, size_t *size) {
         return why_not;
     if (sectors(*size) * SECTOR > room)
         return "That file is too big.\n";
-    return !file || disk_read(file->start, to, sectors(*size)) ? NULL : failed();
+    return !file || read_from(file, 0, to, sectors(*size)) ? NULL : failed();
 }
 
-const char *file_delete(const char *name, int with_contents) {
+// Puts a file or a folder into the trash. If its name is too long with the time in front, it loses the folders that it's in.
+static const char *throw_away(struct file *file, uint64_t time) {
+    const size_t most = NAME_ROOM - sizeof TRASH - TIME - 1;
+    const char *name = file->name;
+    struct file new = *file;
+    while (strlen(name) > most) {
+        const char *inner = name;
+        while (*inner && *inner != '/')
+            inner++;
+        name = inner[0] && inner[1] ? inner + 1 : name + strlen(name) - most;
+        while (((uint8_t)*name & 0xc0) == 0x80)  // not in the middle of a letter
+            name++;
+    }
+    while (name_kept(new.name, TRASH, time, name) && find(new.name))
+        time++;
+    return change(file, new);
+}
+
+static const char *delete(const char *name, int with_contents, int for_good) {
     HOLD(lock);
     char clean[NAME_ROOM];
     if (!files)
@@ -516,14 +792,135 @@ const char *file_delete(const char *name, int with_contents) {
             inside += file->name[strlen(clean)] && file->name[strlen(clean) + 1];
         }
     if (!found)
-        return "There is no file with that name. Type files to see them all.\n";
+        return not_there;
     if (inside && !with_contents)
         return "That folder isn't empty. Delete what's in it first, or use the Files app.\n";
     const char *problem = NULL;
+    uint64_t time = clock_now();
+    for (struct file *file = files; file < files + FILES; file++)  // nothing else in the trash has this time
+        if (name_before(file->name, TRASH) && time_of(file->name, TRASH) == time) {
+            time++;
+            file = files - 1;
+        }
     for (struct file *file = files; !problem && file < files + FILES; file++)
         if (belongs(file, clean))
-            problem = change(file, (struct file){ 0 });
+            problem = for_good || !file_is_yours(clean) ? change(file, (struct file){ 0 }) : throw_away(file, time);
     return problem;
+}
+
+const char *file_delete(const char *name, int with_contents) {
+    return delete(name, with_contents, 1);
+}
+
+const char *file_trash(const char *name, int with_contents) {
+    return delete(name, with_contents, 0);
+}
+
+// Puts an item into a list with the newest first.
+static void add_by_time(struct item *items, size_t count, struct item new) {
+    for (; count && items[count - 1].when < new.when; count--)
+        items[count] = items[count - 1];
+    items[count] = new;
+}
+
+size_t trash_list(struct item items[FILES]) {
+    HOLD(lock);
+    size_t count = 0;
+    for (struct file *file = files; files && file < files + FILES; file++) {
+        const char *name = name_before(file->name, TRASH);
+        if (!name)
+            continue;
+        struct item new = { .size = file->size, .when = time_of(file->name, TRASH) }, *item = items;
+        while (item < items + count && item->when != new.when)
+            item++;
+        if (item == items + count) {
+            memcpy(new.name, name, strlen(name) + 1);
+            add_by_time(items, count++, new);
+            continue;
+        }
+        size_t length = 0;  // these came from the same folder, and that's what the list shows
+        for (size_t i = 0; name[i] && name[i] == item->name[i]; i++)
+            length = name[i] == '/' ? i + 1 : length;
+        item->name[length ? length : strlen(item->name)] = 0;
+        item->size += file->size;
+    }
+    return count;
+}
+
+const char *trash_restore(uint64_t when) {
+    HOLD(lock);
+    const char *problem = files ? NULL : why_not;
+    int found = 0;
+    for (int moves = 0; moves < 2; moves++)  // first, it only looks whether all of them have room there
+        for (struct file *file = files; !problem && file < files + FILES; file++) {
+            const char *name = name_before(file->name, TRASH);
+            struct file back = *file;
+            if (!name || time_of(file->name, TRASH) != when)
+                continue;
+            found = 1;
+            copy_name(back.name, name);
+            problem = check_new(back.name);
+            const int is_double = problem == there_already && is_folder(name) && !find(back.name);  // the folder is there again
+            problem = is_double ? NULL : problem;
+            memcpy(back.name, name, strlen(name) + 1);
+            if (!problem && moves)
+                problem = change(file, is_double ? (struct file){ 0 } : back);
+        }
+    return problem || found ? problem : "That isn't in the trash any more.\n";
+}
+
+const char *trash_delete(uint64_t when) {
+    HOLD(lock);
+    const char *problem = files ? NULL : why_not;
+    for (struct file *file = files; !problem && file < files + FILES; file++)
+        if (name_before(file->name, TRASH) && (!when || time_of(file->name, TRASH) == when))
+            problem = change(file, (struct file){ 0 });
+    for (struct file *file = files; !problem && file < files + FILES; file++) {  // if a file is gone for good, so are its versions
+        const char *name = name_before(file->name, OLDER);
+        int is_there = !name || find(name);
+        for (struct file *other = files; !is_there && other < files + FILES; other++)
+            is_there = name_before(other->name, TRASH) && same(name_before(other->name, TRASH), name);
+        if (!is_there)
+            problem = change(file, (struct file){ 0 });
+    }
+    return problem;
+}
+
+// Whether this is an older version of the file with this name.
+static int is_version(const struct file *file, const char *name) {
+    const char *before = name_before(file->name, OLDER);
+    return before && strlen(before) == strlen(name) && begins(before, name);
+}
+
+size_t older_list(const char *name, struct item items[FILES]) {
+    HOLD(lock);
+    size_t count = 0;
+    for (struct file *file = files; files && file < files + FILES; file++)
+        if (is_version(file, name)) {
+            struct item new = { .size = file->size, .when = time_of(file->name, OLDER) };
+            memcpy(new.name, name, strlen(name) + 1);
+            add_by_time(items, count++, new);
+        }
+    return count;
+}
+
+const char *older_restore(const char *name, uint64_t when) {
+    HOLD(lock);
+    struct file *version = files, *file = files ? find(name) : NULL;
+    if (!files)
+        return why_not;
+    while (version < files + FILES && (!is_version(version, name) || time_of(version->name, OLDER) != when))
+        version++;
+    if (version == files + FILES)
+        return "RYGAN doesn't have that version any more.\n";
+    struct file new = { .size = version->size, .start = version->start, .changed = clock_now() };
+    const char *problem = file ? keep_version(file, ALWAYS_AND_ALL) : check_new(name);  // so you can also change your mind
+    file = file ? file : find("");
+    if (problem || !file)
+        return problem ? problem : full;
+    memcpy(new.name, name, strlen(name) + 1);
+    problem = change(file, new);
+    return problem ? problem : change(version, (struct file){ 0 });
 }
 
 const char *folder_add(const char *name) {
@@ -533,28 +930,29 @@ const char *folder_add(const char *name) {
         return why_not;
     if (!copy_name(new.name, name))
         return *name ? too_long : "A folder needs a name, like: folder pictures\n";
-    const char *problem = begins(new.name, OWN) ? NOT_YOURS : check_new(new.name);
-    struct file *place = find("");
-    if (problem || !place)
-        return problem ? problem : full;
+    const char *problem = begins(new.name, OWN) ? NOT_YOURS : is_kept(new.name) ? KEPT : check_new(new.name);
+    uint64_t gap;
+    problem = problem ? problem : find_room(0, 1, 1, &gap);
+    if (problem)
+        return problem;
     new.name[strlen(new.name)] = '/';
-    return change(place, new);
+    return change(find(""), new);
 }
 
 // Copies what's in a file to another place on the disk.
-static const char *copy(const struct file *from, struct file to) {
+static const char *copy(const struct file *from, struct file to, int may_drop) {
     const uint64_t most = 128;  // sectors at a time
     uint64_t count = sectors(from->size);
-    to.start = find_gap(count);
-    if (!to.start)
-        return disk_full;
+    const char *problem = find_room(count, 1, may_drop, &to.start);
+    if (problem)
+        return problem;
     char *data = memory_take(most * SECTOR);
     if (!data)
         return "There isn't enough memory to copy that.\n";
     int works = 1;
     for (uint64_t at = 0, some; works && at < count; at += some) {
         some = count - at < most ? count - at : most;
-        works = disk_read(from->start + at, data, some) && disk_write(to.start + at, data, some);
+        works = read_from(from, at, data, some) && write_to(&to, at, data, some);
     }
     memory_give_back(data);
     return works ? change(find(""), to) : failed();
@@ -567,16 +965,16 @@ const char *file_move(const char *from, const char *to, int keep) {
         return why_not;
     if (!copy_name(old, from) || !copy_name(new, to))
         return *from && *to ? too_long : "That takes two names: the old one and the new one.\n";
-    size_t old_length = strlen(old), new_length = strlen(new), found = 0, free = 0;
+    size_t old_length = strlen(old), new_length = strlen(new), found = 0;
     if (begins(new, old) && new[old_length] == '/')
         return "A folder can't go into itself.\n";
     const int is_same = !keep && old_length == new_length && begins(new, old);  // only its capitals change
-    const char *problem = begins(new, OWN) ? NOT_YOURS : is_same ? NULL : check_new(new);
+    const int is_source_kept = is_kept(old);  // then nothing in there makes way for the copy
+    const char *problem = begins(new, OWN) ? NOT_YOURS : is_kept(new) ? KEPT : is_same ? NULL : check_new(new);
     if (problem)
         return problem;
     for (struct file *file = files; file < files + FILES; file++) {
-        free += !*file->name;
-        if (belongs(file, old)) {
+        if (belongs(file, old) && (is_source_kept || !keep || !is_kept(file->name))) {
             if (begins(file->name, OWN) && !keep)
                 return NOT_YOURS;
             found++;
@@ -584,17 +982,29 @@ const char *file_move(const char *from, const char *to, int keep) {
                 return too_long;
         }
     }
+    uint64_t gap;
     if (!found)
-        return "There is no file with that name. Type files to see them all.\n";
-    if (keep && free < found)
-        return full;
+        return not_there;
+    if (keep && (problem = find_room(0, found, !is_source_kept, &gap)))
+        return problem;
     for (struct file *file = files; !problem && file < files + FILES; file++)
-        if (belongs(file, old)) {
+        if (belongs(file, old) && (is_source_kept || !keep || !is_kept(file->name))) {
             struct file moved = { .size = file->size, .start = file->start, .changed = file->changed };
             memcpy(moved.name, new, new_length);
             memcpy(moved.name + new_length, file->name + old_length, strlen(file->name) - old_length);
-            problem = keep ? copy(file, moved) : change(file, moved);
+            problem = keep ? copy(file, moved, !is_source_kept) : change(file, moved);
         }
+    for (struct file *file = files; !problem && !keep && file < files + FILES; file++) {  // older versions go by the new name, too
+        const char *name = name_before(file->name, OLDER);
+        struct file inner = { 0 }, moved = *file;
+        memcpy(inner.name, name ? name : "", name ? strlen(name) : 0);
+        if (!belongs(&inner, old) || strlen(name) - old_length + new_length >= NAME_ROOM)
+            continue;
+        memcpy(inner.name, new, new_length);
+        memcpy(inner.name + new_length, name + old_length, strlen(name + old_length) + 1);
+        if (name_kept(moved.name, OLDER, time_of(file->name, OLDER), inner.name) && !find(moved.name))
+            problem = change(file, moved);
+    }
     return problem;
 }
 
@@ -628,11 +1038,23 @@ static const char *write_list(void) {
     return disk_write(list_at, files, LIST_SECTORS) ? NULL : failed();
 }
 
+// Writes some sectors to the disk. Those between the last two numbers are for the bootloader.
+static int write_run(uint64_t place, const uint8_t *data, uint64_t count, uint64_t plain, uint64_t plain_end) {
+    for (uint64_t some; count; count -= some, place += some, data += some * SECTOR) {
+        const int is_plain = place >= plain && place < plain_end;
+        const uint64_t end = is_plain ? plain_end : place < plain ? plain : place + count;
+        some = end - place < count ? end - place : count;
+        if (!(is_plain ? disk_write_plain : disk_write)(place, data, some))
+            return 0;
+    }
+    return 1;
+}
+
 // Copies a folder from a disk that's on the CD, from this sector on, to our own disk. `theirs` is that disk's list of files.
 static const char *copy_folder(const char *folder, struct file *theirs, uint32_t cd_start, uint8_t *data, size_t room) {
     const uint32_t per_cd_sector = CD_SECTOR / SECTOR;
-    uint64_t start = -1, end = 0;
-    size_t missing = 0, other = 0, free = 0;
+    uint64_t start = -1, end = 0, plain = 0, plain_end = 0;
+    size_t missing = 0, other = 0;
     for (struct file *file = theirs; file < theirs + FILES; file++) {
         if (!begins(file->name, folder)) {
             *file->name = 0;  // this one can stay where it is
@@ -644,16 +1066,19 @@ static const char *copy_folder(const char *folder, struct file *theirs, uint32_t
             return problem;
         missing += !ours;
         other += ours && ours->changed != file->changed;
+        if (is_plain(file->name)) {
+            plain = file->start;
+            plain_end = plain + sectors(file->size);
+        }
         start = file->start < start ? file->start : start;
         end = file->start + sectors(file->size) > end ? file->start + sectors(file->size) : end;
     }
     if (!missing && !other)
         return end ? NULL : "This CD doesn't have that folder.\n";
-    for (struct file *file = files; file < files + FILES; file++)
-        free += !*file->name;
-    const uint64_t to = find_gap(end - start);
-    if (free < missing || !to)
-        return free < missing ? full : disk_full;
+    uint64_t to;
+    const char *problem = find_room(end - start, missing, 1, &to);
+    if (problem)
+        return problem;
 
     print("Copying the folder ");
     print(folder);
@@ -662,7 +1087,7 @@ static const char *copy_folder(const char *folder, struct file *theirs, uint32_t
         some = end - at < room / SECTOR ? end - at : room / SECTOR;
         if (!cd_read(cd_start + at / per_cd_sector, data, (some + per_cd_sector - 1) / per_cd_sector))
             return cd_failed;
-        if (!disk_write(to + at - start, data, some))
+        if (!write_run(to + at - start, data, some, to + plain - start, to + plain_end - start))
             return failed();
     }
     for (struct file *file = theirs; file < theirs + FILES; file++)
@@ -739,7 +1164,7 @@ const char *file_build(const char *name, const char *data, size_t size) {
     HOLD(lock);
     if (!begins(name, YOUR_HOME))
         return NOT_YOURS;
-    const char *problem = put_anywhere(name, 0, data, size, 0);
+    const char *problem = put_anywhere(name, 0, data, size, 0, SOMETIMES);
     if (problem)
         clean_up("");  // without the rest, the first parts of a RYGAN would only take up room
     if (problem || !ends_with(name, YOURS START))
@@ -836,7 +1261,7 @@ void files_update(void) {
         memory_give_back(memory_cd->start);
         memory_cd = NULL;
     }
-    if (memcmp(&first, &before, sizeof first)) {
+    if (memcmp(first.versions, before.versions, sizeof first.versions)) {
         desktop_terminal();
         print(running() ? "RYGAN restarts now, to start the new version.\n" : uefi_is_here() ? "RYGAN " VERSION " is on the disk now.\n"
             : "RYGAN " VERSION " is on the disk now, so it also starts without its CD.\n");
@@ -870,7 +1295,7 @@ const char *file_of_rygan(const char *name, uint8_t **to, size_t *size) {
     if (ours) {
         *size = ours->size;
         *to = memory_take(sectors(*size) * SECTOR);
-        if (!*to || disk_read(ours->start, *to, sectors(*size)))
+        if (!*to || read_from(ours, 0, *to, sectors(*size)))
             return *to ? NULL : no_memory;
         memory_give_back(*to);
         return failed();
