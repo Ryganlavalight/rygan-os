@@ -1,0 +1,38 @@
+Hello, RY! 7 9
+9
+1 2 3.5 0.3 1000000000000 5 -6
+yes yes yes yes no yes
+Ann, Bob, Zoë, Cy 4 ë 3
+- Bobby
+- Zoë
+[1, 2], [9, 4] yes yes yes
+10
+7
+4
+1
+0
+0.25
+0.5
+0.75
+1
+count is 3 and {this} isn't
+count is 3 and {this} isn't
+hi you
+bye you
+42 610 2 only here? no, shared 4
+a, b, , c a, b x-y bANANa oë 2, 3
+4 2 0 1, 2, 3 A, b, c cba 2, 1
+2.6 3 -2 2 3 4 1024 1 1 9
+13.5 nothing yes 7 55 a b! abc
+tab\n "quoted"
+next line fancy quotes 16711680 16733525
+yes
+1 5
+a name like a word of Ry 8
+done nothing  yes
+diary
+
+one
+two
+nothing
+7.50 2

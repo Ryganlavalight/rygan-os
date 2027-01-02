@@ -1,0 +1,70 @@
+# Lesson 6: a game. Catch the stars with Left and Right.
+
+wide = 40
+high = 20
+window "Stars", wide, high
+
+place = 17      # where your basket is
+points = 0
+lives = 3
+star_column = random(1, wide)
+star_row = 2
+next_step = seconds() + 0.15
+
+function draw_basket(color_now)
+    fill place, high, 7, 1, color_now
+end
+
+function new_star()
+    star_column = random(1, wide)
+    star_row = 2
+end
+
+function show_points()
+    put 1, 1, "Points: {points}  Lives: {lives} ", yellow
+end
+
+show_points()
+draw_basket(green)
+repeat while lives > 0
+    # key() doesn't wait, so the star goes on falling.
+    pressed = key()
+    if pressed = "left" or pressed = "right"
+        draw_basket(black)
+        if pressed = "left"
+            place = max(place - 3, 1)
+        else
+            place = min(place + 3, wide - 6)
+        end
+        draw_basket(green)
+    end
+
+    if seconds() > next_step
+        # The more points you have, the faster it gets.
+        next_step = seconds() + 0.15 / (1 + points / 10)
+        put star_column, star_row, " "
+        star_row = star_row + 1
+        if star_row < high
+            put star_column, star_row, "*", white
+        else if star_column >= place and star_column < place + 7
+            points = points + 1
+            sound 880, 0.05
+            new_star()
+        else
+            lives = lives - 1
+            sound 220, 0.2
+            new_star()
+        end
+        show_points()
+    end
+    wait 0.01
+end
+
+put 12, 9, "The end. {points} points!", red
+put 12, 11, "Press Enter."
+repeat while wait_key() is not "enter"
+end
+
+# Try it: make the basket wider, or the stars faster.
+# That was the last lesson. The README has all words of Ry:
+# github.com/Ryganlavalight/rygan-os

@@ -1,0 +1,9 @@
+# A window that gets tested with the keyboard. The last line can't work, and the window has to say so.
+window "Ask", 30, 6
+name = ask("Who? ")
+put 2, 4, name + "!", red
+put -1, 5, "abcdef"
+fill 28, 5, 30, 9, blue
+button 9, 2, 9, 1, "ok"
+add_to_file "diary", "{wait_key()} {columns()} {rows()} {mouse_column()}"
+say 5 / 0

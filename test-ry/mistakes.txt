@@ -1,0 +1,61 @@
+score = 5|say scroe  => a.ry:2: error: There's no scroe here. Did you mean score?
+say hello  => a.ry:1: error: There's no hello here. Give it a value first, or put "quotes" around a text.
+if 1 = 1|say 1  => a.ry:1: error: This if has no end. Write end in a line of its own after it.
+repeat 5|end  => a.ry:1: error: I don't understand the end of the line here. Write it like: repeat 5 times
+say "abc  => a.ry:1: error: This text has no " at its end.
+say "a {b"  => a.ry:1: error: This text has a { without a }. To show a { as it is, write {{
+say 'a'  => a.ry:1: error: Texts need the other quotes, like "hello"
+end  => a.ry:1: error: This end is one too many.
+x = (1 + 2|say x  => a.ry:1: error: The ( in this line is never closed.
+x = [1, 2|say x|y = 3  => a.ry:1: error: The [ in this line is never closed.
+x = 1,000  => a.ry:1: error: I don't understand this comma. Big numbers go without one, like 1000000
+say 1 +  => a.ry:1: error: Something is missing at the end of this line.
+5 = x  => a.ry:1: error: A line has to start with a word, like say, or with a name, and not with 5
+x = 5|x  => a.ry:2: error: What should happen with x? To give it a value, write: x = ...
+x == 5  => a.ry:1: error: What should happen with x? To give it a value, write: x = ...
+say length  => a.ry:1: error: To use length here, write ( ) behind it, like length()
+say length()  => a.ry:1: error: length needs 1 value, but here it gets 0.
+function f(a)|say a|end|f 1, 2  => a.ry:4: error: f needs 1 value, but here it gets 2.
+if = 3  => a.ry:1: error: if means something in Ry, so it can't be a name. Take another one.
+stop  => a.ry:1: error: stop only works in a loop, like repeat or for.
+return 5  => a.ry:1: error: return only works in a function. To leave a loop, write stop
+say 1 < 2 < 3  => a.ry:1: error: Ry only compares two things at once. Write it like: 1 < x and x < 10
+for i in [1]|end  => a.ry:1: error: Write this like: for i from 1 to 10. Or like: for each name in names
+for each x of y|end  => a.ry:1: error: This needs the word in, like: for each name in names
+add 1 5  => a.ry:1: error: This needs the word to, like: add "milk" to shopping
+x = [1]|remove 1 from x  => a.ry:2: error: Write this like: remove item 2 from shopping
+else  => a.ry:1: error: This else doesn't belong to an if. Is there an end missing above?
+say 2x  => a.ry:1: error: A name can't start with a digit. And there's a * between a number and a name, like 2 * x
+say 5 % 2  => a.ry:1: error: For what's left after dividing, write mod, like 7 mod 2
+x = 5;  => a.ry:1: error: Ry doesn't need a ; here
+repeat 2 times|function f()|end|end  => a.ry:2: error: A function can't start inside of something else. Is there an end missing above?
+function f(a,a)|end  => a.ry:1: error: This function has the name a twice.
+function f|end  => a.ry:1: error: A function needs ( ) behind its name, like: function f()
+say "{}"  => a.ry:1: error: There's nothing between { and } here. To show a { as it is, write {{
+say "{1 2}"  => a.ry:1: error: I don't understand 2 between { and } here.
+say (1 2)  => a.ry:1: error: Is there a comma missing before 2?
+sya "hi"  => a.ry:1: error: There's no sya here. Did you mean say?
+prnt 5  => a.ry:1: error: Ry doesn't know the word prnt.
+print 5  => a.ry:1: error: In Ry, print is called say
+if yes|else|else|end  => a.ry:3: error: There can't be another else after the last one.
+say @  => a.ry:1: error: Ry doesn't know the sign @
+say "x" "y"  => a.ry:1: error: Is there a comma missing before "y"?
+say [1,,2]  => a.ry:1: error: I don't understand , here.
+say x|x = 1  => a.ry, line 1: x has no value yet.
+say "a" - 1  => a.ry, line 1: - only works with numbers, but this is a text: "a". number() makes one from it.
+say 1/0  => a.ry, line 1: nobody can divide by 0.
+x = [1,2]|say x[3]  => a.ry, line 2: there's no number 3 in this list, because it only has 2.
+x = [1,2]|say x[0]  => a.ry, line 2: there's no number 0 in this list. The first one is number 1.
+x = []|say x[1]  => a.ry, line 2: there's no number 1 in this list, because it's empty.
+x = [1]|say x[1.5]  => a.ry, line 2: there's no number 1.5 in this list. It has to be a whole number.
+if 5|end  => a.ry, line 1: this needs yes or no, but it's a number: 5
+say 5 < "6"  => a.ry, line 1: < can't compare a number with a text. number() makes a number from a text.
+function f()|return f()|end|f  => a.ry, line 2: this function calls itself again and again, without an end.
+x = "abc"|x[1] = "d"  => a.ry, line 2: only a list can change like that, but this is a text: "abc"
+put 1, 1, "a"  => a.ry, line 1: put needs a window. Open one first, like: window "My app", 40, 12
+for i from 1 to 5 by 0|end  => a.ry, line 1: by 0 would never end.
+say sort([1, "a"])  => a.ry, line 1: sort() needs only numbers or only texts in the list.
+x = 5|add 1 to x  => a.ry, line 2: add needs a list, but this is a number: 5
+repeat "5" times|end  => a.ry, line 1: repeat needs a number, but this is a text: "5". number() makes one from it.
+write_file "/nope/x", 1  => a.ry, line 1: I can't write into /nope/x. Name it when you start the program (run a.ry /nope/x), or take the program's own folder (saves/a/x).
+x = "a"|repeat|x = x + x|end  => a.ry, line 3: there isn't enough memory for this.

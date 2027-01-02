@@ -1,0 +1,23 @@
+# Lesson 2: a game. It decides things, and does things again.
+
+secret = random(1, 100)
+tries = 0
+say "I'm thinking of a number from 1 to 100."
+
+# Everything up to the last end happens again, until stop.
+repeat
+    guess = ask_number("Your guess? ")
+    tries = tries + 1
+    if guess < secret
+        say "Too low."
+    else if guess > secret
+        say "Too high."
+    else
+        say "Yes! You needed {tries} tries."
+        stop
+    end
+end
+
+# The spaces at the start of a line only make it easier to read.
+# Try it: let it think of a number up to 1000.
+# The next lesson: learn 3

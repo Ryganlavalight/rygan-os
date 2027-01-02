@@ -1,0 +1,31 @@
+# Lesson 3: lists. This one writes your shopping list.
+
+shopping = ["milk", "bread"]
+say "Already on the list: {shopping}"
+
+repeat
+    thing = ask("What else? Just press Enter if that's all. ")
+    if thing = ""
+        stop
+    end
+    if thing in shopping
+        say "That's on the list already."
+    else
+        add thing to shopping
+    end
+end
+
+say ""
+say "You need {length(shopping)} things:"
+for i from 1 to length(shopping)
+    say "{i}. {shopping[i]}"
+end
+
+# sort() puts them in order, and "for each" goes through them.
+for each thing in sort(shopping)
+    say "Don't forget the {thing}!"
+end
+
+# Try it: this takes the first one off the list.
+# remove item 1 from shopping
+# The next lesson: learn 4
