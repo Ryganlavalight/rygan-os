@@ -387,11 +387,14 @@ rygan.iso: build/files.img
 	xorriso -as mkisofs -r -J -V RYGAN -G build/bootloader/stick -append_partition 1 0xef build/bootloader/efi.img \
 		-b start -eltorito-alt-boot -e --interval:appended_partition_1:all:: -no-emul-boot build/bootloader/cd -o $@
 
-# The disk comes before the CD, so a version that came over the internet starts here, too.
+# The disk comes before the CD, so a version that came over the internet starts here, too. In Ubuntu on Windows, the sound goes to a
+# server that Windows has, and its address is in PULSE_SERVER. Everywhere else, QEMU finds the way on its own.
+comma := ,
+SOUND := $(if $(PULSE_SERVER),-audiodev pa$(comma)id=sound$(comma)server=$(PULSE_SERVER) -device hda-output$(comma)audiodev=sound,-device hda-output)
 run: rygan.iso
 	truncate -s '>256M' disk.img
 	qemu-system-x86_64 -m 512 -cdrom rygan.iso -boot order=cd -drive file=disk.img,format=raw \
-		-nic user,model=e1000,hostfwd=tcp:127.0.0.1:8080-:80
+		-nic user,model=e1000,hostfwd=tcp:127.0.0.1:8080-:80 -device intel-hda $(SOUND)
 
 test: rygan.iso store
 	for test in $(filter-out test-tools.sh,$(wildcard test*.sh)); do sh $$test & all="$$all $$!"; done; \
