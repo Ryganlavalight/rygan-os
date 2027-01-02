@@ -1,18 +1,23 @@
-// The Files app: shows what's in a folder, and lets you open, make, rename, copy, move and delete things with the mouse.
+// The Files app: shows what's in a folder, and lets you open, make, rename, copy, move and delete things with the mouse. It also
+// shows the trash and the older versions of a file, and gets things back from there.
 #include "kernel.h"
 
 #define LIST 3           // the first row of the list. Above it are the folder's name and the buttons
 
 struct text *filer_page;
 
-enum { NOTHING, NEW_FOLDER, NEW_FILE, RENAME, COPY, CUT, PASTE, DELETE, CHOOSE, CANCEL };
+enum { NOTHING, NEW_FOLDER, NEW_FILE, RENAME, COPY, CUT, PASTE, DELETE, CHOOSE, CANCEL, TRASH, OLDER, BACKUP, RESTORE, EMPTY,
+       LEAVE };
 static const struct button {
     const char *name;
     int what;
 } usual[] = {
     { "New folder", NEW_FOLDER }, { "New file", NEW_FILE }, { "Rename", RENAME }, { "Copy", COPY }, { "Cut", CUT },
     { "Paste", PASTE }, { "Delete", DELETE }, { 0 }
-}, for_choice[] = { { "Choose", CHOOSE }, { "Cancel", CANCEL }, { 0 } };
+}, for_choice[] = { { "Choose", CHOOSE }, { "Cancel", CANCEL }, { 0 } },
+  for_trash[] = { { "Get it back", RESTORE }, { "Delete for good", DELETE }, { "Empty the trash", EMPTY }, { "Leave", LEAVE }, { 0 } },
+  for_older[] = { { "Get it back", RESTORE }, { "Leave", LEAVE }, { 0 } },
+  more[] = { { "Trash", TRASH }, { "Older versions", OLDER }, { "Save everything on your PC", BACKUP }, { 0 } }, none[] = { { 0 } };
 
 static char folder[NAME_ROOM];       // with a / at the end, or empty for the outermost one
 static struct item items[FILES + 1];
@@ -27,7 +32,15 @@ static uint64_t seen = -1;           // which change of the files the list is fr
 static volatile int changed;
 static volatile int asker = -1;      // the program that waits for a file, or -1
 
-static const struct button *buttons(void) { return asker < 0 ? usual : for_choice; }
+static int shows;                    // TRASH, OLDER for the older versions of the file `old`, or NOTHING for a folder
+static char old[NAME_ROOM];
+static uint64_t picked;              // the time of the item there that the buttons are about, or 0
+
+// Those in the first row under the folder's name, or in the second one.
+static const struct button *buttons(size_t row) {
+    return row == 2 ? shows || asker >= 0 ? none : more
+        : shows == TRASH ? for_trash : shows == OLDER ? for_older : asker < 0 ? usual : for_choice;
+}
 
 static void set(char to[NAME_ROOM], const char *from) {
     memcpy(to, from, strlen(from) + 1);
@@ -43,20 +56,33 @@ static int whole_name(char to[NAME_ROOM], const char *name) {
     return 1;
 }
 
+static int is_chosen(const struct item *item) {
+    return shows ? item->when == picked : same(item->name, chosen);
+}
+
+static void choose(const struct item *item) {
+    if (shows)
+        picked = item->when;
+    else
+        set(chosen, item->name);
+}
+
 static size_t find_chosen(void) {
     size_t i = 0;
-    while (i < count && !same(items[i].name, chosen))
+    while (i < count && !is_chosen(&items[i]))
         i++;
     return i;
 }
 
 static void read_folder(void) {
-    size_t above = *folder != 0;
+    size_t above = *folder != 0 && !shows;
     seen = file_changes;
-    count = above + folder_list(folder, items + above);
+    count = shows == TRASH ? trash_list(items) : shows == OLDER ? older_list(old, items) : above + folder_list(folder, items + above);
     if (above)
         items[0] = (struct item){ .name = ".." };
-    if (find_chosen() == count)
+    if (find_chosen() == count && shows)
+        picked = 0;
+    else if (find_chosen() == count)
         *chosen = 0;
     if (first >= count)
         first = 0;
@@ -66,6 +92,13 @@ static void read_folder(void) {
 static void enter(const char *name) {
     set(folder, name);
     *chosen = 0;
+    first = 0;
+    read_folder();
+}
+
+static void show_kept(int what) {
+    shows = what;
+    picked = 0;
     first = 0;
     read_folder();
 }
@@ -132,14 +165,17 @@ static void move(const char *from, const char *to, int keep) {
 
 // Does what the question was about.
 static int answer(void) {
-    char name[NAME_ROOM], old[NAME_ROOM];
+    char name[NAME_ROOM], before[NAME_ROOM];
     int what = asks, opens = FILER_STAYS;
     asks = NOTHING;
     message = NULL;
     editor_save();  // it may be about the file in there
-    if (what == DELETE) {
+    if (shows) {  // the question was whether something should go for good
+        if (what == EMPTY || picked)
+            message = trash_delete(what == EMPTY ? 0 : picked);
+    } else if (what == DELETE) {
         if (whole_name(name, chosen))
-            message = file_delete(name, 1);
+            message = file_trash(name, 1);
     } else if (*typed) {
         // The names of programs keep their ending, and folders their /.
         const char *ending = what == NEW_FOLDER || (what == RENAME && ends_with(chosen, "/")) ? "/"
@@ -151,8 +187,8 @@ static int answer(void) {
             whole_name(name, typed);
             if (what == NEW_FOLDER)
                 message = folder_add(name);
-            else if (what == RENAME && whole_name(old, chosen) && !same(old, name))
-                move(old, name, 0);
+            else if (what == RENAME && whole_name(before, chosen) && !same(before, name))
+                move(before, name, 0);
             else if (what == NEW_FILE && !(message = file_new(name))) {
                 editor_open(name);
                 opens = FILER_EDITOR;
@@ -187,11 +223,47 @@ static void paste(void) {
     read_folder();
 }
 
+// Brings back what someone has picked, and shows where it is now.
+static void restore(void) {
+    const int from = shows;
+    const struct item item = items[find_chosen()];
+    editor_save();
+    message = from == TRASH ? trash_restore(picked) : older_restore(old, picked);
+    if (!message) {
+        size_t start = strlen(item.name);
+        while (start && (item.name[start - 1] != '/' || !item.name[start]))
+            start--;
+        shows = NOTHING;
+        set(folder, item.name);
+        folder[start] = 0;
+        set(chosen, item.name + start);
+        message = from == TRASH ? "It's back.\n" : "It's back. What was in there until now is an older version.\n";
+    }
+    read_folder();
+}
+
 static int press(int what) {
     *typed = 0;
     message = "";
     if (what == CANCEL)
         return give(NULL);
+    if (what == TRASH || what == LEAVE) {
+        show_kept(what == TRASH ? TRASH : NOTHING);
+        return FILER_STAYS;
+    }
+    if (what == BACKUP) {
+        keyboard_type("pc\n");
+        return FILER_TERMINAL;
+    }
+    if (shows) {
+        if (what == EMPTY ? !count : !picked)
+            message = what == EMPTY ? "The trash is empty already.\n" : "Click on one of them first.\n";
+        else if (what == RESTORE)
+            restore();
+        else
+            asks = what;
+        return FILER_STAYS;
+    }
     if (what == PASTE) {
         paste();
     } else if (what == NEW_FOLDER || what == NEW_FILE) {
@@ -200,6 +272,11 @@ static int press(int what) {
         message = "Click on a file or a folder first.\n";
     } else if (what == CHOOSE) {
         return open_chosen();
+    } else if (what == OLDER) {
+        if (ends_with(chosen, "/"))
+            message = "Only files have older versions. Click on one.\n";
+        else if (whole_name(old, chosen))
+            show_kept(OLDER);
     } else if (what == COPY || what == CUT) {
         cut = what == CUT;
         whole_name(taken, chosen);
@@ -223,8 +300,8 @@ int filer_click(size_t column, size_t row) {
         return answer();
     asks = NOTHING;
     message = "";
-    if (row == 1)
-        for (const struct button *b = buttons(); b->name; column -= strlen(b++->name) + 3)
+    if (row == 1 || row == 2)
+        for (const struct button *b = buttons(row); b->name; column -= strlen(b++->name) + 3)
             if (column < strlen(b->name) + 2)  // left of the button, it's a huge number
                 return press(b->what);
     if (row < LIST || row >= filer_page->rows - 2)
@@ -232,10 +309,11 @@ int filer_click(size_t column, size_t row) {
     size_t place = first + row - LIST;
     if (place >= count) {
         *chosen = 0;
-    } else if (same(items[place].name, chosen)) {
+        picked = 0;
+    } else if (is_chosen(&items[place]) && !shows) {
         return open_chosen();
     } else {
-        set(chosen, items[place].name);
+        choose(&items[place]);
     }
     return FILER_STAYS;
 }
@@ -250,7 +328,7 @@ int filer_key(char key) {
             asks = NOTHING;
         else if (key == '\b' && length)
             typed[length - 1] = 0;
-        else if (key >= ' ' && key != '/' && asks != DELETE && length < NAME_ROOM - 1) {
+        else if (key >= ' ' && key != '/' && asks != DELETE && asks != EMPTY && length < NAME_ROOM - 1) {
             typed[length] = key == ' ' ? '-' : key;  // the terminal takes a space for the end of a name
             typed[length + 1] = 0;
         }
@@ -258,23 +336,27 @@ int filer_key(char key) {
     }
     size_t place = find_chosen(), rows = filer_page->rows - LIST - 2;
     message = "";
-    if (key == '\n')
+    if (key == '\n' && !shows)
         return open_chosen();
+    if (shows && (key == '\n' || key == '\b' || key == KEY_ESCAPE))
+        return press(key == '\n' ? RESTORE : LEAVE);
     if (key == '\b')
         go_up();
     if (asker >= 0 && key == KEY_ESCAPE)
         return give(NULL);
     if (asker >= 0 && key != KEY_UP && key != KEY_DOWN)
         return FILER_STAYS;
-    if (key == KEY_DELETE)
+    if (key == KEY_DELETE && shows != OLDER)
         press(DELETE);
+    if (shows && key != KEY_UP && key != KEY_DOWN)
+        return FILER_STAYS;
     if (key == KEY_COPY || key == KEY_CUT)
         press(key == KEY_COPY ? COPY : CUT);
     if (key == KEY_PASTE)
         press(PASTE);
     if ((key == KEY_UP || key == KEY_DOWN) && count) {
         place = place == count ? 0 : key == KEY_UP ? place - (place > 0) : place + (place + 1 < count);
-        set(chosen, items[place].name);
+        choose(&items[place]);
         first = place < first ? place : place >= first + rows ? place - rows + 1 : first;
     }
     return FILER_STAYS;
@@ -300,21 +382,28 @@ void filer_show(void) {
         return;
     changed = 0;
     text_clear(filer_page);
-    put(put(0, 0, "Folder: ", DIM), 0, *folder ? folder : "all files", WHITE);
+    put(put(0, 0, shows == TRASH ? "Trash" : shows ? "Older versions of " : "Folder: ", DIM), 0,
+        shows == TRASH ? "" : shows ? old : *folder ? folder : "all files", WHITE);
     filer_page->paper = DARK;
-    size_t column = 0;
-    for (const struct button *b = buttons(); b->name; b++)
-        column = put(put(put(column, 1, " ", WHITE), 1, b->name, WHITE), 1, " ", WHITE) + 1;
+    for (size_t row = 1, column = 0; row <= 2; row++, column = 0)
+        for (const struct button *b = buttons(row); b->name; b++)
+            column = put(put(put(column, row, " ", WHITE), row, b->name, WHITE), row, " ", WHITE) + 1;
     const size_t rows = filer_page->rows - LIST - 2, end = filer_page->columns;
     for (size_t row = 0; row < rows && first + row < count; row++) {
         const struct item *item = &items[first + row];
-        int is_chosen = same(item->name, chosen), is_folder = ends_with(item->name, "/") || same(item->name, "..");
-        uint32_t ink = is_chosen ? BLACK : is_folder ? WHITE : GREY;
-        filer_page->paper = is_chosen ? GREY : BLACK;
-        for (size_t column = 0; is_chosen && column < end; column++)
+        int is_marked = is_chosen(item), is_folder = ends_with(item->name, "/") || same(item->name, "..");
+        uint32_t ink = is_marked ? BLACK : is_folder ? WHITE : GREY;
+        filer_page->paper = is_marked ? GREY : BLACK;
+        for (size_t column = 0; is_marked && column < end; column++)
             text_put(filer_page, column, LIST + row, ' ', ink);
-        put(1, LIST + row, same(item->name, "..") ? ".. (go back)" : item->name, ink);
-        if (!is_folder) {
+        char day[CLOCK_DAY + 1] = " ";
+        if (shows)
+            clock_say(day + 1, item->when);
+        put(shows == OLDER ? put(1, LIST + row, "Until", ink) : 1, LIST + row,
+            shows == OLDER ? day : same(item->name, "..") ? ".. (go back)" : item->name, ink);
+        if (shows == TRASH) {
+            put(end - 1 - strlen(day), LIST + row, day, ink);
+        } else if (!is_folder) {
             char size[21] = { 0 };
             const char *unit = item->size < 1000 ? " bytes" : " KB   ";
             char *start = digits(size + 20, item->size < 1000 ? item->size : (item->size + 1023) / 1024, 10);
@@ -326,9 +415,13 @@ void filer_show(void) {
 
     const size_t last = filer_page->rows - 1;
     const char *problem = files_problem();
-    if (asks == DELETE) {
-        put(0, last - 1, ends_with(chosen, "/") ? "Delete this folder and everything in it? Esc keeps it."
-            : "Delete this file? Esc keeps it.", WHITE);
+    if (asks && shows) {
+        put(0, last - 1, asks == EMPTY ? "Delete everything in the trash for good? Esc keeps it." : "Delete this for good? Esc keeps it.",
+            WHITE);
+        put(0, last, "Click here or press Enter to delete it.", WHITE);
+    } else if (asks == DELETE) {
+        put(0, last - 1, ends_with(chosen, "/") ? "Put this folder and everything in it into the trash? Esc keeps it."
+            : "Put this file into the trash? Esc keeps it.", WHITE);
         put(0, last, "Click here or press Enter to delete it.", WHITE);
     } else if (asks) {
         const char *question = asks == NEW_FOLDER ? "Name of the new folder: "
@@ -337,6 +430,8 @@ void filer_show(void) {
         put(put(put(0, last, question, WHITE), last, typed, WHITE), last, "_", WHITE);
     } else if (problem || *message) {
         put(0, last, problem ? problem : message, WHITE);
+    } else if (shows) {
+        put(0, last, !count ? shows == TRASH ? "The trash is empty." : "There are none yet." : "Click on one of them, and then on a button.", DIM);
     } else if (asker >= 0) {
         put(0, last - 1, asker == FOR_SETTINGS ? "It can be a JPEG, PNG, GIF or WebP picture. Esc stops."
             : "Only the file that you choose gets sent. Esc stops.", DIM);
@@ -352,6 +447,8 @@ void filer_ask(int program) {
     asks = NOTHING;
     message = "";
     asker = program;
+    if (shows)
+        show_kept(NOTHING);
     changed = 1;
     if (before >= 0 && before != FOR_SETTINGS && before != program)  // only one can wait for a file at a time
         tell(before, NULL);

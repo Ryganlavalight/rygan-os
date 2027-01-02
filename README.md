@@ -191,6 +191,26 @@ A picture can be broken on purpose, to get at the computer that opens it. So the
 - What you send isn't encrypted. So someone who listens in on your network could read it, and the code as well. Use the page at home, not in a public network.
 - With `make run`, the address is http://localhost:8080/pc.
 
+## Get files back
+
+- **The trash:** what you delete goes there first. In the Files app, click on **Trash**, on what you want, and on **Get it back**. In the terminal, `trash` shows what's in there, and `restore shopping` gets something back. **Empty the trash**, or `trash empty`, deletes it for good.
+- **Older versions:** when a file changes, RYGAN keeps what was in it before. Click on a file in the Files app, and then on **Older versions**. In the terminal, `older shopping` lists them, and `older shopping 1` brings back the newest one. What's in the file now becomes an older version then, so you can also change your mind.
+- RYGAN keeps up to 10 versions of each file. While you type, it only keeps one every 10 minutes. Programs, RYGAN's own settings and files with very long names (more than 79 letters with their folders) have none.
+- If the disk gets full, the oldest versions make way, and then what has been in the trash for the longest time. So it's no place for something that you need. An older RYGAN, which you can still start, doesn't know the trash and deletes for good.
+- **A backup on your PC:** type `pc`, or click on **Save everything on your PC** in the Files app, and open that page on your PC. **Save all files on this PC** gets one ZIP file with all of them. To put them back, also on another RYGAN, pick that ZIP on the same page. Your logins on websites aren't in it, because whoever has those can be you there.
+
+## Lock the disk with a password
+
+1. Save your files on your PC first, because nobody can get them back if you forget the password. Write it down, too.
+2. Type `lock` in the terminal, and a password with at least 8 letters, twice. A few words that you can remember are best.
+3. Go on with your work. RYGAN encrypts the disk in the background, and `lock` shows how far it is. If you turn RYGAN off meanwhile, or the power goes off, it goes on the next time.
+
+- From then on, RYGAN asks for the password each time it starts. After a new version moves to the disk, it restarts and asks once more.
+- Someone who takes the disk, or the VM's disk file, only sees noise. What they can still see is RYGAN itself, because the PC has to start that before you can type anything, and how big the disk is. Until all of the disk is done, the rest is readable, too.
+- The lock is for when RYGAN is off. While it runs, whoever sits in front of it can open your files.
+- `lock new` changes the password, and `lock off` takes the lock away.
+- RYGAN 4.2 and older ones don't know the lock. If you start one of those from the list, it says that something else is on the disk, and leaves it alone.
+
 ## Write a program on RYGAN
 
 RYGAN can turn C code into programs. C is the language that RYGAN itself is written in.
@@ -244,7 +264,7 @@ int main(void) {
 - After a click anywhere else, `wait_key()` returns `KEY_CLICK`, and `mouse_column` and `mouse_row` say where it was. While someone drags the mouse, it returns `KEY_DRAG`.
 - The file `rygan.h` has the rest. On RYGAN, it's in the compiler's folder, like `rygan/4.2/compiler/include/rygan.h`. If you use other `#include` lines, that one has to be the last.
 - [A calculator](compiler/calculator.c) is a bigger example. `programs/` has the games from the store. They work without the C library, so they are much smaller.
-- To take an app out of the menu, delete its program in the Files app.
+- To take an app out of the menu, delete its program in the Files app. It goes into the trash.
 
 ## Ask the AI, and let it write apps
 
