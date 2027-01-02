@@ -914,6 +914,8 @@ static const char *make_new(void) {
                           "window, type exit.\n\n", 0644);
     if (!worked)
         worked = add_text("/etc/profile.d/motd.sh", "cat /etc/motd\n", 0644);
+    if (!worked)  // Alpine wants a folder of its own for each program's packages. You are the only one here, so pip may just do it
+        worked = add_text("/etc/pip.conf", "[global]\nbreak-system-packages = true\nroot-user-action = ignore\n", 0644);
     if (!worked)  // it comes from Alpine's store the first time that someone needs it
         worked = add_text("/usr/local/bin/ssh", "#!/bin/sh\n"
                           "if [ ! -x /usr/bin/ssh ]; then\n"
