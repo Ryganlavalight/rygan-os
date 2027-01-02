@@ -155,6 +155,9 @@ int64_t start_from(struct program *p, int folder, struct node **node);  // where
 int64_t find_path(struct program *p, int folder, uint64_t path, int how, struct place *to);
 int64_t wait_step(struct program *p, uint64_t until);  // waits for a moment. Not 0 if that should end now
 struct handle *window_handle(void);
+char *path_of(const struct node *folder, char *start, char *end);  // writes the path of a folder, which ends at `end`, and returns where
+                                      // it starts
+char *full_path(const struct place *place);  // the same for what this is, in memory of its own. Or NULL
 int pipe_pair(struct handle **out, struct handle **in, int how);  // a new pipe, with what you read from and what you write to. Or 0
 
 // signals.c

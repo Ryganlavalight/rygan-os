@@ -247,6 +247,7 @@ static struct node *find_open(const struct process *c, const char *name) {
 }
 
 struct node *proc_find(struct node *folder, const char *name) {
+    char where[1024];
     const struct process *c = process_find(folder->what == PROC_ROOT ? number_of(name) : folder->pid);
     if (folder->what == PROC_ROOT) {
         char number[16];
@@ -269,7 +270,7 @@ struct node *proc_find(struct node *folder, const char *name) {
     for (size_t i = 0; i < COUNT(pid_texts); i++)
         if (same(pid_texts[i].name, name))
             return make_text(pid_texts[i].write, c);
-    return same(name, "exe") ? make_link(c->path ? c->path : "", c->pid, PROGRAM_FILE, 0) : same(name, "cwd") ? make_link("/", c->pid, CURRENT_FOLDER, 0)
+    return same(name, "exe") ? make_link(c->path ? c->path : "", c->pid, PROGRAM_FILE, 0) : same(name, "cwd") ? make_link(c->folder ? path_of(c->folder, where + 1, where + sizeof where - 1) : "", c->pid, CURRENT_FOLDER, 0)
         : same(name, "fd") ? make(FOLDER | 0555, c->pid, OPEN_FILES) : same(name, "task") ? make(FOLDER | 0555, c->pid, THREADS) : NULL;
 }
 

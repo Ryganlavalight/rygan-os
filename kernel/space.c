@@ -165,7 +165,10 @@ int64_t space_map(struct space *space, uint64_t address, uint64_t size, int righ
         return EINVAL;
     if (!address)
         address = find_gap(space, size);
-    if (!is_in_range(address, size))
+    uint64_t pages = size / PAGE;
+    for (const struct area *a = space->areas; a; a = a->next)
+        pages += a->rights && !a->node ? (a->end - a->start) / PAGE : 0;
+    if (!is_in_range(address, size) || (rights && !node && pages > space->most))  // better now than when it uses all of that
         return ENOMEM;
     const int64_t problem = space_unmap(space, address, size);
     if (problem)

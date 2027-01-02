@@ -10,7 +10,8 @@
 struct pipe {
     uint8_t *data;
     size_t at, size;                  // what's in there starts at `at`
-    int readers, writers, had_writer, had_reader;
+    int readers, writers;             // so many handles there are,
+    uint32_t had_reader, had_writer;  // and so many there were so far
 };
 
 static const struct kind file_kind, pipe_kind, letters_kind, window_kind, event_kind, poll_kind;
@@ -63,10 +64,15 @@ struct handle *window_handle(void) {
     struct handle *h = handle_new(&window_kind, O_BOTH);
     if (!h)
         return NULL;
-    h->node = node_new(LETTERS | 0620, 1);
-    h->path = memory_take_small(sizeof "/dev/tty1");
-    if (h->node)
+    struct place place = { 0 };
+    if (job_program() && job_program()->is_linux && !tree_find(tree_root, "/dev/tty1", 0, &place)) {  // programs compare the two
+        h->node = place.node;
+        h->node->users++;
+    } else if ((h->node = node_new(LETTERS | 0620, 1))) {
         h->node->device = CONSOLE;
+    }
+    place_end(&place);
+    h->path = memory_take_small(sizeof "/dev/tty1");
     if (h->path)
         memcpy(h->path, "/dev/tty1", sizeof "/dev/tty1");
     if (h->node && h->path)
@@ -264,8 +270,8 @@ static const struct kind pipe_kind = { read_pipe, write_pipe, pipe_ready, close_
 static void join_pipe(struct handle *h) {
     h->node->pipe->readers += h->may_read;
     h->node->pipe->writers += h->may_write;
-    h->node->pipe->had_reader |= h->may_read;
-    h->node->pipe->had_writer |= h->may_write;
+    h->node->pipe->had_reader += h->may_read;
+    h->node->pipe->had_writer += h->may_write;
     job_wake();
 }
 
@@ -652,8 +658,7 @@ int64_t find_path(struct program *p, int folder, uint64_t path, int how, struct 
     return problem ? problem : tree_find(from, text, how, to);
 }
 
-// Writes the path of a folder, which ends at `end`. Returns where it starts.
-static char *path_of(const struct node *folder, char *start, char *end) {
+char *path_of(const struct node *folder, char *start, char *end) {
     char *at = end;
     *at = 0;
     for (; folder != tree_root && folder->parent; folder = folder->parent) {
@@ -672,7 +677,7 @@ static char *path_of(const struct node *folder, char *start, char *end) {
     return at;
 }
 
-static char *full_path(const struct place *place) {
+char *full_path(const struct place *place) {
     static char text[PATH_ROOM];
     const int is_folder = (place->node->mode & KIND) == FOLDER;
     char *end = text + sizeof text - 1;
@@ -721,7 +726,9 @@ static int64_t open_node(struct program *p, struct node *node, int how, char *pa
             handle_drop(h);
             return ENXIO;
         }
-        while (!(how & O_NO_WAIT) && (h->may_write ? !pipe->readers : !pipe->writers))
+        const uint32_t readers = pipe->had_reader, writers = pipe->had_writer;  // the other one may already be done when this wakes up
+        while (!(how & O_NO_WAIT) && (h->may_write ? !pipe->readers && pipe->had_reader == readers
+                                      : !pipe->writers && pipe->had_writer == writers))
             if (wait_step(p, FOREVER)) {
                 handle_drop(h);
                 return EINTR;

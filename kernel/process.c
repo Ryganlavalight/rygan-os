@@ -304,8 +304,8 @@ static void set_name(struct process *c, const char *path) {
     memcpy(c->name, name, strlen(name) < sizeof c->name ? strlen(name) : sizeof c->name - 1);
 }
 
-// The process is this program from now on. The words belong to it.
-static void become(struct program *p, struct space *space, struct node *file, struct words *words, const char *path) {
+// The process is this program from now on. The words belong to it, and so does where the file really is, or NULL.
+static void become(struct program *p, struct space *space, struct node *file, struct words *words, const char *path, char *place) {
     struct process *c = p->process;
     struct space *old = c->space;
     c->space = p->space = space;
@@ -322,9 +322,7 @@ static void become(struct program *p, struct space *space, struct node *file, st
         c->words_size += strlen(c->words + c->words_size) + 1;
     set_name(c, path);
     memory_give_back_small(c->path);
-    c->path = memory_take_small(strlen(path) + 1);
-    if (c->path)
-        memcpy(c->path, path, strlen(path));
+    c->path = place;
     for (int i = 1; i <= SIGNALS; i++)
         if (c->actions[i].handler != 1)
             c->actions[i] = (struct action){ 0 };
@@ -365,6 +363,7 @@ static int64_t execute(struct program *p, int folder, uint64_t path_at, uint64_t
             problem = EFAULT;
     }
     struct node *file = NULL, *from = NULL;
+    char *real = NULL;
     if (!problem)
         problem = start_from(p, folder, &from);
     for (int depth = 0; !problem; depth++) {
@@ -373,6 +372,8 @@ static int64_t execute(struct program *p, int folder, uint64_t path_at, uint64_t
             break;
         file = place.node;
         file->users++;
+        memory_give_back_small(real);
+        real = full_path(&place);
         place_end(&place);
         if ((file->mode & KIND) != PLAIN_FILE || !(file->mode & 0111))
             problem = EACCES;
@@ -433,10 +434,12 @@ static int64_t execute(struct program *p, int folder, uint64_t path_at, uint64_t
         c->alone = NULL;
     }
     if (!problem) {
-        become(p, space, file, &words, path);
+        become(p, space, file, &words, path, real);
         table_close(c->table, 1);
-    } else if (words.text) {
-        memory_give_back(words.text);
+    } else {
+        if (words.text)
+            memory_give_back(words.text);
+        memory_give_back_small(real);
     }
     node_drop(file);
     memory_give_back(path);
@@ -513,12 +516,13 @@ void linux_end(struct program *p) {
         wake(space_place(p->space, p->clears), 1);
     }
     const int has_window = p->window == p;
+    int someone_ended_it = 0;
     while (has_window && c->threads > 1)  // the others may go on without this one
         job_wait();
     if (has_window) {
         p->result = c->result & 0x7f || !c->ends ? -1 : c->result >> 8 & 0xff;
         const int signal = c->result & 0x7f;
-        p->stop |= p->closes_at || signal == SIGINT || signal == SIGHUP || signal == SIGTERM || signal == SIGKILL;  // someone wants that
+        someone_ended_it = signal == SIGINT || signal == SIGHUP || signal == SIGTERM || signal == SIGKILL;
     }
     thread_take_out(p);
     p->process = NULL;
@@ -533,7 +537,8 @@ void linux_end(struct program *p) {
             if (other->window != p)
                 continue;
             left++;
-            signal_send(other, SIGKILL);
+            if (!p->closes_at)  // otherwise they may still save something
+                signal_send(other, SIGKILL);
             other->parent = NULL;
             if (other->is_done)
                 drop(other);
@@ -542,6 +547,7 @@ void linux_end(struct program *p) {
             break;
         job_wait();
     }
+    p->stop |= has_window && (p->closes_at || someone_ended_it);
     job_stay(0);
 }
 
@@ -850,7 +856,7 @@ const char *linux_load(struct program *p, struct regs *regs) {
     struct place place = { 0 };
     struct node *file = NULL;
     const char *problem = p->is_linux ? tree_start() : NULL, *path = p->is_linux ? "/bin/sh" : p->name;
-    char zone[CLOCK_SETTING];
+    char zone[CLOCK_SETTING], *real = NULL;
     job_stay(1);
     if (!words.text || !c)
         problem = too_little;
@@ -861,6 +867,7 @@ const char *linux_load(struct program *p, struct regs *regs) {
     if (!problem && p->is_linux) {
         file = place.node;
         file->users++;
+        real = full_path(&place);
     } else if (!problem && p->is_browser && browser) {
         file = browser;
         file->users++;
@@ -928,7 +935,7 @@ const char *linux_load(struct program *p, struct regs *regs) {
         place.node = NULL;
         place_end(&place);
     }
-    become(p, space, file, &words, path);
+    become(p, space, file, &words, path, real);
     node_drop(file);
     job_stay(0);
     return NULL;

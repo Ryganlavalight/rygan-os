@@ -63,7 +63,7 @@ known() {
 # purpose, put their new numbers here. In 0, one click has marked an icon, and a second one opened the terminal in 2. 3 and 4
 # show the system monitor while a command kept the processor busy. The window is at one place in 5 and 7, and at another
 # one in 6.
-if ! known 1 1062451402 || ! known 8 2479437491 || same 0 1 || same 0 2 || same 1 2 || same 3 4 || same 5 6 || ! same 5 7; then
+if ! known 1 3697352797 || ! known 8 3391586440 || same 0 1 || same 0 2 || same 1 2 || same 3 4 || same 5 6 || ! same 5 7; then
     echo "FAILED. The desktop doesn't look right."
     exit 1
 fi
