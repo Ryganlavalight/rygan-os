@@ -7,7 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <termios.h>
 #include <time.h>
@@ -72,6 +74,11 @@ int main(int count, char **words) {
         tcsetattr(0, TCSAFLUSH, &before);
         return 0;
     }
+    if (count > 2 && !strcmp(words[1], "close")) {  // all of its window, so the file gets the number 0
+        for (int i = 0; i < 3; i++)
+            close(i);
+        return open(words[2], O_RDWR | O_CREAT, 0666) || write(0, "written\n", 8) != 8;
+    }
     if (count > 1 && !strcmp(words[1], "calculate")) {
         calculate(atof(words[2]));
         return 0;
@@ -106,6 +113,12 @@ int main(int count, char **words) {
     CHECK(mmap(KERNEL, 4096, 3, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED);
     munmap(KERNEL, 4096);
     CHECK(close(99) == -1 && read(99, text, 1) == -1);
+    struct pollfd many[100] = { { .fd = -1 } };
+    CHECK(poll((struct pollfd *)KERNEL, 1, 0) == -1 && poll(many, 100, 0) == -1 && !poll(many, 1, 20));
+    CHECK(ioctl(0, TCGETS, KERNEL) == -1 && ioctl(0, TCSETS, KERNEL) == -1 && ioctl(0, TIOCGWINSZ, KERNEL) == -1);
+    CHECK(syscall(SYS_rt_sigaction, 2, 0, KERNEL, 8) == -1 && access(KERNEL, R_OK) == -1);
+    CHECK(dup2(1, 99) == -1 && dup2(99, 1) == -1 && dup2(1, 20) == 20 && write(20, "", 0) == 0 && !close(20));
+    CHECK(fcntl(1, F_DUPFD, 0) == -1 && ftruncate(1, 5) == -1 && lseek(1, 0, SEEK_SET) == -1);
 
     CHECK(!fopen("private", "r") && errno == EACCES);  // nobody named this file behind the program
     CHECK(!fopen("private", "w"));
@@ -115,6 +128,7 @@ int main(int count, char **words) {
     CHECK(file && fprintf(file, "%s", "one\ntwo\n") == 8 && !fclose(file));
     file = fopen("mine", "a+");
     CHECK(file && fputs("three\n", file) >= 0 && !fseek(file, 4, SEEK_SET) && fgets(text, 100, file) && !strcmp(text, "two\n"));
+    CHECK(file && ftruncate(fileno(file), 1LL << 50) == -1);
     // It stays open, and RYGAN has to save it.
 
     size_t blocks = 0;

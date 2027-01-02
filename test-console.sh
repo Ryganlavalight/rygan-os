@@ -22,6 +22,7 @@ address="http://10.0.2.2:$(cat "$log.1")"
         saw 1 "97 27 91 65 27 91 49 126 27 91 51 126 24 3 27 117 31 127 13 27 27 91 68 113" && sleep 0.5 &&
         line "run test draw" && saw 1 "^lastx" && sleep 0.5 && echo "screendump $log.2" && press a && saw 2 "^lastx" && sleep 0.5 &&
         echo "screendump $log.3" && sleep 0.3 && press a && sleep 0.5 &&
+        line "run test close closed" && sleep 0.5 && leave && line "read closed" && saw 1 "^written$" &&
         line "run nano hello" && saw 1 "GNU nano" && line "first line" && press ctrl-shift-v ctrl-o ret && saw 1 "Wrote 2 lines" &&
         press ctrl-o && letters "2" && press ret && saw 1 "DIFFERENT NAME" && press y && saw 2 "Wrote 2 lines" && press ctrl-x && sleep 0.5 &&
         line "read hello" && saw 1 "^first line$" && saw 1 "^from the editor$" && line "read hello2" && saw 2 "^from the editor$" &&
