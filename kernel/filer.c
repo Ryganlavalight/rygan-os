@@ -85,7 +85,10 @@ static int give(const char *name) {
     const int program = asker;
     asker = -1;
     message = "";
-    browser_gets_file(program, name);
+    if (program == FOR_SETTINGS)
+        settings_get_file(name);
+    else
+        browser_gets_file(program, name);
     return FILER_PROGRAM + program;
 }
 
@@ -327,7 +330,8 @@ void filer_show(void) {
     } else if (problem || *message) {
         put(0, last, problem ? problem : message, WHITE);
     } else if (asker >= 0) {
-        put(0, last - 1, "The website only gets the file that you choose. Esc stops.", DIM);
+        put(0, last - 1, asker == FOR_SETTINGS ? "It can be a JPEG, PNG, GIF or WebP picture. Esc stops."
+            : "The website only gets the file that you choose. Esc stops.", DIM);
         put(0, last, !*chosen ? "Click on a file." : ends_with(chosen, "/") || same(chosen, "..") ? "Click on it again to open it."
             : "Click on it again to choose it.", DIM);
     } else {
@@ -336,12 +340,14 @@ void filer_show(void) {
 }
 
 void filer_ask(int program) {
+    if (program >= 0 && asker >= 0 && asker != FOR_SETTINGS)
+        browser_gets_file(asker, NULL);  // someone else wants one now
     asks = NOTHING;
     message = "";
     asker = program;
     changed = 1;
 }
 
-int filer_is_asked(void) {
-    return asker >= 0;
+const char *filer_title(void) {
+    return asker == FOR_SETTINGS ? "Choose a picture" : asker >= 0 ? "Choose a file for the browser" : "Files";
 }
