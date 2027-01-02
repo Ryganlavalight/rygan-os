@@ -6,6 +6,7 @@
 #define FOR_PROGRAMS   7               // the flags in the tables below for memory that a program may read and write
 #define MOST_PAGES     ((128 << 20) / PAGE)  // that a program can have
 #define KEPT_FREE      (32 << 20)      // so many bytes stay free for RYGAN itself
+#define KEYS           (64 << 10)      // so many can wait for a program, because pasted text comes as keys, too
 #define MOST_CLICKS    10              // so many of them count for the files that the browser saves
 #define THREAD_ADDRESS 0xc0000100      // one of the processor's special registers
 #define YOUR_BROWSER   YOUR_HOME "browser"  // it's only there if you have built all of RYGAN
@@ -17,6 +18,7 @@ static volatile struct limine_module_request programs_request = {
 };
 
 static struct program programs[PROGRAMS];
+static volatile uint32_t keys[PROGRAMS][KEYS];
 static int last_result;  // of a program that ran in the terminal
 static uint64_t kernel_tables;
 
@@ -214,7 +216,7 @@ static void work(void) {
         problem = program_enter(code, stack);
         asm volatile("sti");
     }
-    linux_close_files(p);
+    linux_end(p);
     if (p->is_browser)
         browser_end(p - programs);
     uint64_t tables = p->tables;
@@ -225,7 +227,7 @@ static void work(void) {
 
     if (p->is_browser || p->is_app || (p->drew && p->text == terminal))
         text_clear(p->text);
-    if (p->is_app && !problem)
+    if (!problem && (p->is_app || (p->is_standard && p->drew && !p->result)))
         p->stop = 1;  // closes its window
     if (!p->stop) {
         if (p->text->column)
@@ -289,6 +291,7 @@ static const char *prepare(struct program **ready, const char *name, const char 
     if (is_browser && text == terminal)
         return "The browser needs the desktop.\n";
     p->text = text;
+    console_start(p);
     return NULL;
 }
 
@@ -396,9 +399,9 @@ const char *program_browse(const char *address) {
     return start("browser", words, NULL, 0, THE_BROWSER);  // it gets its file later
 }
 
-static void add_key(struct program *p, uint32_t key) {
-    if ((uint16_t)(p->added - p->taken) < PROGRAM_KEYS)  // if it hasn't read its keys for a while, new ones get lost
-        p->keys[p->added++ % PROGRAM_KEYS] = key;
+void program_add_key(struct program *p, uint32_t key) {
+    if (p->added - p->taken < KEYS)  // if it hasn't read its keys for a while, new ones get lost
+        keys[p - programs][p->added++ % KEYS] = key;
 }
 
 static void allow_file(struct program *p) {
@@ -407,24 +410,27 @@ static void allow_file(struct program *p) {
 
 void program_key(int number, char key) {
     struct program *p = &programs[number];
+    const int kind = key & 0x7f;
     if (p->is_browser && !p->ended) {
         allow_file(p);
-        p->may_paste |= (key & ~KEY_SHIFT) == KEY_PASTE;
-        add_key(p, (uint8_t)key);
+        p->may_paste |= kind == KEY_PASTE;
+        if (key == kind || kind < ' ' || (kind >= 'a' && kind <= 'z'))
+            program_add_key(p, (uint8_t)key);
         return;
     }
     if (key == (char)('\t' | KEY_SHIFT))
         return;
-    key &= ~KEY_SHIFT;
     if (p->ended)
-        p->stop |= key == KEY_ESCAPE || key == '\n';
-    else if (key == (p->is_standard ? KEY_COPY : KEY_ESCAPE))  // Ctrl+C, because others may need Esc for something else
+        p->stop |= kind == KEY_ESCAPE || kind == '\n';
+    else if (p->is_standard)
+        console_key(p, key);
+    else if (kind == KEY_ESCAPE)
         p->stop = 1;
-    else if (key == KEY_PASTE)
+    else if (kind == KEY_PASTE)
         for (size_t i = 0; i < clipboard_length; i++)
-            add_key(p, (uint8_t)clipboard[i]);
+            program_add_key(p, (uint8_t)clipboard[i]);
     else
-        add_key(p, key);
+        program_add_key(p, kind);
 }
 
 void program_point(int number, int key, uint32_t x, uint32_t y) {
@@ -434,9 +440,9 @@ void program_point(int number, int key, uint32_t x, uint32_t y) {
     if (key == KEY_CLICK)
         allow_file(p);
     uint64_t flags = interrupts_off();
-    if ((key == KEY_MOVE || key == KEY_DRAG) && p->added != p->taken && (uint8_t)p->keys[(p->added - 1) % PROGRAM_KEYS] == key)
+    if ((key == KEY_MOVE || key == KEY_DRAG) && p->added != p->taken && (uint8_t)keys[number][(p->added - 1) % KEYS] == key)
         p->added--;  // it's too busy to look at every place that the mouse comes by, so the last one will do
-    add_key(p, key | x << 8 | y << 20);
+    program_add_key(p, key | x << 8 | y << 20);
     interrupts_restore(flags);
 }
 
@@ -444,10 +450,18 @@ int program_is_browser(int number) {
     return programs[number].is_browser && !programs[number].ended;
 }
 
+int program_wants_all(int number) {
+    return program_is_browser(number) || (programs[number].is_standard && !programs[number].ended && console_wants_all(&programs[number]));
+}
+
+int program_has_key(struct program *p) {
+    for (char key; p->text == terminal && (key = keyboard_read(FOR_TERMINAL));)  // there is no desktop that passes them on
+        program_key(p - programs, key);
+    return p->added != p->taken;
+}
+
 uint32_t program_read_key(struct program *p) {
-    if (p->text == terminal)
-        return keyboard_read(FOR_TERMINAL);
-    return p->added == p->taken ? 0 : p->keys[p->taken++ % PROGRAM_KEYS];
+    return program_has_key(p) ? keys[p - programs][p->taken++ % KEYS] : 0;
 }
 
 void program_close(int number) {

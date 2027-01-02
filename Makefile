@@ -25,6 +25,13 @@ ADVENTURE_VERSION := 1.22
 ADVENTURE_SHA256  := a40127c8296a5872ff69b53ecf4028797999f87cbc0735b9c379cecd1cb446f7
 ADVENTURE         := build/open-adventure-$(ADVENTURE_VERSION).tar.gz
 
+NANO_VERSION := 7.2
+NANO_SHA256  := 86f3442768bd2873cec693f83cdf80b4b444ad3cc14760b74361474fc87a4526
+NANO         := build/nano-$(NANO_VERSION).tar.xz
+
+NCURSES_SHA256 := 37a12a0f8ae2605012c9a164dd286b0cfa02b51b5055836d09eb3d597fc351b1
+NCURSES        := build/ncurses-6.4.tar.gz
+
 # Pictures in web pages come as PNG, JPEG or GIF files, which Sean Barrett's library reads for the browser, or as WebP files.
 # Those are Google's, and so is the library for them.
 STB_SHA256  := dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020
@@ -65,7 +72,7 @@ LDFLAGS := -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x
 # Every .c file in programs/ is a program for the store. These ones are on the ISO, too.
 PROGRAMS := build/programs/oops build/programs/snake
 VERSION  := $(shell sed -n 's/^\#define VERSION "\(.*\)"$$/\1/p' kernel/kernel.h)
-STORE    := $(patsubst programs/%.c,%,$(wildcard programs/*.c)) lua python adventure
+STORE    := $(patsubst programs/%.c,%,$(wildcard programs/*.c)) lua python adventure nano
 
 .PHONY: all run store test clean
 .DELETE_ON_ERROR:
@@ -131,6 +138,32 @@ build/programs/adventure: Makefile $(ADVENTURE) programs/readline.h
 	cd build/adventure && python3 make_dungeon.py && musl-gcc -static -no-pie -O2 -s -w -std=c99 -D_DEFAULT_SOURCE \
 		-DADVENT_AUTOSAVE '-DVERSION="$(ADVENTURE_VERSION)"' -I. -o ../programs/adventure \
 		main.c init.c actions.c score.c misc.c saveresume.c dungeon.c
+
+$(NANO):
+	mkdir -p build
+	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/main/n/nano/nano_$(NANO_VERSION).orig.tar.xz
+	echo "$(NANO_SHA256)  $@" | sha256sum -c -
+
+$(NCURSES):
+	mkdir -p build
+	curl -fL -o $@ http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/ncurses_6.4%2b20240113.orig.tar.gz
+	echo "$(NCURSES_SHA256)  $@" | sha256sum -c -
+
+# nano draws with the library ncurses, which has the codes of all kinds of terminals. RYGAN's windows are like Linux's console, so
+# it only gets those. vt.h is a header of Linux's own that musl doesn't have.
+build/programs/nano: Makefile $(NANO) $(NCURSES)
+	rm -rf build/nano build/ncurses
+	mkdir -p build/programs build/nano build/ncurses/out/include/linux
+	tar -xJf $(NANO) --strip-components=1 -C build/nano
+	tar -xzf $(NCURSES) --strip-components=1 -C build/ncurses
+	cp /usr/include/linux/vt.h build/ncurses/out/include/linux/
+	cd build/ncurses && ./configure -q --prefix=$(CURDIR)/build/ncurses/out --enable-widec --with-fallbacks=linux --disable-database \
+		$(addprefix --without-,ada cxx cxx-binding debug manpages progs tests) CC=musl-gcc && \
+		$(MAKE) -s libs && $(MAKE) -s install.libs install.includes
+	cd build/nano && ./configure -q --disable-libmagic --disable-nls --enable-utf8 CC=musl-gcc LDFLAGS="-static -no-pie -s" \
+		CPPFLAGS="-I$(CURDIR)/build/ncurses/out/include -I$(CURDIR)/build/ncurses/out/include/ncursesw" \
+		NCURSESW_LIBS="-L$(CURDIR)/build/ncurses/out/lib -lncursesw" && $(MAKE) -s
+	cp build/nano/src/nano $@
 
 $(QUICKJS):
 	mkdir -p build
@@ -279,6 +312,7 @@ build/files.img: files.py build/bootloader/disk/start build/compiler/tcc build/b
 store: $(addprefix build/programs/,$(STORE))
 	mkdir -p build/store
 	cp $^ programs/licenses.txt build/store/
+	cp build/nano/COPYING build/store/gpl.txt
 	for name in $(STORE); do \
 	    echo "$$(sha256sum < build/store/$$name | cut -c -64) $$name $$(head -n 1 programs/$$name.[ct]* | cut -c 4-)"; \
 	done > build/store/list

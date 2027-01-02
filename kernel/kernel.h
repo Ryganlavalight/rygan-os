@@ -277,6 +277,7 @@ void program_key(int number, char key);
 void program_point(int number, int key, uint32_t x, uint32_t y);  // for the browser and for apps, see calls.h. The key is
                                  // KEY_CLICK, KEY_DRAG, KEY_MOVE, KEY_WHEEL_UP or KEY_WHEEL_DOWN
 int program_is_browser(int number);  // whether it's one that still runs
+int program_wants_all(int number);  // whether it gets every key, also those with Ctrl that do something in other programs
 void program_close(int number);  // makes it stop
 int program_is_over(int number); // 1 if it has ended and nobody wants to see what it wrote any more
 void program_forget(int number);
@@ -325,9 +326,15 @@ void text_write(struct text *text, size_t column, size_t row, const char *string
 void text_picture(struct text *text, const uint32_t *picture, size_t wide, size_t high, size_t first, size_t rows);  // shows these rows
                                  // of it in place of the text, if it's just as big
 void text_move(struct text *text, int distance);  // moves the cursor this many characters, back if it's negative
+void text_cursor(struct text *text, int shows);
+void text_copy(struct text *text, size_t from_column, size_t from_row, size_t column, size_t row, size_t columns, size_t rows);  // a part
+                                 // of it to another place. The two may overlap
+void text_wipe(struct text *text, size_t column, size_t row, size_t columns, size_t rows, uint32_t color);
+int text_whole(struct text *text, char *c);  // 0 if this is only the first part of a character. After the last one, *c is how it looks
 void print(const char *string);  // these also write to the log
 void print_to(struct text *text, char c);  // also to the log, like the others
 void print_log(const char *line);  // only to the log
+void log_char(char c);
 void print_char(char c);
 void print_in(uint32_t ink, const char *string);  // in this colour
 void print_wide(const char *string, size_t wide);  // with spaces behind it until it's this wide
