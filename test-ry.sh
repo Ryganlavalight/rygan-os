@@ -40,7 +40,7 @@ picture() {
         line "get $address/window.ry" && saw 1 "in window.ry.$" && line "get $address/diary.ry" && saw 1 "in diary.ry.$" &&
         line "run window.ry diary" && saw 1 "^Who" && line "dan" && sleep 1 && press a && sleep 1 && picture 4 && press a && sleep 1 &&
         app 1 && line "run diary.ry diary" && saw 1 "^after: a 30 6 1, more$" && saw 2 "^This program has ended" && leave && app 1 &&
-        line "run diary.ry" && saw 1 "^before: nothing$" && saw 1 "^diary.ry, line 3: I can't write into diary" && leave && app 1 &&
+        line "run diary.ry" && saw 1 "^start 2$" && saw 1 "^diary.ry, line 8: I can't read diary" && leave && app 1 &&
         line "write bad.ry sya 5" && line "run bad.ry" && saw 1 "^bad.ry:1: error: There's no sya here. Did you mean say" && sleep 1 && app 1 &&
         line "shutdown" && sleep 3
     echo quit 2> /dev/null

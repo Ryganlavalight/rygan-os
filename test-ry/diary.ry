@@ -1,4 +1,10 @@
-# Gets the name of its file behind its own, or not
+# Counts in its own folder how often it was started. The file "diary" only works with its name behind the program.
+count = read_file("saves/diary/count")
+if count = nothing
+    count = 0
+end
+write_file "saves/diary/count", number(count) + 1
+say "start {read_file("saves/diary/count")}"
 say "before:", read_file("diary")
 add_to_file "diary", ", more"
 say "after:", read_file("diary")

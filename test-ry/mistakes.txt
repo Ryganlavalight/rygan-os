@@ -57,5 +57,5 @@ for i from 1 to 5 by 0|end  => a.ry, line 1: by 0 would never end.
 say sort([1, "a"])  => a.ry, line 1: sort() needs only numbers or only texts in the list.
 x = 5|add 1 to x  => a.ry, line 2: add needs a list, but this is a number: 5
 repeat "5" times|end  => a.ry, line 1: repeat needs a number, but this is a text: "5". number() makes one from it.
-write_file "/nope/x", 1  => a.ry, line 1: I can't write into /nope/x. Name the file behind the program when you run it, like: run a.ry /nope/x
+write_file "/nope/x", 1  => a.ry, line 1: I can't write into /nope/x. Name it when you start the program (run a.ry /nope/x), or take the program's own folder (saves/a/x).
 x = "a"|repeat|x = x + x|end  => a.ry, line 3: there isn't enough memory for this.

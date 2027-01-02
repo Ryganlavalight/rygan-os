@@ -5,6 +5,7 @@
 // its names and the stack. What nobody can find from there is given back. So nothing in here may hide a pointer anywhere else.
 #pragma once
 #include <ctype.h>
+#include <errno.h>
 #include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -806,9 +807,12 @@ static value ry_weekday(void) {
     return ry_clock("%A");
 }
 
-// Files. RYGAN only lets a program at those that someone names behind it, or types in its window.
+// Files. RYGAN only lets a program at those that someone names behind it or types in its window, and at a folder of its own.
 static _Noreturn void ry_no_file(const struct text *name, const char *what) {
-    ry_fail("I can't %s %.60s. Name the file behind the program when you run it, like: run %.40s %.60s", what, name->chars, ry_file, name->chars);
+    const char *const program = strrchr(ry_file, '/') ? strrchr(ry_file, '/') + 1 : ry_file;
+    const char *const file = strrchr(name->chars, '/') ? strrchr(name->chars, '/') + 1 : name->chars;
+    ry_fail("I can't %s %.60s. Name it when you start the program (run %.40s %.60s), or take the program's own folder (saves/%.*s/%.40s).",
+            what, name->chars, ry_file, name->chars, (int)strlen(program) - 3, program, file);
 }
 
 static value ry_read_file(value name) {  // nothing if there's no such file
@@ -816,7 +820,7 @@ static value ry_read_file(value name) {  // nothing if there's no such file
     char *text = NULL;
     size_t size = 0, got;
     FILE *from = fopen(file->chars, "r");
-    if (!from && access(file->chars, F_OK))
+    if (!from && errno == ENOENT)
         return ry_nothing();
     if (!from)
         ry_no_file(file, "read");

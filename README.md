@@ -276,7 +276,7 @@ Behind these, the values go in `( )`. If the word is at the start of a line, you
 | Colors | `black`, `dark`, `dim`, `grey`, `white`, `green`, `lit`, `red`, `yellow`, `blue`, `purple`, `cyan`, `orange`, `pink`, `brown`, or your own with `color(255, 128, 0)` |
 
 - A list has only one place in the memory, also with two names: after `b = a`, a change in `b` is in `a`, too. `b = copy(a)` makes a second one.
-- Like all programs, one in Ry only gets at the files that you name behind it, like `run diary.ry diary`.
+- Like all programs, one in Ry only gets at the files that you name behind it, like `run diary.ry diary`, and at a folder of its own. For `game.ry`, that's `saves/game`, so `write_file "saves/game/best", points` always works.
 - Esc ends a program, except if it uses `held()`. Those need a way out of their own, or **[X]**.
 - A program in Ry is one file, and there are no folders, no network and no single dots to draw yet.
 
