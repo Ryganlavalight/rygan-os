@@ -34,7 +34,8 @@ struct console {
     int code[CONSOLE_CODES], codes, mark, state;  // the code that it's printing
     struct looks looks, kept_looks;
     uint32_t ink, paper;   // the usual color of text, and the one that's behind it now
-    size_t top, end;       // only these rows scroll, from the first one up to the one before the second one
+    size_t top, end;       // only these rows scroll, from the first one up to the one before the second one,
+                           // or all up to the last one if that's 0
     size_t kept_column, kept_row;
     int is_full;           // its row is full, and the next character starts a new one,
     int stays;             // unless this is 1

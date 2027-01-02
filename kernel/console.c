@@ -14,7 +14,7 @@ enum { STOPS = 1, WAITS_FOR_ENTER = 2, SHOWS_KEYS = 8 };           // and in cho
 
 void console_start(struct program *p) {
     const struct looks plain = { .ink = PLAIN, .paper = PLAIN };
-    p->console = (struct console){ .end = p->text->rows, .ink = p->text->ink, .looks = plain, .kept_looks = plain, .choices = {
+    p->console = (struct console){ .ink = p->text->ink, .looks = plain, .kept_looks = plain, .choices = {
         0x500, 5, 0xbf, 0x8a3b, 0, { 3, 28, 127, 21, 4, 0, 1, 0, 17, 19, 26, 0, 18, 15, 23, 22 } } };
 }
 
@@ -37,10 +37,15 @@ static void move_to(struct program *p, int column, int row) {
     p->console.is_full = 0;
 }
 
+// Where the part ends that scrolls. A window may get another size at any time.
+static size_t end_of(const struct program *p) {
+    return p->console.end && p->console.end < p->text->rows ? p->console.end : p->text->rows;
+}
+
 // Moves the rows from this one on up, or down if it's negative. They end where the part ends that scrolls.
 static void shift_rows(struct program *p, size_t top, int by) {
     struct text *text = p->text;
-    const size_t rows = top < p->console.end ? p->console.end - top : 0, wish = by < 0 ? -by : by, count = wish < rows ? wish : rows;
+    const size_t end = end_of(p), rows = top < end ? end - top : 0, wish = by < 0 ? -by : by, count = wish < rows ? wish : rows;
     text_copy(text, 0, by < 0 ? top : top + count, 0, by < 0 ? top + count : top, text->columns, rows - count);
     text_wipe(text, 0, by < 0 ? top : top + rows - count, text->columns, count, p->console.paper);
 }
@@ -57,8 +62,8 @@ static void shift_characters(struct program *p, int by) {
 static void next_row(struct program *p) {
     struct text *text = p->text;
     struct console *k = &p->console;
-    const int all_scrolls = !k->top && k->end == text->rows, column = text->column;
-    if (!all_scrolls && text->row + 1 == k->end) {
+    const int all_scrolls = !k->top && end_of(p) == text->rows, column = text->column;
+    if (!all_scrolls && text->row + 1 == end_of(p)) {
         shift_rows(p, k->top, 1);
     } else if (all_scrolls) {
         const uint32_t paper = text->paper;
@@ -180,8 +185,7 @@ static void short_code(struct program *p, char c) {
         move_to(p, p->text->column, (int)p->text->row - 1);
     if (c == 'c') {
         k->looks = (struct looks){ .ink = PLAIN, .paper = PLAIN };
-        k->top = k->stays = 0;
-        k->end = p->text->rows;
+        k->top = k->end = k->stays = 0;
         use_looks(p);
         text_cursor(p->text, 1);
         clear(p);
@@ -244,7 +248,7 @@ static void long_code(struct program *p, char letter) {
     case 'r':  // from now on, only these rows scroll
         if (n < (b && b < rows ? b : rows)) {
             k->top = n - 1;
-            k->end = b && b < rows ? b : rows;
+            k->end = b;
             move_to(p, 0, 0);
         }
         break;
