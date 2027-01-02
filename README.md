@@ -132,6 +132,33 @@ In the terminal, Ctrl+C stops a command if nothing is selected. `keys` lists all
 - **Use the editor of most Linux PCs:** `install nano`, and then `nano hello` opens the file `hello` or starts a new one. Ctrl+O and Enter save it, and Ctrl+X closes nano. At the bottom, you see more keys. There, `^` means Ctrl, and `M-` means Alt, or Esc before the key. Ctrl+Shift+V pastes. In Proxmox's console, Ctrl+W closes your browser's tab, so search with Ctrl+Q there. Save before you close the window with **[X]** or Alt+X, because nano doesn't notice that and can't ask you.
 - A program only gets at the files that you name behind it. So `run lua game.lua scores` lets the game use the file `scores`, but no others. A name that you type in its window counts, too, like when nano asks you where to save.
 
+## Run programs without a window
+
+`background python log.py diary` starts a program without a window, and the terminal goes on right away. Nobody can type into it. What it prints goes into a file in the folder `output`, and RYGAN says which one.
+
+`schedule` starts programs by itself, as long as RYGAN is running:
+
+| You type | When it starts |
+| --- | --- |
+| `schedule hour python log.py diary` | At the start of every hour |
+| `schedule 10min python log.py diary` | Every 10 minutes |
+| `schedule 7:30pm python log.py diary` | Every day at that time |
+| `schedule start python log.py diary` | Each time that RYGAN starts |
+
+- To try it, put these three lines into the file `log.py`. They write the time into the file that you name behind it:
+
+  ```python
+  import sys, time
+  with open(sys.argv[1], "a") as file:
+      file.write("It's %02d:%02d\n" % time.localtime()[3:5])
+  ```
+
+- `schedule` alone lists them with their numbers, and `schedule remove 2` takes out number 2. The list is in the file `settings/schedule`.
+- `running` shows these programs, too, and `stop python` ends one. Up to 11 can run like this at once, next to the 4 with a window.
+- If a program is still running when its time comes again, RYGAN lets it finish and doesn't start a second one.
+- The file in `output` has what the program printed the last time, and RYGAN saves it every 10 seconds while the program runs. If it's more than 1 MB, the oldest part goes.
+- The times are those of RYGAN's clock. So set your time zone first, with `timezone`.
+
 ## Send code and files from your PC
 
 1. Type `pc` in RYGAN's terminal. It shows an address, like `http://192.168.1.50/pc`, and a code.
@@ -270,7 +297,37 @@ RYGAN gets its address from your router. Type `network` to see it.
 - **Use the store:** `store` lists its programs, `install guess` gets one, and `run guess` starts it. `update` gets the newest version of those you have, and [of RYGAN itself](#get-the-next-version). `remove guess` deletes one. The store is the public repository [rygan-apps](https://github.com/Ryganlavalight/rygan-apps). To put in what's new, run `make store`, copy everything from `build/store` there, delete the RYGAN from before and push it to `main`. GitHub can take 5 minutes to pass it on.
 - **Make a store of your own:** put the files from `build/store` on any website, and type `write store-address http://192.168.1.10:8000/` with its address. `delete store-address` goes back to the usual one.
 - **Install a program from anywhere else:** `install http://192.168.1.10:8000/snake` downloads it. If the store has another program with that name, `update` replaces it. Only install programs from people you trust. RYGAN keeps them away from the files that you don't name, but only https protects them on their way to you.
-- **Show a website:** open RYGAN's address in a browser. To put your own page there, make a folder `web` with a file `index.html` in it, and open that in the editor. Or save it from your PC with the name `web/index.html`. Everyone on your network can see the files in `web`, and no others.
+- **Show a website:** open RYGAN's address in a browser. To put your own page there, make a folder `web` with a file `index.html` in it, and open that in the editor. Or save it from your PC with the name `web/index.html`. Everyone on your network can see the files in `web`, and no others. A page can also [come from a program](#let-your-website-run-programs).
+
+### Let your website run programs
+
+A program can make a page of your website, each time that someone opens it. The store has one: a guest book.
+
+1. Type `install guestbook`.
+2. Type `page guestbook guestbook guests`. The first word is the page's name, then comes the program, and then its file for the entries.
+3. Open the address that RYGAN shows, on your phone or PC in the same network, and sign. What everyone wrote is also in the file `guests`.
+
+- Your own program only has to print the page. What someone typed into a form, or what's behind a `?` in the address, comes in as if it was typed, like `name=Ann&text=Hi`. This one, in the file `hello.py`, is a page after `page hello python hello.py`:
+
+  ```python
+  import time
+  print("<h1>Hello!</h1> It's %02d:%02d on RYGAN." % time.localtime()[3:5])
+  ```
+
+- If what it prints starts with `<`, it's a web page, and else it's plain text.
+- Someone else's words can be a part of a web page, or a script. So change each `<` in them to `&lt;` before you print them, as `programs/guestbook.c` does.
+- `page` alone lists the pages, and `page remove hello` takes one off.
+- These programs run one after the other, and RYGAN ends one that takes longer than 10 seconds. Someone can send up to 64 KB.
+
+### Use the terminal on your phone
+
+1. Type `phone` in RYGAN's terminal, and choose a password with at least 8 characters.
+2. Open the address that it shows on your phone, which has to be in the same network, and type the password.
+
+- The page shows the same terminal as RYGAN's own screen. **Stop** stops a command, like Esc. Letters like é are missing there, and programs that open a window only show it on RYGAN's own screen.
+- It stays open, also after a restart. `phone off` closes it, and `phone new` is for another password. Both also lock out whoever is in there.
+- After 10 wrong passwords, everyone has to wait for a minute.
+- Whoever knows the password can do everything on RYGAN, and what you type isn't encrypted. So only use it at home, take a password that you don't use anywhere else, and never make it reachable from the internet.
 
 The encryption is the one part of the kernel that isn't ours: it's [BearSSL](https://bearssl.org), because home-made encryption is rarely safe. `kernel/roots.h` lists the authorities that vouch for websites. The top of `roots.py` says how to renew it, about once a year.
 

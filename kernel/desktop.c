@@ -487,6 +487,8 @@ size_t desktop_text(char *to, size_t rows) {
         const size_t end = row < last ? columns : column;  // after the cursor, there's only RYGAN's guess
         for (size_t i = 0; i < end; i++)
             to[size++] = read_char(row * columns + i);
+        if (row < last && to[size - 1] != ' ')
+            continue;  // a line that was too long for one row goes on in the next one
         while (row < last && size && to[size - 1] == ' ')
             size--;
         if (row < last)
